@@ -233,6 +233,11 @@ pub struct RawKeyValues {
 }
 
 impl RawKeyValues {
+    pub(super) fn expand_rows(mut self, copies: usize) -> Result<Self> {
+        self.codes = super::binding::repeat_source_values(&self.codes, copies)?;
+        Ok(self)
+    }
+
     /// Project original keys into distinct display categories. Keys with
     /// identical formatted text remain distinct in grouping and readback.
     pub fn to_categories(&self) -> Result<crate::CategoryValues> {
@@ -409,10 +414,7 @@ impl KeyValues {
     pub(crate) fn expand_rows(&self, copies: usize) -> Result<Self> {
         Ok(match self {
             Self::Strings(values) => Self::Strings(values.clone().expand_rows(copies)?),
-            Self::Raw(values) => Self::Raw(RawKeyValues {
-                codes: super::binding::repeat_source_values(&values.codes, copies)?,
-                ..values.clone()
-            }),
+            Self::Raw(values) => Self::Raw(values.clone().expand_rows(copies)?),
         })
     }
 

@@ -554,25 +554,21 @@ pub(crate) struct StatDomainInput {
     pub(crate) rows: Option<crate::data::SourceRows>,
 }
 
-/// Actual complete category address of a result row, with a single tuple key
+/// Actual complete position or category address of a result row, with a single tuple key
 /// kept distinct from a combination of two or more grouping columns.
 pub(crate) fn result_keys(
     columns: &[(StatField, DataPayload)],
     fields: &[StatField],
 ) -> Result<crate::data::RawKeyValues> {
-    use crate::data::{KeyValues, RawKey, RawKeyValues};
+    use crate::data::{RawKey, RawKeyValues};
     let keys = crate::data::source::collect_source(fields.iter().map(|field| {
-        match columns
+        columns
             .iter()
             .find(|(candidate, _)| candidate == field)
-            .map(|(_, value)| value)
-        {
-            Some(DataPayload::Category(values)) => Ok(values.key_values()),
-            Some(DataPayload::RawKeys(values)) => Ok(KeyValues::Raw(values.clone())),
-            _ => Err(Error::Render(
-                "result member key field is not an actual category column".into(),
-            )),
-        }
+            .and_then(|(_, value)| value.as_axis())
+            .ok_or_else(|| {
+                Error::Render("result member key field is not an actual axis column".into())
+            })
     }))?;
     let length = keys
         .first()
@@ -586,7 +582,7 @@ pub(crate) fn result_keys(
     let values = crate::data::source::collect_source((0..length).map(|slot| {
         let parts = crate::data::source::collect_source(keys.iter().map(|column| {
             column
-                .key_at(slot)
+                .position_key(slot)
                 .ok_or_else(|| Error::Render("result member key is missing".into()))
         }))?;
         Ok(match parts.as_slice() {

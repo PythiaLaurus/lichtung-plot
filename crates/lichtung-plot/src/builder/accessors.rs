@@ -781,6 +781,13 @@ impl PlotDescription {
         }
     }
 
+    fn position_column(position: &crate::input::Positions) -> crate::Result<DataColumn<'_>> {
+        if let Some(column) = Self::axis_column(position.values()) {
+            return Ok(column);
+        }
+        Ok(DataColumn::Category(position.groups()?))
+    }
+
     fn x_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Regression { x, .. } | PlotInput::Marginal { x, .. } => {
@@ -799,11 +806,14 @@ impl PlotDescription {
             }
             PlotInput::Coefficient { input, .. } => Some(DataColumn::Numeric(input.values())),
             PlotInput::Interaction { condition, .. }
-            | PlotInput::Dumbbell {
+            | PlotInput::Heatmap { x: condition, .. }
+            | PlotInput::Waterfall {
+                labels: condition, ..
+            } => Some(DataColumn::Category(condition)),
+            PlotInput::Dumbbell {
                 category: condition,
                 ..
             }
-            | PlotInput::Heatmap { x: condition, .. }
             | PlotInput::Bar {
                 category: condition,
                 ..
@@ -827,13 +837,11 @@ impl PlotDescription {
             | PlotInput::Violin {
                 category: condition,
                 ..
-            }
-            | PlotInput::Waterfall {
-                labels: condition, ..
-            } => Some(DataColumn::Category(condition)),
+            } => condition.groups().ok().map(DataColumn::Category),
             PlotInput::Raincloud { input } => input
                 .samples_input()
-                .map(|(category, _)| DataColumn::Category(category)),
+                .and_then(|(category, _)| category.groups().ok())
+                .map(DataColumn::Category),
             PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Drawing | PlotInput::Table(_) | PlotInput::Matrix { .. } => None,
         }
@@ -848,10 +856,11 @@ impl PlotDescription {
             PlotInput::Regression { y, .. } | PlotInput::Marginal { y, .. } => {
                 Some(DataColumn::Numeric(y))
             }
-            PlotInput::PointInterval { category, .. }
-            | PlotInput::Coefficient { term: category, .. }
-            | PlotInput::Forest { term: category, .. }
-            | PlotInput::Beeswarm { category, .. } => Some(DataColumn::Category(category)),
+            PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
+                category.groups().ok().map(DataColumn::Category)
+            }
+            PlotInput::Coefficient { term: category, .. }
+            | PlotInput::Forest { term: category, .. } => Some(DataColumn::Category(category)),
             PlotInput::Interaction { estimate, .. }
             | PlotInput::Dumbbell { left: estimate, .. }
             | PlotInput::StackedBar {
@@ -945,7 +954,7 @@ impl PlotDescription {
         clippy::too_many_lines,
         reason = "one exhaustive closed-input match keeps every family's aligned channels auditable"
     )]
-    pub(crate) fn aligned_columns(&self) -> Vec<DataColumn<'_>> {
+    pub(crate) fn aligned_columns(&self) -> crate::Result<Vec<DataColumn<'_>>> {
         let mut columns = match self.payload.input.as_ref() {
             PlotInput::Scatter { x, y } => Self::axis_column(x)
                 .into_iter()
@@ -969,8 +978,11 @@ impl PlotDescription {
             PlotInput::Qq { values } => vec![DataColumn::Numeric(values)],
             PlotInput::PointInterval {
                 estimate, category, ..
-            }
-            | PlotInput::Forest {
+            } => vec![
+                DataColumn::Numeric(estimate),
+                Self::position_column(category)?,
+            ],
+            PlotInput::Forest {
                 estimate,
                 term: category,
                 ..
@@ -1014,7 +1026,7 @@ impl PlotDescription {
                 right,
                 ..
             } => vec![
-                DataColumn::Category(category),
+                Self::position_column(category)?,
                 DataColumn::Numeric(left),
                 DataColumn::Numeric(right),
             ],
@@ -1025,7 +1037,7 @@ impl PlotDescription {
             ],
             PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
                 let mut columns = vec![
-                    DataColumn::Category(category),
+                    Self::position_column(category)?,
                     DataColumn::Numeric(input.values()),
                 ];
                 if let Some(bounds) = input.bounds() {
@@ -1047,25 +1059,28 @@ impl PlotDescription {
                 value,
                 series,
             } => vec![
-                DataColumn::Category(category),
+                Self::position_column(category)?,
                 DataColumn::Numeric(value),
                 DataColumn::Category(series),
             ],
             PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
-                vec![DataColumn::Category(category), DataColumn::Numeric(value)]
+                vec![Self::position_column(category)?, DataColumn::Numeric(value)]
             }
             PlotInput::Beeswarm {
                 category, value, ..
             } => {
-                let mut columns = vec![DataColumn::Category(category), DataColumn::Numeric(value)];
+                let mut columns =
+                    vec![Self::position_column(category)?, DataColumn::Numeric(value)];
                 columns.extend(self.color_values().map(DataColumn::Numeric));
                 columns
             }
-            PlotInput::Raincloud { input } => {
-                input.samples_input().map_or_else(Vec::new, |input| {
-                    vec![DataColumn::Category(input.0), DataColumn::Numeric(input.1)]
-                })
-            }
+            PlotInput::Raincloud { input } => match input.samples_input() {
+                Some((category, values)) => vec![
+                    Self::position_column(category)?,
+                    DataColumn::Numeric(values),
+                ],
+                None => Vec::new(),
+            },
             PlotInput::Matrix { variables } => {
                 variables.columns().map(DataColumn::Numeric).collect()
             }
@@ -1094,7 +1109,7 @@ impl PlotDescription {
         if let Some(facet) = &self.payload.facet {
             columns.extend(facet.values().map(DataColumn::Category));
         }
-        columns
+        Ok(columns)
     }
 
     /// Authored continuous color title, including explicit empty content.

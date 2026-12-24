@@ -219,6 +219,21 @@ pub enum AxisValueType {
     Duration,
 }
 
+impl DataPayload {
+    pub(crate) fn as_axis(&self) -> Option<AxisValues> {
+        match self {
+            DataPayload::Axis(values) => Some(values.clone()),
+            DataPayload::Numeric(values) => Some(AxisValues::Numeric(values.clone())),
+            DataPayload::Category(values) => Some(AxisValues::Category(values.clone())),
+            DataPayload::RawKeys(values) => Some(AxisValues::Keys(values.clone())),
+            DataPayload::Date(values) => Some(AxisValues::Date(values.clone())),
+            DataPayload::Instant(values) => Some(AxisValues::Instant(values.clone())),
+            DataPayload::Duration(values) => Some(AxisValues::Duration(values.clone())),
+            _ => None,
+        }
+    }
+}
+
 fn payload_axis_type(value: &DataPayload) -> Option<AxisValueType> {
     match value {
         DataPayload::Axis(AxisValues::Numeric(_)) => Some(AxisValueType::Numeric),
@@ -1039,16 +1054,9 @@ impl DataValue {
 
     /// Read a unique actual native axis.
     pub fn axis(&self) -> Result<AxisValues> {
-        match self.value() {
-            DataPayload::Axis(values) => Ok(values.clone()),
-            DataPayload::Numeric(values) => Ok(AxisValues::Numeric(values.clone())),
-            DataPayload::Category(values) => Ok(AxisValues::Category(values.clone())),
-            DataPayload::RawKeys(values) => Ok(AxisValues::Keys(values.clone())),
-            DataPayload::Date(values) => Ok(AxisValues::Date(values.clone())),
-            DataPayload::Instant(values) => Ok(AxisValues::Instant(values.clone())),
-            DataPayload::Duration(values) => Ok(AxisValues::Duration(values.clone())),
-            _ => Err(self.incompatible(DataValueType::Axis)),
-        }
+        self.value()
+            .as_axis()
+            .ok_or_else(|| self.incompatible(DataValueType::Axis))
     }
 
     fn context(&self) -> ErrorContext {

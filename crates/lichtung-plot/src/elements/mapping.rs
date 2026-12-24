@@ -628,14 +628,10 @@ fn numeric_result(result: &StatResult, role: DataRole) -> Result<crate::NumericV
 
 fn axis_value(result: &StatResult, field: &StatField) -> Result<AxisValues> {
     let (info, payload) = result.column(field)?;
+    if let Some(axis) = payload.as_axis() {
+        return Ok(axis);
+    }
     Ok(match payload {
-        DataPayload::Axis(values) => values.clone(),
-        DataPayload::Numeric(values) => AxisValues::Numeric(values.clone()),
-        DataPayload::Category(values) => AxisValues::Category(values.clone()),
-        DataPayload::RawKeys(values) => AxisValues::Keys(values.clone()),
-        DataPayload::Date(values) => AxisValues::Date(values.clone()),
-        DataPayload::Instant(values) => AxisValues::Instant(values.clone()),
-        DataPayload::Duration(values) => AxisValues::Duration(values.clone()),
         DataPayload::Integer(values) => {
             let numbers = crate::data::source::collect_source(
                 values

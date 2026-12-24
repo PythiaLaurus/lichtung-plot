@@ -627,13 +627,13 @@ impl Plot<crate::kind::Any> {
     /// Construct a point-interval plot.
     #[must_use]
     pub fn point_interval(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         estimate: NumericValues,
         bounds: Bounds,
     ) -> Plot<crate::kind::PointInterval> {
         Self::new(PlotInput::PointInterval {
             estimate,
-            category,
+            category: crate::input::Positions::new(category),
             bounds,
         })
     }
@@ -735,13 +735,13 @@ impl Plot<crate::kind::Any> {
     /// Construct a horizontal paired-endpoint dumbbell plot.
     #[must_use]
     pub fn dumbbell(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         left: NumericValues,
         right: NumericValues,
         endpoints: DumbbellEndpoints,
     ) -> Plot<crate::kind::Dumbbell> {
         Self::new(PlotInput::Dumbbell {
-            category,
+            category: crate::input::Positions::new(category),
             left,
             right,
             endpoints,
@@ -760,9 +760,12 @@ impl Plot<crate::kind::Any> {
 
     /// Construct a vertical bar plot.
     #[must_use]
-    pub fn bar(category: CategoryValues, input: impl Into<BarInput>) -> Plot<crate::kind::Bar> {
+    pub fn bar(
+        category: impl Into<AxisValues>,
+        input: impl Into<BarInput>,
+    ) -> Plot<crate::kind::Bar> {
         Self::new(PlotInput::Bar {
-            category,
+            category: crate::input::Positions::new(category),
             input: input.into(),
         })
     }
@@ -770,11 +773,11 @@ impl Plot<crate::kind::Any> {
     /// Construct a horizontal bar plot.
     #[must_use]
     pub fn horizontal_bar(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         input: impl Into<BarInput>,
     ) -> Plot<crate::kind::HorizontalBar> {
         Self::new(PlotInput::HorizontalBar {
-            category,
+            category: crate::input::Positions::new(category),
             input: input.into(),
         })
     }
@@ -782,12 +785,12 @@ impl Plot<crate::kind::Any> {
     /// Construct a stacked vertical bar plot.
     #[must_use]
     pub fn stacked_bar(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         value: NumericValues,
         series: CategoryValues,
     ) -> Plot<crate::kind::StackedBar> {
         Self::new(PlotInput::StackedBar {
-            category,
+            category: crate::input::Positions::new(category),
             value,
             series,
         })
@@ -796,12 +799,12 @@ impl Plot<crate::kind::Any> {
     /// Construct a stacked horizontal bar plot.
     #[must_use]
     pub fn stacked_horizontal_bar(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         value: NumericValues,
         series: CategoryValues,
     ) -> Plot<crate::kind::StackedHorizontalBar> {
         Self::new(PlotInput::StackedHorizontalBar {
-            category,
+            category: crate::input::Positions::new(category),
             value,
             series,
         })
@@ -809,14 +812,26 @@ impl Plot<crate::kind::Any> {
 
     /// Construct a box-and-whisker plot.
     #[must_use]
-    pub fn boxplot(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Boxplot> {
-        Self::new(PlotInput::Boxplot { category, value })
+    pub fn boxplot(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Boxplot> {
+        Self::new(PlotInput::Boxplot {
+            category: crate::input::Positions::new(category),
+            value,
+        })
     }
 
     /// Construct a violin plot.
     #[must_use]
-    pub fn violin(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Violin> {
-        Self::new(PlotInput::Violin { category, value })
+    pub fn violin(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Violin> {
+        Self::new(PlotInput::Violin {
+            category: crate::input::Positions::new(category),
+            value,
+        })
     }
 
     /// Construct a raincloud plot.
@@ -902,10 +917,13 @@ impl Plot<crate::kind::Any> {
 
     /// Construct a categorical beeswarm with the theme's default point color.
     #[must_use]
-    pub fn beeswarm(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Beeswarm> {
+    pub fn beeswarm(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Beeswarm> {
         Self::new(PlotInput::Beeswarm {
             value,
-            category,
+            category: crate::input::Positions::new(category),
             color: None,
         })
     }
@@ -913,13 +931,13 @@ impl Plot<crate::kind::Any> {
     /// Construct a beeswarm with aligned numeric colors or a complete fixed color.
     #[must_use]
     pub fn beeswarm_colored(
-        category: CategoryValues,
+        category: impl Into<AxisValues>,
         value: NumericValues,
         color: impl Into<crate::scales::ColorSource>,
     ) -> Plot<crate::kind::Beeswarm> {
         Self::new(PlotInput::Beeswarm {
             value,
-            category,
+            category: crate::input::Positions::new(category),
             color: Some(color.into()),
         })
     }

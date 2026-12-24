@@ -59,7 +59,7 @@ records!(Marginal,new,from_data,bind_xy_coords,(x:NumericInput=>bind_numeric,y:N
 records!(Histogram,new,from_data,samples_input,(samples:NumericInput=>bind_numeric),(),Plot::histogram(HistogramInput::samples(samples)));
 records!(Density,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::density(value));
 records!(Qq,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::qq(value));
-records!(PointInterval,new,from_data,estimates_input,(category:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::point_interval(category,estimate,Bounds::new(lower,upper)));
+records!(PointInterval,new,from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::point_interval(category,estimate,Bounds::new(lower,upper)));
 records!(Trajectory,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis,group:CategoryInput=>bind_category),(),Plot::trajectory(x,y,group));
 records!(Trajectory,new_numeric_x,from_data_numeric_x,numeric_coordinates,(x:NumericInput=>bind_numeric,y:NumericInput=>bind_numeric,group:CategoryInput=>bind_category),(),Plot::trajectory(x,y,group));
 records!(Trajectory,new_categorical_x,from_data_categorical_x,category_coordinates,(x:CategoryInput=>bind_category,y:NumericInput=>bind_numeric,group:CategoryInput=>bind_category),(),Plot::trajectory(x,y,group));
@@ -69,15 +69,15 @@ records!(Interaction,new,from_data,estimates_input,(condition:CategoryInput=>bin
 records!(Coefficient,new,from_data,estimates_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric),(),Plot::coefficient(term,CoefficientInput::estimates(estimate)));
 records!(Coefficient,with_intervals,with_intervals_from_data,interval_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::coefficient(term,CoefficientInput::estimates_with_intervals(estimate,Bounds::new(lower,upper))));
 records!(Forest,new,from_data,estimates_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(reference:f64),Plot::forest(term,estimate,Bounds::new(lower,upper),reference));
-records!(Dumbbell,new,from_data,paired_input,(category:CategoryInput=>bind_category,left:NumericInput=>bind_numeric,right:NumericInput=>bind_numeric),(endpoints:DumbbellEndpoints),Plot::dumbbell(category,left,right,endpoints));
+records!(Dumbbell,new,from_data,paired_input,(category:AxisInput=>bind_axis,left:NumericInput=>bind_numeric,right:NumericInput=>bind_numeric),(endpoints:DumbbellEndpoints),Plot::dumbbell(category,left,right,endpoints));
 records!(Heatmap,records,records_from_data,records_input,(x:CategoryInput=>bind_category,y:CategoryInput=>bind_category,fill:NumericInput=>bind_numeric),(),Plot::heatmap(x,y,fill));
-records!(StackedBar,new,from_data,estimates_input,(category:CategoryInput=>bind_category,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stacked_bar(category,value,series));
-records!(StackedHorizontalBar,new,from_data,estimates_input,(category:CategoryInput=>bind_category,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stacked_horizontal_bar(category,value,series));
-records!(Beeswarm,new,from_data,samples_input,(category:CategoryInput=>bind_category,value:NumericInput=>bind_numeric),(),Plot::beeswarm(category,value));
+records!(StackedBar,new,from_data,estimates_input,(category:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stacked_bar(category,value,series));
+records!(StackedHorizontalBar,new,from_data,estimates_input,(category:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stacked_horizontal_bar(category,value,series));
+records!(Beeswarm,new,from_data,samples_input,(category:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::beeswarm(category,value));
 impl<'source> PlotAdapter<'source, kind::Beeswarm> {
     /// Bind direct observations with a fixed or continuously mapped color.
     pub fn colored(
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
         color: impl ColorSourceInput,
     ) -> std::result::Result<Self, AdapterError> {
@@ -87,7 +87,7 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
     /// Bind source columns or direct values with a fixed or mapped color.
     pub fn colored_from_data(
         source: impl ArraySource + 'source,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
         color: impl ColorSourceInput,
     ) -> std::result::Result<Self, AdapterError> {
@@ -96,13 +96,13 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
 
     fn colored_input(
         source: Context<'source>,
-        category: impl CategoryInput,
+        category: impl AxisInput,
         value: impl NumericInput,
         color: impl ColorSourceInput,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source.as_deref());
         let category = capture.bind(category, 1, |input, source| {
-            input.bind_category(source, "category")
+            input.bind_axis(source, "category")
         })?;
         let value = capture.bind(value, 1, |input, source| {
             input.bind_numeric(source, "value")
@@ -122,11 +122,11 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
 records!(Waterfall,new,from_data,deltas_input,(category:CategoryInput=>bind_category,delta:NumericInput=>bind_numeric),(base:f64),Plot::waterfall(category,delta,base));
 macro_rules! bar_modes {
     ($family:ident,$native:ident) => {
-        records!($family,new,from_data,samples_input,(category:CategoryInput=>bind_category,samples:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::samples(samples)));
-        records!($family,with_error_bar,with_error_bar_from_data,configured_samples_input,(category:CategoryInput=>bind_category,samples:NumericInput=>bind_numeric),(policy:impl Into<ErrorBar>),Plot::$native(category,BarInput::samples(samples).error_bar(policy)));
-        records!($family,estimates,estimates_from_data,estimates_input,(category:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates(estimate)));
-        records!($family,estimates_with_error_bars,estimates_with_error_bars_from_data,interval_input,(category:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates_with_error_bars(estimate,Bounds::new(lower,upper))));
-        records!($family,estimates_with_intervals,estimates_with_intervals_from_data,independent_interval_input,(category:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates_with_intervals(estimate,lower,upper)));
+        records!($family,new,from_data,samples_input,(category:AxisInput=>bind_axis,samples:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::samples(samples)));
+        records!($family,with_error_bar,with_error_bar_from_data,configured_samples_input,(category:AxisInput=>bind_axis,samples:NumericInput=>bind_numeric),(policy:impl Into<ErrorBar>),Plot::$native(category,BarInput::samples(samples).error_bar(policy)));
+        records!($family,estimates,estimates_from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates(estimate)));
+        records!($family,estimates_with_error_bars,estimates_with_error_bars_from_data,interval_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates_with_error_bars(estimate,Bounds::new(lower,upper))));
+        records!($family,estimates_with_intervals,estimates_with_intervals_from_data,independent_interval_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates_with_intervals(estimate,lower,upper)));
     };
 }
 bar_modes!(Bar, bar);

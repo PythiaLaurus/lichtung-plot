@@ -1168,6 +1168,14 @@ impl CapturedValue for super::SourceRows {
 }
 
 impl CapturedValue for super::RawKeyValues {
+    fn repeat_rows(self, copies: usize) -> Result<Self> {
+        if copies == 1 {
+            return Ok(self.row_scoped());
+        }
+        let source = self.get_source().clone();
+        self.expand_rows(copies)?.retain(source, copies, None)
+    }
+
     fn len(&self) -> usize {
         self.len()
     }
@@ -1198,33 +1206,13 @@ impl AxisValues {
     /// Repeat every logical row `copies` times in row-major order for wide variable expansion.
     #[doc(hidden)]
     pub fn repeat_rows(self, copies: usize) -> Result<Self> {
-        if copies <= 1 {
+        if copies == 1 {
             return Ok(self);
         }
         Ok(match self {
-            Self::Numeric(values) => {
-                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
-                for value in values.iter() {
-                    out.extend(std::iter::repeat_n(value, copies));
-                }
-                Self::Numeric(NumericValues::nullable(values.name(), out))
-            }
-            Self::Category(values) => {
-                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
-                for row in 0..values.len() {
-                    let key = values.get(row).flatten().map(str::to_owned);
-                    out.extend(std::iter::repeat_n(key, copies));
-                }
-                Self::Category(CategoryValues::nullable(values.original_name(), out)?)
-            }
-            Self::Keys(values) => {
-                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
-                for row in 0..values.len() {
-                    let key = values.get(row).flatten().cloned();
-                    out.extend(std::iter::repeat_n(key, copies));
-                }
-                Self::Keys(super::RawKeyValues::nullable(values.name(), out)?)
-            }
+            Self::Numeric(values) => Self::Numeric(values.repeat_rows(copies)?),
+            Self::Category(values) => Self::Category(values.repeat_rows(copies)?),
+            Self::Keys(values) => Self::Keys(values.repeat_rows(copies)?),
             Self::Date(values) => Self::Date(values.repeat_rows(copies)?),
             Self::Instant(values) => Self::Instant(values.repeat_rows(copies)?),
             Self::Duration(values) => Self::Duration(values.repeat_rows(copies)?),

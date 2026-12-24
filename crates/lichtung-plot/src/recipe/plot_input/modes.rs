@@ -102,7 +102,20 @@ const DENSITY: &[Field] = &[
     custom("grid", false, |ctx| grammar::group(ctx, EVALUATION_GRID))
         .example(Example::Group(EVALUATION_GRID)),
 ];
-const DISTRIBUTION: &[Field] = &[category("category", true), numeric("value", true)];
+const POSITION_TYPE: Field = custom("category_type", false, |_| {
+    grammar::choices(&["category", "numeric", "date", "instant", "duration"])
+});
+const POSITION_CF: Field = optional::<crate::data::CfTimeReference>("category_cf_time");
+const POSITION_DURATION: Field = custom("category_duration_unit", false, |_| {
+    grammar::choices(DURATION_UNITS)
+});
+const DISTRIBUTION: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("value", true),
+];
 const CELLS: &[Field] = &[
     category("x", true),
     category("y", true),
@@ -110,6 +123,9 @@ const CELLS: &[Field] = &[
 ];
 const STACKED: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("value", true),
     category("series", true),
 ];
@@ -173,6 +189,9 @@ const LINE_PATH: &[Field] = &[
 ];
 const POINT_INTERVAL: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("estimate", true),
     numeric("lower", true),
     numeric("upper", true),
@@ -200,6 +219,9 @@ const INTERACTION: &[Field] = &[
 ];
 const DUMBBELL: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("left", true),
     numeric("right", true),
     mandatory::<String>("left_label").example(Example::Literal(r#""Before""#)),
@@ -209,6 +231,9 @@ const DUMBBELL: &[Field] = &[
 ];
 const BAR_SAMPLES: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("value", true),
     numeric("weights", false),
     custom("weight_kind", false, |_| {
@@ -223,22 +248,37 @@ const BAR_SAMPLES: &[Field] = &[
 ];
 const BAR_INTERVALS: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("value", true),
     numeric("lower", true),
     numeric("upper", true),
 ];
 const BAR_ESTIMATES: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("value", true),
     numeric("lower", false),
     numeric("upper", false),
 ];
-const RAINCLOUD_SAMPLES: &[Field] = &[category("category", true), numeric("values", true)];
+const RAINCLOUD_SAMPLES: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("values", true),
+];
 const CORNER: Field = optional::<bool>("corner").example(Example::Literal("true"));
 const MATRIX: &[Field] = &[collection("variables"), CORNER];
 const MATRIX_PAIRS: &[Field] = &[collection("x_vars"), collection("y_vars"), CORNER];
 const BEESWARM: &[Field] = &[
     category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     numeric("value", true),
     numeric("color", false),
     optional::<Option<Color>>("fixed_color").example(Example::Literal(r##""#426B9E""##)),
@@ -271,7 +311,10 @@ const INDEXED: &[Field] = &[
     optional::<GeneratedColumns>("column_identity"),
 ];
 const WIDE_DISTRIBUTION: &[Field] = &[
-    scoped_role("category", true).example(Example::Column("one category per source row")),
+    scoped_role("category", true).example(Example::Column("one position per source row")),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     collection("value"),
     optional::<GeneratedColumns>("column_identity"),
 ];
@@ -280,7 +323,10 @@ const COLUMNS: &[Field] = &[
     optional::<GeneratedColumns>("column_identity"),
 ];
 const WIDE_RAINCLOUD: &[Field] = &[
-    scoped_role("category", true).example(Example::Column("one category per source row")),
+    scoped_role("category", true).example(Example::Column("one position per source row")),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
     collection("values"),
     optional::<GeneratedColumns>("column_identity"),
 ];

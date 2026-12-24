@@ -299,7 +299,7 @@ macro_rules! record {
 record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(value), (hue => initial_hue, group => initial_group));
 record!(qq, QqArgs, Qq, new, (value: numeric), (), Plot::qq(value), ());
 record!(point_interval, PointIntervalArgs, PointInterval, new,
-    (category: category, estimate: numeric, lower: numeric, upper: numeric), (),
+    (category: axis, estimate: numeric, lower: numeric, upper: numeric), (),
     Plot::point_interval(category, estimate, core::data::Bounds::new(lower, upper)), ());
 record!(trajectory, TrajectoryArgs, Trajectory, new,
     (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue => initial_hue));
@@ -404,10 +404,10 @@ record!(forest, ForestArgs, Forest, new,
     (term: category, estimate: numeric, lower: numeric, upper: numeric), (reference),
     Plot::forest(term, estimate, core::data::Bounds::new(lower, upper), reference), ());
 record!(stacked_bar, StackedBarArgs, StackedBar, new,
-    (category: category, value: numeric, series: category), (),
+    (category: axis, value: numeric, series: category), (),
     Plot::stacked_bar(category, value, series), ());
 record!(stacked_horizontal_bar, StackedHorizontalBarArgs, StackedHorizontalBar, new,
-    (category: category, value: numeric, series: category), (),
+    (category: axis, value: numeric, series: category), (),
     Plot::stacked_horizontal_bar(category, value, series), ());
 record!(regression, RegressionArgs, Regression, new,
     (x: numeric, y: numeric), (), Plot::regression(x, y), ());
@@ -443,7 +443,7 @@ pub(crate) fn beeswarm(
         &mut roots,
         &mut aliases,
         category,
-        category
+        axis
     )?;
     let value = bind_role!(
         source.as_ref(),
@@ -524,7 +524,7 @@ pub(crate) fn dumbbell(
         &mut roots,
         &mut aliases,
         category,
-        category
+        axis
     )?;
     let left = bind_role!(
         source.as_ref(),
@@ -723,7 +723,7 @@ macro_rules! bar {
                 &mut roots,
                 &mut aliases,
                 category,
-                category
+                axis
             )?;
             let role = if samples { "samples" } else { "estimate" };
             let value = Scalar::prepare(

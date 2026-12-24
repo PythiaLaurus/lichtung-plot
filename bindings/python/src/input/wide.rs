@@ -1,6 +1,6 @@
 //! Constructors and edits whose single/many/grid shape is adapter-owned.
 
-use lichtung_plot::{self as core, data::AxisValues, kind, CategoryValues, NumericValues, Plot};
+use lichtung_plot::{self as core, data::AxisValues, kind, NumericValues, Plot};
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
 use pyo3::exceptions::PyTypeError;
@@ -127,7 +127,7 @@ wide_config!(
 wide_config!(
     boxplot_config,
     Boxplot,
-    CategoryValues,
+    AxisValues,
     columns,
     columns_from_data,
     "value"
@@ -135,7 +135,7 @@ wide_config!(
 wide_config!(
     violin_config,
     Violin,
-    CategoryValues,
+    AxisValues,
     columns,
     columns_from_data,
     "value"
@@ -143,7 +143,7 @@ wide_config!(
 wide_config!(
     raincloud_config,
     Raincloud,
-    CategoryValues,
+    AxisValues,
     columns,
     columns_from_data,
     "value"
@@ -350,8 +350,8 @@ fn distribution_samples<K: kind::Series>(
     series: Option<&Bound<'_, PyAny>>,
     by_column_name: bool,
     numeric_only: bool,
-    construct: fn(&Y, Option<CategoryValues>) -> PyResult<Config<K>>,
-    native: fn(CategoryValues, NumericValues) -> Plot<K>,
+    construct: fn(&Y, Option<AxisValues>) -> PyResult<Config<K>>,
+    native: fn(AxisValues, NumericValues) -> Plot<K>,
 ) -> PyResult<Prepared<K>> {
     let core = data.is_none_or(Bound::is_none)
         && !by_column_name
@@ -378,18 +378,15 @@ fn distribution_samples<K: kind::Series>(
     let category = if by_column_name {
         None
     } else {
-        let scalar = Scalar::prepare(
+        Some(columns::bind_axis(
             source.as_ref(),
             category,
-            Role::Category,
             "category",
+            None,
+            values.collection().then_some(copies),
             &mut roots,
             &mut aliases,
-        )?;
-        Some(scalar.adopt_rows(
-            scalar.category_repeated("category", copies)?,
-            values.collection(),
-        ))
+        )?)
     };
     let config = if core {
         Config {

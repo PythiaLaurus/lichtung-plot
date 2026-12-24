@@ -560,15 +560,19 @@ impl PlotDescription {
                 .with_context(context.with_operation(OperationPhase::Prepare)),
             )
         };
-        for values in self.aligned_columns() {
+        // Grouping must succeed before the optional column lookups used by marks.
+        if let Some((positions, _)) = self.input_ref().positions() {
+            positions.groups()?;
+        }
+        for values in self.aligned_columns()? {
             if values.len() != expected {
                 let key = match values {
                     crate::data::DataColumn::Numeric(values) => values.field_key(),
                     crate::data::DataColumn::Category(values) => values.field_key(),
                     crate::data::DataColumn::Boolean(values) => values.field_key(),
-                    crate::data::DataColumn::Date(_)
-                    | crate::data::DataColumn::Instant(_)
-                    | crate::data::DataColumn::Duration(_) => None,
+                    crate::data::DataColumn::Date(v) => v.field_key(),
+                    crate::data::DataColumn::Instant(v) => v.field_key(),
+                    crate::data::DataColumn::Duration(v) => v.field_key(),
                 };
                 return Err(mismatch(
                     values.len(),

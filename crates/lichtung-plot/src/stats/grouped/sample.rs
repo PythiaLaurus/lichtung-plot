@@ -45,7 +45,7 @@ impl Group<'_> {
                 .as_ref()
                 .and_then(|ids| ids.get(slot)),
         );
-        let position = axis::position_key(x, slot);
+        let position = x.position_key(slot);
         let value = y.get(slot).flatten();
         if matches!((x,&position),(AxisValues::Numeric(_),Some(RawKey::Float(v))) if !v.is_finite())
         {
@@ -120,7 +120,7 @@ impl Group<'_> {
             let Some((position, value)) = self.retain(spec, x, y, slot)? else {
                 continue;
             };
-            let key = axis::identity(x, &position)?;
+            let key = x.position_identity(&position)?;
             let i = if let Some(&i) = index.get(&key) {
                 i
             } else {
@@ -197,7 +197,12 @@ impl Group<'_> {
         let position = view.position().expect("observed position");
         let normalized;
         let position = if sampling {
-            normalized = axis::identity(self.layer.x.as_ref().expect("summary x"), position)?;
+            normalized = self
+                .layer
+                .x
+                .as_ref()
+                .expect("summary x")
+                .position_identity(position)?;
             &normalized
         } else {
             position

@@ -27,6 +27,8 @@ use super::{
 
 mod cf_time;
 mod collection;
+mod position;
+use position::Position;
 pub(super) mod modes;
 pub(crate) use collection::{mode as collection_mode, CollectionMode};
 pub(crate) use modes::schema;
@@ -219,20 +221,62 @@ pub(crate) fn read(
             }))
         }
         (PlotKind::Qq, "samples") => simple!(Qq,values:Numeric=>numeric),
-        (PlotKind::Boxplot, "samples") => {
-            simple!(Boxplot,category:Category=>category,value:Numeric=>numeric)
-        }
-        (PlotKind::Violin, "samples") => {
-            simple!(Violin,category:Category=>category,value:Numeric=>numeric)
+        (PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud, "samples") => {
+            let mut group = group!()?;
+            let positions = Position::read(&mut group, false)?;
+            let value = group.required(
+                if kind == PlotKind::Raincloud {
+                    "values"
+                } else {
+                    "value"
+                },
+                Numeric,
+            )?;
+            Ok(Box::new(move |resolver| {
+                let category = positions.resolve(resolver)?;
+                let value = value.numeric(resolver)?;
+                Ok(match kind {
+                    PlotKind::Boxplot => PlotInput::Boxplot {
+                        category: crate::input::Positions::new(category),
+                        value,
+                    },
+                    PlotKind::Violin => PlotInput::Violin {
+                        category: crate::input::Positions::new(category),
+                        value,
+                    },
+                    PlotKind::Raincloud => PlotInput::Raincloud {
+                        input: RaincloudInput::samples(category, value),
+                    },
+                    _ => unreachable!("distribution kind"),
+                })
+            }))
         }
         (PlotKind::Heatmap, "cells") => {
             simple!(Heatmap,x:Category=>category,y:Category=>category,fill:Numeric=>numeric)
         }
-        (PlotKind::StackedBar, "estimates") => {
-            simple!(StackedBar,category:Category=>category,value:Numeric=>numeric,series:Category=>category)
-        }
-        (PlotKind::StackedHorizontalBar, "estimates") => {
-            simple!(StackedHorizontalBar,category:Category=>category,value:Numeric=>numeric,series:Category=>category)
+        (PlotKind::StackedBar | PlotKind::StackedHorizontalBar, "estimates") => {
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let value = group.required("value", Numeric)?;
+            let series = group.required("series", Category)?;
+            Ok(Box::new(move |resolver| {
+                let category = category.bind(resolver)?;
+                let value = value.numeric(resolver)?;
+                let series = series.category(resolver)?;
+                Ok(if kind == PlotKind::StackedBar {
+                    PlotInput::StackedBar {
+                        category,
+                        value,
+                        series,
+                    }
+                } else {
+                    PlotInput::StackedHorizontalBar {
+                        category,
+                        value,
+                        series,
+                    }
+                })
+            }))
         }
         (PlotKind::Line | PlotKind::Trajectory, "xy") => {
             let mut group = group!()?;
@@ -289,14 +333,10 @@ pub(crate) fn read(
             }))
         }
         (
-            PlotKind::PointInterval
-            | PlotKind::Forest
-            | PlotKind::Coefficient
-            | PlotKind::Interaction,
+            PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
         ) => {
             let label = match kind {
-                PlotKind::PointInterval => "category",
                 PlotKind::Interaction => "condition",
                 _ => "term",
             };
@@ -324,11 +364,6 @@ pub(crate) fn read(
                     .map(|(lower, upper)| numeric_bounds(&lower, &upper, resolver))
                     .transpose()?;
                 Ok(match kind {
-                    PlotKind::PointInterval => PlotInput::PointInterval {
-                        category,
-                        estimate,
-                        bounds: bounds.expect("required bounds"),
-                    },
                     PlotKind::Forest => PlotInput::Forest {
                         term: category,
                         estimate,
@@ -357,9 +392,23 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::PointInterval, "intervals") => {
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let estimate = group.required("estimate", Numeric)?;
+            let lower = group.required("lower", Numeric)?;
+            let upper = group.required("upper", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::PointInterval {
+                    category: category.bind(resolver)?,
+                    estimate: estimate.numeric(resolver)?,
+                    bounds: numeric_bounds(&lower, &upper, resolver)?,
+                })
+            }))
+        }
         (PlotKind::Dumbbell, "endpoints") => {
             let mut group = group!()?;
-            let category = group.required("category", Category)?;
+            let category = Position::read(&mut group, false)?;
             let left = group.required("left", Numeric)?;
             let right = group.required("right", Numeric)?;
             let endpoints = DumbbellEndpoints::new(
@@ -370,7 +419,7 @@ pub(crate) fn read(
             )?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Dumbbell {
-                    category: category.category(resolver)?,
+                    category: category.bind(resolver)?,
                     left: left.numeric(resolver)?,
                     right: right.numeric(resolver)?,
                     endpoints,
@@ -384,7 +433,7 @@ pub(crate) fn read(
             let samples = mode == "samples";
             let independent = mode == "estimates_with_intervals";
             let mut group = group!()?;
-            let category = group.required("category", Category)?;
+            let category = Position::read(&mut group, false)?;
             let value = group.required("value", Numeric)?;
             let bounds = if independent {
                 Some((
@@ -476,7 +525,7 @@ pub(crate) fn read(
                 } else {
                     BarInput::estimates(values)
                 };
-                let category = category.category(resolver)?;
+                let category = category.bind(resolver)?;
                 Ok(if kind == PlotKind::Bar {
                     PlotInput::Bar { category, input }
                 } else {
@@ -498,19 +547,6 @@ pub(crate) fn read(
         }
         (PlotKind::Histogram, "geometry") => {
             read_histogram_geometry(item, &prefix, fallback, requirements)
-        }
-        (PlotKind::Raincloud, "samples") => {
-            let mut group = group!()?;
-            let category = group.required("category", Category)?;
-            let values = group.required("values", Numeric)?;
-            Ok(Box::new(move |resolver| {
-                Ok(PlotInput::Raincloud {
-                    input: RaincloudInput::samples(
-                        category.category(resolver)?,
-                        values.numeric(resolver)?,
-                    ),
-                })
-            }))
         }
         (PlotKind::Raincloud, "geometry") => {
             read_raincloud_geometry(item, &prefix, fallback, requirements)
@@ -547,7 +583,7 @@ pub(crate) fn read(
         }
         (PlotKind::Beeswarm, "samples") => {
             let mut group = group!()?;
-            let category = group.required("category", Category)?;
+            let category = Position::read(&mut group, false)?;
             let value = group.required("value", Numeric)?;
             let color = group.optional("color", Numeric)?;
             let fixed_color: Option<crate::Color> = field(group.fields, "fixed_color", Some(None))?;
@@ -556,7 +592,7 @@ pub(crate) fn read(
             }
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Beeswarm {
-                    category: category.category(resolver)?,
+                    category: category.bind(resolver)?,
                     value: value.numeric(resolver)?,
                     color: if let Some(color) = color {
                         Some(ColorSource::Numeric(color.numeric(resolver)?))
@@ -1018,6 +1054,16 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             );
         };
     }
+    macro_rules! put_position {
+        ($mode:expr,$category:expr) => {
+            position::capture(
+                $category,
+                &format!("{path}.input.{}", $mode),
+                &mut fields,
+                context,
+            )?
+        };
+    }
     macro_rules! put_bounds {
         ($mode:expr,$bounds:expr) => {
             put!($mode, "lower", $bounds.lower(), numeric);
@@ -1054,7 +1100,9 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             group!("samples",values:values=>numeric)
         }
         PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
-            group!("samples",category:category=>category,value:value=>numeric)
+            put_position!("samples", category);
+            put!("samples", "value", value, numeric);
+            Ok(group_record("samples", fields))
         }
         PlotInput::Heatmap { x, y, fill } => {
             group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
@@ -1069,7 +1117,10 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             value,
             series,
         } => {
-            group!("estimates",category:category=>category,value:value=>numeric,series:series=>category)
+            put_position!("estimates", category);
+            put!("estimates", "value", value, numeric);
+            put!("estimates", "series", series, category);
+            Ok(group_record("estimates", fields))
         }
         PlotInput::Line { x, y } | PlotInput::Trajectory { x, y, .. } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
@@ -1092,7 +1143,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             estimate,
             bounds,
         } => {
-            put!("intervals", "category", category, category);
+            put_position!("intervals", category);
             put!("intervals", "estimate", estimate, numeric);
             put_bounds!("intervals", bounds);
             Ok(group_record("intervals", fields))
@@ -1140,7 +1191,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             right,
             endpoints,
         } => {
-            put!("endpoints", "category", category, category);
+            put_position!("endpoints", category);
             put!("endpoints", "left", left, numeric);
             put!("endpoints", "right", right, numeric);
             fields.insert("left_label", Value::from(endpoints.left_label()));
@@ -1157,7 +1208,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             } else {
                 "estimates"
             };
-            put!(mode, "category", category, category);
+            put_position!(mode, category);
             put!(mode, "value", input.values(), numeric);
             if let Some(bounds) = input.bounds() {
                 put_bounds!(mode, bounds);
@@ -1213,7 +1264,9 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         }
         PlotInput::Raincloud { input } => {
             if let Some((category, values)) = input.samples_input() {
-                return group!("samples",category:category=>category,values:values=>numeric);
+                put_position!("samples", category);
+                put!("samples", "values", values, numeric);
+                return Ok(group_record("samples", fields));
             }
             capture_raincloud(
                 input.geometry_input().expect("raincloud mode"),
@@ -1227,7 +1280,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             value,
             color,
         } => {
-            put!("samples", "category", category, category);
+            put_position!("samples", category);
             put!("samples", "value", value, numeric);
             match color {
                 Some(ColorSource::Numeric(values)) => {

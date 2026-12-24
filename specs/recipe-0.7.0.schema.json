@@ -38951,6 +38951,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "estimate": {
                               "$ref": "#/$defs/VectorReference"
                             },
@@ -45645,6 +45669,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "left": {
                               "$ref": "#/$defs/VectorReference"
                             },
@@ -46672,6 +46720,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "error_bar": {
                               "$ref": "#/$defs/ErrorBar"
                             },
@@ -46730,6 +46802,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "lower": {
                               "$ref": "#/$defs/VectorReference"
                             },
@@ -46775,6 +46871,30 @@
                             },
                             "category": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
                             },
                             "lower": {
                               "$ref": "#/$defs/VectorReference"
@@ -47471,6 +47591,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "error_bar": {
                               "$ref": "#/$defs/ErrorBar"
                             },
@@ -47529,6 +47673,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "lower": {
                               "$ref": "#/$defs/VectorReference"
                             },
@@ -47574,6 +47742,30 @@
                             },
                             "category": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
                             },
                             "lower": {
                               "$ref": "#/$defs/VectorReference"
@@ -48269,6 +48461,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "series": {
                               "$ref": "#/$defs/VectorReference"
                             },
@@ -48958,6 +49174,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "series": {
                               "$ref": "#/$defs/VectorReference"
                             },
@@ -49642,6 +49882,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "value": {
                               "$ref": "#/$defs/VectorReference"
                             }
@@ -49669,6 +49933,30 @@
                             },
                             "category": {
                               "$ref": "#/$defs/DataReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
                             },
                             "column_identity": {
                               "$ref": "#/$defs/GeneratedColumns"
@@ -50377,6 +50665,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "value": {
                               "$ref": "#/$defs/VectorReference"
                             }
@@ -50404,6 +50716,30 @@
                             },
                             "category": {
                               "$ref": "#/$defs/DataReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
                             },
                             "column_identity": {
                               "$ref": "#/$defs/GeneratedColumns"
@@ -51112,6 +51448,30 @@
                             "category": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
                             "values": {
                               "$ref": "#/$defs/VectorReference"
                             }
@@ -51319,6 +51679,30 @@
                             },
                             "category": {
                               "$ref": "#/$defs/DataReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
                             },
                             "column_identity": {
                               "$ref": "#/$defs/GeneratedColumns"
@@ -54629,6 +55013,30 @@
                             },
                             "category": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
                             },
                             "color": {
                               "$ref": "#/$defs/VectorReference"

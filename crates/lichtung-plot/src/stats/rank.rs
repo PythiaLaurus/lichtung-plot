@@ -199,7 +199,7 @@ impl RankSpec {
                 )),
                 Some(value) => Ok(value),
             };
-            let time = valid("x", axis::position_key(x, slot))?;
+            let time = valid("x", x.position_key(slot))?;
             let key = valid("group", group.key_at(slot))?;
             if let Some(hue) = &layer.hue {
                 valid("hue", hue.key_at(slot))?;
@@ -215,7 +215,7 @@ impl RankSpec {
                     format!("rank: expected a finite score at {}", location(slot)).into(),
                 ));
             }
-            let id = intern(&mut index, axis::identity(x, &time)?)?;
+            let id = intern(&mut index, x.position_identity(&time)?)?;
             if id == positions.len() {
                 push_source(
                     &mut positions,
@@ -318,7 +318,7 @@ impl RankSpec {
             "x_group",
             slots.iter().map(|&i| {
                 RawKey::from((
-                    axis::position_key(x, i).expect("rank x"),
+                    x.position_key(i).expect("rank x"),
                     group.key_at(i).expect("rank group"),
                 ))
             }),

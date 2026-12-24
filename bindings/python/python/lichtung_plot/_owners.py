@@ -276,6 +276,7 @@ if TYPE_CHECKING:
         _NativeNumericRectangle | _Array | _Table | ColumnsSelector
     )
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
+    _PositionColumn: TypeAlias = _CategoryInput | _NumericInput
     _LabelInput: TypeAlias = (
         _CategoryInput | _native.TextValues | list[Text] | list[Text | None]
         | list[str | Text] | list[str | Text | None] | tuple[str | Text | None, ...]
@@ -4653,7 +4654,7 @@ def qq(data: _DataSource | None = None, *, value: _NumericInput) -> Qq:
 
 
 def point_interval(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
 ) -> PointInterval:
     return PointInterval._from_owner(_native._PlotOwner.point_interval(
@@ -4767,7 +4768,7 @@ def forest(
 
 
 def dumbbell(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     left: _NumericInput, right: _NumericInput,
     left_label: str, left_color: _ColorInput, right_label: str, right_color: _ColorInput,
     group: _CategoryInput | None = None,
@@ -4812,7 +4813,7 @@ def heatmap(
 
 @overload
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
     statistic: _BarStatistic = ...,
     weights: _NumericColumnInput | None = None,
@@ -4823,7 +4824,7 @@ def bar(
 
 @overload
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
     statistic: _BarStatistic = ...,
     weights: _Frequencies,
@@ -4834,14 +4835,14 @@ def bar(
 
 @overload
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, series: _CategoryInput | None = None,
 ) -> Bar: ...
 
 
 @overload
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
     series: _CategoryInput | None = None,
 ) -> Bar: ...
@@ -4849,14 +4850,14 @@ def bar(
 
 @overload
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
     series: _CategoryInput | None = None,
 ) -> Bar: ...
 
 
 def bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     samples: _NumericInput = cast("_NumericInput", _UNSET),
     estimate: _NumericInput = cast("_NumericInput", _UNSET),
     lower: _NumericInput = cast("_NumericInput", _UNSET),
@@ -4880,7 +4881,7 @@ def bar(
 
 @overload
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
     statistic: _BarStatistic = ...,
     weights: _NumericColumnInput | None = None,
@@ -4891,7 +4892,7 @@ def horizontal_bar(
 
 @overload
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     samples: _NumericInput, error_bar: _ErrorBar = ...,
     statistic: _BarStatistic = ...,
     weights: _Frequencies,
@@ -4902,14 +4903,14 @@ def horizontal_bar(
 
 @overload
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, series: _CategoryInput | None = None,
 ) -> HorizontalBar: ...
 
 
 @overload
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
     series: _CategoryInput | None = None,
 ) -> HorizontalBar: ...
@@ -4917,14 +4918,14 @@ def horizontal_bar(
 
 @overload
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, interval: tuple[_NumericInput, _NumericInput],
     series: _CategoryInput | None = None,
 ) -> HorizontalBar: ...
 
 
 def horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     samples: _NumericInput = cast("_NumericInput", _UNSET),
     estimate: _NumericInput = cast("_NumericInput", _UNSET),
     lower: _NumericInput = cast("_NumericInput", _UNSET),
@@ -4947,7 +4948,7 @@ def horizontal_bar(
 
 
 def stacked_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput, series: _CategoryInput,
 ) -> StackedBar:
     return StackedBar._from_owner(_native._PlotOwner.stacked_bar(
@@ -4956,7 +4957,7 @@ def stacked_bar(
 
 
 def stacked_horizontal_bar(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput, series: _CategoryInput,
 ) -> StackedHorizontalBar:
     return StackedHorizontalBar._from_owner(_native._PlotOwner.stacked_horizontal_bar(
@@ -4966,7 +4967,7 @@ def stacked_horizontal_bar(
 
 @overload
 def boxplot(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
@@ -4990,7 +4991,7 @@ def boxplot(
 
 def boxplot(
     data: _DataSource | None = None, *,
-    category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
@@ -5003,7 +5004,7 @@ def boxplot(
 
 @overload
 def violin(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
@@ -5033,7 +5034,7 @@ def violin(
 
 def violin(
     data: _DataSource | None = None, *,
-    category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
@@ -5056,7 +5057,7 @@ def raincloud(
 
 @overload
 def raincloud(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
@@ -5115,7 +5116,7 @@ def raincloud(
 def raincloud(
     data: _DataSource | None = None, *,
     geometry: RaincloudGeometry | None = None,
-    category: _CategoryInput = cast("_CategoryInput", _UNSET),
+    category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
@@ -5241,7 +5242,7 @@ def matrix(
 
 
 def beeswarm(
-    data: _DataSource | None = None, *, category: _CategoryInput,
+    data: _DataSource | None = None, *, category: _PositionColumn,
     value: _NumericInput, color: _NumericInput | Color | None = None,
 ) -> Beeswarm:
     return Beeswarm._from_owner(_native._PlotOwner.beeswarm(

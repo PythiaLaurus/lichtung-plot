@@ -1,5 +1,8 @@
 //! Closed semantic inputs for supported plot families.
 
+mod position;
+pub(crate) use position::Positions;
+
 use crate::{
     data::{Bounds, VariableValues},
     plots::{BarInput, CoefficientInput, DumbbellEndpoints, HistogramGeometry, RaincloudGeometry},
@@ -115,7 +118,7 @@ pub struct RaincloudInput {
 #[derive(Debug, Clone)]
 enum RaincloudSource {
     Samples {
-        category: CategoryValues,
+        category: Positions,
         values: NumericValues,
     },
     Geometry(std::sync::Arc<RaincloudGeometry>),
@@ -124,9 +127,12 @@ enum RaincloudSource {
 impl RaincloudInput {
     /// Compute raincloud geometry from aligned categories and numeric samples.
     #[must_use]
-    pub fn samples(category: CategoryValues, values: NumericValues) -> Self {
+    pub fn samples(category: impl Into<AxisValues>, values: NumericValues) -> Self {
         Self {
-            source: RaincloudSource::Samples { category, values },
+            source: RaincloudSource::Samples {
+                category: Positions::new(category),
+                values,
+            },
         }
     }
 
@@ -138,7 +144,7 @@ impl RaincloudInput {
         }
     }
 
-    pub(crate) const fn samples_input(&self) -> Option<(&CategoryValues, &NumericValues)> {
+    pub(crate) const fn samples_input(&self) -> Option<(&Positions, &NumericValues)> {
         match &self.source {
             RaincloudSource::Samples { category, values } => Some((category, values)),
             RaincloudSource::Geometry(_) => None,
@@ -375,7 +381,7 @@ pub(crate) enum PlotInput {
     },
     PointInterval {
         estimate: NumericValues,
-        category: CategoryValues,
+        category: Positions,
         bounds: Bounds,
     },
     Line {
@@ -409,7 +415,7 @@ pub(crate) enum PlotInput {
         reference: f64,
     },
     Dumbbell {
-        category: CategoryValues,
+        category: Positions,
         left: NumericValues,
         right: NumericValues,
         endpoints: DumbbellEndpoints,
@@ -420,29 +426,29 @@ pub(crate) enum PlotInput {
         fill: NumericValues,
     },
     Bar {
-        category: CategoryValues,
+        category: Positions,
         input: BarInput,
     },
     HorizontalBar {
-        category: CategoryValues,
+        category: Positions,
         input: BarInput,
     },
     StackedBar {
-        category: CategoryValues,
+        category: Positions,
         value: NumericValues,
         series: CategoryValues,
     },
     StackedHorizontalBar {
-        category: CategoryValues,
+        category: Positions,
         value: NumericValues,
         series: CategoryValues,
     },
     Boxplot {
-        category: CategoryValues,
+        category: Positions,
         value: NumericValues,
     },
     Violin {
-        category: CategoryValues,
+        category: Positions,
         value: NumericValues,
     },
     Raincloud {
@@ -461,7 +467,7 @@ pub(crate) enum PlotInput {
     },
     Beeswarm {
         value: NumericValues,
-        category: CategoryValues,
+        category: Positions,
         color: Option<ColorSource>,
     },
     Waterfall {
@@ -474,6 +480,23 @@ pub(crate) enum PlotInput {
 }
 
 impl PlotInput {
+    /// Grouping positions and their logical axis, before display orientation.
+    pub(crate) fn positions(&self) -> Option<(&Positions, usize)> {
+        match self {
+            Self::Bar { category, .. }
+            | Self::StackedBar { category, .. }
+            | Self::Boxplot { category, .. }
+            | Self::Violin { category, .. } => Some((category, 0)),
+            Self::HorizontalBar { category, .. }
+            | Self::StackedHorizontalBar { category, .. }
+            | Self::Dumbbell { category, .. }
+            | Self::PointInterval { category, .. }
+            | Self::Beeswarm { category, .. } => Some((category, 1)),
+            Self::Raincloud { input } => input.samples_input().map(|(category, _)| (category, 0)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn distribution_weights(&self) -> Option<&NumericValues> {
         match self {
             Self::Density { weights, .. } => weights.as_ref(),
@@ -527,17 +550,17 @@ impl PlotInput {
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => x.len(),
             Self::Dumbbell { left, .. } => left.len(),
-            Self::Heatmap { x, .. }
-            | Self::Bar { category: x, .. }
+            Self::Heatmap { x, .. } => x.len(),
+            Self::Bar { category: x, .. }
             | Self::HorizontalBar { category: x, .. }
             | Self::StackedBar { category: x, .. }
             | Self::StackedHorizontalBar { category: x, .. }
             | Self::Boxplot { category: x, .. }
             | Self::Violin { category: x, .. }
-            | Self::Beeswarm { category: x, .. } => x.len(),
+            | Self::Beeswarm { category: x, .. } => x.values().len(),
             Self::Raincloud { input } => input
                 .samples_input()
-                .map_or(0, |(category, _)| category.len()),
+                .map_or(0, |(category, _)| category.values().len()),
             Self::Matrix { variables } => variables
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
@@ -561,11 +584,14 @@ impl PlotInput {
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => Some(x.raw_name()),
             Self::Interaction { condition, .. }
-            | Self::Dumbbell {
+            | Self::Heatmap { x: condition, .. }
+            | Self::Waterfall {
+                labels: condition, ..
+            } => Some(condition.name()),
+            Self::Dumbbell {
                 category: condition,
                 ..
             }
-            | Self::Heatmap { x: condition, .. }
             | Self::Bar {
                 category: condition,
                 ..
@@ -589,11 +615,10 @@ impl PlotInput {
             | Self::Violin {
                 category: condition,
                 ..
-            }
-            | Self::Waterfall {
-                labels: condition, ..
-            } => Some(condition.name()),
-            Self::Raincloud { input } => input.samples_input().map(|(category, _)| category.name()),
+            } => Some(condition.values().raw_name()),
+            Self::Raincloud { input } => input
+                .samples_input()
+                .map(|(category, _)| category.values().raw_name()),
             Self::Beeswarm { value, .. } => Some(value.raw_name()),
             Self::Matrix { .. } | Self::Drawing | Self::Table(_) => None,
         }
@@ -606,10 +631,12 @@ impl PlotInput {
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),
             Self::Regression { y, .. } | Self::Marginal { y, .. } => Some(y.raw_name()),
-            Self::PointInterval { category, .. }
-            | Self::Coefficient { term: category, .. }
-            | Self::Forest { term: category, .. }
-            | Self::Beeswarm { category, .. } => Some(category.name()),
+            Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {
+                Some(category.values().raw_name())
+            }
+            Self::Coefficient { term: category, .. } | Self::Forest { term: category, .. } => {
+                Some(category.name())
+            }
             Self::Interaction { estimate, .. }
             | Self::Dumbbell { left: estimate, .. }
             | Self::StackedBar {

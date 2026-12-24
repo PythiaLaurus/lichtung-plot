@@ -3,6 +3,7 @@
 use statrs::distribution::{ContinuousCDF, StudentsT};
 
 mod axis;
+pub(crate) use axis::select as select_axis;
 mod bins;
 pub(crate) mod cell;
 pub use bins::{HistogramEdgesFunction, HistogramWidthFunction};

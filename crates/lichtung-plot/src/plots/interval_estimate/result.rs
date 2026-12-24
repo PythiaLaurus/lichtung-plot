@@ -2,7 +2,7 @@
 
 use crate::{
     builder::PlotDescription,
-    data::{DataPayload, DataRole, KeyValues, PlotData, RawKeyValues, SourceMembers, SourceRows},
+    data::{DataPayload, DataRole, KeyValues, PlotData, SourceMembers, SourceRows},
     elements::ElementRef,
     plots::PlotKind,
     stats::{results::StatDomainInput, StatResult, SummaryField},
@@ -15,22 +15,16 @@ fn result_for_slots(
     slots: &[usize],
 ) -> Result<StatResult> {
     let originals = chart.primary_layer_data(&owner.declaration());
-    let categories = chart
-        .automatic_axis_category_values(chart.kind(), false)
-        .expect("actual estimate position");
-    let keys = categories.select(slots)?.key_values();
-    let domain_keys = match &keys {
-        KeyValues::Strings(values) => RawKeyValues::new(
-            values.original_name(),
-            values
-                .iter()
-                .map(|key| crate::data::RawKey::from(key.expect("admitted category"))),
-        )?,
-        KeyValues::Raw(values) => values.clone(),
-    };
-    let category = match keys {
-        KeyValues::Strings(values) => DataPayload::Category(values),
-        KeyValues::Raw(values) => DataPayload::RawKeys(values),
+    let category = if let Some((positions, _)) = chart.input_ref().positions() {
+        crate::stats::select_axis(positions.values(), slots)?
+    } else {
+        let categories = chart
+            .automatic_axis_category_values(chart.kind(), false)
+            .expect("actual estimate position");
+        match categories.select(slots)?.key_values() {
+            KeyValues::Strings(values) => DataPayload::Category(values),
+            KeyValues::Raw(values) => DataPayload::RawKeys(values),
+        }
     };
     let mut columns = vec![(SummaryField::X.into(), category)];
     for (role, field) in [
@@ -91,6 +85,7 @@ fn result_for_slots(
             )
         })
         .transpose()?;
+    let domain_keys = crate::stats::results::result_keys(&columns, &[SummaryField::X.into()])?;
     StatResult::from_domains(
         owner,
         [StatDomainInput {

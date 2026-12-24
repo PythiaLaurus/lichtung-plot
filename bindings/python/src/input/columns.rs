@@ -648,6 +648,29 @@ pub(super) fn literal(value: &Bound<'_, PyAny>, role: &str) -> PyResult<f64> {
 
 /// Axis classification uses dtype/elements before the one selected native
 /// protocol. In particular a Null import must not turn into numeric F64 scratch.
+fn owned_temporal(value: &Bound<'_, PyAny>) -> Option<AxisValues> {
+    use crate::values::data::{access::PyAxisValues, PyDateValues, PyDurationValues, PyTimeValues};
+    if let Ok(values) = value.extract::<PyRef<'_, PyDateValues>>() {
+        return Some(AxisValues::Date(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyTimeValues>>() {
+        return Some(AxisValues::Instant(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyDurationValues>>() {
+        return Some(AxisValues::Duration(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
+        if values.native.get_date().is_some()
+            || values.native.get_instant().is_some()
+            || values.native.get_duration().is_some()
+        {
+            return Some(values.native.clone());
+        }
+    }
+
+    None
+}
+
 pub(super) fn try_temporal_axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
@@ -673,10 +696,7 @@ pub(super) fn try_temporal_axis_scoped(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<Option<AxisValues>> {
-    use crate::values::data::{
-        access::PyAxisValues, capture_key, temporal_date, temporal_duration, temporal_instant,
-        PyDateValues, PyDurationValues, PyTimeValues,
-    };
+    use crate::values::data::{capture_key, temporal_date, temporal_duration, temporal_instant};
     use lichtung_plot::data::{
         CapturedValue, DataSourceInfo, Date, DateValues, Duration, DurationUnit, DurationValues,
         TimeValues, TimeZone, Timestamp,
@@ -698,23 +718,8 @@ pub(super) fn try_temporal_axis_scoped(
         Ok(Some(repeated))
     };
 
-    if let Ok(values) = value.extract::<PyRef<'_, PyDateValues>>() {
-        return finish(AxisValues::Date(values.native.clone()));
-    }
-    if let Ok(values) = value.extract::<PyRef<'_, PyTimeValues>>() {
-        return finish(AxisValues::Instant(values.native.clone()));
-    }
-    if let Ok(values) = value.extract::<PyRef<'_, PyDurationValues>>() {
-        return finish(AxisValues::Duration(values.native.clone()));
-    }
-    if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
-        if values.native.get_date().is_some()
-            || values.native.get_instant().is_some()
-            || values.native.get_duration().is_some()
-        {
-            return finish(values.native.clone());
-        }
-        return Ok(None);
+    if let Some(axis) = owned_temporal(value) {
+        return finish(axis);
     }
 
     // Avoid running user __index__ hooks twice on ordinary numeric arrays.
@@ -1241,6 +1246,7 @@ pub(crate) fn direct_axis(value: &Bound<'_, PyAny>) -> PyResult<AxisValues> {
         value,
         "values",
         Some(Role::Numeric),
+        None,
         &mut InputRoots::default(),
         &mut Vec::new(),
     )
@@ -1253,18 +1259,34 @@ pub(super) fn axis(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
-    bind_axis(source, value, role, None, roots, aliases)
+    bind_axis(source, value, role, None, None, roots, aliases)
 }
 
-fn bind_axis(
+pub(super) fn bind_axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     role: &str,
     untyped: Option<Role>,
+    copies: Option<usize>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
-    if let Some(temporal) = try_temporal_axis(source, value, role, 1, roots, aliases)? {
+    // Owned vectors already address expanded slots. Selections and
+    // ordinary array values address original rows.
+    if copies.is_some() {
+        if let Some(axis) = owned_temporal(value) {
+            return Ok(axis);
+        }
+    }
+    if let Some(temporal) = try_temporal_axis_scoped(
+        source,
+        value,
+        role,
+        copies.unwrap_or(1),
+        copies.is_some(),
+        roots,
+        aliases,
+    )? {
         return Ok(temporal);
     }
     let selected = source
@@ -1292,7 +1314,7 @@ fn bind_axis(
                 roots,
                 aliases,
             )?;
-            return axis_values(&values, false);
+            return axis_values(&values, false, copies);
         }
         let values = Scalar::selected(
             source.expect("selection has a source"),
@@ -1310,7 +1332,7 @@ fn bind_axis(
         if matches!(source, Some(Source::External(_))) {
             values.check_axis_precision()?;
         }
-        return axis_values(&values, object);
+        return axis_values(&values, object, copies);
     } else if super::native_sequence(value) {
         let entries = super::entries(value, role)?;
         let kind = match entries.iter().find(|entry| !entry.is_none()) {
@@ -1325,32 +1347,10 @@ fn bind_axis(
         return axis_values(
             &Scalar::prepare(None, value, kind, role, roots, aliases)?,
             false,
+            copies,
         );
     } else if super::instance(value, "polars", "Series")? {
-        let column = super::polars::import_series(value, role)?;
-        let kind = if column.dtype() == &DataType::Null {
-            untyped.ok_or_else(|| {
-                PyTypeError::new_err(format!(
-                    "untyped Null {role} is ambiguous; provide a typed variable"
-                ))
-            })?
-        } else {
-            Role::Category
-        };
-        let values = Scalar {
-            name: column.name().to_string(),
-            values: ScalarValues::Imported(array::from_polars(&column, kind)?),
-            named: true,
-            field: Some(Arc::new((
-                RawKey::from(column.name().as_str()),
-                column.name().to_string(),
-            ))),
-            source: DataSourceInfo::direct_fields(
-                vec![column.len()],
-                Some(vec![RawKey::from(column.name().as_str())]),
-            ),
-        };
-        return axis_values(&values, false);
+        return polars_axis(value, role, untyped, copies);
     }
     // Category permits admitted pandas object-string carriers without coercing
     // numeric dtypes. The native ArraySource axis method distinguishes both.
@@ -1363,7 +1363,39 @@ fn bind_axis(
     if super::arrow::is_vector(value)? || super::quantity::is_vector(value)? {
         values.check_axis_precision()?;
     }
-    axis_values(&values, object)
+    axis_values(&values, object, copies)
+}
+
+fn polars_axis(
+    value: &Bound<'_, PyAny>,
+    role: &str,
+    untyped: Option<Role>,
+    copies: Option<usize>,
+) -> PyResult<AxisValues> {
+    let column = super::polars::import_series(value, role)?;
+    let kind = if column.dtype() == &DataType::Null {
+        untyped.ok_or_else(|| {
+            PyTypeError::new_err(format!(
+                "untyped Null {role} is ambiguous; provide a typed variable"
+            ))
+        })?
+    } else {
+        Role::Category
+    };
+    let values = Scalar {
+        name: column.name().to_string(),
+        values: ScalarValues::Imported(array::from_polars(&column, kind)?),
+        named: true,
+        field: Some(Arc::new((
+            RawKey::from(column.name().as_str()),
+            column.name().to_string(),
+        ))),
+        source: DataSourceInfo::direct_fields(
+            vec![column.len()],
+            Some(vec![RawKey::from(column.name().as_str())]),
+        ),
+    };
+    axis_values(&values, false, copies)
 }
 
 fn pandas_object_axis(
@@ -1391,7 +1423,11 @@ fn pandas_object_axis(
         && dtype.getattr("kind")?.extract::<String>()? == "O")
 }
 
-fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
+fn axis_values(
+    values: &Scalar,
+    untyped_object: bool,
+    copies: Option<usize>,
+) -> PyResult<AxisValues> {
     match &values.values {
         ScalarValues::Numeric(values) => return Ok(AxisValues::Numeric(values.clone())),
         ScalarValues::Category(values) => return Ok(AxisValues::Category(values.clone())),
@@ -1404,18 +1440,26 @@ fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
             "empty or all-missing object x is ambiguous; provide a typed variable",
         ));
     }
+    let repeat = copies.unwrap_or(1);
     let axis = values.with_nd(|projection| {
-        nd::binding::AxisInput::bind_axis(0usize, Some(&projection), "x").map_err(super::nd_error)
+        match copies {
+            Some(copies) => {
+                nd::binding::AxisInput::bind_axis_repeated(0usize, Some(&projection), "x", copies)
+            }
+            None => nd::binding::AxisInput::bind_axis(0usize, Some(&projection), "x"),
+        }
+        .map_err(super::nd_error)
     })?;
-    Ok(match axis {
-        AxisValues::Numeric(column) => AxisValues::Numeric(values.retain_numeric(column, 1)?),
+    let axis = match axis {
+        AxisValues::Numeric(column) => AxisValues::Numeric(values.retain_numeric(column, repeat)?),
         AxisValues::Category(column) => AxisValues::Category(
             values
-                .retain_category(column, 1)
+                .retain_category(column, repeat)
                 .map_err(crate::native_error)?,
         ),
         _ => return Err(PyTypeError::new_err("unsupported coordinate input type")),
-    })
+    };
+    Ok(values.adopt_rows(axis, copies.is_some()))
 }
 
 pub(crate) fn bootstrap_units(

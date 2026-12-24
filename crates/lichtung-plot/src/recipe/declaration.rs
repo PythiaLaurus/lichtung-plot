@@ -632,6 +632,7 @@ impl<'a, 'r> Group<'a, 'r> {
         let field = match (panel, key) {
             (true, "values") => "cf_time",
             (false, "values") => "values_cf_time",
+            (false, "category") => "category_cf_time",
             (false, "x") => "x_cf_time",
             (false, "y") => "y_cf_time",
             (false, "x0") => "x0_cf_time",

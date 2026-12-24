@@ -963,10 +963,10 @@ fn group_key_columns(desc: &PlotDescription) -> [Option<&CategoryValues>; 3] {
         PlotInput::Boxplot { category, .. }
         | PlotInput::Violin { category, .. }
         | PlotInput::Bar { category, .. }
-        | PlotInput::HorizontalBar { category, .. } => Some(category),
+        | PlotInput::HorizontalBar { category, .. } => category.groups().ok(),
         PlotInput::Raincloud { input } => input
             .samples_input()
-            .map(|(cat, _)| cat)
+            .and_then(|(cat, _)| cat.groups().ok())
             .or_else(|| input.geometry_input().map(|g| &g.data.category)),
         _ => None,
     };
@@ -4272,6 +4272,28 @@ fn scope_primary_child_data(
     }
 }
 
+fn extract_interval_layer(
+    mut l: AuthoredLayer,
+    role: ElementRole,
+    category: &CategoryValues,
+    estimate: &crate::NumericValues,
+    bounds: &crate::data::Bounds,
+    hue: Option<CategoryValues>,
+) -> (Element, AuthoredLayer) {
+    l.hue = hue;
+    if role == ElementRole::Point {
+        l.x = Some(estimate.clone().into());
+        l.y = Some(category.clone().into());
+        (Element::point(), l)
+    } else {
+        l.x0 = Some(bounds.lower().clone().into());
+        l.x1 = Some(bounds.upper().clone().into());
+        l.y0 = Some(category.clone().into());
+        l.y1 = Some(category.clone().into());
+        (Element::segment_template(), l)
+    }
+}
+
 /// Build an independently consumable `(Element, AuthoredLayer)` ONLY when the primary child
 /// represents a true closed identity mark with complete raw input bindings. Statistically
 /// derived or layout-coupled parts return `Err(dependency_message)` rather than fabricating
@@ -4390,8 +4412,8 @@ fn build_closed_primary_child(
             let mut l = observation_layer();
             l.x0 = Some(left.clone().into());
             l.x1 = Some(right.clone().into());
-            l.y0 = Some(category.clone().into());
-            l.y1 = Some(category.clone().into());
+            l.y0 = Some(category.groups().map_err(|e| e.to_string())?.clone().into());
+            l.y1 = Some(category.groups().map_err(|e| e.to_string())?.clone().into());
             Ok((Element::segment_template(), l))
         }
         (PlotInput::Dumbbell { category, left, right, .. }, ElementRole::Endpoint) => {
@@ -4401,7 +4423,7 @@ fn build_closed_primary_child(
             };
             let mut l = observation_layer();
             l.x = Some(vals.into());
-            l.y = Some(category.clone().into());
+            l.y = Some(category.groups().map_err(|e| e.to_string())?.clone().into());
             Ok((Element::point(), l))
         }
         (
@@ -4410,27 +4432,14 @@ fn build_closed_primary_child(
                 category,
                 bounds,
             }
-            | PlotInput::Forest {
-                estimate,
-                term: category,
-                bounds,
-                ..
-            },
+            ,
             ElementRole::Point | ElementRole::ErrorBar,
         ) => {
-            let mut l = observation_layer();
-            l.hue.clone_from(&p.hue);
-            if role == ElementRole::Point {
-                l.x = Some(estimate.clone().into());
-                l.y = Some(category.clone().into());
-                Ok((Element::point(), l))
-            } else {
-                l.x0 = Some(bounds.lower().clone().into());
-                l.x1 = Some(bounds.upper().clone().into());
-                l.y0 = Some(category.clone().into());
-                l.y1 = Some(category.clone().into());
-                Ok((Element::segment_template(), l))
-            }
+            let category = category.groups().map_err(|e| e.to_string())?;
+            Ok(extract_interval_layer(observation_layer(), role, category, estimate, bounds, p.hue.clone()))
+        }
+        (PlotInput::Forest {estimate,term,bounds,..},ElementRole::Point | ElementRole::ErrorBar) => {
+            Ok(extract_interval_layer(observation_layer(), role, term, estimate, bounds, p.hue.clone()))
         }
         (PlotInput::Coefficient { input, term }, ElementRole::Point) => {
             let mut l = observation_layer();
@@ -8193,10 +8202,10 @@ pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> 
             PlotInput::Boxplot { category, .. }
             | PlotInput::Violin { category, .. }
             | PlotInput::Bar { category, .. }
-            | PlotInput::HorizontalBar { category, .. } => Some(category),
+            | PlotInput::HorizontalBar { category, .. } => category.groups().ok(),
             PlotInput::Raincloud { input } => input
                 .samples_input()
-                .map(|(cat, _)| cat)
+                .and_then(|(cat, _)| cat.groups().ok())
                 .or_else(|| input.geometry_input().map(|g| &g.data.point_category)),
             _ => None,
         };

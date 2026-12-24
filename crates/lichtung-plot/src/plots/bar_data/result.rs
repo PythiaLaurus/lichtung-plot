@@ -93,27 +93,26 @@ impl PreparedBars {
         series: &[String],
     ) -> Result<StatResult> {
         let originals = chart.primary_layer_data(&owner.declaration());
-        let category = crate::data::select_value(&originals, DataRole::Category.into())?;
-        let category_keys = crate::significance::category_keys(
-            chart,
-            !matches!(
-                chart.kind(),
-                crate::plots::PlotKind::HorizontalBar
-                    | crate::plots::PlotKind::StackedHorizontalBar
-            ),
-            categories,
-        )?;
+        let (positions, side) = chart.input_ref().positions().expect("bar positions");
         let mut columns = Vec::new();
         crate::data::source::reserve_source(&mut columns, 7)?;
-        columns.push((
-            SummaryField::X.into(),
+        let position_column = if matches!(
+            positions.values(),
+            crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
+        ) {
+            let keys = crate::significance::category_keys(chart, side == 0, categories)?;
             crate::data::group_key::key_column(
-                category.info().name().unwrap_or("category"),
-                self.bars
-                    .iter()
-                    .map(|bar| category_keys[bar.category_index].clone()),
-            )?,
-        ));
+                positions.values().name(),
+                self.bars.iter().map(|bar| keys[bar.category_index].clone()),
+            )?
+        } else {
+            let slots = crate::data::source::collect_source(self.bars.iter().map(|bar| {
+                let cell = bar.scientific.as_ref().expect("observed bar reduction");
+                Ok(data.row_index(cell.slots[0]))
+            }))?;
+            crate::stats::select_axis(positions.values(), &slots)?
+        };
+        columns.push((SummaryField::X.into(), position_column));
         if !series.is_empty() {
             let keys = crate::significance::series_keys(chart, series)?;
             let name = chart

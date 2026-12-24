@@ -366,7 +366,7 @@ macro_rules! distribution_family {
         impl<'source> PlotAdapter<'source, kind::$family> {
             /// Bind categories and one or explicitly multiple sample variables.
             pub fn new(
-                category: impl CategoryInput,
+                category: impl AxisInput,
                 values: impl NumericSeriesInput,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::sample_input(None, category, values)
@@ -374,14 +374,14 @@ macro_rules! distribution_family {
             /// Bind source columns/direct samples; generated column identity supplies positioned series.
             pub fn from_data(
                 source: impl ArraySource + 'source,
-                category: impl CategoryInput,
+                category: impl AxisInput,
                 values: impl NumericSeriesInput,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::sample_input(context(source)?, category, values)
             }
             fn sample_input(
                 source: Context<'source>,
-                category: impl CategoryInput,
+                category: impl AxisInput,
                 values: impl NumericSeriesInput,
             ) -> BindingResult<Self> {
                 let capture = Capture::new(source.as_deref());
@@ -389,7 +389,7 @@ macro_rules! distribution_family {
                 let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
                 let category =
                     capture.bind_scoped(category, copies, shape.is_some(), |input, source| {
-                        input.bind_category_repeated(source, "category", copies)
+                        input.bind_axis_repeated(source, "category", copies)
                     })?;
                 length("samples", values.name(), category.len(), values.len())?;
                 let expansion = shape

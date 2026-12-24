@@ -97,7 +97,7 @@ impl PlotDescription {
         if self.has_raw_key_axis() {
             return None;
         }
-        let mut columns = self.aligned_columns();
+        let mut columns = self.aligned_columns().ok()?;
         match self.point_color_spec() {
             Some(ColorChannel::Numeric { values, .. }) => columns.push(DataColumn::Numeric(values)),
             Some(ColorChannel::Categorical(v)) => columns.push(DataColumn::Category(v)),
@@ -1081,7 +1081,7 @@ impl<'a> RoleInventory<'a> {
                 category,
                 bounds,
             } => {
-                self.category(Role::Category, category);
+                self.axis(Role::Category, category.values());
                 self.numeric(Role::Estimate, estimate);
                 self.bounds(bounds);
             }
@@ -1119,7 +1119,7 @@ impl<'a> RoleInventory<'a> {
                 right,
                 ..
             } => {
-                self.category(Role::Category, category);
+                self.axis(Role::Category, category.values());
                 self.numeric(Role::Left, left);
                 self.numeric(Role::Right, right);
             }
@@ -1129,7 +1129,7 @@ impl<'a> RoleInventory<'a> {
                 self.numeric(Role::Fill, fill);
             }
             PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
-                self.category(Role::Category, category);
+                self.axis(Role::Category, category.values());
                 self.numeric(
                     if input.is_samples() {
                         Role::Samples
@@ -1166,17 +1166,17 @@ impl<'a> RoleInventory<'a> {
                 value,
                 series,
             } => {
-                self.category(Role::Category, category);
+                self.axis(Role::Category, category.values());
                 self.numeric(Role::Value, value);
                 self.category(Role::Series, series);
             }
             PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
-                self.category(Role::Category, category);
+                self.axis(Role::Category, category.values());
                 self.numeric(Role::Value, value);
             }
             PlotInput::Raincloud { input } => {
                 if let Some((category, value)) = input.samples_input() {
-                    self.category(Role::Category, category);
+                    self.axis(Role::Category, category.values());
                     self.numeric(Role::Value, value);
                 } else if let Some(geometry) = input.geometry_input() {
                     self.raincloud(geometry);
@@ -1216,7 +1216,7 @@ impl<'a> RoleInventory<'a> {
                 value,
                 color,
             } => {
-                self.category(Role::Category, category);
+                self.axis(Role::Category, category.values());
                 self.numeric(Role::Value, value);
                 if let Some(crate::scales::ColorSource::Numeric(values)) = color {
                     self.numeric(Role::Color, values);
