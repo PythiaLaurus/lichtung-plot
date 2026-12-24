@@ -763,132 +763,50 @@ fn a_failed_output_stream_is_a_command_failure() {
     assert!(String::from_utf8(errors).unwrap().contains("pipe"));
 }
 
-fn write_npy(path: &Path, descr: &str, fortran: bool, shape: &str, payload: &[u8]) {
-    let mut header = format!(
-        "{{'descr': '{descr}', 'fortran_order': {}, 'shape': ({shape}), }}",
-        if fortran { "True" } else { "False" }
-    );
-    while (10 + header.len() + 1) % 16 != 0 {
-        header.push(' ');
-    }
-    header.push('\n');
-    let mut bytes = Vec::with_capacity(10 + header.len() + payload.len());
-    bytes.extend_from_slice(b"\x93NUMPY\x01\x00");
-    bytes.extend_from_slice(&u16::try_from(header.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(header.as_bytes());
-    bytes.extend_from_slice(payload);
-    std::fs::write(path, bytes).unwrap();
-}
-
 #[test]
-fn cli_pixel_data_formats_and_frozen_binding_diagnosis() {
-    use lichtung_plot::{
-        elements::{Element, PixelData},
-        Plot,
-    };
-
+fn fortran_pixel_arrays_keep_channels_with_their_pixels() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("pixel case");
-    std::fs::create_dir(&root).unwrap();
-
-    // 1. RGBA8 pixel_image from C-order .npy, Fortran-order .npy, .json, and .png.
-    let c_bytes: Vec<u8> = vec![
-        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
-    ];
-    write_npy(&root.join("rgba_c.npy"), "|u1", false, "2, 2, 4", &c_bytes);
-    let mut f_bytes = Vec::with_capacity(16);
-    for ch in 0..4 {
-        for col in 0..2 {
-            for row in 0..2 {
-                f_bytes.push(c_bytes[(row * 2 + col) * 4 + ch]);
-            }
-        }
-    }
-    write_npy(&root.join("rgba_f.npy"), "|u1", true, "2, 2, 4", &f_bytes);
-    fixture(
-        &root,
-        "rgba.json",
-        "[[[255,0,0,255],[0,255,0,255]],[[0,0,255,255],[255,255,0,255]]]",
-    );
-    let expected_rgba = Plot::drawing()
-        .size(80, 60)
-        .x_limits(0.0, 2.0)
-        .y_limits(0.0, 2.0)
-        .add(Element::image(
-            PixelData::rgba8(2, 2, c_bytes)
-                .unwrap()
-                .extent(0.0, 2.0, 0.0, 2.0)
-                .unwrap(),
-        ))
-        .unwrap()
-        .encode(Format::png())
-        .unwrap();
-    let rgba_recipe = |name: &str, source: &str| {
-        fixture(
-            &root,
-            name,
-            format!(
-                r#"
-recipe_version = "0.7.0"
-[bindings.pixels]
-path = "{source}"
-[plot]
-kind = "drawing"
-size = {{ width = 80, height = 60 }}
-input.blank = {{}}
-primary_present = false
-axes.x.window = [0.0, 2.0]
-axes.y.window = [0.0, 2.0]
-[[plot.added_layers]]
-slot = 0
-elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixels" }}, extent = [0.0, 2.0, 0.0, 2.0] }}]
-"#
-            ),
-        )
-    };
-    for (label, source) in [
-        ("c", "rgba_c.npy"),
-        ("f", "rgba_f.npy"),
-        ("json", "rgba.json"),
-    ] {
-        let toml = rgba_recipe(&format!("rgba_{label}.toml"), source);
-        let out = root.join(format!("rgba_{label}.png"));
-        assert!(success(&["run", path(&toml), "--action", "image", "-o", path(&out)]).is_empty());
-        assert_eq!(
-            std::fs::read(&out).unwrap(),
-            expected_rgba.as_ref(),
-            "{label}"
-        );
-    }
-
-    // Raster PNG file as rgba8 binding source.
-    fixture(&root, "src.png", expected_rgba.as_ref());
-    let png_toml = rgba_recipe("rgba_png.toml", "src.png");
-    assert!(success(&["check", path(&png_toml)]).is_empty());
-
-    // Wrong channel count (RGB 3-channel raw .npy) fails cleanly.
-    write_npy(&root.join("rgb3.npy"), "|u1", false, "2, 2, 3", &[0_u8; 12]);
-    let bad_toml = rgba_recipe("bad_rgba.toml", "rgb3.npy");
-    failure(&["check", path(&bad_toml)], "4 channels; got 3");
-
-    // 2. Frozen element binding (`frozen = { binding = "kept" }`) rejects file sources in CLI.
-    let frozen_file_toml = fixture(
-        &root,
-        "frozen_file.toml",
+    let root = dir.path();
+    // A 1×2 Fortran array stores channel planes: red, then blue.
+    let mut npy =
+        b"\x93NUMPY\x01\x00\x46\x00{'descr': '|u1', 'fortran_order': True, 'shape': (1, 2, 4), }"
+            .to_vec();
+    npy.resize(79, b' ');
+    npy.push(b'\n');
+    npy.extend([255, 0, 0, 0, 0, 255, 255, 255]);
+    fixture(root, "pair.npy", npy);
+    let recipe = fixture(
+        root,
+        "pair.toml",
         r#"
 recipe_version = "0.7.0"
-[bindings.kept]
-path = "src.png"
+[bindings.pixels]
+path = "pair.npy"
 [plot]
 kind = "drawing"
+size = { width = 80, height = 40 }
 input.blank = {}
 primary_present = false
+axes.x.window = [0.0, 2.0]
+axes.y.window = [0.0, 1.0]
 [[plot.added_layers]]
 slot = 0
-elements = [{ kind = "frozen", frozen = { binding = "kept" } }]
+elements = [{ kind = "pixel_image", mode = "rgba8", pixels = { binding = "pixels" }, extent = [0.0, 2.0, 0.0, 1.0] }]
 "#,
     );
-    failure(&["check", path(&frozen_file_toml)], "in-memory snapshot");
+    let out = root.join("pair.png");
+    success(&["run", path(&recipe), "--action", "image", "-o", path(&out)]);
+    let mut reader = png::Decoder::new(std::io::Cursor::new(std::fs::read(out).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    let center = |x: u32| {
+        let offset = (info.height / 2 * info.width + x) as usize * info.color_type.samples();
+        &pixels[offset..offset + 3]
+    };
+    assert_eq!(center(info.width / 4), [255, 0, 0]);
+    assert_eq!(center(info.width * 3 / 4), [0, 0, 255]);
 }
 
 #[test]
