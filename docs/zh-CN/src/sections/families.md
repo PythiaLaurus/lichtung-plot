@@ -39,11 +39,43 @@
 | `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |
 | `matrix` | 具名数值变量的散点矩阵，不是任意单元矩阵 | [多变量实验](#multivariate-assay) |
 | `beeswarm` | 分类行上打包排列的散点，可用固定颜色或数值变量着色 | [组成剖面](#composition-profiles) |
-| `waterfall` | 从显式起始总量开始累积的有序正负增量 | [有序过程](#ordered-processes) |
+| `waterfall` | 从显式起始总量开始累积的有序正负增量，或按系列分阶段的 `relative`/`absolute`/`total` 瀑布 | [有序过程](#ordered-processes) |
 
 每个图族都规定了必需的数据通道；可选的 hue、group 或 color 设置不能替代它们。
 例如，堆叠柱形图需要类别和组成／系列标签，蜂群图则需要分类行和数值位置。给定箱高
 或雨云摘要等几何时，绘图器直接展示这些值，不会重新分析来生成它们。
+
+#### 分系列阶段瀑布
+
+当各阶段同时包含相对增量（`relative`）、重设余额的绝对量（`absolute`）与不回加的
+小计（`total`）时，可使用 `Plot::waterfall_stages(category, value, measures)`
+（或 Python `waterfall(category=..., value=..., measure=..., series=..., base=...)`、
+`nd::Waterfall::stages(c, v, m)`、`pl::Waterfall::stages_from_data(&df, "stage", "v", "measure")`），
+并按需绑定 `.series(...)` 独立系列、标量 `.base(...)` 或逐行真实基线 `.base_values(...)`：
+
+```rust
+use lichtung_plot::{plots::WaterfallMeasure as M, CategoryValues, NumericValues, Plot};
+
+let plot = Plot::waterfall_stages(
+    CategoryValues::new("stage", ["Start", "Sub", "Reset", "Adjust", "Final"])?,
+    NumericValues::nullable("v", [Some(3.0), None, Some(10.0), Some(-2.0), None]),
+    vec![M::Relative, M::Total, M::Absolute, M::Relative, M::Total],
+)
+.base(5.0)
+.connectors(true)
+.terminal_total(false);
+```
+
+```python
+import lichtung_plot as lp
+
+plot = lp.waterfall(
+    category=["Start", "Sub", "Reset", "Adjust", "Final"],
+    value=[3.0, None, 10.0, -2.0, None],
+    measure=["relative", "total", "absolute", "relative", "total"],
+    base=5.0,
+).connectors(True).terminal_total(False)
+```
 
 ### 混用图族与排列子图
 

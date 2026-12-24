@@ -1007,6 +1007,54 @@ impl DumbbellEndpoints {
     }
 }
 
+/// Per-stage measurement mode for staged waterfall plots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WaterfallMeasure {
+    /// Add value to the running series balance (`b + s` to `b + s + v`).
+    Relative,
+    /// Reset the running series balance to value (`b` to `b + v`, `s = v`).
+    Absolute,
+    /// Display the current running series balance (`b` to `b + s`) without adding to it.
+    Total,
+}
+
+impl WaterfallMeasure {
+    /// Canonical lowercase name of this measure mode.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Relative => "relative",
+            Self::Absolute => "absolute",
+            Self::Total => "total",
+        }
+    }
+
+    /// Parse a canonical measure spelling (`"relative"`, `"absolute"`, or `"total"`).
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "relative" => Some(Self::Relative),
+            "absolute" => Some(Self::Absolute),
+            "total" => Some(Self::Total),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for WaterfallMeasure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Explicit display options for waterfall plots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct WaterfallDisplayOptions {
+    pub(crate) connectors: Option<bool>,
+    pub(crate) terminal_total: Option<bool>,
+    pub(crate) direction_cues: Option<bool>,
+}
+
 /// Caller-owned labels for waterfall base and terminal annotations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaterfallLabels {
@@ -1276,6 +1324,7 @@ impl PlotKind {
                 | Self::Boxplot
                 | Self::Violin
                 | Self::Raincloud
+                | Self::Waterfall
         )
     }
 

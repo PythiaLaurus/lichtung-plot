@@ -177,8 +177,12 @@ arguments!(BeeswarmArgs {
     color: Option<&'a Bound<'py, PyAny>>,
 });
 arguments!(WaterfallArgs {
-    category: &'a Bound<'py, PyAny>, delta: &'a Bound<'py, PyAny>,
-    base: &'a Bound<'py, PyAny>,
+    category: &'a Bound<'py, PyAny>,
+    delta: Option<&'a Bound<'py, PyAny>>,
+    value: Option<&'a Bound<'py, PyAny>>,
+    measure: Option<&'a Bound<'py, PyAny>>,
+    series: Option<&'a Bound<'py, PyAny>>,
+    base: Option<&'a Bound<'py, PyAny>>,
 });
 
 pub(super) fn required(values: &[(&str, &Bound<'_, PyAny>)]) -> PyResult<()> {
@@ -594,8 +598,196 @@ pub(crate) fn beeswarm(
     Ok(finish(config, roots, aliases))
 }
 
-record!(waterfall, WaterfallArgs, Waterfall, new,
-    (category: category, delta: numeric), (base), Plot::waterfall(category, delta, base), ());
+fn parse_waterfall_measures(
+    cats: &core::CategoryValues,
+    category: &core::CategoryValues,
+) -> PyResult<Vec<core::plots::WaterfallMeasure>> {
+    let mut out = Vec::with_capacity(cats.len());
+    for i in 0..cats.len() {
+        let stage = match category.key_values() {
+            core::data::KeyValues::Raw(raw) => raw.get(i).map(|k| format!("{k:?}")),
+            core::data::KeyValues::Strings(s) => s.get(i).flatten().map(|k| format!("{k:?}")),
+            _ => None,
+        }
+        .unwrap_or_else(|| format!("row {i}"));
+        let raw = cats.get(i).flatten().ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "waterfall_stages: missing measure at stage {stage} (row {i})"
+            ))
+        })?;
+        let m = core::plots::WaterfallMeasure::parse(raw).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "waterfall_stages: unknown measure {raw:?} at stage {stage} (row {i}); expected 'relative', 'absolute', or 'total'"
+            ))
+        })?;
+        out.push(m);
+    }
+    Ok(out)
+}
+
+fn is_scalar_number(obj: &Bound<'_, PyAny>) -> bool {
+    !obj.is_instance_of::<pyo3::types::PyBool>()
+        && (obj.is_instance_of::<pyo3::types::PyFloat>()
+            || obj.is_instance_of::<pyo3::types::PyInt>())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles both legacy delta and staged multi-series waterfall bindings"
+)]
+pub(crate) fn waterfall(
+    data: Option<&Bound<'_, PyAny>>,
+    args: WaterfallArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Waterfall>> {
+    required(&[("category", args.category)])?;
+    let has_delta = args.delta.is_some();
+    let has_stages = args.value.is_some() || args.measure.is_some();
+    if has_delta && has_stages {
+        return Err(PyTypeError::new_err(
+            "waterfall() accepts either delta= (legacy mode) or value= and measure= (staged mode), not both",
+        ));
+    }
+    if has_delta {
+        if args.series.is_some() {
+            return Err(PyTypeError::new_err(
+                "waterfall() series= requires staged mode (value= and measure=)",
+            ));
+        }
+        let delta_arg = args.delta.expect("delta present");
+        let base_arg = args.base.ok_or_else(|| {
+            PyTypeError::new_err("waterfall(category=..., delta=...) requires base=")
+        })?;
+        if !is_scalar_number(base_arg) {
+            return Err(PyTypeError::new_err(
+                "waterfall(category=..., delta=...) requires a scalar float base=",
+            ));
+        }
+        let base_val: f64 = base_arg.extract()?;
+        let native = native_call(data, &[args.category, delta_arg])?;
+        let (source, mut roots) = context(data)?;
+        let polars = columns::polars_route(source.as_ref(), &[args.category, delta_arg])?;
+        let mut aliases = Vec::new();
+        let category = bind_role!(
+            source.as_ref(),
+            args.category,
+            &mut roots,
+            &mut aliases,
+            category,
+            category
+        )?;
+        let delta = bind_role!(
+            source.as_ref(),
+            delta_arg,
+            &mut roots,
+            &mut aliases,
+            delta,
+            numeric
+        )?;
+        let config = if native {
+            Config {
+                native: Plot::waterfall(category, delta, base_val),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::Waterfall::new(category, delta, base_val).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::Waterfall::new(category, delta, base_val).map_err(super::nd_error)?)
+        };
+        if let Some(source) = &source {
+            source.verify()?;
+        }
+        return Ok(finish(config, roots, aliases));
+    }
+
+    let value_arg = args.value.ok_or_else(|| {
+        PyTypeError::new_err("waterfall() requires either delta= and base=, or value= and measure=")
+    })?;
+    let measure_arg = args
+        .measure
+        .ok_or_else(|| PyTypeError::new_err("waterfall() staged mode requires measure="))?;
+    let mut all_args = vec![args.category, value_arg, measure_arg];
+    if let Some(s) = args.series {
+        all_args.push(s);
+    }
+    let base_col_arg = args.base.filter(|b| !is_scalar_number(b));
+    if let Some(b) = base_col_arg {
+        all_args.push(b);
+    }
+    let native = native_call(data, &all_args)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &all_args)?;
+    let mut aliases = Vec::new();
+    let category = bind_role!(
+        source.as_ref(),
+        args.category,
+        &mut roots,
+        &mut aliases,
+        category,
+        category
+    )?;
+    let value = bind_role!(
+        source.as_ref(),
+        value_arg,
+        &mut roots,
+        &mut aliases,
+        value,
+        numeric
+    )?;
+    let measure_cats = bind_role!(
+        source.as_ref(),
+        measure_arg,
+        &mut roots,
+        &mut aliases,
+        measure,
+        category
+    )?;
+    if measure_cats.len() != category.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "waterfall_stages: measure length ({}) does not match category length ({})",
+            measure_cats.len(),
+            category.len()
+        )));
+    }
+    let measures = parse_waterfall_measures(&measure_cats, &category)?;
+    let mut config = if native {
+        Config {
+            native: Plot::waterfall_stages(category, value, measures),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::Waterfall::stages(category, value, measures).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::Waterfall::stages(category, value, measures).map_err(super::nd_error)?)
+    };
+    config.native = config.native.with_measure_source(measure_cats);
+    let mut config = super::channels::initial_series(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.series,
+    )?;
+    if let Some(base_arg) = args.base {
+        if is_scalar_number(base_arg) {
+            let scalar: f64 = base_arg.extract()?;
+            config.native = config.native.base(scalar);
+        } else {
+            let baseline = bind_role!(
+                source.as_ref(),
+                base_arg,
+                &mut roots,
+                &mut aliases,
+                baseline,
+                numeric
+            )?;
+            config.native = config.native.base_values(baseline);
+        }
+    }
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
 
 pub(crate) fn dumbbell(
     data: Option<&Bound<'_, PyAny>>,

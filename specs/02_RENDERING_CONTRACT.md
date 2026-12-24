@@ -1032,6 +1032,23 @@ of name content. Text defaults to the waterfall_total role and Center line align
 within the scientific endpoint's centered block. Shared shelf spacing uses the
 maximum selected size of its eligible totals.
 
+`Plot::waterfall_stages(category, value, measures)` extends the `Waterfall`
+family with per-stage `WaterfallMeasure::{Relative, Absolute, Total}`, optional
+`.series(...)` (via `kind::Series`), scalar `.base(f64)` or per-row
+`.base_values(NumericValues)`, and explicit display toggles `.connectors(bool)`,
+`.terminal_total(bool)` (default `false` in staged mode, `true` in legacy delta mode),
+and `.direction_cues(bool)`. Each series maintains an independent exact running
+balance `s` (via binary-rational accumulation) and unique baseline `b`:
+`Relative` draws `[b + s, b + s + v]` and accumulates `s += v`; `Absolute` draws
+`[b, b + v]` and resets `s = v` (resetting contributing `SourceMembers`); `Total`
+draws `[b, b + s]` without requiring `v` and without adding to `s` or fabricating
+member contributions. Distinct declared stages preserve first-appearance order and
+original `RawKey`s; missing stages leave their series sub-band empty while duplicate
+`(series, stage)` keys, unknown measures, missing `Relative`/`Absolute` values, or
+conflicting baselines within one series fail with the real stage/series key. The
+single `PreparedWaterfall` drives domains, geometry, labels, `StatResult`, picking,
+edits, provenance, legend, accessibility, and finalization.
+
 `Plot<kind::Scatter>::labels_at(values, PointLabels)` binds one optional label
 per original observation. Check length before filtering, grouping or faceting.
 Read the original `DataRole::Labels` through the layer or its `DataLabel`

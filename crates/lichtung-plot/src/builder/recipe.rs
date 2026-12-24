@@ -588,6 +588,40 @@ impl Codec for RootRequest {
     }
 }
 
+impl crate::spec::WaterfallDisplayOptions {
+    fn read(fields: &dyn toml_edit::TableLike) -> crate::Result<Self> {
+        let read = |name: &str| {
+            fields
+                .get(name)
+                .map(|value| bool::decode(value, None))
+                .transpose()
+        };
+        Ok(Self {
+            connectors: read("waterfall_connectors")?,
+            terminal_total: read("waterfall_terminal_total")?,
+            direction_cues: read("waterfall_direction_cues")?,
+        })
+    }
+
+    fn capture(self, fields: &mut InlineTable) {
+        for (key, flag) in [
+            ("waterfall_connectors", self.connectors),
+            ("waterfall_terminal_total", self.terminal_total),
+            ("waterfall_direction_cues", self.direction_cues),
+        ] {
+            if let Some(value) = flag {
+                fields.insert(key, value.encode());
+            }
+        }
+    }
+
+    fn apply(self, target: &mut Self) {
+        target.connectors = self.connectors.or(target.connectors);
+        target.terminal_total = self.terminal_total.or(target.terminal_total);
+        target.direction_cues = self.direction_cues.or(target.direction_cues);
+    }
+}
+
 fn authored<T: Encode + PartialEq>(fields: &mut InlineTable, name: &str, value: &T, default: &T) {
     if value != default {
         fields.insert(name, value.encode());
@@ -730,6 +764,9 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Vec<crate::spec::PlotTextAnnotation>>("panel_text_annotations"),
     grammar::optional::<Vec<crate::spec::HeatmapNullRowAnnotation>>("heatmap_null_row_annotations"),
     grammar::optional::<Option<crate::spec::WaterfallLabels>>("waterfall_labels"),
+    grammar::optional::<bool>("waterfall_connectors"),
+    grammar::optional::<bool>("waterfall_terminal_total"),
+    grammar::optional::<bool>("waterfall_direction_cues"),
     grammar::custom("color_label_format", false, NumericFormat::schema),
     grammar::optional::<bool>("estimate_labels"),
     grammar::custom("estimate_label_format", false, NumericFormat::schema),
@@ -1266,6 +1303,7 @@ impl Blueprint {
         let heatmap_null_row_annotations =
             field(fields, "heatmap_null_row_annotations", Some(Vec::new()))?;
         let waterfall_labels = field(fields, "waterfall_labels", Some(None))?;
+        let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
         let color_label_format =
             read_format(fields, "color_label_format")?.map(std::sync::Arc::new);
         let estimate_labels = field(fields, "estimate_labels", Some(false))?;
@@ -1437,6 +1475,7 @@ impl Blueprint {
                 payload.text_layouts = text_layouts;
                 payload.heatmap_null_row_annotations = heatmap_null_row_annotations;
                 payload.waterfall_labels = waterfall_labels;
+                payload.waterfall_display = waterfall_display;
                 payload.color_label_format = color_label_format;
                 payload.estimate_labels = estimate_labels;
                 payload.estimate_label_format = estimate_label_format;
@@ -2777,6 +2816,7 @@ impl PlotDescription {
                 value.encode_field(writer.as_deref_mut(), "waterfall_labels")?,
             );
         }
+        payload.waterfall_display.capture(&mut fields);
         for (name, value) in [
             ("color_label_format", payload.color_label_format.as_deref()),
             (

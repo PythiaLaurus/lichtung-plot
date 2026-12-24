@@ -9,7 +9,8 @@ pub use crate::frontend::{
 };
 pub use crate::input::{
     AnnotationInput, AxisInput, BarWidthInput, BaselineInput, BooleanInput, CategoryInput,
-    ColorSourceInput, ColumnsInput, GapInput, NumericInput, NumericSeriesInput, SourceRowsInput,
+    ColorSourceInput, ColumnsInput, GapInput, MeasureInput, NumericInput, NumericSeriesInput,
+    SourceRowsInput,
 };
 pub use crate::labels::LabelInput;
 pub use crate::projection::ColumnProjection;

@@ -1252,3 +1252,45 @@ impl<'py> LayerBinder<'py> {
         Ok(self.roots)
     }
 }
+
+pub(crate) fn waterfall_base(
+    config: &Config<kind::Waterfall>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Waterfall>> {
+    let py = values.py();
+    let mut staged = roots.stage(py)?;
+    let copies = config.row_copies();
+    let row_scoped = config.has_cell_domain();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let mut aliases = Vec::new();
+    let nv = prepare_numeric_batch(
+        py,
+        &mut staged,
+        &[(values, "baseline")],
+        "waterfall baseline",
+        copies,
+        row_scoped,
+        polars,
+        &mut aliases,
+    )?
+    .pop()
+    .expect("single numeric input");
+    let config = match config.clone().origin {
+        Origin::Core => Config {
+            native: config.native.clone().base_values(nv),
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .base_values(nv)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .base_values(nv)
+                .map_err(super::pl_error)?,
+        ),
+    };
+    Ok(families::finish(config, staged, aliases))
+}

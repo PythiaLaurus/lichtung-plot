@@ -397,6 +397,13 @@ const WATERFALL: &[Field] = &[
     numeric("deltas", true),
     optional::<f64>("base").example(Example::Literal("0.0")),
 ];
+const WATERFALL_STAGES: &[Field] = &[
+    category("category", true),
+    numeric("value", true),
+    category("measure", true),
+    optional::<f64>("base").example(Example::Literal("0.0")),
+    numeric("baseline", false),
+];
 pub(in crate::recipe) const GRID: &[Field] = &[custom(
     "fill",
     true,
@@ -581,7 +588,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         ],
         K::Matrix => vec![group("columns", MATRIX), group("pairs", MATRIX_PAIRS)],
         K::Beeswarm => vec![group("samples", BEESWARM)],
-        K::Waterfall => vec![group("deltas", WATERFALL)],
+        K::Waterfall => vec![
+            group("deltas", WATERFALL),
+            group("stages", WATERFALL_STAGES),
+        ],
         K::Drawing => vec![empty("blank")],
         K::Table => vec![group("columns", &[]), group("rows", &[]), empty("empty")],
     }

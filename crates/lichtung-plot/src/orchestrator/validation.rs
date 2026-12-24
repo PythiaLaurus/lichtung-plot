@@ -955,6 +955,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud
+                | PlotKind::Waterfall
                 | PlotKind::Marginal
                 | PlotKind::Matrix
         );
@@ -984,6 +985,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud
+                | PlotKind::Waterfall
                 | PlotKind::Dumbbell
         );
         if let Some(column) = self.group_col().filter(|_| !supports_group) {
@@ -1149,6 +1151,22 @@ impl PlotDescription {
             )
                 .into(),
             ));
+        }
+        if kind == PlotKind::Waterfall {
+            if self.payload.waterfall_invalid_base_column {
+                return Err(Error::Data(
+                    "waterfall: per-row base_values requires waterfall_stages; legacy delta waterfall accepts only a scalar base"
+                        .into(),
+                ));
+            }
+            if let Some(crate::input::WaterfallInput::Deltas { .. }) = self.waterfall_input() {
+                if self.series_values().is_some() {
+                    return Err(Error::Data(
+                        "waterfall: series grouping requires waterfall_stages; legacy waterfall(category, delta, base) is single-series"
+                            .into(),
+                    ));
+                }
+            }
         }
         if kind == PlotKind::Matrix {
             self.validate_matrix_variables()?;

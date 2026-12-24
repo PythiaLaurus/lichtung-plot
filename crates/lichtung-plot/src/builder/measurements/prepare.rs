@@ -1312,11 +1312,21 @@ impl PlotInput {
                 convert_bounds(bounds, source, target, relation, rows)?;
                 *reference = source.converter_in(target, relation)?.convert(*reference)?;
             }
-            Self::Waterfall { deltas, .. } => {
+            Self::Waterfall { input } => {
                 // The base and ordered cumulative pass stay in their original
-                // space. Only normalize independently declared contributions.
+                // space. Only normalize independently declared contributions and baselines.
                 let difference = source.difference()?;
-                convert(deltas, &difference, &difference, None)?;
+                match input {
+                    crate::input::WaterfallInput::Deltas { deltas, .. } => {
+                        convert(deltas, &difference, &difference, None)?;
+                    }
+                    crate::input::WaterfallInput::Stages { value, base, .. } => {
+                        convert(value, &difference, &difference, None)?;
+                        if let crate::input::WaterfallBase::Column(baseline) = base {
+                            convert(baseline, source, source, None)?;
+                        }
+                    }
+                }
             }
             // The prepared producer maps its finished fields.
             Self::Stackplot(_)

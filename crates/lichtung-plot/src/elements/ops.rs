@@ -1089,7 +1089,8 @@ pub(crate) fn validate_member_key_payload(
                 _ => None,
             };
             if let Some(src) = src_desc {
-                if let PlotInput::Waterfall { labels, .. } = src.payload.input.as_ref() {
+                if let PlotInput::Waterfall { input } = src.payload.input.as_ref() {
+                    let labels = input.category();
                     let found =
                         (0..labels.len()).any(|i| labels.key_at(i).as_ref() == Some(stage_key));
                     if !found {

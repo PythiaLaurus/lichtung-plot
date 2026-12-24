@@ -2298,6 +2298,15 @@ pub(in crate::values) fn payload_object(
                 .into_any()
                 .unbind())
         }
+        DataPayload::Measures(values) => Ok(PyTuple::new(
+            py,
+            values
+                .iter()
+                .copied()
+                .map(lichtung_plot::plots::WaterfallMeasure::as_str),
+        )?
+        .into_any()
+        .unbind()),
         DataPayload::HistogramGeometry(native) => wrap!(PyHistogramGeometry, native),
         DataPayload::EvaluationGrid(native) => wrap!(PyEvaluationGrid, native),
         DataPayload::HistogramKde(native) => wrap!(PyHistogramKde, native),
@@ -2335,7 +2344,8 @@ impl PyDataValue {
             | DataPayload::Date(_)
             | DataPayload::Instant(_)
             | DataPayload::Duration(_)
-            | DataPayload::EstimateStatuses(_) => self.value(py),
+            | DataPayload::EstimateStatuses(_)
+            | DataPayload::Measures(_) => self.value(py),
             DataPayload::Axis(axis) => axis_object(py, axis),
             DataPayload::AlphaEncoding(encoding)
                 if encoding.get_keyed().is_none() && encoding.get_bins().is_none() =>
@@ -2407,6 +2417,18 @@ impl PyDataValue {
             native: self.native.axis().map_err(crate::native_error)?,
         })
     }
+    fn measures(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let values = self.native.measures().map_err(crate::native_error)?;
+        Ok(PyTuple::new(
+            py,
+            values
+                .iter()
+                .copied()
+                .map(lichtung_plot::plots::WaterfallMeasure::as_str),
+        )?
+        .into_any()
+        .unbind())
+    }
     fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
         self.vector(py)?.bind(py).len()
     }
@@ -2414,6 +2436,12 @@ impl PyDataValue {
         if let DataPayload::EstimateStatuses(values) = self.native.value() {
             let at_index = index(at, values.len())?;
             return Ok(PyString::new(at.py(), status_name(values[at_index]))
+                .into_any()
+                .unbind());
+        }
+        if let DataPayload::Measures(values) = self.native.value() {
+            let at_index = index(at, values.len())?;
+            return Ok(PyString::new(at.py(), values[at_index].as_str())
                 .into_any()
                 .unbind());
         }
@@ -2429,6 +2457,10 @@ impl PyDataValue {
     }
     fn is_valid(&self, at: &Bound<'_, PyAny>) -> PyResult<bool> {
         if let DataPayload::EstimateStatuses(values) = self.native.value() {
+            index(at, values.len())?;
+            return Ok(true);
+        }
+        if let DataPayload::Measures(values) = self.native.value() {
             index(at, values.len())?;
             return Ok(true);
         }

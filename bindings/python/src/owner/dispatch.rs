@@ -193,7 +193,10 @@ macro_rules! map_capability {
     (CategoricalScale, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Line, Step, Trajectory, LinePath, Histogram, Density, Ecdf, Stackplot, Bar,
             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Interaction,
-            Violin, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix, Drawing], $plot => $body)
+            Violin, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Drawing], $plot => $body)
+    };
+    (Connectors, $native:expr, $plot:ident => $body:expr) => {
+        map_kinds!($native, [Interaction, Waterfall], $plot => $body)
     };
     (RawOverlay, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Boxplot, Violin], $plot => $body)

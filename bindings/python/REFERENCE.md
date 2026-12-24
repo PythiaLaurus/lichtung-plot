@@ -1868,6 +1868,29 @@ outlines via `theme.marks.fills.bodies.bar_body`, `histogram_bin` or
 `waterfall_bar` using `DataOutlineTheme.fixed(OutlineTheme(color=..., width=...))`
 from `lichtung_plot.theme`. Uncertainty marks keep their own strokes.
 
+#### Staged Waterfall (`waterfall`)
+
+`waterfall(...)` retains the legacy single-series cumulative signature
+`waterfall(data=None, *, category, delta, base)` and adds the staged mode
+`waterfall(data=None, *, category, value, measure, series=None, base=0.0)`:
+
+- `measure`: a sequence of `WaterfallMeasure = Literal["relative", "absolute", "total"]`
+  or a real data column validated strictly against those three spellings.
+- `value`: per-stage difference values (`total` rows may be `None`; `relative` and
+  `absolute` rows require finite values).
+- `series`: optional categorical grouping (also configurable via `.series(...)`) with
+  independent running balances and dodged sub-bands per stage.
+- `base`: scalar `float` (default `0.0`) or per-row numeric baseline column (also
+  configurable via `.base(...)`); every row in the same series must share one unique
+  finite baseline.
+- Display controls: `.connectors(bool)`, `.terminal_total(bool)` (defaults to `True`
+  for legacy delta mode, `False` for staged mode), and `.direction_cues(bool)`.
+- Data role & scientific result readback: `DataRole.CATEGORY`, `DataRole.VALUE`,
+  `DataRole.MEASURE` (`tuple[WaterfallMeasure, ...]`), optional `DataRole.SERIES` and
+  `DataRole.BASELINE` (never forging `DataRole.DELTA` in staged mode); `stat_result()`
+  reports `WaterfallField.CATEGORY`, `SERIES`, `MEASURE`, `VALUE`, `BASELINE`,
+  `START`, `END`, and `BALANCE` with exact per-series `SourceMembers`.
+
 `typography.annotations.panel_tag` is a separate text role from `panel_text`.
 When constructing `AnnotationTextRoles(...)`, omit `panel_tag` or pass `None`
 to initialize it from `panel_text`. Later edits keep the two roles independent.

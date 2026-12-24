@@ -588,6 +588,12 @@ impl DataComponentInfo {
         )
     }
 
+    pub(crate) fn with_source_from(mut self, other: Self) -> Self {
+        self.name = other.name;
+        self.relation = other.relation;
+        self
+    }
+
     pub(crate) fn scientific(name: &str, value: &DataPayload) -> Result<Self> {
         Self::scientific_at(
             vec![ComponentPathPart::Field(super::source::copy_source_string(
@@ -658,6 +664,19 @@ impl DataComponentInfo {
                 axis_type: None,
                 cf_reference: None,
                 shape: Arc::from([statuses.len()]),
+                nullable: false,
+                has_nulls: false,
+                relation: None,
+                unit: None,
+            },
+            DataPayload::Measures(measures) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::Measures,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: Arc::from([measures.len()]),
                 nullable: false,
                 has_nulls: false,
                 relation: None,
@@ -1187,6 +1206,14 @@ impl DataValue {
         }
     }
 
+    /// Read the actual waterfall stage measures.
+    pub fn measures(&self) -> Result<&[super::WaterfallMeasure]> {
+        match self.value() {
+            DataPayload::Measures(values) => Ok(values),
+            _ => Err(self.incompatible(DataValueType::Measures)),
+        }
+    }
+
     /// Read a unique actual native axis.
     pub fn axis(&self) -> Result<AxisValues> {
         self.value()
@@ -1321,14 +1348,99 @@ impl SourceMember {
     }
 }
 
+#[derive(Debug, Clone)]
+enum MemberStorage {
+    Slice {
+        members: Arc<[SourceMember]>,
+        limit: Option<usize>,
+    },
+    Appended {
+        prefix: Arc<[SourceMember]>,
+        prefix_limit: usize,
+        suffix: Arc<[SourceMember]>,
+        suffix_limit: usize,
+        materialized: Arc<std::sync::OnceLock<Arc<[SourceMember]>>>,
+    },
+}
+
+impl MemberStorage {
+    fn as_slice(&self) -> &[SourceMember] {
+        match self {
+            Self::Slice { members, limit } => &members[..limit.unwrap_or(members.len())],
+            Self::Appended {
+                prefix,
+                prefix_limit,
+                suffix,
+                suffix_limit,
+                materialized,
+            } => materialized
+                .get_or_init(|| {
+                    let mut out = Vec::with_capacity(prefix_limit + suffix_limit);
+                    out.extend_from_slice(&prefix[..*prefix_limit]);
+                    out.extend_from_slice(&suffix[..*suffix_limit]);
+                    Arc::from(out)
+                })
+                .as_ref(),
+        }
+    }
+
+    fn last_member(&self) -> Option<&SourceMember> {
+        match self {
+            Self::Slice { members, limit } => {
+                let len = limit.unwrap_or(members.len());
+                members[..len].last()
+            }
+            Self::Appended {
+                prefix,
+                prefix_limit,
+                suffix,
+                suffix_limit,
+                ..
+            } => suffix[..*suffix_limit]
+                .last()
+                .or_else(|| prefix[..*prefix_limit].last()),
+        }
+    }
+
+    fn single_member(&self) -> Option<&SourceMember> {
+        match self {
+            Self::Slice { members, limit } => {
+                let len = limit.unwrap_or(members.len());
+                if len == 1 {
+                    Some(&members[0])
+                } else {
+                    None
+                }
+            }
+            Self::Appended {
+                prefix,
+                prefix_limit,
+                suffix,
+                suffix_limit,
+                ..
+            } => match (*prefix_limit, *suffix_limit) {
+                (1, 0) => Some(&prefix[0]),
+                (0, 1) => Some(&suffix[0]),
+                _ => None,
+            },
+        }
+    }
+
+    fn slice_parts(&self) -> Option<(&Arc<[SourceMember]>, usize)> {
+        match self {
+            Self::Slice { members, limit } => Some((members, limit.unwrap_or(members.len()))),
+            Self::Appended { .. } => None,
+        }
+    }
+}
+
 /// One actual source/domain relation in an owning member set.
 #[derive(Debug, Clone)]
 pub struct SourceMembersEntry {
     source: DataSourceInfo,
     domain: DataDomainInfo,
     field_key: Option<RawKey>,
-    members: Option<Arc<[SourceMember]>>,
-    member_limit: Option<usize>,
+    storage: Option<MemberStorage>,
 }
 
 impl SourceMembersEntry {
@@ -1346,9 +1458,17 @@ impl SourceMembersEntry {
     }
     /// Original related members, distinct from unavailable relation.
     pub fn members(&self) -> Option<&[SourceMember]> {
-        self.members
-            .as_deref()
-            .map(|members| &members[..self.member_limit.unwrap_or(members.len())])
+        self.storage.as_ref().map(MemberStorage::as_slice)
+    }
+
+    fn has_members(&self) -> bool {
+        self.storage.is_some()
+    }
+
+    fn same_origin(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.domain.reference == other.domain.reference
+            && self.field_key == other.field_key
     }
 }
 
@@ -1443,8 +1563,10 @@ impl MemberAccumulator {
     fn finish(self) -> Result<SourceMembers> {
         let entries =
             super::source::collect_source(self.entries.into_iter().map(|mut pending| {
-                pending.entry.member_limit = None;
-                pending.entry.members = Some(pending.members.into());
+                pending.entry.storage = Some(MemberStorage::Slice {
+                    members: pending.members.into(),
+                    limit: None,
+                });
                 Ok(pending.entry)
             }))?;
         Ok(SourceMembers {
@@ -1455,9 +1577,157 @@ impl MemberAccumulator {
 }
 
 impl SourceMembers {
+    pub(crate) fn empty() -> Self {
+        Self {
+            stat_call: None,
+            entries: Arc::from([]),
+        }
+    }
+
+    /// True when `other` is non-empty, has the exact same `(source, domain, field_key)`
+    /// entry set as `self`, and each entry in `other` is a single member equal to the
+    /// trailing member of the matching entry in `self`.
+    pub(crate) fn matches_trailing_observation(&self, other: &Self) -> bool {
+        if other.entries.is_empty() || self.entries.len() != other.entries.len() {
+            return false;
+        }
+        other.entries().iter().all(|obs| {
+            let Some(obs_member) = obs.storage.as_ref().and_then(MemberStorage::single_member)
+            else {
+                return false;
+            };
+            self.entries().iter().any(|prior| {
+                prior.same_origin(obs)
+                    && prior
+                        .storage
+                        .as_ref()
+                        .and_then(MemberStorage::last_member)
+                        .is_some_and(|last| {
+                            last.address == obs_member.address
+                                && last.key == obs_member.key
+                                && last.row_id == obs_member.row_id
+                        })
+            })
+        })
+    }
+
+    /// Generic 2-cell lazy append when overlapping entries are both contiguous slices:
+    /// avoids copying shared prefix slices at freeze time, materializing only on read.
+    fn try_lazy_append_pair(left: &Self, right: &Self) -> Result<Option<Self>> {
+        let can_lazy_append = right.entries().iter().all(|r| {
+            let Some(l) = left.entries().iter().find(|l| l.same_origin(r)) else {
+                return true;
+            };
+            l.storage
+                .as_ref()
+                .and_then(MemberStorage::slice_parts)
+                .is_some()
+                && r.storage
+                    .as_ref()
+                    .and_then(MemberStorage::slice_parts)
+                    .is_some()
+        });
+        if !can_lazy_append {
+            return Ok(None);
+        }
+        let mut entries = Vec::new();
+        super::source::reserve_source(&mut entries, left.entries.len() + right.entries.len())?;
+        for l in left.entries() {
+            crate::operation::check()?;
+            if let Some(r) = right.entries().iter().find(|r| l.same_origin(r)) {
+                let (prefix, prefix_limit) = l
+                    .storage
+                    .as_ref()
+                    .and_then(MemberStorage::slice_parts)
+                    .expect("checked slice");
+                let (suffix, suffix_limit) = r
+                    .storage
+                    .as_ref()
+                    .and_then(MemberStorage::slice_parts)
+                    .expect("checked slice");
+                let materialized = super::source::source_arc(std::sync::OnceLock::new())?;
+                entries.push(SourceMembersEntry {
+                    source: l.source.clone(),
+                    domain: l.domain.clone(),
+                    field_key: l.field_key.clone(),
+                    storage: Some(MemberStorage::Appended {
+                        prefix: Arc::clone(prefix),
+                        prefix_limit,
+                        suffix: Arc::clone(suffix),
+                        suffix_limit,
+                        materialized,
+                    }),
+                });
+            } else {
+                entries.push(l.clone());
+            }
+        }
+        for r in right.entries() {
+            crate::operation::check()?;
+            if !left.entries().iter().any(|l| l.same_origin(r)) {
+                entries.push(r.clone());
+            }
+        }
+        Ok(Some(Self {
+            stat_call: None,
+            entries: entries.into(),
+        }))
+    }
+
     /// Concatenate the relations of disjoint cells in their scientific order.
     /// A missing relation makes the combined membership unknown.
     pub(crate) fn concatenate(cells: &[Option<Self>]) -> Result<Option<Self>> {
+        let mut total_entries = 0usize;
+        let mut disjoint = true;
+        for (cell_index, cell) in cells.iter().enumerate() {
+            crate::operation::check()?;
+            let Some(cell) = cell else {
+                return Ok(None);
+            };
+            for entry in cell.entries() {
+                if !entry.has_members() {
+                    return Ok(None);
+                }
+                if disjoint {
+                    for prior_cell in &cells[..cell_index] {
+                        let Some(prior_cell) = prior_cell else {
+                            continue;
+                        };
+                        if prior_cell
+                            .entries()
+                            .iter()
+                            .any(|prior| prior.same_origin(entry))
+                        {
+                            disjoint = false;
+                            break;
+                        }
+                    }
+                }
+                total_entries += 1;
+            }
+        }
+        if disjoint {
+            let mut entries = Vec::new();
+            super::source::reserve_source(&mut entries, total_entries)?;
+            for cell in cells {
+                crate::operation::check()?;
+                let Some(cell) = cell else {
+                    return Ok(None);
+                };
+                for entry in cell.entries() {
+                    entries.push(entry.clone());
+                }
+            }
+            return Ok(Some(Self {
+                stat_call: None,
+                entries: entries.into(),
+            }));
+        }
+        if let [Some(left), Some(right)] = cells {
+            if let Some(combined) = Self::try_lazy_append_pair(left, right)? {
+                return Ok(Some(combined));
+            }
+        }
         let mut accumulator = MemberAccumulator::default();
         for cell in cells {
             crate::operation::check()?;
@@ -1466,7 +1736,7 @@ impl SourceMembers {
             };
             accumulator.begin_observation();
             for entry in cell.entries() {
-                if entry.members().is_none() {
+                if !entry.has_members() {
                     return Ok(None);
                 }
                 accumulator.append_entry(entry)?;
@@ -1561,7 +1831,9 @@ impl SourceMembers {
                     .filter(|(_, count)| *count != 0)
                     .map(|(entry, count)| {
                         let mut entry = entry.clone();
-                        entry.member_limit = Some(count);
+                        if let Some(MemberStorage::Slice { limit, .. }) = &mut entry.storage {
+                            *limit = Some(count);
+                        }
                         Ok(entry)
                     }),
             )?;
@@ -1811,12 +2083,14 @@ impl DataComponentInfo {
                 },
                 components: Arc::from([component]),
             },
-            member_limit: None,
-            members: Some(Arc::from([SourceMember {
-                address,
-                key,
-                row_id,
-            }])),
+            storage: Some(MemberStorage::Slice {
+                members: Arc::from([SourceMember {
+                    address,
+                    key,
+                    row_id,
+                }]),
+                limit: None,
+            }),
         })
     }
 }

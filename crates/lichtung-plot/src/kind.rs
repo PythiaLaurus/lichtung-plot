@@ -175,8 +175,8 @@ capabilities! {
     Group, "Plots that accept graphical grouping identity." => [
         Scatter, Histogram, Density, Ecdf, Stackplot, Line, Step, Marginal, Matrix, Dumbbell, Drawing,
     ];
-    Series<SeriesMode = ()>, "Plot markers that expose one optional positioned categorical series; precomputed raincloud geometry rejects it during preflight." => [
-        Bar, HorizontalBar, Boxplot, Violin, Raincloud,
+    Series<SeriesMode = ()>, "Plot markers that expose one optional positioned categorical series; precomputed raincloud geometry and legacy delta waterfalls reject it during preflight." => [
+        Bar, HorizontalBar, Boxplot, Violin, Raincloud, Waterfall,
     ];
     ContinuousColor, "Plots that configure a continuous color channel." => [
         Heatmap, Beeswarm, Scatter, Drawing,
@@ -229,7 +229,8 @@ capabilities! {
     ];
     CategoricalScale, "Plots that consume a complete caller-owned categorical scale." => [
         Scatter, Line, Step, Trajectory, LinePath, Histogram, Density, Ecdf, Stackplot, Bar, HorizontalBar, StackedBar,
-        StackedHorizontalBar, Boxplot, Interaction, Violin, Raincloud, Marginal, Matrix, Drawing,
+        StackedHorizontalBar, Boxplot, Interaction, Violin, Raincloud, Marginal, Matrix, Waterfall,
+        Drawing,
     ];
     TextAnnotation, "Plots with one standard panel that accept corner text." => [
         Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Trajectory, LinePath, Interaction, Coefficient, Forest,

@@ -92,7 +92,7 @@ pub(crate) struct CategoricalBinding {
 
 impl CategoricalBinding {
     pub(crate) fn for_source(source: &PlotDescription) -> Option<Self> {
-        if !matches!(
+        let supported = matches!(
             source.kind(),
             PlotKind::Bar
                 | PlotKind::HorizontalBar
@@ -113,7 +113,9 @@ impl CategoricalBinding {
                 | PlotKind::Interaction
                 | PlotKind::Marginal
                 | PlotKind::Matrix
-        ) {
+        ) || (source.kind() == PlotKind::Waterfall
+            && source.series_values().is_some());
+        if !supported {
             return None;
         }
         let local = match source.kind() {
@@ -932,6 +934,10 @@ fn resolve_legend_key_backgrounds(
     true
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "dispatches categorical color usage across all plot families"
+)]
 fn desc_hue_usage(
     chart: &PlotDescription,
     theme: &ResolvedTheme,
@@ -1009,10 +1015,15 @@ fn desc_hue_usage(
         kind @ (PlotKind::Bar
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
-        | PlotKind::StackedHorizontalBar)
+        | PlotKind::StackedHorizontalBar
+        | PlotKind::Waterfall)
             if chart.hue_col().is_some() =>
         {
-            let body = theme.marks.get_fills().get_bodies().get_bar_body();
+            let body = if kind == PlotKind::Waterfall {
+                theme.marks.get_fills().get_bodies().get_waterfall_bar()
+            } else {
+                theme.marks.get_fills().get_bodies().get_bar_body()
+            };
             let alpha = uniform_alpha_for(chart, AlphaTarget::Fill, body.get_fill_alpha())?;
             let horizontal = matches!(
                 kind,

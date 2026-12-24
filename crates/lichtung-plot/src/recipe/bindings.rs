@@ -922,6 +922,10 @@ impl<'a> BindingObject<'a> {
             PanelColumn::EstimateStatus(v) => {
                 Self(Rc::new(Object::Column(Column::EstimateStatus(v.clone()))))
             }
+            PanelColumn::Measures(v, _) => Self::category(
+                crate::CategoryValues::new("measure", v.iter().map(|m| m.as_str()))
+                    .expect("canonical waterfall measure strings"),
+            ),
             PanelColumn::Boolean(v) => Self::boolean(v.clone()),
             PanelColumn::Id(v) => Self(Rc::new(Object::Column(Column::Integer(v.clone())))),
         }

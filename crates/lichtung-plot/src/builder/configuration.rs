@@ -3693,6 +3693,106 @@ impl Plot<crate::kind::Interaction> {
 }
 
 impl Plot<crate::kind::Waterfall> {
+    /// Set a uniform scalar baseline for all waterfall groups.
+    #[must_use]
+    pub fn base(mut self, value: f64) -> Self {
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        if let crate::input::PlotInput::Waterfall { input } = input {
+            match input {
+                crate::input::WaterfallInput::Deltas { base, .. } => *base = value,
+                crate::input::WaterfallInput::Stages { base, .. } => {
+                    *base = crate::input::WaterfallBase::Scalar(value);
+                }
+            }
+        }
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Bind a per-row real baseline column for staged waterfall plots.
+    ///
+    /// Every row belonging to the same series group (within a panel) must share one
+    /// unique finite baseline; different groups may carry different baselines.
+    #[must_use]
+    pub fn base_values(mut self, values: NumericValues) -> Self {
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        if let crate::input::PlotInput::Waterfall {
+            input: crate::input::WaterfallInput::Stages { base, .. },
+        } = input
+        {
+            *base = crate::input::WaterfallBase::Column(values);
+        } else {
+            self.description.payload_mut().waterfall_invalid_base_column = true;
+        }
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Attach the original bound column provenance for staged waterfall measures.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_measure_source(mut self, source: CategoryValues) -> Self {
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        if let crate::input::PlotInput::Waterfall {
+            input: crate::input::WaterfallInput::Stages { measure_source, .. },
+        } = input
+        {
+            *measure_source = Some(source);
+        }
+        self
+    }
+
+    /// Show or hide connector lines between consecutive stages of each series.
+    #[must_use]
+    pub fn connectors(mut self, visible: bool) -> Self {
+        self.description.payload_mut().waterfall_display.connectors = Some(visible);
+        self
+    }
+
+    /// Show or hide extra terminal total annotations and reference lines.
+    ///
+    /// Legacy `waterfall(category, delta, base)` defaults to `true`; staged
+    /// `waterfall_stages(...)` defaults to `false`.
+    #[must_use]
+    pub fn terminal_total(mut self, visible: bool) -> Self {
+        self.description
+            .payload_mut()
+            .waterfall_display
+            .terminal_total = Some(visible);
+        self
+    }
+
+    /// Show or hide explicit direction cues on waterfall bars.
+    ///
+    /// Single-series waterfalls default to `true`; multi-series staged waterfalls
+    /// encode series in bar color and default direction cues to `false`.
+    #[must_use]
+    pub fn direction_cues(mut self, visible: bool) -> Self {
+        self.description
+            .payload_mut()
+            .waterfall_display
+            .direction_cues = Some(visible);
+        self
+    }
+
+    /// Whether connector lines are shown.
+    #[must_use]
+    pub fn get_connectors(&self) -> bool {
+        self.description.waterfall_connectors()
+    }
+
+    /// Whether extra terminal total annotations and reference lines are shown.
+    #[must_use]
+    pub fn get_terminal_total(&self) -> bool {
+        self.description.waterfall_terminal_total()
+    }
+
+    /// Whether explicit direction cues are shown.
+    #[must_use]
+    pub fn get_direction_cues(&self) -> bool {
+        self.description.waterfall_direction_cues()
+    }
+
     /// Replace numeric presentation for window-eligible base and terminal totals.
     /// Verbatim names from [`Self::total_labels`] join the formatted number with one space.
     /// ```compile_fail

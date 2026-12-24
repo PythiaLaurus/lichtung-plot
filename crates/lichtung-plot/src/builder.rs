@@ -1063,9 +1063,31 @@ impl Plot<crate::kind::Any> {
         base: f64,
     ) -> Plot<crate::kind::Waterfall> {
         Self::new(PlotInput::Waterfall {
-            labels,
-            deltas,
-            base,
+            input: crate::input::WaterfallInput::Deltas {
+                labels,
+                deltas,
+                base,
+            },
+        })
+    }
+
+    /// Construct a staged waterfall plot with per-stage `relative`, `absolute`, and `total`
+    /// measures. Use `.series(...)` for independent per-series accumulation, and
+    /// `.base(...)` or `.base_values(...)` for uniform or per-group baselines.
+    #[must_use]
+    pub fn waterfall_stages(
+        category: CategoryValues,
+        value: NumericValues,
+        measure: Vec<crate::spec::WaterfallMeasure>,
+    ) -> Plot<crate::kind::Waterfall> {
+        Self::new(PlotInput::Waterfall {
+            input: crate::input::WaterfallInput::Stages {
+                category,
+                value,
+                measure: std::sync::Arc::from(measure),
+                measure_source: None,
+                base: crate::input::WaterfallBase::Scalar(0.0),
+            },
         })
     }
 

@@ -1339,9 +1339,30 @@ family_forward!(Raincloud, clear_hue_label_layout());
 family_forward!(Coefficient,reference_line(value:f64));
 family_forward!(Interaction,connectors(visible:bool));
 family_forward!(Interaction,styles(styles:impl IntoIterator<Item=InteractionStyle>));
+family_forward!(Waterfall,base(value:f64));
+family_forward!(Waterfall,connectors(visible:bool));
+family_forward!(Waterfall,terminal_total(visible:bool));
+family_forward!(Waterfall,direction_cues(visible:bool));
 family_forward!(Waterfall,total_format(format: impl Into<Option<NumericFormat>>));
 family_forward!(Waterfall,total_labels(labels:WaterfallLabels));
 family_forward!(Waterfall,total_text_layout(layout:TextLayout));
+impl PlotAdapter<'_, kind::Waterfall> {
+    /// Whether connector lines are shown.
+    #[must_use]
+    pub fn get_connectors(&self) -> bool {
+        self.plot.get_connectors()
+    }
+    /// Whether extra terminal total annotations and reference lines are shown.
+    #[must_use]
+    pub fn get_terminal_total(&self) -> bool {
+        self.plot.get_terminal_total()
+    }
+    /// Whether explicit direction cues are shown.
+    #[must_use]
+    pub fn get_direction_cues(&self) -> bool {
+        self.plot.get_direction_cues()
+    }
+}
 impl PlotAdapter<'_, kind::Density> {
     /// Read the grid sharing policy.
     #[must_use]

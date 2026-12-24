@@ -939,7 +939,7 @@ impl PlotDescription {
         self.payload.input.len()
     }
 
-    fn series_values(&self) -> Option<&crate::CategoryValues> {
+    pub(crate) fn series_values(&self) -> Option<&crate::CategoryValues> {
         self.payload
             .input
             .required_series()
@@ -1175,7 +1175,16 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud => Role::Value,
-                PlotKind::Waterfall => Role::Delta,
+                PlotKind::Waterfall => {
+                    if self
+                        .waterfall_input()
+                        .is_some_and(crate::input::WaterfallInput::is_stages)
+                    {
+                        Role::Value
+                    } else {
+                        Role::Delta
+                    }
+                }
                 _ => Role::Y,
             },
             HUE => Role::Hue,
@@ -1235,11 +1244,10 @@ impl PlotDescription {
                 Some(DataColumn::Numeric(estimate))
             }
             PlotInput::Coefficient { input, .. } => Some(DataColumn::Numeric(input.values())),
-            PlotInput::Interaction { condition, .. }
-            | PlotInput::Heatmap { x: condition, .. }
-            | PlotInput::Waterfall {
-                labels: condition, ..
-            } => Some(DataColumn::Category(condition)),
+            PlotInput::Interaction { condition, .. } | PlotInput::Heatmap { x: condition, .. } => {
+                Some(DataColumn::Category(condition))
+            }
+            PlotInput::Waterfall { input } => Some(DataColumn::Category(input.category())),
             PlotInput::Dumbbell {
                 category: condition,
                 ..
@@ -1311,10 +1319,8 @@ impl PlotDescription {
             }
             | PlotInput::Violin {
                 value: estimate, ..
-            }
-            | PlotInput::Waterfall {
-                deltas: estimate, ..
             } => Some(DataColumn::Numeric(estimate)),
+            PlotInput::Waterfall { input } => Some(DataColumn::Numeric(input.numeric())),
             PlotInput::Raincloud { input } => input
                 .samples_input()
                 .map(|(_, values)| DataColumn::Numeric(values)),
@@ -1542,8 +1548,15 @@ impl PlotDescription {
             PlotInput::Matrix { variables } => {
                 variables.columns().map(DataColumn::Numeric).collect()
             }
-            PlotInput::Waterfall { labels, deltas, .. } => {
-                vec![DataColumn::Category(labels), DataColumn::Numeric(deltas)]
+            PlotInput::Waterfall { input } => {
+                let mut cols = vec![
+                    DataColumn::Category(input.category()),
+                    DataColumn::Numeric(input.numeric()),
+                ];
+                if let Some(base_col) = input.base_column() {
+                    cols.push(DataColumn::Numeric(base_col));
+                }
+                cols
             }
             PlotInput::Drawing | PlotInput::Table(_) => Vec::new(),
         };
@@ -2329,11 +2342,38 @@ impl PlotDescription {
         })
     }
 
-    pub(crate) fn waterfall_base(&self) -> Option<f64> {
+    pub(crate) fn waterfall_input(&self) -> Option<&crate::input::WaterfallInput> {
         match self.payload.input.as_ref() {
-            PlotInput::Waterfall { base, .. } => Some(*base),
+            PlotInput::Waterfall { input } => Some(input),
             _ => None,
         }
+    }
+
+    pub(crate) fn waterfall_connectors(&self) -> bool {
+        self.payload.waterfall_display.connectors.unwrap_or(true)
+    }
+
+    pub(crate) fn waterfall_terminal_total(&self) -> bool {
+        self.payload
+            .waterfall_display
+            .terminal_total
+            .unwrap_or_else(|| {
+                !self
+                    .waterfall_input()
+                    .is_some_and(crate::input::WaterfallInput::is_stages)
+            })
+    }
+
+    pub(crate) fn waterfall_direction_cues(&self) -> bool {
+        self.payload
+            .waterfall_display
+            .direction_cues
+            .unwrap_or_else(|| {
+                !(self
+                    .waterfall_input()
+                    .is_some_and(crate::input::WaterfallInput::is_stages)
+                    && self.series_values().is_some())
+            })
     }
 
     /// Caller-owned waterfall annotation labels, if configured.

@@ -3722,6 +3722,18 @@ appending the receiving total. Block appearance covers the complete total,
 but a name's inline appearance and description never extend to the formatted
 number. `total_format` remains a separate numeric request.
 
+Staged waterfalls bind through `nd::Waterfall::stages` / `stages_from_data`
+and `pl::Waterfall::stages` / `stages_from_data`, reusing `PlotAdapter::series`
+(`kind::Series`), `.base(...)`, `.base_values(...)`, `.connectors(...)`,
+`.terminal_total(...)`, and `.direction_cues(...)`. Full recipes encode staged
+inputs under `plot.input.stages` (`category`, `value`, `measure`, and either scalar
+`base` or per-row `baseline`) alongside `plot.series` and the optional display
+flags `waterfall_connectors`, `waterfall_terminal_total`, and
+`waterfall_direction_cues` (also supported in Style recipes). Rebinding validates
+`measure` strictly against `"relative"`, `"absolute"`, and `"total"`, converts
+`value` in difference units and `baseline` in position units, and preserves
+original keys and per-series accumulation.
+
 For a Heatmap style:
 
 ```toml

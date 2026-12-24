@@ -191,22 +191,14 @@ pub(crate) fn prepare_pair_axes(
     prepare_category_pair(build, ranges, [x_categories, y_categories])
 }
 
-// Stage occurrences are rows, not distinct levels. The two total labels
-// have no input rows and never participate in this axis.
+// Stage occurrences are rows in legacy delta mode, and distinct declared stages
+// in staged mode. Total shelf labels have no input rows and never participate in this axis.
 fn waterfall_pair(
     panel: &PlotRegistrationBuild<'_>,
     data: crate::data::PlotData<'_, '_>,
+    facet: Option<crate::data::FacetAxisSources<'_>>,
 ) -> Result<(PreparedAxesOwner, PreparedFamily), Error> {
-    let (marks, raw) = crate::plots::waterfall::prepare(panel.source, data)?;
-    let labels = panel
-        .source
-        .automatic_axis_category_values(PlotKind::Waterfall, false)
-        .ok_or_else(|| Error::Data("Waterfall stage column missing".into()))?;
-    let keys = crate::data::source::collect_source((0..raw.len()).map(|slot| {
-        labels
-            .key_at(data.row_index(slot))
-            .ok_or_else(|| Error::Data("Waterfall stage key missing".into()))
-    }))?;
+    let (marks, raw, keys) = crate::plots::waterfall::prepare_scoped(panel.source, data, facet)?;
     let source_displays =
         crate::data::source::collect_source(raw.iter().zip(&keys).map(|(level, key)| {
             panel
@@ -387,7 +379,12 @@ pub(crate) fn prepare_plot_registration(
             Ok(PreparedFamily::Drawing(marks))
         }
         PlotKind::Waterfall => {
-            let (axes, family) = waterfall_pair(panel, data)?;
+            let (axes, family) = waterfall_pair(panel, data, None)?;
+            if let PreparedFamily::Waterfall(ref marks) = family {
+                if let Some(categorical) = panel.categorical.as_mut() {
+                    categorical.set_local_hues(marks.series.clone())?;
+                }
+            }
             panel.axes = Some(axes);
             Ok(family)
         }
@@ -1257,7 +1254,12 @@ pub(crate) fn prepare_registered(
                     PreparedFamily::Beeswarm(marks)
                 }
                 PlotKind::Waterfall => {
-                    let (axes, family) = waterfall_pair(panel, data)?;
+                    let (axes, family) = waterfall_pair(panel, data, Some(facet))?;
+                    if let PreparedFamily::Waterfall(ref marks) = family {
+                        if let Some(categorical) = panel.categorical.as_mut() {
+                            categorical.set_local_hues(marks.series.clone())?;
+                        }
+                    }
                     panel.axes = Some(axes);
                     family
                 }

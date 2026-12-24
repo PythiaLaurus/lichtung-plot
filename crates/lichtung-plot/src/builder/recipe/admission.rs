@@ -269,6 +269,14 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
     .collect()
 }
 
+const WATERFALL_FIELDS: &[&str] = &[
+    "waterfall_labels",
+    "waterfall_connectors",
+    "waterfall_terminal_total",
+    "waterfall_direction_cues",
+    "total_format",
+];
+
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
     permissions.extend([
@@ -363,10 +371,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             kind == PlotKind::Interaction,
             &["interaction_connectors", "interaction_styles"],
         ),
-        (
-            kind == PlotKind::Waterfall,
-            &["waterfall_labels", "total_format"],
-        ),
+        (kind == PlotKind::Waterfall, WATERFALL_FIELDS),
     ]);
     permissions
 }

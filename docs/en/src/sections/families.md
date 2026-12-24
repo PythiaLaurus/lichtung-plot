@@ -41,7 +41,7 @@ source walkthrough in this guide:
 | `marginal` | Two numeric variables shown jointly with marginal distributions | [Joint measurements](#joint-measurements) |
 | `matrix` | Scatter matrix of named numeric variables, not arbitrary cells | [Multivariate assay](#multivariate-assay) |
 | `beeswarm` | Packed points on categorical rows, optionally colored by a fixed color or numeric variable | [Composition profiles](#composition-profiles) |
-| `waterfall` | Ordered positive and negative deltas from an explicit starting total | [Ordered processes](#ordered-processes) |
+| `waterfall` | Ordered positive and negative deltas from an explicit starting total, or multi-series staged measures (`relative`, `absolute`, `total`) | [Ordered processes](#ordered-processes) |
 
 Each family defines which data channels are required; optional hue, group or
 color settings cannot stand in for them. A stacked bar, for example, needs both
@@ -49,6 +49,39 @@ a category and a component/series label, whereas a beeswarm needs a categorical
 row and a numeric position. When you supply geometry such as bin heights or
 raincloud summaries, the renderer draws those values directly; it does not
 rerun an analysis to compute them.
+
+#### Staged and multi-series waterfalls
+
+Use `Plot::waterfall_stages(category, value, measures)` (or Python
+`waterfall(category=..., value=..., measure=..., series=..., base=...)`,
+`nd::Waterfall::stages(c, v, m)`, `pl::Waterfall::stages_from_data(&df, "stage", "v", "measure")`)
+when stages combine `relative` deltas, `absolute` balance resets, and `total`
+subtotals, optionally across independent `.series(...)` groups with scalar
+`.base(...)` or per-row `.base_values(...)` baselines:
+
+```rust
+use lichtung_plot::{plots::WaterfallMeasure as M, CategoryValues, NumericValues, Plot};
+
+let plot = Plot::waterfall_stages(
+    CategoryValues::new("stage", ["Start", "Sub", "Reset", "Adjust", "Final"])?,
+    NumericValues::nullable("v", [Some(3.0), None, Some(10.0), Some(-2.0), None]),
+    vec![M::Relative, M::Total, M::Absolute, M::Relative, M::Total],
+)
+.base(5.0)
+.connectors(true)
+.terminal_total(false);
+```
+
+```python
+import lichtung_plot as lp
+
+plot = lp.waterfall(
+    category=["Start", "Sub", "Reset", "Adjust", "Final"],
+    value=[3.0, None, 10.0, -2.0, None],
+    measure=["relative", "total", "absolute", "relative", "total"],
+    base=5.0,
+).connectors(True).terminal_total(False)
+```
 
 ### Mixing families and arranging plots
 

@@ -770,11 +770,12 @@ impl<'a, 'r> Group<'a, 'r> {
             shape,
             upstream: Vec::new(),
         };
+        let kind = self.axes.map(|(kind, _)| kind);
         let axis = self.axes.and_then(|(kind, axes)| {
             super::measurements::input_axis(kind, key).map(|side| axes[side])
         });
         requirement
-            .set_measurement_axis(axis, key)
+            .set_measurement_axis(kind, axis, key)
             .map_err(|e| requirement.context(e))?;
         self.requirements.push(requirement.clone());
         Ok(Some(requirement))

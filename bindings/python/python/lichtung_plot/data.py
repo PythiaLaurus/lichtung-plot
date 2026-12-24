@@ -311,6 +311,7 @@ class DataValueType(_Enum):
     AXIS = "axis"
     ARRAY = "array"
     ESTIMATE_STATUSES = "estimate_statuses"
+    MEASURES = "measures"
     EVALUATION_GRID = "evaluation_grid"
     HISTOGRAM_KDE = "histogram_kde"
     HISTOGRAM_GEOMETRY = "histogram_geometry"
@@ -393,6 +394,7 @@ class DurationUnit(_Enum):
 
 RawKey: _TypeAlias = str | int | bool | float | tuple["RawKey", ...] | _date | Date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
 EstimateStatus: _TypeAlias = _Literal["estimated", "not_estimable"]
+WaterfallMeasure: _TypeAlias = _Literal["relative", "absolute", "total"]
 KeyValues: _TypeAlias = CategoryValues | RawKeyValues
 
 DataSelector: _TypeAlias = DataRole | DataRoleRef | str
@@ -403,11 +405,11 @@ if _TYPE_CHECKING:
     from .plots import BarSpacing, Baseline, HistogramGeometry, HistogramKde, MarkWidth, RaincloudGeometry
     from ._native import Color, Text
 
-DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus]
+DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus, WaterfallMeasure]
 NativeDataValue: _TypeAlias = _Union[
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
-    tuple[EstimateStatus, ...], VariableValues, KeyColumns, EvaluationGrid,
+    tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "Alpha",
     "MarkWidth", "Baseline", "BarSpacing",
 ]
@@ -535,6 +537,7 @@ __all__ = [
     "DataSourceInfo",
     "DataSourceRef",
     "EstimateStatus",
+    "WaterfallMeasure",
     "RawKeyValues",
     "Date",
     "DateValues",

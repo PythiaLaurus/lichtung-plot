@@ -296,6 +296,8 @@ if TYPE_CHECKING:
     _BarBaselineInput: TypeAlias = Baseline | _BarQuantityInput
     _BarMatrixInput: TypeAlias = _NumericRectangle
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
+    _WaterfallMeasure: TypeAlias = Literal["relative", "absolute", "total"]
+    _MeasureInput: TypeAlias = str | Sequence[_WaterfallMeasure] | _Array | _Series | _SingleColumn | _native.CategoryValues | ColumnSelector
     _PositionColumn: TypeAlias = _CategoryInput | _NumericInput
     _LabelInput: TypeAlias = (
         _CategoryInput | _native.TextValues | list[Text] | list[Text | None]
@@ -4551,10 +4553,42 @@ class Beeswarm(
 
 class Waterfall(
     _StatResult,
-    _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _FillAlpha, Plot,
+    _SeriesRole, _CategoricalScale, _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def base(self, value: float | _NumericInput) -> Waterfall:
+        """Set a uniform scalar baseline or bind a per-row baseline column (staged mode)."""
+        self._owner.waterfall_base(value)
+        return self
+
+    def connectors(self, visible: bool = True) -> Waterfall:
+        """Show or hide connector lines between consecutive stages of each series."""
+        self._owner.connectors(visible)
+        return self
+
+    def terminal_total(self, visible: bool = True) -> Waterfall:
+        """Show or hide extra terminal total annotations and reference lines."""
+        self._owner.terminal_total(visible)
+        return self
+
+    def direction_cues(self, visible: bool = True) -> Waterfall:
+        """Show or hide explicit direction cues on waterfall bars."""
+        self._owner.direction_cues(visible)
+        return self
+
+    def get_connectors(self) -> bool:
+        """Whether connector lines are shown."""
+        return self._owner.get_connectors()
+
+    def get_terminal_total(self) -> bool:
+        """Whether extra terminal total annotations and reference lines are shown."""
+        return self._owner.get_terminal_total()
+
+    def get_direction_cues(self) -> bool:
+        """Whether explicit direction cues are shown."""
+        return self._owner.get_direction_cues()
 
     @overload
     def total_labels(self, base: _native.WaterfallLabels) -> Waterfall: ...
@@ -5953,12 +5987,37 @@ def beeswarm(
     )).native_scale(native_scale)
 
 
+@overload
 def waterfall(
     data: _DataSource | None = None, *, category: _CategoryInput,
     delta: _NumericInput, base: float,
+) -> Waterfall: ...
+
+
+@overload
+def waterfall(
+    data: _DataSource | None = None, *, category: _CategoryInput,
+    value: _NumericInput, measure: _MeasureInput,
+    series: _CategoryInput | None = None, base: float | _NumericInput = 0.0,
+) -> Waterfall: ...
+
+
+def waterfall(
+    data: _DataSource | None = None, *, category: _CategoryInput,
+    delta: _NumericInput | None = None,
+    value: _NumericInput | None = None,
+    measure: _MeasureInput | None = None,
+    series: _CategoryInput | None = None,
+    base: float | _NumericInput | None = None,
 ) -> Waterfall:
     return Waterfall._from_owner(_native._PlotOwner.waterfall(
-        data, category=category, delta=delta, base=base,
+        data,
+        category=category,
+        delta=delta,
+        value=value,
+        measure=measure,
+        series=series,
+        base=base,
     ))
 
 

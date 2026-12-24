@@ -1858,6 +1858,7 @@ impl<'v> FamilyRef<'v> {
         match self {
             Self::Bars { marks, .. } => Some(&marks.series),
             Self::Distribution { marks, .. } => marks.positioned_groups(),
+            Self::Waterfall(marks) => marks.positioned_groups(),
             _ => None,
         }
     }

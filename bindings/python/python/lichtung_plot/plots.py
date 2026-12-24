@@ -2,6 +2,7 @@
 
 from enum import Enum as _Enum
 
+from .data import WaterfallMeasure
 from ._native import (
     BarSpacing,
     Baseline,
@@ -138,6 +139,7 @@ __all__ = [
     "TableField",
     "HeatmapNullRowAnnotation",
     "WaterfallLabels",
+    "WaterfallMeasure",
     "PlotKind",
     "RaincloudGeometry",
     "BoxSummary",

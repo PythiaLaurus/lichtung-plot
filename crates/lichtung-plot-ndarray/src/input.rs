@@ -1367,3 +1367,208 @@ impl<B: AxisInput> GapInput for (GapUnit, B) {
         spacing.map_err(|error| crate::error::binding(role, error.to_string()))
     }
 }
+
+/// Waterfall stage measures: typed `WaterfallMeasure` slices or categorical string inputs.
+pub trait MeasureInput: sealed::Sealed + Sized {
+    #[doc(hidden)]
+    fn bind_measures(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )>;
+}
+
+fn parse_measure_categories(
+    cats: CategoryValues,
+    role: &'static str,
+    category: &CategoryValues,
+) -> BindingResult<(
+    Vec<lichtung_plot::plots::WaterfallMeasure>,
+    Option<CategoryValues>,
+)> {
+    let mut out = Vec::with_capacity(cats.len());
+    for i in 0..cats.len() {
+        let stage = match category.key_values() {
+            lichtung_plot::data::KeyValues::Raw(raw) => raw.get(i).map(|k| format!("{k:?}")),
+            lichtung_plot::data::KeyValues::Strings(s) => {
+                s.get(i).flatten().map(|k| format!("{k:?}"))
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| format!("row {i}"));
+        let raw = cats.get(i).flatten().ok_or_else(|| {
+            binding(
+                role,
+                format!("missing waterfall measure at stage {stage} (row {i})"),
+            )
+        })?;
+        let m = lichtung_plot::plots::WaterfallMeasure::parse(raw).ok_or_else(|| {
+            binding(
+                role,
+                format!(
+                    "unknown waterfall measure {raw:?} at stage {stage} (row {i}); expected 'relative', 'absolute', or 'total'"
+                ),
+            )
+        })?;
+        out.push(m);
+    }
+    Ok((out, Some(cats)))
+}
+
+impl sealed::Sealed for Vec<lichtung_plot::plots::WaterfallMeasure> {}
+impl MeasureInput for Vec<lichtung_plot::plots::WaterfallMeasure> {
+    fn bind_measures(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self, None))
+    }
+}
+impl sealed::Sealed for &[lichtung_plot::plots::WaterfallMeasure] {}
+impl MeasureInput for &[lichtung_plot::plots::WaterfallMeasure] {
+    fn bind_measures(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self.to_vec(), None))
+    }
+}
+impl sealed::Sealed for &Vec<lichtung_plot::plots::WaterfallMeasure> {}
+impl MeasureInput for &Vec<lichtung_plot::plots::WaterfallMeasure> {
+    fn bind_measures(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self.clone(), None))
+    }
+}
+impl<const N: usize> sealed::Sealed for [lichtung_plot::plots::WaterfallMeasure; N] {}
+impl<const N: usize> MeasureInput for [lichtung_plot::plots::WaterfallMeasure; N] {
+    fn bind_measures(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self.to_vec(), None))
+    }
+}
+impl<const N: usize> sealed::Sealed for &[lichtung_plot::plots::WaterfallMeasure; N] {}
+impl<const N: usize> MeasureInput for &[lichtung_plot::plots::WaterfallMeasure; N] {
+    fn bind_measures(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        Ok((self.to_vec(), None))
+    }
+}
+impl MeasureInput for usize {
+    fn bind_measures(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        let cats = self.bind_category(source, role)?;
+        parse_measure_categories(cats, role, category)
+    }
+}
+impl MeasureInput for CategoryValues {
+    fn bind_measures(
+        self,
+        _: Option<&dyn ArraySource>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        parse_measure_categories(self, role, category)
+    }
+}
+impl MeasureInput for ArrayView1<'_, &str> {
+    fn bind_measures(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        let cats = self.bind_category(source, role)?;
+        parse_measure_categories(cats, role, category)
+    }
+}
+impl MeasureInput for ArrayView1<'_, String> {
+    fn bind_measures(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        let cats = self.bind_category(source, role)?;
+        parse_measure_categories(cats, role, category)
+    }
+}
+impl MeasureInput for (ArrayView1<'_, &str>, ArrayView1<'_, bool>) {
+    fn bind_measures(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        let cats = self.bind_category(source, role)?;
+        parse_measure_categories(cats, role, category)
+    }
+}
+impl MeasureInput for (ArrayView1<'_, String>, ArrayView1<'_, bool>) {
+    fn bind_measures(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        category: &CategoryValues,
+    ) -> BindingResult<(
+        Vec<lichtung_plot::plots::WaterfallMeasure>,
+        Option<CategoryValues>,
+    )> {
+        let cats = self.bind_category(source, role)?;
+        parse_measure_categories(cats, role, category)
+    }
+}

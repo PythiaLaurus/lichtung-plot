@@ -372,7 +372,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar], $config => $body)
     };
     (Series, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud], $config => $body)
+        prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
@@ -1662,10 +1662,15 @@ owner_api! {
         fn beeswarm(
             category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, color: Option<&Bound<'_, PyAny>>,
         ) => Beeswarm, BeeswarmArgs { category, value, color };
-        #[pyo3(signature = (data=None, *, category, delta, base))]
+        #[pyo3(signature = (data=None, *, category, delta=None, value=None, measure=None, series=None, base=None))]
         fn waterfall(
-            category: &Bound<'_, PyAny>, delta: &Bound<'_, PyAny>, base: &Bound<'_, PyAny>,
-        ) => Waterfall, WaterfallArgs { category, delta, base };
+            category: &Bound<'_, PyAny>,
+            delta: Option<&Bound<'_, PyAny>>,
+            value: Option<&Bound<'_, PyAny>>,
+            measure: Option<&Bound<'_, PyAny>>,
+            series: Option<&Bound<'_, PyAny>>,
+            base: Option<&Bound<'_, PyAny>>,
+        ) => Waterfall, WaterfallArgs { category, delta, value, measure, series, base };
     }
     inputs (slf, native, config, roots) {
         fn hue_cells(values: &Bound<'_, PyAny>): Hue => input::hue_cells(config, roots, values);
@@ -2362,7 +2367,9 @@ owner_api! {
         show_markers: Markers;
         x_reversed: NumericX;
         y_reversed: NumericY;
-        connectors: Interaction;
+        connectors: Connectors;
+        terminal_total: Waterfall;
+        direction_cues: Waterfall;
         annotations: Heatmap;
         estimate_labels: Coefficient;
     }
@@ -6005,6 +6012,55 @@ owner_api! {
         Self::update(slf, |native| {
             map_capability!(Heatmap, native, plot => plot.heatmap_null_row_annotation(annotation))
         })
+    }
+
+    fn waterfall_base(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        if !value.is_instance_of::<pyo3::types::PyBool>()
+            && (value.is_instance_of::<pyo3::types::PyFloat>()
+                || value.is_instance_of::<pyo3::types::PyInt>())
+        {
+            let scalar: f64 = value.extract()?;
+            return Self::update(slf, |native| {
+                map_capability!(Waterfall, native, plot => plot.base(scalar))
+            });
+        }
+        Self::prepare_input(slf, |native, roots| match native {
+            NativePlot::Waterfall(config) => input::waterfall_base(config, roots, value)
+                .map(|prepared| PreparedPlot::new(prepared, NativePlot::Waterfall)),
+            _ => Err(PyTypeError::new_err(
+                "base() is only supported on Waterfall",
+            )),
+        })
+    }
+
+    fn get_connectors(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Waterfall(config) => Ok(config.native.get_connectors()),
+            _ => Err(PyTypeError::new_err(
+                "get_connectors() requires a Waterfall plot",
+            )),
+        }
+    }
+
+    fn get_terminal_total(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Waterfall(config) => Ok(config.native.get_terminal_total()),
+            _ => Err(PyTypeError::new_err(
+                "get_terminal_total() requires a Waterfall plot",
+            )),
+        }
+    }
+
+    fn get_direction_cues(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Waterfall(config) => Ok(config.native.get_direction_cues()),
+            _ => Err(PyTypeError::new_err(
+                "get_direction_cues() requires a Waterfall plot",
+            )),
+        }
     }
 
     fn total_labels(

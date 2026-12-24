@@ -1452,10 +1452,40 @@ impl<'a> RoleInventory<'a> {
                     self.numeric(Role::Color, values);
                 }
             }
-            PlotInput::Waterfall { labels, deltas, .. } => {
-                self.category(Role::Category, labels);
-                self.numeric(Role::Delta, deltas);
-            }
+            PlotInput::Waterfall { input } => match input {
+                crate::input::WaterfallInput::Deltas { labels, deltas, .. } => {
+                    self.category(Role::Category, labels);
+                    self.numeric(Role::Delta, deltas);
+                }
+                crate::input::WaterfallInput::Stages {
+                    category,
+                    value,
+                    measure,
+                    measure_source,
+                    base,
+                } => {
+                    self.category(Role::Category, category);
+                    self.numeric(Role::Value, value);
+                    let mut component = DataComponentInfo::captured_at(
+                        vec![],
+                        &DataPayload::Measures(std::sync::Arc::clone(measure)),
+                    )
+                    .expect("measures component");
+                    if let Some(source) = measure_source {
+                        let cat_info = DataComponentInfo::category(vec![], source);
+                        component = component.with_source_from(cat_info);
+                    }
+                    self.simple(
+                        Role::Measure,
+                        DataPayload::Measures(std::sync::Arc::clone(measure)),
+                        component,
+                        measure.len(),
+                    );
+                    if let crate::input::WaterfallBase::Column(baseline) = base {
+                        self.numeric(Role::Baseline, baseline);
+                    }
+                }
+            },
             PlotInput::Drawing | PlotInput::Table(_) => {}
         }
     }
@@ -1606,6 +1636,10 @@ impl<'a> RoleInventory<'a> {
                         .ok_or_else(unsupported)?
                         .clone()
                         .into(),
+                ),
+                DataPayload::Measures(v) => PanelColumn::Measures(
+                    std::sync::Arc::clone(v),
+                    crate::data::VectorSource::direct(v.len()),
                 ),
                 DataPayload::Boolean(v) => PanelColumn::Boolean(v.clone()),
                 DataPayload::RawKeys(v) => PanelColumn::Category(v.to_categories()?),

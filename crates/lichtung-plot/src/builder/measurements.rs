@@ -150,8 +150,8 @@ impl PlotInput {
             }
             | P::Dumbbell { left: values, .. }
             | P::Beeswarm { value: values, .. }
-            | P::Waterfall { deltas: values, .. }
             | P::StackedHorizontalBar { value: values, .. } => [Some(values), None],
+            P::Waterfall { input } => [Some(input.numeric()), None],
             P::Coefficient { input, .. } => [Some(input.values()), None],
             P::HorizontalBar { input, .. } => [input.position_column(), None],
             P::Bar { input, .. } => [None, input.position_column()],
@@ -260,6 +260,13 @@ impl PlotDescription {
     /// Original operand, independent of any derived vertical coordinate.
     pub(crate) fn input_unit(&self, side: usize) -> Option<&Unit> {
         self.declared_input_unit(side)
+            .or_else(|| {
+                if side == 0 {
+                    self.waterfall_input()?.base_column()?.get_unit()
+                } else {
+                    None
+                }
+            })
             .or_else(|| self.input_measurement(side)?.get_unit())
             .or_else(|| {
                 if self.distribution_height_side() == Some(side) {
@@ -395,6 +402,19 @@ impl PlotDescription {
                 column.converter_to(&declared.difference()?)?;
             } else if !column.accepts_declaration(declared) {
                 return Err(Error::Data(format!("{axis} source unit {} conflicts with column {}; use {axis}_target_unit to convert", declared.expression(), column.expression()).into()));
+            }
+        }
+        if side == 0 {
+            if let (Some(declared), Some(base_col)) = (
+                self.source_unit(side),
+                self.waterfall_input()
+                    .and_then(crate::input::WaterfallInput::base_column),
+            ) {
+                if let Some(base_unit) = base_col.get_unit() {
+                    if !base_unit.accepts_declaration(declared) {
+                        return Err(Error::Data(format!("{axis} source unit {} conflicts with baseline column {}; use {axis}_target_unit to convert", declared.expression(), base_unit.expression()).into()));
+                    }
+                }
             }
         }
         // A supplied density can use a different physical measure after

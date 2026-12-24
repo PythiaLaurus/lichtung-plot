@@ -138,6 +138,7 @@ pub(crate) enum Column {
     Category(CategoryValues),
     TextValues(TextValues),
     EstimateStatus(Arc<EstimateStatusBinding>),
+    Measures(Arc<[super::WaterfallMeasure]>, VectorSource),
     Boolean(BooleanValues),
     Id(IntegerValues),
 }
@@ -152,6 +153,7 @@ pub(crate) enum PanelColumnKind {
     Category,
     TextValues,
     EstimateStatus,
+    Measures,
     Boolean,
     Id,
 }
@@ -179,6 +181,8 @@ pub(crate) const ORIGINAL_PANEL_ROLES: &[(DataRole, &[PanelColumnKind])] = &[
     (DataRole::Left, &[PanelColumnKind::Numeric]),
     (DataRole::Right, &[PanelColumnKind::Numeric]),
     (DataRole::Delta, &[PanelColumnKind::Numeric]),
+    (DataRole::Baseline, &[PanelColumnKind::Numeric]),
+    (DataRole::Measure, &[PanelColumnKind::Measures]),
     (DataRole::Fill, &[PanelColumnKind::Numeric]),
     (DataRole::Color, &[PanelColumnKind::Numeric]),
     (DataRole::PointSize, &[PanelColumnKind::Numeric]),
@@ -290,6 +294,7 @@ impl Column {
             Self::Category(v) => v.vector_source(),
             Self::TextValues(v) => &v.source,
             Self::EstimateStatus(v) => v.vector_source(),
+            Self::Measures(_, source) => source,
             Self::Boolean(v) => v.vector_source(),
             Self::Id(v) => v.vector_source(),
         }
@@ -304,6 +309,7 @@ impl Column {
             Self::Category(v) => v.len(),
             Self::TextValues(v) => v.len(),
             Self::EstimateStatus(v) => v.statuses().len(),
+            Self::Measures(v, _) => v.len(),
             Self::Boolean(v) => v.len(),
             Self::Id(v) => v.len(),
         }
@@ -318,6 +324,7 @@ impl Column {
             Self::Category(_) => PanelColumnKind::Category,
             Self::TextValues(_) => PanelColumnKind::TextValues,
             Self::EstimateStatus(_) => PanelColumnKind::EstimateStatus,
+            Self::Measures(_, _) => PanelColumnKind::Measures,
             Self::Boolean(_) => PanelColumnKind::Boolean,
             Self::Id(_) => PanelColumnKind::Id,
         }
@@ -332,6 +339,7 @@ impl Column {
             Self::Category(v) => (v.field_key(), v.original_name()),
             Self::TextValues(v) => (v.field_key(), v.name()),
             Self::EstimateStatus(v) => v.field(),
+            Self::Measures(_, _) => (None, "measure"),
             Self::Boolean(v) => (v.field_key(), v.name()),
             Self::Id(v) => (v.field_key(), v.name()),
         };
@@ -346,6 +354,18 @@ impl Column {
             Self::Date(v) => Self::Date(v.project(indices, rows)?),
             Self::TextValues(v) => Self::TextValues(v.project(indices, rows)?),
             Self::EstimateStatus(v) => Self::EstimateStatus(source_arc(v.project(indices, rows)?)?),
+            Self::Measures(v, _) => {
+                let projected: Vec<super::WaterfallMeasure> = indices
+                    .iter()
+                    .map(|&i| {
+                        v.get(i).copied().ok_or_else(|| {
+                            Error::Render("panel measure projection index out of range".into())
+                        })
+                    })
+                    .collect::<Result<_>>()?;
+                let len = projected.len();
+                Self::Measures(Arc::from(projected), VectorSource::direct(len))
+            }
             Self::Instant(v) => Self::Instant(v.project(indices, rows)?),
             Self::Duration(v) => Self::Duration(v.project(indices, rows)?),
             Self::Id(v) => Self::Id(v.project(indices, rows)?),
@@ -813,7 +833,7 @@ impl PanelInputs {
             let kind = match column {
                 Column::Numeric(_) => Type::Numeric,
                 Column::Date(_) | Column::Instant(_) | Column::Duration(_) => Type::Key,
-                Column::Category(_) => Type::Category,
+                Column::Category(_) | Column::Measures(_, _) => Type::Category,
                 Column::TextValues(_) => Type::TextValues,
                 Column::EstimateStatus(v) => v.binding_type(),
                 Column::Boolean(_) => Type::Boolean,
@@ -914,6 +934,9 @@ impl PanelInputs {
                 Column::EstimateStatus(v) => {
                     Column::EstimateStatus(source_arc((**v).clone().retain(source, 1, None)?)?)
                 }
+                Column::Measures(v, _) => {
+                    Column::Measures(Arc::clone(v), VectorSource::new(source))
+                }
                 Column::Boolean(v) => Column::Boolean(v.clone().with_source(source)?),
                 Column::Id(v) => Column::Id(v.clone().with_source(source)?),
             })
@@ -941,6 +964,7 @@ impl PanelInputs {
                 Column::Boolean(v) => DataPayload::Boolean(v.clone()),
                 Column::TextValues(v) => DataPayload::TextValues(v.clone()),
                 Column::EstimateStatus(v) => DataPayload::EstimateStatuses(v.shared_statuses()),
+                Column::Measures(v, _) => DataPayload::Measures(Arc::clone(v)),
                 Column::Id(v) => DataPayload::Integer(v.clone()),
             };
             let component = match &column {
@@ -1128,6 +1152,17 @@ impl PanelData {
     pub fn boolean(&self, selector: impl Into<DataSelector>) -> Result<BooleanValues> {
         self.values(selector)?
             .boolean()
+            .map_err(|e| at_panel(e, &self.path))
+    }
+
+    /// Read waterfall stage measures.
+    pub fn measures(
+        &self,
+        selector: impl Into<DataSelector>,
+    ) -> Result<Vec<super::WaterfallMeasure>> {
+        self.values(selector)?
+            .measures()
+            .map(<[super::WaterfallMeasure]>::to_vec)
             .map_err(|e| at_panel(e, &self.path))
     }
 

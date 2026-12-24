@@ -790,9 +790,69 @@ pub(crate) fn read(
             let base = field(group.fields, "base", Some(0.0))?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Waterfall {
-                    labels: labels.category(resolver)?,
-                    deltas: deltas.numeric(resolver)?,
-                    base,
+                    input: crate::input::WaterfallInput::Deltas {
+                        labels: labels.category(resolver)?,
+                        deltas: deltas.numeric(resolver)?,
+                        base,
+                    },
+                })
+            }))
+        }
+        (PlotKind::Waterfall, "stages") => {
+            let mut group = group!()?;
+            let category = group.required("category", Category)?;
+            let value = group.required("value", Numeric)?;
+            let measure = group.required("measure", Category)?;
+            let base_scalar = group
+                .fields
+                .get("base")
+                .map(|item| f64::decode(item, None))
+                .transpose()?;
+            let baseline = group.optional("baseline", Numeric)?;
+            if base_scalar.is_some() && baseline.is_some() {
+                return Err(invalid(
+                    "waterfall stages input accepts either scalar base or baseline column, not both",
+                ));
+            }
+            Ok(Box::new(move |resolver| {
+                let category = category.category(resolver)?;
+                let value = value.numeric(resolver)?;
+                let measure_cats = measure.category(resolver)?;
+                let mut parsed = Vec::with_capacity(measure_cats.len());
+                for i in 0..measure_cats.len() {
+                    let raw = measure_cats.get(i).flatten().ok_or_else(|| {
+                        let stage = category.key_at(i);
+                        crate::Error::Data(
+                            format!(
+                                "waterfall_stages: missing measure at stage {stage:?} (row {i})"
+                            )
+                            .into(),
+                        )
+                    })?;
+                    let m = crate::spec::WaterfallMeasure::parse(raw).ok_or_else(|| {
+                        let stage = category.key_at(i);
+                        crate::Error::Data(
+                            format!(
+                                "waterfall_stages: unknown measure {raw:?} at stage {stage:?} (row {i}); expected 'relative', 'absolute', or 'total'"
+                            )
+                            .into(),
+                        )
+                    })?;
+                    parsed.push(m);
+                }
+                let base = if let Some(col) = &baseline {
+                    crate::input::WaterfallBase::Column(col.numeric(resolver)?)
+                } else {
+                    crate::input::WaterfallBase::Scalar(base_scalar.unwrap_or(0.0))
+                };
+                Ok(PlotInput::Waterfall {
+                    input: crate::input::WaterfallInput::Stages {
+                        category,
+                        value,
+                        measure: std::sync::Arc::from(parsed),
+                        measure_source: Some(measure_cats),
+                        base,
+                    },
                 })
             }))
         }
@@ -1613,16 +1673,44 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
             Ok(group_record("samples", fields))
         }
-        PlotInput::Waterfall {
-            labels,
-            deltas,
-            base,
-        } => {
-            put!("deltas", "labels", labels, category);
-            put!("deltas", "deltas", deltas, numeric);
-            fields.insert("base", base.encode());
-            Ok(group_record("deltas", fields))
-        }
+        PlotInput::Waterfall { input } => match input {
+            crate::input::WaterfallInput::Deltas {
+                labels,
+                deltas,
+                base,
+            } => {
+                put!("deltas", "labels", labels, category);
+                put!("deltas", "deltas", deltas, numeric);
+                fields.insert("base", base.encode());
+                Ok(group_record("deltas", fields))
+            }
+            crate::input::WaterfallInput::Stages {
+                category,
+                value,
+                measure,
+                measure_source,
+                base,
+            } => {
+                put!("stages", "category", category, category);
+                put!("stages", "value", value, numeric);
+                if let Some(src) = measure_source {
+                    put!("stages", "measure", src, category);
+                } else {
+                    let synthesized =
+                        crate::CategoryValues::new("measure", measure.iter().map(|m| m.as_str()))?;
+                    put!("stages", "measure", &synthesized, category);
+                }
+                match base {
+                    crate::input::WaterfallBase::Scalar(b) => {
+                        fields.insert("base", b.encode());
+                    }
+                    crate::input::WaterfallBase::Column(col) => {
+                        put!("stages", "baseline", col, numeric);
+                    }
+                }
+                Ok(group_record("stages", fields))
+            }
+        },
         PlotInput::Table(data) => super::table::capture_input(data, context, path),
         PlotInput::Drawing => Ok(group_record("blank", fields)),
     }

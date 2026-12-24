@@ -11,6 +11,60 @@ use crate::{
     CategoryValues, NumericValues,
 };
 
+/// Baseline specification for staged waterfall plots.
+#[derive(Debug, Clone)]
+pub(crate) enum WaterfallBase {
+    Scalar(f64),
+    Column(NumericValues),
+}
+
+/// Closed semantic input for waterfall plots.
+#[derive(Debug, Clone)]
+pub(crate) enum WaterfallInput {
+    Deltas {
+        labels: CategoryValues,
+        deltas: NumericValues,
+        base: f64,
+    },
+    Stages {
+        category: CategoryValues,
+        value: NumericValues,
+        measure: std::sync::Arc<[crate::spec::WaterfallMeasure]>,
+        measure_source: Option<CategoryValues>,
+        base: WaterfallBase,
+    },
+}
+
+impl WaterfallInput {
+    pub(crate) const fn category(&self) -> &CategoryValues {
+        match self {
+            Self::Deltas { labels, .. } => labels,
+            Self::Stages { category, .. } => category,
+        }
+    }
+
+    pub(crate) const fn numeric(&self) -> &NumericValues {
+        match self {
+            Self::Deltas { deltas, .. } => deltas,
+            Self::Stages { value, .. } => value,
+        }
+    }
+
+    pub(crate) const fn is_stages(&self) -> bool {
+        matches!(self, Self::Stages { .. })
+    }
+
+    pub(crate) const fn base_column(&self) -> Option<&NumericValues> {
+        match self {
+            Self::Stages {
+                base: WaterfallBase::Column(column),
+                ..
+            } => Some(column),
+            _ => None,
+        }
+    }
+}
+
 /// Closed owned source for a histogram.
 #[derive(Debug, Clone)]
 pub struct HistogramInput {
@@ -585,9 +639,7 @@ pub(crate) enum PlotInput {
         color: Option<ColorSource>,
     },
     Waterfall {
-        labels: CategoryValues,
-        deltas: NumericValues,
-        base: f64,
+        input: WaterfallInput,
     },
     Drawing,
     Table(crate::plots::table::TableData),
@@ -697,7 +749,7 @@ impl PlotInput {
             Self::Matrix { variables } => variables
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
-            Self::Waterfall { labels, .. } => labels.len(),
+            Self::Waterfall { input } => input.category().len(),
             Self::Drawing => 0,
             Self::Table(table) => table.shape.0,
         }
@@ -722,11 +774,10 @@ impl PlotInput {
             | Self::Step { x, .. }
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => Some(x.raw_name()),
-            Self::Interaction { condition, .. }
-            | Self::Heatmap { x: condition, .. }
-            | Self::Waterfall {
-                labels: condition, ..
-            } => Some(condition.name()),
+            Self::Interaction { condition, .. } | Self::Heatmap { x: condition, .. } => {
+                Some(condition.name())
+            }
+            Self::Waterfall { input } => Some(input.category().name()),
             Self::Dumbbell {
                 category: condition,
                 ..
@@ -793,10 +844,8 @@ impl PlotInput {
             }
             | Self::Violin {
                 value: estimate, ..
-            }
-            | Self::Waterfall {
-                deltas: estimate, ..
             } => Some(estimate.raw_name()),
+            Self::Waterfall { input } => Some(input.numeric().raw_name()),
             Self::Raincloud { input } => input.samples_input().map(|(_, values)| values.raw_name()),
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => Some(input.value_name()),
             Self::Heatmap { y, .. } => Some(y.name()),

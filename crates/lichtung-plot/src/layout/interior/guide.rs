@@ -238,6 +238,13 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::Waterfall(marks) => {
+                if let Some(binding) = registered.categorical.as_ref() {
+                    for value in marks.observed_hue_levels(binding.local_values()) {
+                        include(value)?;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -437,11 +444,20 @@ pub(crate) fn guide_sources(
             })?;
             crate::plots::dumbbell::DumbbellData::guide_entries(chart, theme)
         }
+        PlotKind::Waterfall => {
+            let Some(binding) = categorical else {
+                return Ok(Vec::new());
+            };
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Waterfall(marks) => Some(marks),
+                _ => None,
+            })?;
+            marks.guide_entries(chart, binding, theme, operation)
+        }
         PlotKind::Qq
         | PlotKind::PointInterval
         | PlotKind::Coefficient
         | PlotKind::Forest
-        | PlotKind::Waterfall
         | PlotKind::Heatmap
         | PlotKind::Beeswarm
         | PlotKind::Drawing

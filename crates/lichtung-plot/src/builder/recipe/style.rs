@@ -71,6 +71,9 @@ const FIELDS: &[&str] = &[
     "connection",
     "step_where",
     "interaction_connectors",
+    "waterfall_connectors",
+    "waterfall_terminal_total",
+    "waterfall_direction_cues",
     "legend",
     "legend_content",
     "legend_composition",
@@ -177,6 +180,7 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
     if let Some(value) = description.interaction_connectors {
         fields.insert("interaction_connectors", value.encode());
     }
+    payload.waterfall_display.capture(fields);
     authored(
         fields,
         "legend_composition",
@@ -657,6 +661,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .get("interaction_connectors")
         .map(|item| bool::decode(item, None))
         .transpose()?;
+    let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
     let legend_composition = field(
         fields,
         "legend_composition",
@@ -717,6 +722,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         description.legend_composition = legend_composition;
         description.significance_mark_style = significance;
         let payload = description.payload_mut();
+        waterfall_display.apply(&mut payload.waterfall_display);
         payload.legend_policy = legend;
         if let Some(style) = content {
             style.apply(&mut payload.legend_content)?;
@@ -1060,6 +1066,9 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "connection",
             "step_where",
             "interaction_connectors",
+            "waterfall_connectors",
+            "waterfall_terminal_total",
+            "waterfall_direction_cues",
             "legend",
             "legend_composition",
             "histogram_element",

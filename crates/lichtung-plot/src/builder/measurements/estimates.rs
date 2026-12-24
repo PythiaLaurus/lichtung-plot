@@ -53,37 +53,16 @@ impl PlotDescription {
         source: &Unit,
         rows: Option<&[usize]>,
     ) -> Result<(f64, f64)> {
-        let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
-        if let PlotInput::Waterfall { base, deltas, .. } = self.input_ref() {
-            if std::ptr::eq(column, deltas) {
-                let difference = source.difference()?;
-                let convert = deltas
-                    .get_unit()
-                    .unwrap_or(&difference)
-                    .converter_to(&difference)?;
-                let mut position = *base;
-                extent = (position, position);
-                for row in super::prepare::observation_slots(deltas, rows) {
-                    let value = deltas.get(row).flatten();
-                    crate::operation::check()?;
-                    let Some(value) = value.filter(|v| v.is_finite()) else {
-                        return Err(Error::Data(
-                            format!("waterfall: expected a finite contribution at row {row}")
-                                .into(),
-                        ));
-                    };
-                    position += convert.convert(value)?;
-                    if !position.is_finite() {
-                        return Err(Error::Data(
-                            format!("waterfall: cumulative position overflows at row {row}").into(),
-                        ));
-                    }
-                    extent.0 = extent.0.min(position);
-                    extent.1 = extent.1.max(position);
-                }
-                return Ok(extent);
+        if let PlotInput::Waterfall { input } = self.input_ref() {
+            if std::ptr::eq(column, input.numeric())
+                || input
+                    .base_column()
+                    .is_some_and(|base_col| std::ptr::eq(column, base_col))
+            {
+                return crate::plots::waterfall::exact_extent(self, source, rows);
             }
         }
+        let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
         for slot in super::prepare::observation_slots(column, rows) {
             let value = column.get(slot).flatten();
             crate::operation::check()?;
@@ -153,6 +132,7 @@ impl PlotDescription {
             | (P::Interaction { bounds, .. }, 1) => Some(bounds),
             (P::Coefficient { input, .. }, 0) => input.bounds(),
             (P::HorizontalBar { input, .. }, 0) | (P::Bar { input, .. }, 1) => input.bounds(),
+            (P::Waterfall { input }, 0) => return [input.base_column(), None],
             (P::Dumbbell { right, .. }, 0) => return [Some(right), None],
             (_, 1) => self.payload.line_band.as_ref(),
             _ => None,

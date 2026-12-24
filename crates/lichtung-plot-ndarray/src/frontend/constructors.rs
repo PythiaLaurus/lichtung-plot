@@ -5,7 +5,8 @@ use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{
-        ArraySource, AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, NumericInput,
+        ArraySource, AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, MeasureInput,
+        NumericInput,
     },
     data::{AxisValues, Bounds, DataSourceInfo, RawKey},
     kind,
@@ -124,6 +125,67 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
     }
 }
 records!(Waterfall,new,from_data,deltas_input,(category:CategoryInput=>bind_category,delta:NumericInput=>bind_numeric),(base:f64),Plot::waterfall(category,delta,base));
+impl<'source> PlotAdapter<'source, kind::Waterfall> {
+    /// Bind direct inputs for staged waterfall mode.
+    pub fn stages(
+        category: impl CategoryInput,
+        value: impl NumericInput,
+        measure: impl MeasureInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::stages_input(None, category, value, measure)
+    }
+
+    /// Bind logical source columns or direct inputs for staged waterfall mode.
+    pub fn stages_from_data(
+        source: impl ArraySource + 'source,
+        category: impl CategoryInput,
+        value: impl NumericInput,
+        measure: impl MeasureInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::stages_input(context(source)?, category, value, measure)
+    }
+
+    fn stages_input(
+        source: Context<'source>,
+        category: impl CategoryInput,
+        value: impl NumericInput,
+        measure: impl MeasureInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let category = capture.bind(category, 1, |input, source| {
+            input.bind_category(source, "category")
+        })?;
+        let len = category.len();
+        let value = capture.bind(value, 1, |input, source| {
+            input.bind_numeric(source, "value")
+        })?;
+        length("value", value.name(), len, value.len())?;
+        let (measures, measure_source) =
+            measure.bind_measures(source.as_deref(), "measure", &category)?;
+        length("measure", "measure", len, measures.len())?;
+        let mut plot = Plot::waterfall_stages(category, value, measures);
+        if let Some(src) = measure_source {
+            plot = plot.with_measure_source(src);
+        }
+        let reference = capture.reference();
+        Ok(Self::bound(plot, source, Some(len), reference))
+    }
+
+    /// Bind a per-row real baseline column for staged waterfall mode.
+    pub fn base_values(
+        mut self,
+        values: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let values = self.capture().bind(values, 1, |input, source| {
+            input.bind_numeric(source, "baseline")
+        })?;
+        if let Some(len) = self.bindings.len {
+            length("baseline", values.name(), len, values.len())?;
+        }
+        self.plot = self.plot.base_values(values);
+        Ok(self)
+    }
+}
 macro_rules! bar_modes {
     ($family:ident,$native:ident) => {
         records!($family,new,from_data,samples_input,(category:AxisInput=>bind_axis,samples:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::samples(samples)));

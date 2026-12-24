@@ -75,7 +75,15 @@ fields!(SummaryField {
 });
 
 fields!(WaterfallField {
-    Category => "category", Delta => "delta", Start => "start", End => "end",
+    Category => "category",
+    Series => "series",
+    Measure => "measure",
+    Value => "value",
+    Delta => "delta",
+    Baseline => "baseline",
+    Start => "start",
+    End => "end",
+    Balance => "balance",
 });
 
 /// A reference to a scientific output field, separate from original input roles.

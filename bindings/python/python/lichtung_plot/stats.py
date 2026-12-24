@@ -131,9 +131,14 @@ class SummaryField(_Enum):
 
 class WaterfallField(_Enum):
     CATEGORY = "category"
+    SERIES = "series"
+    MEASURE = "measure"
+    VALUE = "value"
     DELTA = "delta"
+    BASELINE = "baseline"
     START = "start"
     END = "end"
+    BALANCE = "balance"
 
 
 class Kernel(_Enum):

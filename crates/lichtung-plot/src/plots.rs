@@ -64,5 +64,6 @@ pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, CoefficientInput, DumbbellEndpoints,
     EcdfStat, EcdfTail, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite,
     HistogramElement, HistogramKde, InteractionStyle, KdeOverlay, LabelEndpoints, LinePathStyle,
-    MarkWidth, PlotKind, QqLine, RawOverlay, StepWhere, WaterfallLabels, WidthUnit,
+    MarkWidth, PlotKind, QqLine, RawOverlay, StepWhere, WaterfallLabels, WaterfallMeasure,
+    WidthUnit,
 };
