@@ -363,12 +363,19 @@ impl Labels {
         self.captured_alias_display(raw)
     }
 
+    // An authored source label can disambiguate a typed key. A generated
+    // numeric spelling must not inherit the alias of an equal-looking string.
+    fn raw_source_alias(&self, raw: &str, key: &crate::data::RawKey) -> Option<&str> {
+        let alias = self.aliases.as_ref()?.get(raw)?;
+        (!Self::is_internal_token(raw)
+            && (matches!(key, crate::data::RawKey::String(_))
+                || raw != format_raw_key_display(key)))
+        .then_some(alias.as_str())
+    }
+
     fn host_alias_display(&self, raw: &str, key: &crate::data::RawKey) -> Option<&str> {
-        if matches!(key, crate::data::RawKey::String(_)) {
-            self.alias_display(raw)
-        } else {
-            self.captured_alias_display(raw)
-        }
+        self.raw_source_alias(raw, key)
+            .or_else(|| self.captured_alias_display(raw))
     }
 
     fn captured_alias_display(&self, raw: &str) -> Option<&str> {
@@ -461,7 +468,7 @@ impl Labels {
         raw: &str,
         key: &crate::data::RawKey,
     ) -> Option<&str> {
-        if let Some(display) = self.alias_display(raw) {
+        if let Some(display) = self.host_alias_display(raw, key) {
             return Some(display);
         }
         if let Some(aliases) = self.key_aliases.as_ref().and_then(|map| map.get(key)) {
@@ -736,12 +743,7 @@ impl Labels {
                 _ => None,
             } {
                 (copy_label(host_str_alias)?, false)
-            } else if let Some(host_raw_alias) = (!Self::is_internal_token(raw)
-                && (matches!(key, crate::data::RawKey::String(_))
-                    || raw != format_raw_key_display(key)))
-            .then(|| self.aliases.as_ref().and_then(|a| a.get(raw)))
-            .flatten()
-            {
+            } else if let Some(host_raw_alias) = self.raw_source_alias(raw, key) {
                 (copy_label(host_raw_alias)?, false)
             } else if let Some(disp) = source_display {
                 (copy_label(disp)?, false)
