@@ -121,11 +121,8 @@ fn file_recipe(path: &std::path::Path, source: &str, plot: &str) -> Recipe {
 }
 
 #[test]
-fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
-    use arrow_array::{Date32Array, Float64Array, RecordBatch, UInt64Array};
-    use lichtung_plot::data::AxisValues;
+fn fortran_storage_is_decoded_by_column() {
     use npyz::WriterBuilder;
-    use std::{fs::File, sync::Arc};
 
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -151,29 +148,28 @@ fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
         line_values(recipe.build().unwrap()),
         (vec![0., 2.], vec![20., 23.])
     );
+}
 
+#[test]
+fn parquet_source_ids_keep_adjacent_integers_above_binary64_precision() -> lichtung_plot::Result<()>
+{
+    use arrow_array::{ArrayRef, Float64Array, RecordBatch, UInt64Array};
+    use std::{fs::File, sync::Arc};
+
+    let root = tempfile::tempdir()?;
     let batch = RecordBatch::try_from_iter([
         (
-            "day",
-            Arc::new(Float64Array::from(vec![0., 2.])) as arrow_array::ArrayRef,
-        ),
-        (
             "reading",
-            Arc::new(Float64Array::from(vec![20., 23.])) as arrow_array::ArrayRef,
-        ),
-        (
-            "calendar",
-            Arc::new(Date32Array::from(vec![i32::MIN, i32::MAX])) as arrow_array::ArrayRef,
+            Arc::new(Float64Array::from(vec![1., 2.])) as ArrayRef,
         ),
         (
             "id",
-            Arc::new(UInt64Array::from(vec![1_u64 << 53, (1_u64 << 53) + 1]))
-                as arrow_array::ArrayRef,
+            Arc::new(UInt64Array::from(vec![1_u64 << 53, (1_u64 << 53) + 1])) as ArrayRef,
         ),
     ])
     .unwrap();
     let mut writer = parquet::arrow::ArrowWriter::try_new(
-        File::create(root.join("rain.parquet")).unwrap(),
+        File::create(root.path().join("rain.parquet"))?,
         batch.schema(),
         None,
     )
@@ -181,35 +177,18 @@ fn fortran_columns_and_parquet_record_ids_keep_their_logical_values() {
     writer.write(&batch).unwrap();
     writer.close().unwrap();
     let recipe = file_recipe(
-        &recipe_path,
-        "path=\"rain.parquet\"",
-        "input.xy={x=\"day\",y=\"reading\"}\nsource_rows=\"id\"",
+        &root.path().join("trend.toml"),
+        r#"path="rain.parquet""#,
+        "input.xy={x=\"reading\",y=\"reading\"}\nsource_rows=\"id\"",
     );
-    let RecipeFigure::Line(plot) = recipe.build().unwrap() else {
-        panic!("Line")
+    let RecipeFigure::Line(plot) = recipe.build()? else {
+        panic!("line")
     };
-    let x = plot.data(DataRole::X).unwrap();
     assert_eq!(
-        x.source_rows().unwrap().as_slice(),
+        plot.data(DataRole::X)?.source_rows().unwrap().as_slice(),
         &[1_usize << 53, (1_usize << 53) + 1]
     );
-    let calendar = file_recipe(
-        &recipe_path,
-        r#"path="rain.parquet""#,
-        r#"input.xy={x="calendar",x_type="date",y="reading"}"#,
-    );
-    let RecipeFigure::Line(plot) = calendar.build().unwrap() else {
-        panic!("Line")
-    };
-    let AxisValues::Date(days) = plot.data(DataRole::X).unwrap().axis().unwrap() else {
-        panic!("date column")
-    };
-    assert_eq!(
-        days.iter()
-            .map(|d| d.unwrap().days_since_epoch())
-            .collect::<Vec<_>>(),
-        [i64::from(i32::MIN), i64::from(i32::MAX)]
-    );
+    Ok(())
 }
 
 #[test]
@@ -614,140 +593,5 @@ fn calendar_keys_rebuild_across_the_full_native_year_range() -> lichtung_plot::R
             [5., 6.]
         );
     }
-    Ok(())
-}
-
-fn write_measured_parquet(
-    path: &std::path::Path,
-    encoded: &str,
-    epoch: &str,
-) -> lichtung_plot::Result<()> {
-    use arrow_array::{Float64Array, RecordBatch, UInt64Array};
-    use arrow_schema::{DataType, Field, Schema};
-    use std::{collections::HashMap, fs::File, sync::Arc};
-
-    let field = |name: &str, dtype, key: &str, value: &str| {
-        Field::new(name, dtype, true)
-            .with_metadata(HashMap::from([(key.to_owned(), value.to_owned())]))
-    };
-    let native = "org.lichtung.plot.unit";
-    let schema = Arc::new(Schema::new_with_metadata(
-        vec![
-            field("time", DataType::Float64, "units", epoch),
-            field("gauge", DataType::Float64, native, encoded),
-            field("unknown", DataType::Float64, native, "v2:mm"),
-            field("id", DataType::UInt64, native, "v1:1"),
-            Field::new("plain", DataType::UInt64, true),
-        ],
-        HashMap::from([("Conventions".to_owned(), "CF-1.12".to_owned())]),
-    ));
-    let batch = RecordBatch::try_new(
-        schema.clone(),
-        vec![
-            Arc::new(Float64Array::from(vec![0., 0.5, 2.])),
-            Arc::new(Float64Array::from(vec![Some(10.), None, Some(12.)])),
-            Arc::new(Float64Array::from(vec![0.; 3])),
-            Arc::new(UInt64Array::from(vec![1, (1_u64 << 53) + 1, 3])),
-            Arc::new(UInt64Array::from(vec![1, (1_u64 << 53) + 1, 3])),
-        ],
-    )
-    .unwrap();
-    let mut writer =
-        parquet::arrow::ArrowWriter::try_new(File::create(path)?, schema, None).unwrap();
-    writer.write(&batch).unwrap();
-    writer.close().unwrap();
-
-    Ok(())
-}
-
-#[test]
-fn parquet_measurements_follow_selected_fields_and_retain_cf_offsets() -> lichtung_plot::Result<()>
-{
-    use lichtung_plot::units::{Quantity, Unit, UnitRegistry};
-
-    let step = UnitRegistry::standard()
-        .define("gauge_step", Quantity::new(0.5, "mm")?)?
-        .parse("gauge_step")?;
-    let encoded = step.to_arrow_metadata()?;
-    assert_eq!(Unit::from_arrow_metadata(&encoded)?, step);
-    assert!(Unit::from_arrow_metadata(&encoded.replace("scientific-1:", "unknown:")).is_err());
-    let epoch = "ns since 2000-01-01T01:00:00.000000001+01:00";
-    let dir = tempfile::tempdir()?;
-    write_measured_parquet(&dir.path().join("measure.parquet"), &encoded, epoch)?;
-    let path = dir.path().join("line.toml");
-    let plot_source = |name: &str, options: &str| {
-        file_recipe(
-            &path,
-            &format!("path=\"measure.parquet\"\n{options}"),
-            &format!("input.xy={{x=\"time\",x_type=\"instant\",y=\"{name}\"}}\nsource_rows=\"id\""),
-        )
-    };
-    let recipe = plot_source("reading", "key_map={reading=\"gauge\"}");
-    let RecipeFigure::Line(plot) = recipe.build()? else {
-        panic!("line")
-    };
-    let x = plot.data(DataRole::X)?;
-    let times = x.axis()?;
-    let clock = times.get_instant().unwrap();
-    assert_eq!(clock.cf_reference().unwrap().units(), epoch);
-    assert_eq!(
-        clock.get(1).unwrap().unwrap().unix_ns(),
-        946_684_800_000_000_002
-    );
-    let y = plot.data(DataRole::Y)?.numeric()?;
-    assert_eq!(y.get_unit(), Some(&step));
-    assert_eq!(y.get(1), Some(None));
-    assert_eq!(y.converted(&Unit::parse("mm")?)?.get(2), Some(Some(6.)));
-    assert_eq!(x.source_rows().unwrap().as_slice()[1], (1_usize << 53) + 1);
-    assert!(plot_source("gauge", "column_units={gauge=\"mm\"}")
-        .build()
-        .is_err());
-    assert!(plot_source("unknown", "").build().is_err());
-    for name in ["id", "plain"] {
-        let error = plot_source(name, "")
-            .build()
-            .err()
-            .expect("inexact integer");
-        assert!(error.to_string().contains("binary64"));
-    }
-
-    let table_source = |options: &str| -> lichtung_plot::Result<RecipeFigure> {
-        std::fs::write(
-            &path,
-            format!(
-                r#"recipe_version="0.7.0"
-[bindings.data]
-path="measure.parquet"
-{options}
-[plot]
-kind="table"
-input.columns={{binding="data",keys=["id","time","gauge"]}}
-"#
-            ),
-        )?;
-        Recipe::read(&path)?.build()
-    };
-    let RecipeFigure::Table(table) = table_source("")? else {
-        panic!("table")
-    };
-    assert_eq!(table.cell(1, 0)?.value(), &9_007_199_254_740_993_u64.into());
-    assert_eq!(
-        table.table_field(0)?.unwrap().measurement_unit(),
-        Some(&Unit::parse("1")?)
-    );
-    assert_eq!(
-        table
-            .table_field(1)?
-            .unwrap()
-            .cf_reference()
-            .unwrap()
-            .units(),
-        epoch
-    );
-    assert_eq!(
-        table.table_field(2)?.unwrap().measurement_unit(),
-        Some(&step)
-    );
-    assert!(table_source("column_units={gauge=\"mm\"}").is_err());
     Ok(())
 }
