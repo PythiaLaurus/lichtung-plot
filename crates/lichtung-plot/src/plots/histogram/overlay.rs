@@ -34,7 +34,7 @@ pub(super) struct OverlayInput<'a> {
     pub(super) per_decade: bool,
     pub(super) cumulative: Cumulative,
     pub(super) expected_source_values: Option<Vec<BigRational>>,
-    pub(super) source_bounds: Option<Vec<(f64, f64)>>,
+    pub(super) source_bins: super::result::Intervals<'a>,
 }
 
 pub(super) struct OverlayOutput {
@@ -400,11 +400,7 @@ fn expected_bin_mass_curve(
         .expected_source_values
         .as_ref()
         .ok_or_else(|| Error::Render("histogram expected bin masses missing values".into()))?;
-    let source_bounds = input
-        .source_bounds
-        .as_ref()
-        .ok_or_else(|| Error::Render("histogram expected bin masses missing bin bounds".into()))?;
-    if source_values.len() != input.bins.len() || source_bounds.len() != input.bins.len() {
+    if source_values.len() != input.bins.len() || input.source_bins.len() != input.bins.len() {
         return Err(Error::Render(
             "histogram expected bin masses do not match bins".into(),
         ));
@@ -416,7 +412,7 @@ fn expected_bin_mass_curve(
     };
     let mut display_values = Vec::new();
     reserve_source(&mut display_values, source_values.len())?;
-    for (slot, (&bounds, ratio)) in source_bounds.iter().zip(source_values).enumerate() {
+    for (slot, (bounds, ratio)) in input.source_bins.iter().zip(source_values).enumerate() {
         crate::operation::check()?;
         let y = if let Some(units) = input.measure {
             let converted = if input.cumulative == Cumulative::Off {

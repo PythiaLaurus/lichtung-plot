@@ -207,7 +207,7 @@ impl Series {
         Ok(Some((x, y)))
     }
 
-    fn decreasing(&self) -> bool {
+    pub(super) fn decreasing(&self) -> bool {
         self.measure
             .as_ref()
             .is_some_and(|m| m.position.is_decreasing())
@@ -410,7 +410,7 @@ pub(super) enum Intervals<'a> {
 }
 
 impl Intervals<'_> {
-    fn len(self) -> usize {
+    pub(super) fn len(self) -> usize {
         match self {
             Self::Drawn(bins) => bins.len(),
             Self::Edges(edges) => edges.len() - 1,
@@ -424,7 +424,7 @@ impl Intervals<'_> {
         }
     }
 
-    fn iter(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+    pub(super) fn iter(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         (0..self.len()).map(move |i| self.bounds(i))
     }
 }

@@ -324,6 +324,14 @@ fraction of the slot width (default 0.2).
   match-area density combines original density, exact multiplier and display
   position Jacobian before rounding, while `kde_raw` independently rounds raw
   natural-unit columns and rejects nonzero conversions that underflow.
+- `Plot::element(HistogramElement::Bars | Step | FrequencyPolygon)` and
+  `get_element()` switch bin geometry between filled bars (default), a
+  shared-edge step outline without redundant drops to zero, and a frequency
+  polygon through real bin centers without fabricating outer observations.
+  Disconnected dodged subslots, single bins, and zero-denominator `fill` gaps
+  never connect across another group's slot. Switching `element` preserves
+  statistics, membership, `ElementRole::Bin` keys, alpha, manual edits,
+  picking, and both full and style recipes.
 - A bin width is a physical quantity. When samples are measured in millimetres,
   `HistogramBins::Width(10.)` sets a 10 mm width; displaying the axis in
   centimetres shows 1 cm-wide bins. A recipe retains that width when the sample

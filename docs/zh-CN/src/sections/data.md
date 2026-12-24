@@ -276,6 +276,12 @@ let frame = plot.render_for_picking()?;
   给定分段线性积分、期望箱缩放和面积匹配乘积保留精确运算直到最终显示值；
   显示的面积匹配密度将原密度、精确倍率与显示位置 Jacobian 合并后再舍入，
   `kde_raw` 独立舍入自然单位原列，并拒绝非零到零的换算下溢。
+- `Plot::element(HistogramElement::Bars | Step | FrequencyPolygon)` 与
+  `get_element()` 在柱形（默认）、共边阶梯线（相邻共边箱之间不画多余回零竖线）
+  与频率多边形（连接真实箱中心、不伪造外侧观测）之间切换箱体画法。并排断开的
+  子槽、单箱和 `fill` 零分母空位不会跨组连线。切换 `element` 不改变统计结果、
+  观测成员、`ElementRole::Bin` 原键、alpha、手工编辑与命中，完整与样式配方均保留
+  `histogram_element`。
 - 箱宽是实际物理量。样本以毫米计时，`HistogramBins::Width(10.)` 表示 10 mm
   的箱宽；横轴改用厘米显示后，每个箱宽为 1 cm。把配方中的样本列替换成以厘米
   存储的读数时，配方会保留这一箱宽，`data` 读回的替换列也以厘米表示。

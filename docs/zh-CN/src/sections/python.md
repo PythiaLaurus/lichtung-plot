@@ -239,6 +239,13 @@ raw_plot = lp.histogram(
 )
 ```
 
+在 `histogram(...)` 中传入 `element="bars"`（默认）、`"step"` 或
+`"frequency_polygon"`，或链式调用 `.element(...)`（`.get_element()` 读回），
+即可切换箱体画法而不改变统计结果、成员或叠层。`"step"` 沿共边箱连续绘制，
+不在相邻箱之间画多余回零竖线；`"frequency_polygon"` 连接真实箱中心，并保持
+断开的并排子槽与 `fill` 零分母箱独立不跨组连线。完整配方与样式配方均保留
+`histogram_element`。
+
 样本 `density` 还接受可选的 `kernel`、`bandwidth` 与 `adjust` 参数，并提供同名
 链式方法及 `get_kernel()`、`get_bandwidth()`、`get_adjust()` 读回。`kernel`
 取 `"gaussian"`、`"epanechnikov"`、`"triangular"` 或 `"uniform"`；`bandwidth`

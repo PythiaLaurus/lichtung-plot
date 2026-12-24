@@ -545,7 +545,11 @@ impl ResolvedGuideKey {
         let paint = match target {
             AlphaTarget::Point => self.point.as_ref().map(|s| s.color),
             AlphaTarget::Line => self.line.as_ref().map(|s| s.color),
-            AlphaTarget::Fill => self.fill.as_ref().map(|s| s.color),
+            AlphaTarget::Fill => self
+                .fill
+                .as_ref()
+                .map(|s| s.color)
+                .or_else(|| self.line.as_ref().map(|s| s.color)),
         };
         paint.filter(|color| color.get_alpha() == 0.)
     }

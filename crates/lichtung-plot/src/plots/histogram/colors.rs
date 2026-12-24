@@ -3,9 +3,13 @@ use super::HistogramSemantics;
 use crate::{
     builder::PlotDescription,
     data::{source::reserve_source, CollectivePair},
-    decorations::legend::{source::FillRole, GuideSourceKey},
+    decorations::legend::{
+        source::{FillRole, LineRole},
+        GuideSourceKey,
+    },
     font::canonical::OperationContext,
     orchestrator::registration::CategoricalBinding,
+    spec::HistogramElement,
     theme::{AccentColors, CategoryColors, ResolvedTheme},
     Result,
 };
@@ -58,6 +62,8 @@ impl HistogramSemantics {
         let mut entries = Vec::new();
         reserve_source(&mut entries, order.len())?;
         let fill = theme.marks.get_fills().get_bodies().get_histogram_bin();
+        let line = theme.marks.get_data_lines().get_density_line();
+        let element = chart.histogram_element_spec();
         for &(_, index) in order {
             let identity = &self.series[index].identity;
             if identity.hue.is_some() {
@@ -66,11 +72,14 @@ impl HistogramSemantics {
                     chart,
                     false,
                 )?;
-                entries.push(entry.with_fill(
-                    fill,
-                    colors.color(identity)?,
-                    FillRole::HistogramBin,
-                ));
+                let color = colors.color(identity)?;
+                let entry = match element {
+                    HistogramElement::Bars => entry.with_fill(fill, color, FillRole::HistogramBin),
+                    HistogramElement::Step | HistogramElement::FrequencyPolygon => {
+                        entry.with_line(line.backend_style(color), LineRole::HistogramBin)
+                    }
+                };
+                entries.push(entry);
             }
         }
         Ok(entries)

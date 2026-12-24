@@ -934,10 +934,35 @@ impl<'a> AlphaGuideBuilder<'a> {
         unit: AlphaUnitKind,
         identity: AlphaUnit,
         alpha: Option<ResolvedAlpha>,
+        style: LineStyle,
+        mapped_pattern: bool,
+    ) -> Result<()> {
+        self.line_for_target(
+            AlphaTarget::Line,
+            role,
+            unit,
+            identity,
+            alpha,
+            style,
+            mapped_pattern,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors AlphaGuideBuilder::line with an explicit owning alpha target"
+    )]
+    pub(crate) fn line_for_target(
+        &mut self,
+        target: AlphaTarget,
+        role: AlphaGlyphRole,
+        unit: AlphaUnitKind,
+        identity: AlphaUnit,
+        alpha: Option<ResolvedAlpha>,
         mut style: LineStyle,
         mapped_pattern: bool,
     ) -> Result<()> {
-        if !self.enabled(AlphaTarget::Line) {
+        if !self.enabled(target) {
             return Ok(());
         }
         style.color = Color::from(self.neutral);
@@ -966,7 +991,7 @@ impl<'a> AlphaGuideBuilder<'a> {
             line: Some(style),
             ..ResolvedGuideKey::default()
         };
-        self.push(AlphaTarget::Line, unit, role, identity, alpha, key)
+        self.push(target, unit, role, identity, alpha, key)
     }
 
     pub(crate) fn fill(
@@ -1137,7 +1162,7 @@ fn alpha_section(
                     .map_err(|_| Error::Render("alpha guide ordinal overflow".into()))?,
             }),
             display_label: source_arc(crate::Text::from(label))?,
-            key: sample_key(prototype, source.target, example.alpha),
+            key: sample_key(prototype, example.alpha)?,
             sources: shared_slice(Vec::new())?,
         })
     }))?;
@@ -1188,26 +1213,20 @@ fn alpha_section(
     })
 }
 
-fn sample_key(prototype: &ResolvedGuideKey, target: AlphaTarget, alpha: f64) -> ResolvedGuideKey {
+fn sample_key(prototype: &ResolvedGuideKey, alpha: f64) -> Result<ResolvedGuideKey> {
     let mut key = prototype.clone();
-    match target {
-        AlphaTarget::Point => {
-            let point = key
-                .point
-                .as_mut()
-                .expect("point alpha has its actual glyph");
-            point.color = point.color.with_alpha(alpha);
-        }
-        AlphaTarget::Line => {
-            let line = key.line.as_mut().expect("line alpha has its actual glyph");
-            line.color = line.color.with_alpha(alpha);
-        }
-        AlphaTarget::Fill => {
-            let fill = key.fill.as_mut().expect("fill alpha has its actual glyph");
-            fill.color = fill.color.with_alpha(alpha);
-        }
+    if let Some(point) = key.point.as_mut() {
+        point.color = point.color.with_alpha(alpha);
+    } else if let Some(line) = key.line.as_mut() {
+        line.color = line.color.with_alpha(alpha);
+    } else if let Some(fill) = key.fill.as_mut() {
+        fill.color = fill.color.with_alpha(alpha);
+    } else {
+        return Err(Error::Render(
+            "alpha section prototype has no actual glyph".into(),
+        ));
     }
-    key
+    Ok(key)
 }
 
 fn title(

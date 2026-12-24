@@ -1457,6 +1457,7 @@ impl SharedPayload {
         self.histogram_composite
             .clone_from(&src.histogram_composite);
         self.histogram_kde_overlay = src.histogram_kde_overlay;
+        self.histogram_element = src.histogram_element;
         self.density_kernel.clone_from(&src.density_kernel);
         self.density_bandwidth.clone_from(&src.density_bandwidth);
         self.density_adjust = src.density_adjust;
@@ -1796,6 +1797,7 @@ pub(crate) struct SharedPayload {
     pub(crate) histogram_cumulative: crate::stats::Cumulative,
     pub(crate) histogram_composite: Arc<HistogramComposite>,
     pub(crate) histogram_kde_overlay: Option<crate::spec::KdeOverlay>,
+    pub(crate) histogram_element: crate::spec::HistogramElement,
     pub(super) density_kernel: Kernel,
     pub(super) density_bandwidth: Bandwidth,
     pub(super) density_adjust: f64,
@@ -2253,6 +2255,7 @@ impl PlotDescription {
                 histogram_measure: crate::stats::BinMeasure::Data,
                 histogram_composite: Arc::new(HistogramComposite::default()),
                 histogram_kde_overlay: None,
+                histogram_element: crate::spec::HistogramElement::default(),
                 density_kernel: Kernel::Gaussian,
                 density_bandwidth: Bandwidth::default(),
                 density_adjust: 1.0,

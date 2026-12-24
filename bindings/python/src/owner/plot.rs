@@ -4781,6 +4781,34 @@ owner_api! {
         Ok(config.native.get_kde_overlay().map(core::plots::KdeOverlay::name))
     }
 
+    fn histogram_element(slf: &Bound<'_, Self>, element: &str) -> PyResult<()> {
+        let parsed = match element {
+            "bars" => core::plots::HistogramElement::Bars,
+            "step" => core::plots::HistogramElement::Step,
+            "frequency_polygon" => core::plots::HistogramElement::FrequencyPolygon,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "element must be 'bars', 'step', or 'frequency_polygon'",
+                ))
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Histogram(mut config) = native else {
+                return Err(PyTypeError::new_err("element requires a Histogram"));
+            };
+            config.native = config.native.element(parsed);
+            Ok(NativePlot::Histogram(config))
+        })
+    }
+
+    fn get_histogram_element(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("element requires a Histogram"));
+        };
+        Ok(config.native.get_element().name())
+    }
+
     fn kernel(slf: &Bound<'_, Self>, kernel: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update_callback(slf, |native| {
             let (kernel,roots)=values::distribution::kernel(kernel)?;

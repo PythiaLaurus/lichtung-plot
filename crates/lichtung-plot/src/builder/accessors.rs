@@ -1520,6 +1520,10 @@ impl PlotDescription {
         self.payload.histogram_kde_overlay
     }
 
+    pub(crate) fn histogram_element_spec(&self) -> crate::spec::HistogramElement {
+        self.payload.histogram_element
+    }
+
     pub(crate) fn histogram_geometry_input(&self) -> Option<&HistogramGeometry> {
         match self.payload.input.as_ref() {
             PlotInput::Histogram { input } => input.get_geometry(),

@@ -729,11 +729,17 @@ impl PlotRegistration<'_> {
                 (AlphaTarget::Fill, a)
             }
             PlotKind::Histogram => {
-                let a = marks
-                    .get_fills()
-                    .get_bodies()
-                    .get_histogram_bin()
-                    .get_fill_alpha();
+                let a = match registered.source.histogram_element_spec() {
+                    crate::spec::HistogramElement::Bars => marks
+                        .get_fills()
+                        .get_bodies()
+                        .get_histogram_bin()
+                        .get_fill_alpha(),
+                    crate::spec::HistogramElement::Step
+                    | crate::spec::HistogramElement::FrequencyPolygon => {
+                        marks.get_data_lines().get_density_line().get_alpha()
+                    }
+                };
                 (AlphaTarget::Fill, a)
             }
             PlotKind::Density => {

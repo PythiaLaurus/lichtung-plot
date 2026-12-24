@@ -3510,6 +3510,17 @@ class Histogram(
         """Return the configured KDE overlay scaling rule."""
         return self._owner.get_histogram_kde_overlay()
 
+    def element(
+        self, element: Literal["bars", "step", "frequency_polygon"]
+    ) -> Histogram:
+        """Render histogram bins as bars, a step outline, or a frequency polygon."""
+        self._owner.histogram_element(element)
+        return self
+
+    def get_element(self) -> Literal["bars", "step", "frequency_polygon"]:
+        """Return the configured histogram bin rendering element."""
+        return self._owner.get_histogram_element()
+
 
 
 class Density(
@@ -4669,6 +4680,7 @@ def scatter(
 def histogram(
     *, geometry: HistogramGeometry,
     position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = ..., density_label: TextInput = ...,
@@ -4679,6 +4691,7 @@ def histogram(
 def histogram(
     data: _DataSource | None = None, *, samples: _NumericInput,
     position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
@@ -4701,6 +4714,7 @@ def histogram(
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
     position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = ..., density_label: TextInput = ...,
@@ -4726,6 +4740,7 @@ def histogram(
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
     value_dimension: str | None = None, height_dimension: str | None = None,
     position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
     kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = cast(TextInput, _UNSET),
@@ -4753,7 +4768,7 @@ def histogram(
     plot.bin_scope(bin_scope).normalization(normalization)
     if kde_overlay is not None:
         plot.kde_overlay(kde_overlay)
-    plot.position(position)
+    plot.position(position).element(element)
     return plot.cumulative(cumulative).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
 
 

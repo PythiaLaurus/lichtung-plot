@@ -285,6 +285,14 @@ raw_plot = lp.histogram(
 )
 ```
 
+Use `element="bars"` (default), `"step"`, or `"frequency_polygon"` on
+`histogram(...)` or chained `.element(...)` (with `.get_element()` readback) to
+switch bin rendering without changing statistics, membership, or overlays.
+`"step"` traces contiguous shared-edge bins without redundant drops to zero, and
+`"frequency_polygon"` connects real bin centers while keeping disconnected
+dodged subslots and zero-denominator `fill` bins isolated. Both full and style
+recipes preserve `histogram_element`.
+
 Sample `density` accepts optional `kernel`, `bandwidth` and `adjust` arguments,
 with the same chained methods and `get_kernel()`, `get_bandwidth()`,
 `get_adjust()` readback. `kernel` is `"gaussian"`, `"epanechnikov"`,

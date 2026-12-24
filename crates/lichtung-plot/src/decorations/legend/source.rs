@@ -54,6 +54,7 @@ pub(crate) enum LineRole {
     SeriesLine,
     PathLine,
     DensityLine,
+    HistogramBin,
     InteractionConnector,
     SummaryStroke,
     RegressionFit,
@@ -786,17 +787,15 @@ fn bind_alpha(
         MarkPaintRole::PointFill(PointRole::Primary | PointRole::MandatoryStrip) => {
             Some((AlphaTarget::Point, AlphaUnitKind::Observation))
         }
-        MarkPaintRole::LineStroke(role) => Some((
-            AlphaTarget::Line,
-            match role {
-                LineRole::SeriesLine
-                | LineRole::PathLine
-                | LineRole::DensityLine
-                | LineRole::InteractionConnector => AlphaUnitKind::Series,
-                LineRole::SummaryStroke => AlphaUnitKind::Aggregate,
-                LineRole::RegressionFit => AlphaUnitKind::Single,
-            },
-        )),
+        MarkPaintRole::LineStroke(role) => Some(match role {
+            LineRole::HistogramBin => (AlphaTarget::Fill, AlphaUnitKind::Bin),
+            LineRole::SeriesLine
+            | LineRole::PathLine
+            | LineRole::DensityLine
+            | LineRole::InteractionConnector => (AlphaTarget::Line, AlphaUnitKind::Series),
+            LineRole::SummaryStroke => (AlphaTarget::Line, AlphaUnitKind::Aggregate),
+            LineRole::RegressionFit => (AlphaTarget::Line, AlphaUnitKind::Single),
+        }),
         MarkPaintRole::FillPaint(role) => Some((
             AlphaTarget::Fill,
             match role {

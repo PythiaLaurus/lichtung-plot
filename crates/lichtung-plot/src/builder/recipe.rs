@@ -249,6 +249,7 @@ impl Codec for CategoryOrder {
 
 choice!(crate::stats::BinMeasure {Data=>"data", Transformed=>"transformed"});
 choice!(crate::plots::KdeOverlay {MatchArea=>"match_area", ExpectedBinMass=>"expected_bin_mass"});
+choice!(crate::plots::HistogramElement {Bars=>"bars", Step=>"step", FrequencyPolygon=>"frequency_polygon"});
 
 impl Encode for crate::stats::BinSpace {
     fn encode(&self) -> Value {
@@ -695,6 +696,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("facet_shrink"),
     grammar::custom("histogram_composite", false, extras::histogram_schema),
     grammar::optional::<Option<crate::spec::KdeOverlay>>("histogram_kde_overlay"),
+    grammar::optional::<crate::spec::HistogramElement>("histogram_element"),
     grammar::custom("point_layers", false, extras::point_layers_schema),
     grammar::custom("bar_point_layers", false, extras::bar_points_schema),
     grammar::custom("estimate_status", false, extras::status_schema),
@@ -981,6 +983,11 @@ impl Blueprint {
             "histogram_kde_overlay",
             Some(None::<crate::spec::KdeOverlay>),
         )?;
+        let histogram_element = field(
+            fields,
+            "histogram_element",
+            Some(crate::spec::HistogramElement::default()),
+        )?;
         let density_kernel = field(fields, "density_kernel", Some(Kernel::Gaussian))?;
         let density_bandwidth = field(fields, "density_bandwidth", Some(Bandwidth::default()))?;
         let density_adjust = field(fields, "density_adjust", Some(1.0))?;
@@ -1214,6 +1221,7 @@ impl Blueprint {
                 payload.histogram_bins = histogram_bins;
                 payload.histogram_stat = histogram_stat;
                 payload.histogram_kde_overlay = histogram_kde_overlay;
+                payload.histogram_element = histogram_element;
                 payload.histogram_cumulative = histogram_cumulative;
                 payload.histogram_bin_closure = histogram_bin_closure;
                 payload.histogram_space = histogram_space;
@@ -2364,6 +2372,12 @@ impl PlotDescription {
         if let Some(value) = payload.histogram_kde_overlay {
             fields.insert("histogram_kde_overlay", value.encode());
         }
+        authored(
+            &mut fields,
+            "histogram_element",
+            &payload.histogram_element,
+            &crate::spec::HistogramElement::default(),
+        );
         if payload.density_kernel != Kernel::Gaussian {
             fields.insert(
                 "density_kernel",

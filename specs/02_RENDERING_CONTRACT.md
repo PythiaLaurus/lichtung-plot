@@ -3324,6 +3324,53 @@ within each selected dodge key. Draw and pick from the adjusted rectangles;
 the scientific result, member key, group key and original rows still refer
 to the entire source bin of that series.
 
+`HistogramElement` selects how prepared bins are rendered: `Bars` (default,
+filled rectangles), `Step` (stepped outline), or `FrequencyPolygon` (polyline
+through bin centers). Changing `element` never alters bin edges, statistical
+heights, normalization denominators, observation membership, `HistogramResult`,
+accessibility summaries, or KDE/rug overlays. Both line elements use the theme
+distribution line role (`marks.data_lines.density_line`) colored by the series
+hue/accent and emit line legend keys for both discrete hue legends and mapped
+per-bin `fill_alpha` explanatory legends, keeping the bin `AlphaTarget::Fill`
+(`AlphaUnitKind::Bin`) channel independent of the KDE curve's `AlphaTarget::Line`
+(`AlphaUnitKind::Single`) channel.
+
+For `Step` and `FrequencyPolygon`, defined bins (excluding zero-denominator
+`fill` bins where no share exists) are partitioned into contiguous runs where
+consecutive bins share an exact finite positioned edge (`prev.x.1 == curr.x.0`,
+treating `-0.0` and `+0.0` as the same edge without any epsilon). `Step`
+traces each contiguous run along its positioned bin edges and displayed top
+heights without redundant vertical drops to zero between adjacent shared-edge
+bins; it rises from the displayed baseline at the start of a run and drops to
+the baseline at the end of a run whenever `y_top != y_base`, while a zero-height
+bin stays on the baseline. `FrequencyPolygon` connects consecutive bin centers
+computed with the overflow-safe `f64::midpoint` of `(x0, x1)` (matching
+`BinField::Center`) at their displayed top heights within each contiguous
+run without fabricating outer bins or synthetic zero tails (for example,
+non-uniform edges `[0, 1, 4]` have centers `0.5` and `2.5`). Disconnected
+dodged subslots, single-bin histograms, and bins separated by zero-denominator
+`fill` bins never connect across another group's slot or an undefined bin; an
+isolated defined bin renders a horizontal segment spanning only its own
+`(x0, x1)` at `y_top`. Within a multi-bin contiguous frequency polygon run, each
+bin owns the sub-polyline between adjacent segment midpoints around its center,
+so the union reproduces the exact center-to-center polyline while every emitted
+bin retains `ElementRole::Bin`, its original `MemberKey::bin(lower, upper)`
+(with group key when grouped), its `SourceRows` membership for picking, per-bin
+`fill_alpha` (`AlphaUnitKind::Bin`), and manual `edit_elements` overrides.
+`element_info` reports `GeometryKind::Line` for `ElementRole::Bin` under `Step`
+and `FrequencyPolygon` (and `GeometryKind::Rectangle` under `Bars`). Horizontal
+orientation, reversed axes, clipping, faceting, supplied `HistogramGeometry`,
+KDE/rug overlays, and post-aggregation `position` apply identically. Both full
+and style recipes preserve `histogram_element`.
+
+For all three elements the member bounds are the edges in the original
+histogram position unit, before conversion, dodging, or clipping. A decreasing
+conversion reverses the **order** of the members with the displayed bins.
+It does not rewrite the keys. For example, the bin `[1, 2]` kg keeps the
+member key `(1, 2)` when the displayed bounds are `[1000, 2000]` g.
+Floating bin edges identify signed zeros as the same boundary. Other raw
+keys, including group keys, keep their existing exact identity. The result's coordinate columns describe the displayed unit.
+
 Histogram accumulation is opt-in. `Cumulative::Forward` includes the current
 bin and all preceding bins in the original coordinate. `Reverse` includes
 the current bin and all following bins. Both directions leave bin members,

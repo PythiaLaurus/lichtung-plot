@@ -694,6 +694,14 @@ impl PlotDescription {
                 format!("plot kind {kind:?}: kde_overlay is supported only by Histogram").into(),
             ));
         }
+        if self.histogram_element_spec() != crate::spec::HistogramElement::Bars
+            && kind != PlotKind::Histogram
+        {
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: HistogramElement is supported only by Histogram")
+                    .into(),
+            ));
+        }
         if self.has_panel_annotations() && kind == PlotKind::Matrix {
             return Err(Error::Data(
                 "matrix: panel text annotations require one standard chart panel".into(),

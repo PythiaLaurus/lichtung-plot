@@ -306,15 +306,33 @@ pub(crate) fn mark_preference(
         }
         PlotKind::Histogram => {
             let marks = standard!("Histogram", F::Histogram(marks) => marks);
-            let (x, y) = crate::render::geometry::rectangular_fill_ink_outset(
-                &theme
-                    .marks
-                    .get_fills()
-                    .get_bodies()
-                    .get_histogram_bin()
-                    .backend_style((0, 0, 0)),
-            )?;
-            (marks.primary_mark_count(), x.max(y))
+            let element = registered.map_or(crate::spec::HistogramElement::Bars, |r| {
+                r.source.histogram_element_spec()
+            });
+            let span = match element {
+                crate::spec::HistogramElement::Bars => {
+                    let (x, y) = crate::render::geometry::rectangular_fill_ink_outset(
+                        &theme
+                            .marks
+                            .get_fills()
+                            .get_bodies()
+                            .get_histogram_bin()
+                            .backend_style((0, 0, 0)),
+                    )?;
+                    x.max(y)
+                }
+                crate::spec::HistogramElement::Step
+                | crate::spec::HistogramElement::FrequencyPolygon => {
+                    crate::render::geometry::line_ink_width(
+                        &theme
+                            .marks
+                            .get_data_lines()
+                            .get_density_line()
+                            .backend_style((0, 0, 0)),
+                    )?
+                }
+            };
+            (marks.primary_mark_count(), span)
         }
         PlotKind::Density => {
             let marks = standard!("Density", F::Density(marks) => marks);

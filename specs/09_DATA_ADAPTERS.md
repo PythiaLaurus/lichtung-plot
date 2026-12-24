@@ -195,6 +195,12 @@ rejected as a direct supplied geometry; rebuild a raw supplied geometry from its
 bins and `kde_raw` columns before applying a rule again. Full recipes retain
 `histogram_kde_overlay`.
 
+`Histogram` also forwards `element`: Python `histogram(..., element="bars")`
+(or `"step"`, `"frequency_polygon"`), `.element(value)` and `.get_element()`;
+both Rust adapters expose `.element(HistogramElement)` and `.get_element()`.
+Both full and style recipes retain `histogram_element` without changing
+statistical bindings or bin membership.
+
 `interval_selection` and `get_interval_selection` retain the native rule.
 Both Rust adapters expose `interval_selection_mask` on eligible families. It
 binds one Boolean column from the retained source or a direct vector, including

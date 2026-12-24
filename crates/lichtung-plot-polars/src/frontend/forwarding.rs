@@ -1158,12 +1158,19 @@ impl PlotAdapter<'_, kind::Histogram> {
     pub fn get_kde_overlay(&self) -> Option<lichtung_plot::plots::KdeOverlay> {
         self.plot.get_kde_overlay()
     }
+
+    /// Read the configured histogram bin rendering element.
+    #[must_use]
+    pub fn get_element(&self) -> lichtung_plot::plots::HistogramElement {
+        self.plot.get_element()
+    }
 }
 family_forward!(Histogram, bins(bins: impl Into<HistogramBins>));
 family_forward!(Histogram, stat(stat: HistogramStat));
 family_forward!(Histogram, composite(composite: HistogramComposite));
 family_forward!(Histogram, kde_overlay(overlay: lichtung_plot::plots::KdeOverlay));
 family_forward!(Histogram, clear_kde_overlay());
+family_forward!(Histogram, element(element: lichtung_plot::plots::HistogramElement));
 family_forward!(Histogram, cumulative(direction: lichtung_plot::stats::Cumulative));
 family_forward!(Density, support(lower: f64, upper: f64));
 family_forward!(Density, clear_support());

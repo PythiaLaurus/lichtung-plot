@@ -7,7 +7,7 @@
 )]
 
 use crate::alpha::{
-    marks::{fill_ink_outset, fill_style, line_style},
+    marks::{fill_ink_outset, line_style},
     AlphaTarget, AlphaUnitKind, ResolvedAlpha,
 };
 use crate::data::PlotData;
@@ -18,7 +18,8 @@ use crate::{Error, NumericValues};
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::render::backend::{with_clip, Backend, FillStyle, LineStyle, Point2D};
 use crate::spec::{
-    HistogramBins, HistogramComposite, HistogramKde, HistogramStat, KdeOverlay, PlotMeasureContext,
+    HistogramBins, HistogramComposite, HistogramElement, HistogramKde, HistogramStat, KdeOverlay,
+    PlotMeasureContext,
 };
 #[cfg(test)]
 use crate::Plot;
@@ -27,6 +28,7 @@ use crate::plots::{distribution_units::Measure, HistogramGeometry};
 
 mod accumulate;
 mod colors;
+mod element;
 mod groups;
 mod layer;
 pub(crate) use layer::LayerPlan;
@@ -80,6 +82,8 @@ struct Series {
     identity: crate::data::CollectivePair,
     source_ranges: [(f64, f64); 2],
     bins: Vec<Bin>,
+    // The original support is needed only if the display changes coordinates.
+    source_edges: Option<Vec<f64>>,
     bodies: Option<Vec<placement::Body>>,
     bin_alphas: Vec<Option<ResolvedAlpha>>,
     curve: Option<Vec<KdePoint>>,
@@ -108,31 +112,57 @@ pub(crate) fn intrinsic_body_minimum(
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
-    let prepared = registered
-        .map(|registered| registered.family.as_ref())
-        .and_then(|family| match family {
-            crate::orchestrator::registration::FamilyRef::Histogram(marks) => Some(marks),
-            _ => None,
-        })
+    let registered = registered
         .ok_or_else(|| Error::Render("Histogram intrinsic requires root-prepared bins".into()))?;
+    let crate::orchestrator::registration::FamilyRef::Histogram(prepared) =
+        registered.family.as_ref()
+    else {
+        return Err(Error::Render(
+            "Histogram intrinsic requires root-prepared bins".into(),
+        ));
+    };
     if prepared.primary_mark_count() == 0 {
         return Err(Error::Render(
             "Histogram has no prepared primary bins".into(),
         ));
     }
-    let style = theme
-        .marks
-        .get_fills()
-        .get_bodies()
-        .get_histogram_bin()
-        .backend_style((0, 0, 0));
-    let fill = fill_ink_outset(
-        &style,
-        prepared
-            .series
-            .iter()
-            .flat_map(|s| s.bin_alphas.iter().copied()),
-    )?;
+    let bin_span = match registered.source.histogram_element_spec() {
+        HistogramElement::Bars => {
+            let style = theme
+                .marks
+                .get_fills()
+                .get_bodies()
+                .get_histogram_bin()
+                .backend_style((0, 0, 0));
+            let fill = fill_ink_outset(
+                &style,
+                prepared
+                    .series
+                    .iter()
+                    .flat_map(|s| s.bin_alphas.iter().copied()),
+            )?;
+            fill.0.max(fill.1) + 1.0 / 1024.0
+        }
+        HistogramElement::Step | HistogramElement::FrequencyPolygon => {
+            let base = theme
+                .marks
+                .get_data_lines()
+                .get_density_line()
+                .backend_style((0, 0, 0));
+            let mut max_width = 0.0_f64;
+            for alpha in prepared
+                .series
+                .iter()
+                .flat_map(|s| s.bin_alphas.iter().copied())
+            {
+                max_width = max_width.max(crate::render::geometry::line_ink_width(&line_style(
+                    alpha,
+                    base.clone(),
+                ))?);
+            }
+            max_width
+        }
+    };
     let curve = if let Some(series) = prepared
         .series
         .iter()
@@ -162,8 +192,8 @@ pub(crate) fn intrinsic_body_minimum(
                 .backend_style(),
         )?
     };
-    let span = (fill.0.max(fill.1) + 1.0 / 1024.0).max(curve).max(rug);
-    let raw_windows = registered.expect("prepared occurrence").raw_windows();
+    let span = bin_span.max(curve).max(rug);
+    let raw_windows = registered.raw_windows();
     Ok((
         if raw_windows[0].is_none() { span } else { 0.0 },
         if raw_windows[1].is_none() { span } else { 0.0 },
@@ -173,23 +203,41 @@ pub(crate) fn intrinsic_body_minimum(
 impl HistogramSemantics {
     pub(crate) fn alpha_guide(
         &self,
-        _chart: &crate::builder::PlotDescription,
+        chart: &crate::builder::PlotDescription,
         theme: &crate::theme::ResolvedTheme,
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
+        let element = chart.histogram_element_spec();
+        let fill = theme.marks.get_fills().get_bodies().get_histogram_bin();
+        let line = theme.marks.get_data_lines().get_density_line();
         for series in &self.series {
-            let fill = theme.marks.get_fills().get_bodies().get_histogram_bin();
-            for (bin, &alpha) in series.bins.iter().zip(&series.bin_alphas) {
-                guide.fill(
-                    AlphaGlyphRole::Fill,
-                    AlphaUnitKind::Bin,
-                    AlphaUnit::bin((bin.lower, bin.upper)),
-                    alpha,
-                    fill.backend_style((0, 0, 0)),
-                    fill.get_outline()
-                        .is_some_and(|outline| outline.mapped_width().is_some()),
-                )?;
+            for (index, &alpha) in series.bin_alphas.iter().enumerate() {
+                let identity = AlphaUnit::bin(series.member_bounds(index));
+                match element {
+                    HistogramElement::Bars => {
+                        guide.fill(
+                            AlphaGlyphRole::Fill,
+                            AlphaUnitKind::Bin,
+                            identity,
+                            alpha,
+                            fill.backend_style((0, 0, 0)),
+                            fill.get_outline()
+                                .is_some_and(|outline| outline.mapped_width().is_some()),
+                        )?;
+                    }
+                    HistogramElement::Step | HistogramElement::FrequencyPolygon => {
+                        guide.line_for_target(
+                            AlphaTarget::Fill,
+                            AlphaGlyphRole::Line,
+                            AlphaUnitKind::Bin,
+                            identity,
+                            alpha,
+                            line.backend_style((0, 0, 0)),
+                            false,
+                        )?;
+                    }
+                }
             }
             if series.curve.as_ref().is_some_and(|curve| curve.len() >= 2) {
                 guide.line(
@@ -211,6 +259,19 @@ impl HistogramSemantics {
     }
 }
 impl Series {
+    fn member_bounds(&self, index: usize) -> (f64, f64) {
+        let Some(edges) = &self.source_edges else {
+            let bin = &self.bins[index];
+            return (bin.lower, bin.upper);
+        };
+        let i = if self.decreasing() {
+            self.bins.len() - 1 - index
+        } else {
+            index
+        };
+        (edges[i], edges[i + 1])
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "preserve the original bin, KDE, rug and seed production order"
@@ -239,6 +300,10 @@ impl Series {
         let mut statistical_edges = None;
         let bin_measure = source.histogram_bin_measure();
         let measure = Measure::new(source, 0)?;
+        let convert_edges = measure
+            .as_ref()
+            .is_some_and(|m| !m.position.source().same_representation(m.position.target()));
+        let mut source_edges = None;
         let mass_unit = source.histogram_mass_unit()?.filter(|_| {
             measure.is_some() || source.per_decade() || source.histogram_has_mass_unit()
         });
@@ -308,8 +373,12 @@ impl Series {
                     overlay,
                     cumulative,
                 )?);
+                source_edges = convert_edges.then_some(edges);
                 (range, bins, None, rugs)
             } else {
+                if convert_edges {
+                    source_edges = Some(bin_edges(&bins)?);
+                }
                 (range, bins, source_curve, rugs)
             }
         } else {
@@ -447,6 +516,7 @@ impl Series {
                     })
                 }),
             )?;
+            source_edges = convert_edges.then_some(prepared.edges);
             let rugs = if overlay.is_some() {
                 if source.histogram_composite_spec().is_enabled() {
                     rug_values_for_overlay = Some(values);
@@ -486,7 +556,6 @@ impl Series {
         };
 
         let mut expected_source_values = None;
-        let mut source_bounds = None;
         if overlay == Some(KdeOverlay::ExpectedBinMass) {
             let prepared = prepared_kde
                 .as_ref()
@@ -523,9 +592,6 @@ impl Series {
                     .as_ref()
                     .map(|(local, denominator)| (local, denominator)),
                 supplied,
-            )?);
-            source_bounds = Some(crate::data::source::collect_source(
-                bins.iter().map(|bin| Ok((bin.lower, bin.upper))),
             )?);
         }
 
@@ -602,7 +668,9 @@ impl Series {
                     per_decade: source.per_decade(),
                     cumulative,
                     expected_source_values: expected_source_values.take(),
-                    source_bounds: source_bounds.take(),
+                    source_bins: source_edges
+                        .as_deref()
+                        .map_or(result::Intervals::Drawn(&bins), result::Intervals::Edges),
                 },
             )?;
             curve = Some(outcome.curve);
@@ -666,6 +734,7 @@ impl Series {
             identity,
             source_ranges: order.pair([range, (0.0, maximum)]),
             bins,
+            source_edges,
             bodies: None,
             bin_alphas,
             curve,
@@ -750,9 +819,20 @@ struct ProjectedSeries {
 }
 
 #[derive(Debug)]
+enum ProjectedBinGeometry {
+    Bar {
+        polygon: [Point2D; 4],
+        fill: FillStyle,
+    },
+    Line {
+        points: Vec<Point2D>,
+        style: LineStyle,
+    },
+}
+
+#[derive(Debug)]
 struct ProjectedBin {
-    polygon: [Point2D; 4],
-    fill: FillStyle,
+    geometry: ProjectedBinGeometry,
     bounds: (f64, f64),
     rows: Option<std::sync::Arc<crate::data::SourceRows>>,
 }
@@ -765,7 +845,14 @@ impl HistogramPayload {
         let mut geometry = crate::render::geometry::GeometrySnapshot::new();
         for series in &self.series {
             for bin in &series.bins {
-                geometry.polygon(&bin.polygon, &bin.fill, clip)?;
+                match &bin.geometry {
+                    ProjectedBinGeometry::Bar { polygon, fill } => {
+                        geometry.polygon(polygon, fill, clip)?;
+                    }
+                    ProjectedBinGeometry::Line { points, style } => {
+                        geometry.line(points, style, clip)?;
+                    }
+                }
             }
             if let Some(curve) = &series.curve {
                 geometry.line(curve, &series.curve_style, clip)?;
@@ -793,7 +880,12 @@ impl HistogramPayload {
                         .with_member(member)
                         .with_group(series.group.clone());
                     tag.member_rows.clone_from(&bin.rows);
-                    with_mark_tag(backend, &tag, |b| b.draw_polygon(&bin.polygon, &bin.fill))?;
+                    with_mark_tag(backend, &tag, |b| match &bin.geometry {
+                        ProjectedBinGeometry::Bar { polygon, fill } => {
+                            b.draw_polygon(polygon, fill)
+                        }
+                        ProjectedBinGeometry::Line { points, style } => b.draw_line(points, style),
+                    })?;
                 }
                 if let Some(curve) = &series.curve {
                     with_mark_tag(
@@ -905,52 +997,15 @@ fn project_series(
         let (x, y) = order.project(&layout.projection, x, y);
         Point2D::new(x, y)
     };
-    let fill = theme
-        .marks
-        .get_fills()
-        .get_bodies()
-        .get_histogram_bin()
-        .backend_style(color);
     Ok(ProjectedSeries {
         group: crate::data::group_key::CollectiveKeys::new(source, &prepared.identity)?.key(),
-        bins: crate::data::source::collect_source(
-            prepared
-                .bins
-                .iter()
-                .enumerate()
-                .filter(|(_, bin)| prepared.bodies.is_none() || bin.height != 0.)
-                .map(|(i, bin)| {
-                    let body = prepared
-                        .bodies
-                        .as_ref()
-                        .map_or_else(|| placement::Body::from(bin), |b| b[i]);
-                    let left = project(body.x.0, body.y.0);
-                    let right = project(body.x.1, body.y.1);
-                    for (logical, range, name) in [
-                        (0, body.x, "histogram polygon width"),
-                        (1, body.y, "histogram polygon height"),
-                    ] {
-                        let (axis, pixels) = order.span(logical, &left, &right);
-                        layout.projection.validate_span(
-                            axis,
-                            range,
-                            pixels,
-                            range.0 < range.1,
-                            name,
-                        )?;
-                    }
-                    Ok(ProjectedBin {
-                        polygon: [
-                            left,
-                            Point2D::new(right.x, left.y),
-                            right,
-                            Point2D::new(left.x, right.y),
-                        ],
-                        fill: fill_style(prepared.bin_alphas[i], fill.clone()),
-                        bounds: (bin.lower, bin.upper),
-                        rows: prepared.bin_rows.as_ref().and_then(|rows| rows[i].clone()),
-                    })
-                }),
+        bins: element::project_bins(
+            prepared,
+            source.histogram_element_spec(),
+            color,
+            layout,
+            theme,
+            source,
         )?,
         curve: prepared
             .curve

@@ -196,6 +196,9 @@ legacy density composite behavior. Sample overlays without a composite fit the
 internal KDE without a rug; supplied geometry keeps its own optional rug. A
 result geometry carrying an overlay is display readback and is rejected as raw
 density input; rebuild supplied geometry from its bins and `kde_raw` columns.
+`Histogram::element(HistogramElement)` and `get_element()` switch between
+`Bars` (default), `Step`, and `FrequencyPolygon` without changing statistics,
+bin membership, or overlays.
 
 ### Alpha, significance and layered content
 

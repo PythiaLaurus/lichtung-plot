@@ -16,7 +16,10 @@ use crate::{
         style::{is_style, style_theme, ProseStyle},
         Recipe,
     },
-    spec::{BarSpacing, LegendComposition, LegendPolicy, LinePathStyle, PlotKind, RawOverlay},
+    spec::{
+        BarSpacing, HistogramElement, LegendComposition, LegendPolicy, LinePathStyle, PlotKind,
+        RawOverlay,
+    },
     text::roles::TextRoles,
     NumericFormat, Result, Theme,
 };
@@ -71,6 +74,7 @@ const FIELDS: &[&str] = &[
     "legend_content",
     "legend_composition",
     "bar_spacing",
+    "histogram_element",
     "point_outline_visible",
     "markers_visible",
     "color_by_sign",
@@ -181,6 +185,12 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         "bar_spacing",
         &payload.bar_spacing,
         &BarSpacing::default(),
+    );
+    authored(
+        fields,
+        "histogram_element",
+        &payload.histogram_element,
+        &HistogramElement::default(),
     );
     authored(
         fields,
@@ -645,6 +655,11 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let content = ContentStyle::read(fields)?;
     let legend = field(fields, "legend", Some(LegendPolicy::Automatic))?;
     let bar_spacing = field(fields, "bar_spacing", Some(BarSpacing::default()))?;
+    let histogram_element = field(
+        fields,
+        "histogram_element",
+        Some(HistogramElement::default()),
+    )?;
     let outline = field(fields, "point_outline_visible", Some(true))?;
     let markers = field(fields, "markers_visible", Some(true))?;
     let color_by_sign = field(fields, "color_by_sign", Some(false))?;
@@ -687,6 +702,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
             style.apply(&mut payload.legend_content)?;
         }
         payload.bar_spacing = bar_spacing;
+        payload.histogram_element = histogram_element;
         payload.markers_visible = markers;
         payload.color_by_sign = color_by_sign;
         payload.zero_line = zero_line;
@@ -1020,6 +1036,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "legend",
             "legend_composition",
             "bar_spacing",
+            "histogram_element",
             "point_outline_visible",
             "markers_visible",
             "color_by_sign",

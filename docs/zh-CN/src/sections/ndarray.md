@@ -133,6 +133,8 @@ Raincloud 的 `geometry` 接收摘要（`category`、`q1`、`median`、`q3`）�
 `clear_kde_overlay()` 读回或恢复原有密度三联图行为。未设 composite 的样本
 叠层只拟合内部 KDE，不添加 rug；给定几何保留自己的可选 rug。带叠层的结果几何
 属于显示读回，会被拒绝作为原始密度输入；请用其箱列与 `kde_raw` 列重建给定几何。
+`Histogram::element(HistogramElement)` 与 `get_element()` 可在 `Bars`（默认）、
+`Step` 与 `FrequencyPolygon` 之间切换箱体画法，不改变统计、观测成员或叠层。
 
 样本 `Density` 转发 `.kernel(Kernel)`、`.bandwidth(Bandwidth)` 与 `.adjust(f64)`，
 并提供 `get_kernel()`、`get_bandwidth()`、`get_adjust()` 读回。内置核为

@@ -390,6 +390,30 @@ impl EcdfStat {
     }
 }
 
+/// Visual representation of histogram bins without changing the underlying statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum HistogramElement {
+    /// Filled rectangles spanning each bin's edges and height range.
+    #[default]
+    Bars,
+    /// Continuous stepped outline tracing bin edges without redundant vertical drops
+    /// between adjacent bins that share an edge.
+    Step,
+    /// Polyline connecting bin centers at their displayed heights.
+    FrequencyPolygon,
+}
+
+impl HistogramElement {
+    /// Canonical spelling in plot declarations.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Bars => "bars",
+            Self::Step => "step",
+            Self::FrequencyPolygon => "frequency_polygon",
+        }
+    }
+}
+
 /// Density-curve source for an opt-in composite over sample-owned histogram input.
 #[derive(Debug, Clone)]
 pub enum HistogramKde {

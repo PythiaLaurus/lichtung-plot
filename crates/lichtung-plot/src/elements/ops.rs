@@ -713,7 +713,14 @@ pub(crate) fn editable_fields_for_primary_role(
     is_member_selected: bool,
 ) -> Vec<ElementEditField> {
     use ElementEditField as F;
-    let mut fields = editable_fields_for_role(role);
+    let mut fields = if desc.kind == PlotKind::Histogram
+        && role == ElementRole::Bin
+        && desc.histogram_element_spec() != crate::spec::HistogramElement::Bars
+    {
+        editable_fields_for_role(ElementRole::Line)
+    } else {
+        editable_fields_for_role(role)
+    };
     if role == ElementRole::DataLabel && desc.payload.point_labels.is_some() {
         fields.push(F::Text);
         fields.retain(|f| *f != F::PathEffects);
@@ -759,6 +766,17 @@ pub(crate) fn editable_fields_for_primary_role(
     }
     sort_fields(&mut fields);
     fields
+}
+
+fn geometry_kinds_for_primary_role(desc: &PlotDescription, role: ElementRole) -> Vec<GeometryKind> {
+    if desc.kind == PlotKind::Histogram && role == ElementRole::Bin {
+        return match desc.histogram_element_spec() {
+            crate::spec::HistogramElement::Bars => vec![GeometryKind::Rectangle],
+            crate::spec::HistogramElement::Step
+            | crate::spec::HistogramElement::FrequencyPolygon => vec![GeometryKind::Line],
+        };
+    }
+    geometry_kinds_for_role(role)
 }
 
 fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
@@ -3323,7 +3341,7 @@ pub(crate) fn element_info(
             let (dims, keys) = primary_group_keys(desc);
             let mut gkinds = Vec::new();
             for (r, _, _) in active_primary_children(desc) {
-                for g in geometry_kinds_for_role(r) {
+                for g in geometry_kinds_for_primary_role(desc, r) {
                     if !gkinds.contains(&g) {
                         gkinds.push(g);
                     }
@@ -3396,7 +3414,7 @@ pub(crate) fn element_info(
                 Some(parent_ref),
                 None,
                 *order,
-                geometry_kinds_for_role(*role),
+                geometry_kinds_for_primary_role(desc, *role),
                 child_vis,
                 dims,
                 keys,
@@ -3491,7 +3509,7 @@ pub(crate) fn element_info(
             let (dims, keys) = primary_group_keys(&sci.source);
             let mut gkinds = Vec::new();
             for (r, _, _) in active_primary_children(&sci.source) {
-                for g in geometry_kinds_for_role(r) {
+                for g in geometry_kinds_for_primary_role(&sci.source, r) {
                     if !gkinds.contains(&g) {
                         gkinds.push(g);
                     }
@@ -3578,7 +3596,7 @@ pub(crate) fn element_info(
                     None
                 },
                 *order,
-                geometry_kinds_for_role(*role),
+                geometry_kinds_for_primary_role(&sci.source, *role),
                 child_vis,
                 dims,
                 keys,

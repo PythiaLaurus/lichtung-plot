@@ -22,6 +22,7 @@ use crate::{
 pub(super) struct Body {
     pub x: (f64, f64),
     pub y: (f64, f64),
+    pub defined: bool,
 }
 
 impl From<&Bin> for Body {
@@ -29,6 +30,7 @@ impl From<&Bin> for Body {
         Self {
             x: (bin.lower, bin.upper),
             y: (0., bin.height),
+            defined: true,
         }
     }
 }
@@ -172,6 +174,7 @@ impl Placement<'_> {
                     let body = &mut series.bodies.as_mut().expect("positioned series")[bin];
                     body.x = x_bounds;
                     if let Some(column) = &mut column {
+                        body.defined = !column.undefined();
                         body.y = column.push(series.bins[bin].height).map_err(|e| {
                             e.with_prefix(&format!(
                                 "histogram position at bin {bin}, {}",

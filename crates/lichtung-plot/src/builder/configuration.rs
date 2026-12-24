@@ -3362,6 +3362,20 @@ impl Plot<crate::kind::Histogram> {
         self.description.histogram_kde_overlay_spec()
     }
 
+    /// Choose how histogram bins are rendered (`bars`, `step`, or `frequency_polygon`)
+    /// without altering bin edges, statistics, or observation membership.
+    #[must_use]
+    pub fn element(mut self, element: crate::plots::HistogramElement) -> Self {
+        self.description.payload_mut().histogram_element = element;
+        self
+    }
+
+    /// Read the configured histogram bin rendering element.
+    #[must_use]
+    pub fn get_element(&self) -> crate::plots::HistogramElement {
+        self.description.histogram_element_spec()
+    }
+
     /// Borrow the original geometry, if this histogram uses supplied bins.
     pub fn get_geometry(&self) -> Option<&crate::plots::HistogramGeometry> {
         self.description.histogram_geometry_input()

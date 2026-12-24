@@ -410,10 +410,15 @@ impl MemberKey {
         })
     }
 
-    /// One-dimensional bin key `(lower, upper)`.
+    /// One-dimensional bin key `(lower, upper)`. The two floating-point zeros
+    /// identify the same numerical edge, independent of raw grouping keys.
     pub fn bin(lower: impl Into<RawKey>, upper: impl Into<RawKey>) -> Result<Self> {
+        let edge = |key| match key {
+            RawKey::Float(0.0) => RawKey::Float(0.0),
+            other => other,
+        };
         Ok(Self {
-            value: MemberKeyValue::Bin(lower.into(), upper.into()),
+            value: MemberKeyValue::Bin(edge(lower.into()), edge(upper.into())),
             group: None,
         })
     }

@@ -226,6 +226,19 @@ is that multiplier rounded to binary64 and `.kde_raw` remains unscaled.
 Supplied geometry and curves reject nondefault estimation policies. A replacement
 region uses its own plot's configuration.
 
+`histogram(..., element="bars")` (default), `"step"`, or `"frequency_polygon"`
+and chained `.element(...)` / `.get_element()` select how prepared histogram
+bins are drawn without changing bin edges, statistics, membership, or KDE/rug
+overlays. `"step"` traces shared-edge runs without redundant drop-to-zero
+vertical segments between adjacent bins; `"frequency_polygon"` connects real
+bin centers (exact overflow-safe midpoints of each bin interval, matching
+`BinField.CENTER`) without fabricating outer observations,
+and keeps disconnected dodged subslots, single bins, and bins separated by
+zero-denominator `fill` bins isolated within their own interval. Emitted marks
+keep `ElementRole.BIN`, original `MemberKey.bin(lower, upper)`, per-bin alpha,
+manual edits, and picking. Both full and style recipes preserve
+`histogram_element`.
+
 `Kernel.function(lambda u: 1 - abs(u), support=(-1., 1.))` declares a
 triangular shape on standardized offsets. Omit `support` for the real line.
 Optional keywords are `integral` (positive area), `cdf` (normalized cumulative
