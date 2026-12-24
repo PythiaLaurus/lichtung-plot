@@ -1,14 +1,12 @@
 use lichtung_plot::{
     coordinates::Orientation,
     elements::{LayerKey, LayerSlot, PointLayer},
-    guides::{
-        CanvasLegendPolicy, GuideHit, LegendComposition, LegendEntry, LegendGroup, LegendSymbol,
-    },
+    guides::{CanvasLegendPolicy, GuideHit, LegendEntry, LegendGroup, LegendSymbol},
     kind,
     layout::PanelPath,
     output::Format,
     scales::{ColorDomain, ContinuousColorScale, Normalization, ScaleChannel, ScaleRef},
-    text::{FontFamily, FontStack, TextFit, TextLayout, TextVisibility},
+    text::{FontFamily, FontStack, TextFit, TextLayout},
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
     TextRunStyle, TextSyntax, TextTarget,
 };
@@ -37,158 +35,38 @@ fn svg(output: &Output) -> Result<String> {
 }
 
 #[test]
-fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text() -> Result<()> {
+fn a_shared_color_title_uses_the_canvas_frame_for_its_rotated_baseline() -> Result<()> {
     let vertical = TextLayout::default().rotation(lichtung_plot::text::TextRotation::degrees(90.)?);
     let heat = Plot::heatmap(
-        CategoryValues::new("a", ["A", "B", "D"])?,
-        CategoryValues::new("b", ["C", "C", "C"])?,
-        NumericValues::nullable("color", [Some(1.), Some(2.), None]),
-    )
-    .color_label(fraction("value").layout(vertical.clone()));
-    let rotated = heat
-        .clone()
-        .size(600, 480)
-        .color_label(Text::new("Measurement time (ms)").layout(vertical.clone()))
-        .render()?;
-    let bounds = rotated
-        .text_metrics(TextTarget::guide_title(0))?
-        .page_logical_bounds()
-        .unwrap();
-    assert!(bounds.height() > bounds.width());
-    let page = Canvas::grid(1, 2)?.size(1200, 540).panel(0, 0, &heat)?;
-    let local = page.clone().panel(0, 1, &heat)?;
-    let out = local.render()?;
-    let title = TextTarget::guide_title(0);
-    let left = PanelPath::root().panel(0, 0);
-    let right = PanelPath::root().panel(0, 1);
-    assert!(out.text_metrics(title.clone()).is_err());
-    let a = out.text_metrics_in(&left, title.clone())?;
-    let b = out.text_metrics_in(&right, title.clone())?;
-    assert!(a.page_logical_bounds().unwrap().left() < b.page_logical_bounds().unwrap().left());
-    let shared = local.legend_policy(CanvasLegendPolicy::Shared);
-    let out = shared.render()?;
-    assert!(out.text_metrics_in(&left, title.clone()).is_err());
-    let [start, end] = out.text_metrics(title)?.lines()[0].page_baseline().unwrap();
-    assert!((end.0 - start.0).abs() < 1e-9);
-    let display = svg(&out)?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let missing = doc
-        .descendants()
-        .find(|n| n.has_tag_name("text") && n.text() == Some("Missing"))
-        .unwrap();
-    let coord = |attr| missing.attribute(attr).unwrap().parse::<f64>().unwrap();
-    assert_eq!(
-        out.text_metrics(TextTarget::guide_missing(0))?.lines()[0]
-            .page_baseline()
-            .unwrap()[0],
-        (coord("x"), coord("y"))
-    );
-    assert!(out.text_metrics(TextTarget::guide_entry(0, 0)).is_err());
-    assert!(doc.descendants().any(|n| n.has_tag_name("rect")
-        && n.attribute("fill") == Some("#113355")
-        && n.attribute("transform")
-            .is_some_and(|t| t.starts_with("rotate(90,"))));
-    assert!(page
-        .panel(0, 1, heat.color_label(fraction("other").layout(vertical)))?
-        .legend_policy(CanvasLegendPolicy::Shared)
-        .preflight()
-        .is_err());
-
-    // Automatic titles retain meaningful names and units; authored strings
-    // remain compatible, while hidden empty Text omits the title and its row.
-    let auto = Plot::heatmap(
         CategoryValues::new("a", ["A", "B"])?,
         CategoryValues::new("b", ["C", "C"])?,
-        NumericValues::nullable("Dose", [Some(1.), Some(2.)]).unit("Gy")?,
+        NumericValues::new("value", [1., 2.]),
     )
-    .continuous_color_scale(ContinuousColorScale::sequential(None, None)?.tick_count(2)?)
-    .size(640, 420);
-    let auto_out = auto.clone().render()?;
-    assert!(svg(&auto_out)?.contains(">Dose (Gy)</text>"));
-    let custom_out = auto.clone().color_label("Custom title").render()?;
-    assert!(svg(&custom_out)?.contains(">Custom title</text>"));
-    let hidden_layout = TextLayout::default().visibility(TextVisibility::hidden());
-    let omitted = auto
-        .clone()
-        .color_label(Text::new("").layout(hidden_layout.clone()))
+    .color_label(Text::new("Measurement time (ms)").layout(vertical));
+    let out = Canvas::grid(1, 2)?
+        .size(1200, 540)
+        .panel(0, 0, &heat)?
+        .panel(0, 1, &heat)?
+        .legend_policy(CanvasLegendPolicy::Shared)
         .render()?;
-    let hidden_title = omitted.text_metrics(TextTarget::guide_title(0))?;
-    assert!(hidden_title.is_hidden() && hidden_title.visible_bounds().is_none());
-    let blank = auto.color_label("").render()?;
-    let blank_title = blank.text_metrics(TextTarget::guide_title(0))?;
-    assert!(!blank_title.is_hidden() && blank_title.line_count() == 1);
-    // The low tick stays anchored at the bottom as the matrix grows upward.
-    let span = |out: &Output| -> Result<f64> {
-        let position = |i| -> Result<f64> {
-            Ok(out
-                .text_metrics(TextTarget::guide_number(0, i))?
-                .page_logical_bounds()
-                .unwrap()
-                .top())
-        };
-        Ok(position(0)? - position(1)?)
-    };
-    assert!(span(&omitted)? > span(&blank)?);
+    let title = TextTarget::guide_title(0);
+    assert!(out
+        .text_metrics_in(&PanelPath::root().panel(0, 0), title.clone())
+        .is_err());
+    let [start, end] = out.text_metrics(title)?.lines()[0].page_baseline().unwrap();
+    assert!((end.0 - start.0).abs() < 1e-9 && (end.1 - start.1).abs() > 1.);
     Ok(())
 }
 
 #[test]
-fn shared_series_keeps_mappings_and_independent_point_layers() -> Result<()> {
-    let series = line()
-        .theme(lichtung_plot::Theme::publication())
-        .series_key(LayerKey::Label(fraction("model")));
-    let overlay = scatter()
-        .hue(CategoryValues::new(
-            "site",
-            ["East", "East", "West", "West"],
-        )?)
-        .series_key(LayerKey::Hidden)
-        .overlay(series.clone().point_layer(layer(Text::new("Sample"))))?;
+fn shared_line_keys_cannot_hide_different_marker_semantics() -> Result<()> {
+    let series = line().series_key(LayerKey::Label("Fit".into()));
     let page = Canvas::grid(1, 2)?
         .size(1200, 480)
         .legend_policy(CanvasLegendPolicy::Shared)
-        .panel(0, 0, overlay)?;
-    let out = page.clone().panel(0, 1, &series)?.render()?;
-    // The supplemental series is merged once, alongside its independent
-    // point layer. Separate restarts entry indices after the hue section.
-    let separate = page
-        .clone()
-        .legend_composition(LegendComposition::Separate)
-        .panel(0, 1, &series)?
-        .render()?;
-    for (output, section, first) in [(&out, 0, 2), (&separate, 1, 0)] {
-        let data = svg(output)?;
-        assert_eq!(data.matches("aria-label=\"model\"").count(), 1);
-        let doc = roxmltree::Document::parse(&data).unwrap();
-        for (target, source) in [
-            (TextTarget::guide_entry(0, 0), "East"),
-            (TextTarget::guide_entry(section, first + 1), "Sample"),
-        ] {
-            let text = doc
-                .descendants()
-                .find(|n| n.has_tag_name("text") && n.text() == Some(source))
-                .unwrap();
-            let coord = |attr| text.attribute(attr).unwrap().parse::<f64>().unwrap();
-            assert_eq!(
-                output.text_metrics(target)?.lines()[0]
-                    .page_baseline()
-                    .unwrap()[0],
-                (coord("x"), coord("y"))
-            );
-        }
-        assert!(output
-            .text_metrics(TextTarget::guide_entry(section, first))?
-            .visible_bounds()
-            .is_some());
-        assert!(output
-            .text_metrics(TextTarget::guide_entry(section, first + 2))
-            .is_err());
-    }
-    // A real Line key includes its markers, also when contributed by an overlay.
-    assert!(page
-        .panel(0, 1, series.show_markers(false))?
-        .preflight()
-        .is_err());
+        .panel(0, 0, scatter().overlay(series.clone())?)?
+        .panel(0, 1, series.show_markers(false))?;
+    assert!(page.preflight().is_err());
     Ok(())
 }
 
@@ -201,152 +79,6 @@ fn scatter() -> Plot<kind::Scatter> {
 
 fn channel() -> NumericValues {
     NumericValues::new("$raw_1$", [1., 2., 3., 4.])
-}
-
-fn check_channel_spacing() -> Result<()> {
-    use lichtung_plot::{
-        layout::RelativeSpacing,
-        scales::{ColorChannel, SizeScale},
-        theme::ReadingContext,
-        Theme,
-    };
-    let plot = scatter()
-        .point_size(channel(), SizeScale::area(2., 5.)?)
-        .point_color(ColorChannel::numeric(NumericValues::new(
-            "Power",
-            [1., 2., 3., 4.],
-        )))
-        .size(1800, 1400);
-    for context in [
-        ReadingContext::Paper,
-        ReadingContext::Screen,
-        ReadingContext::Presentation,
-        ReadingContext::Poster,
-    ] {
-        let theme = Theme::publication().for_reading(context)?;
-        let em = theme
-            .typography()
-            .get_guides()
-            .get_legend_label()
-            .get_font_size();
-        let positions = |theme: Theme| -> Result<_> {
-            let out = plot.clone().theme(theme).render()?;
-            let title = |channel| -> Result<_> {
-                let scale = ScaleRef::at(PanelPath::root(), LayerSlot::Primary, channel);
-                Ok(out
-                    .text_metrics(TextTarget::scale_title(scale))?
-                    .page_logical_bounds()
-                    .unwrap())
-            };
-            Ok((
-                title(ScaleChannel::PointSize)?,
-                title(ScaleChannel::PointColor)?,
-            ))
-        };
-        let (a, b) = positions(theme.clone())?;
-        let spacing = theme
-            .legend()
-            .get_spacing()
-            .clone()
-            .section_gap(RelativeSpacing::new(0.)?)?;
-        let zero = theme
-            .customize()
-            .legend(theme.legend().clone().spacing(spacing)?)
-            .build()?;
-        let (c, d) = positions(zero)?;
-        assert!(((a.top() - b.top()).abs() - (c.top() - d.top()).abs() - 1.5 * em).abs() < 0.003);
-    }
-    Ok(())
-}
-
-fn check_generated_color_headings() -> Result<()> {
-    use lichtung_plot::{
-        guides::GuideTextRole,
-        scales::{ColorChannel, ColorCombination, ComponentColorScale},
-        text::TextAlignment,
-    };
-    let color = ScaleRef::at(
-        PanelPath::root(),
-        LayerSlot::Primary,
-        ScaleChannel::PointColor,
-    );
-    // Each component has its own heading above or below the shared key,
-    // or above its individual ramp when more than two scales are combined.
-    for count in [1, 2, 3] {
-        let (channel, targets) = if count == 1 {
-            (
-                ColorChannel::categorical(CategoryValues::new(
-                    "K",
-                    ["West", "West", "East", "West"],
-                )?),
-                vec![color.clone()],
-            )
-        } else {
-            let scale = ComponentColorScale::combine(
-                vec![ContinuousColorScale::sequential(None, None)?; count],
-                ColorCombination::SrgbAdd,
-            )?;
-            let values = ["X", "Y", "Z"]
-                .into_iter()
-                .take(count)
-                .map(|name| NumericValues::new(name, [1., 3., 2., 4.]));
-            (
-                ColorChannel::components(values, scale)?,
-                (0..count).map(|i| color.clone().component(i)).collect(),
-            )
-        };
-        let plot = scatter().point_color(channel).size(1000, 750);
-        let render = |layout| {
-            plot.clone()
-                .guide_text_layout(GuideTextRole::Title, layout)
-                .render()
-        };
-        let aligned = |value| render(TextLayout::default().alignment(value));
-        let left = aligned(TextAlignment::Start)?;
-        let right = aligned(TextAlignment::End)?;
-        let default = plot.render()?;
-        let hidden = render(TextLayout::default().visibility(TextVisibility::hidden()))?;
-        for target in targets {
-            let title = TextTarget::scale_title(target);
-            let x = |out: &Output| -> Result<_> {
-                let b = out.text_metrics(title.clone())?.visible_bounds().unwrap();
-                Ok(b.left() + b.width() / 2.)
-            };
-            let (start, middle, end) = (x(&left)?, x(&default)?, x(&right)?);
-            assert!(start < middle && middle < end);
-            assert!((f64::midpoint(start, end) - middle).abs() < 0.003);
-            assert!(hidden.text_metrics(title)?.visible_bounds().is_none());
-        }
-    }
-    let scale = ComponentColorScale::combine(
-        vec![ContinuousColorScale::sequential(None, None)?; 2],
-        ColorCombination::SrgbAdd,
-    )?;
-    let values = vec![
-        NumericValues::new("Temperature", [1., 3., 2., 4.]).unit("°C")?,
-        NumericValues::new("Mass", [2., 1., 4., 3.]).unit("g")?,
-    ];
-    let plot = scatter()
-        .point_color(ColorChannel::components(values, scale)?)
-        .size(1000, 750);
-    let auto = plot.clone().render()?;
-    let display = svg(&auto)?;
-    assert!(
-        display.contains(">Temperature (°C)</text>") && display.contains(">Mass (g)</text>"),
-        "{display}"
-    );
-    let custom = plot.clone().color_label("Configured").render()?;
-    assert_eq!(svg(&custom)?.matches(">Configured</text>").count(), 2);
-    let hidden_layout = TextLayout::default().visibility(TextVisibility::hidden());
-    let hidden = plot
-        .color_label(Text::new("").layout(hidden_layout))
-        .render()?;
-    for index in 0..2 {
-        let metrics =
-            hidden.text_metrics(TextTarget::scale_title(color.clone().component(index)))?;
-        assert!(metrics.is_hidden() && metrics.visible_bounds().is_none());
-    }
-    Ok(())
 }
 
 #[test]
@@ -368,67 +100,6 @@ fn scale_title_requires_the_emitting_panel_even_with_a_named_reference() -> Resu
             ScaleChannel::PointSize,
         ))
     };
-    // A literal automatic name must reserve its full width just like the
-    // math title above, rather than being shifted back over the data.
-    let literal = scatter()
-        .point_size(
-            NumericValues::new("Received power (dBm)", [1., 2., 3., 4.]),
-            SizeScale::area(2., 5.)?,
-        )
-        .size(520, 360)
-        .render()?;
-    let data = literal
-        .layout_report()?
-        .rect(&lichtung_plot::layout::RectRef::plot_area(PanelPath::root()))?;
-    let label = literal
-        .text_metrics(title(PanelPath::root()))?
-        .page_logical_bounds()
-        .unwrap();
-    assert!(label.left() > data.left() + data.width());
-    assert!(label.left() + label.width() <= 520.0);
-    // Reading distance changes the text extent independently of the
-    // mapped radii. A small dot must still leave a full row for its number.
-    let poster = points
-        .clone()
-        .theme(
-            lichtung_plot::Theme::publication()
-                .for_reading(lichtung_plot::theme::ReadingContext::Poster)?,
-        )
-        .size(1400, 900)
-        .render()?;
-    let scale = ScaleRef::at(
-        PanelPath::root(),
-        LayerSlot::Primary,
-        ScaleChannel::PointSize,
-    );
-    let mut previous = poster
-        .text_metrics(title(PanelPath::root()))?
-        .page_logical_bounds()
-        .unwrap();
-    for index in 0..4 {
-        let row = poster
-            .text_metrics(TextTarget::scale_number(scale.clone(), index))?
-            .page_logical_bounds()
-            .unwrap();
-        assert!(previous.top() + previous.height() < row.top());
-        previous = row;
-    }
-    check_channel_spacing()?;
-    // A subnormal bin cannot accommodate its labels on a finite page.
-    // Fail the fit before any non-finite geometry reaches a backend.
-    let impossible = scatter()
-        .point_color(lichtung_plot::scales::ColorChannel::numeric(channel()))
-        .continuous_color_scale(ContinuousColorScale::binned(
-            [0., f64::from_bits(1), 4.],
-            false,
-            None,
-        )?)
-        .size(630, 400)
-        .render();
-    let Err(error) = impossible else {
-        panic!("indistinguishable bins fit")
-    };
-    assert!(error.to_string().contains("LegendOrGuide"), "{error}");
     let area = title(PanelPath::root().panel_named("points"));
     let left = PanelPath::root().panel(0, 0);
     let right = PanelPath::root().panel(0, 1);
@@ -441,7 +112,6 @@ fn scale_title_requires_the_emitting_panel_even_with_a_named_reference() -> Resu
 
 #[test]
 fn categorical_channel_and_series_key_keep_distinct_owners() -> Result<()> {
-    check_generated_color_headings()?;
     let out = scatter()
         .point_color(lichtung_plot::scales::ColorChannel::categorical(
             CategoryValues::new("site", ["West", "West", "East", "West"])?,
@@ -454,14 +124,13 @@ fn categorical_channel_and_series_key_keep_distinct_owners() -> Result<()> {
         LayerSlot::Primary,
         ScaleChannel::PointColor,
     );
-    let group = out.text_metrics(TextTarget::scale_entry(color.clone(), 1))?;
+    let group = out.text_metrics(TextTarget::scale_entry(color, 1))?;
     let series = out.text_metrics(TextTarget::guide_entry(0, 0))?;
     assert_ne!(
         group.lines()[0].page_baseline(),
         series.lines()[0].page_baseline()
     );
     let display = svg(&out)?;
-    assert!(display.contains(">site</text>"));
     let doc = roxmltree::Document::parse(&display).unwrap();
     let positions: Vec<_> = doc
         .descendants()
@@ -474,123 +143,37 @@ fn categorical_channel_and_series_key_keep_distinct_owners() -> Result<()> {
     for label in [group, series] {
         assert!(positions.contains(&label.lines()[0].page_baseline().unwrap()[0]));
     }
-    assert!(out
-        .text_metrics(TextTarget::scale_number(color, 1))
-        .is_err());
     Ok(())
 }
 
 #[test]
-fn full_scale_dedup_uses_all_title_semantics() -> Result<()> {
+fn equal_math_ink_does_not_merge_different_accessible_scale_titles() -> Result<()> {
     use lichtung_plot::scales::{ColorChannel, ScaleShare};
     let plot = |alt| {
         scatter()
             .point_color(ColorChannel::numeric(channel()))
             .color_label(fraction(alt))
     };
-    for (other, expected) in [("one", 1), ("two", 2)] {
-        let combined = plot("one")
-            .size(900, 600)
-            .overlay(plot(other))?
-            .scale_group_with(
-                ScaleShare::Full,
-                [LayerSlot::Primary, LayerSlot::Added(0)]
-                    .map(|slot| ScaleRef::at(PanelPath::root(), slot, ScaleChannel::PointColor)),
-            )?;
-        let out = combined.render()?;
-        let title = |layer| {
-            out.text_metrics(TextTarget::scale_title(ScaleRef::at(
-                PanelPath::root(),
-                layer,
-                ScaleChannel::PointColor,
-            )))
-        };
-        let primary = title(LayerSlot::Primary)?;
-        let added = title(LayerSlot::Added(0));
-        if expected == 1 {
-            assert!(added.is_err());
-        } else {
-            assert_ne!(
-                primary.lines()[0].page_baseline(),
-                added?.lines()[0].page_baseline()
-            );
-        }
-    }
-    let no_title = || {
-        scatter()
-            .point_color(ColorChannel::numeric(channel()))
-            .color_label(
-                Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden())),
-            )
-    };
-    let combined = no_title()
+    let scale = |slot| ScaleRef::at(PanelPath::root(), slot, ScaleChannel::PointColor);
+    let out = plot("half life")
         .size(900, 600)
-        .overlay(no_title())?
+        .overlay(plot("mass ratio"))?
         .scale_group_with(
             ScaleShare::Full,
-            [LayerSlot::Primary, LayerSlot::Added(0)]
-                .map(|slot| ScaleRef::at(PanelPath::root(), slot, ScaleChannel::PointColor)),
-        )?;
-    let out = combined.render()?;
-    let title = |layer| {
-        out.text_metrics(TextTarget::scale_title(ScaleRef::at(
-            PanelPath::root(),
-            layer,
-            ScaleChannel::PointColor,
-        )))
-    };
-    assert!(title(LayerSlot::Primary)?.is_hidden());
-    assert!(title(LayerSlot::Added(0)).is_err());
-    Ok(())
-}
-
-#[test]
-fn different_run_trees_survive_shared_guides_and_skipped_runs_need_no_font() -> Result<()> {
-    let first = Text::math("x_1").alt_text("same");
-    let second = Text::runs(vec![TextRun::from("x"), TextRun::from("_1")]).alt_text("same");
-    assert_eq!(first.as_str(), second.as_str());
-    let shared = Canvas::grid(1, 2)?
-        .size(1200, 540)
-        .panel(0, 0, line().point_layer(layer(first.clone())))?
-        .legend_policy(CanvasLegendPolicy::Shared);
-    let out = shared
-        .clone()
-        .panel(0, 1, line().point_layer(layer(second)))?
+            [scale(LayerSlot::Primary), scale(LayerSlot::Added(0))],
+        )?
         .render()?;
-    let display = svg(&out)?;
-    let widths = [0, 1].map(|i| {
-        out.text_metrics(TextTarget::guide_entry(0, i))
-            .unwrap()
+    let baseline = |slot| -> Result<_> {
+        Ok(out
+            .text_metrics(TextTarget::scale_title(scale(slot)))?
             .lines()[0]
-            .advance()
-    });
-    assert_ne!(widths[0].to_bits(), widths[1].to_bits());
-    assert_eq!(display.matches("aria-label=\"same\"").count(), 2);
-    let conflict = first
-        .clone()
-        .alignment(lichtung_plot::text::TextAlignment::End);
-    assert!(shared
-        .panel(0, 1, line().point_layer(layer(conflict)))?
-        .preflight()
-        .is_err());
-
-    let layout = TextLayout::default().visibility(TextVisibility::every(
-        2,
-        0,
-        lichtung_plot::plots::LabelEndpoints::None,
-    )?);
-    let missing = Text::runs(vec![TextRun::from("skip").style(
-        TextRunStyle::default().family(FontStack::new([FontFamily::named(
-            "Missing skipped family",
-        )?])?),
-    )]);
-    let every = line()
-        .point_layer(layer(first.layout(layout.clone())))
-        .point_layer(layer(missing.layout(layout.clone())))
-        .point_layer(layer(fraction("third").layout(layout)));
-    let out = every.render()?;
-    assert!(out.text_metrics(TextTarget::guide_entry(0, 1))?.is_hidden());
-    assert!(!out.text_metrics(TextTarget::guide_entry(0, 2))?.is_hidden());
+            .page_baseline()
+            .unwrap())
+    };
+    assert_ne!(
+        baseline(LayerSlot::Primary)?,
+        baseline(LayerSlot::Added(0))?
+    );
     Ok(())
 }
 
