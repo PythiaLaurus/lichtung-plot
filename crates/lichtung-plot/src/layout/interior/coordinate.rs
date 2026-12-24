@@ -404,7 +404,11 @@ impl InteriorRoute {
             Self::StandardCoordinate(family) => {
                 !inputs.logarithmic()
                     && inputs.categories(1).is_none()
-                    && (inputs.categories(0).is_none() || family == StandardCoordinate::Trajectory)
+                    && (inputs.categories(0).is_none()
+                        || matches!(
+                            family,
+                            StandardCoordinate::Trajectory | StandardCoordinate::Step
+                        ))
             }
             Self::OneCategoricalAxis(family) => {
                 // The prepared source owns orientation and midpoint order. New

@@ -230,6 +230,7 @@ fn resolve_exact_tag_data_position(
             source.kind(),
             crate::plots::PlotKind::Scatter
                 | crate::plots::PlotKind::Line
+                | crate::plots::PlotKind::Step
                 | crate::plots::PlotKind::Trajectory
                 | crate::plots::PlotKind::LinePath
         )

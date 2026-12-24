@@ -127,6 +127,7 @@ from lengths or a similar upstream plotting signature.
 | Qq | value | Native sample/reference policies. |
 | PointInterval | category, estimate, lower, upper | Required supplied bounds; explicit status is separate. |
 | Line | x, y-or-ys | Native sorted numeric lines; band(lower, upper), independent PointLayer, and optional shared connection template between adjacent retained endpoints. |
+| Step | x, y | Ordered observation step series (`StepWhere::{Pre, Post, Mid}`, default `Post`) over numeric, temporal, or categorical x (`Mid` requires an interpolable x axis); markers default hidden. |
 | Trajectory | x, y, group | Constructor-owned group; explicit numeric-x/categorical-x constructors resolve ambiguous inputs. |
 | LinePath | x, y, group | Numeric x and original source-order paths; optional shared connection template between adjacent retained endpoints. |
 | Interaction | condition, estimate, group, lower, upper | Constructor-owned group and supplied bounds. |

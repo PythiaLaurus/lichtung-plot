@@ -1334,6 +1334,14 @@ impl PlotAdapter<'_, kind::LinePath> {
     }
 }
 family_forward!(LinePath, style(style: LinePathStyle));
+family_forward!(Step, step_where(where_: lichtung_plot::plots::StepWhere));
+impl PlotAdapter<'_, kind::Step> {
+    /// Read the configured step transition rule.
+    #[must_use]
+    pub fn get_step_where(&self) -> lichtung_plot::plots::StepWhere {
+        self.plot.get_step_where()
+    }
+}
 family_forward!(Raincloud, hue_label(label: impl Into<Text>));
 family_forward!(Raincloud, clear_hue_label_style());
 family_forward!(Raincloud, clear_hue_label_layout());

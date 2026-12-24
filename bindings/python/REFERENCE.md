@@ -59,7 +59,14 @@ discovery. These modes do not infer x or source IDs from a DataFrame index.
 `line_path(x=..., y=...)` connects a single path in input order, retaining
 repeated x coordinates. For independent paths supply the actual `group=`
 variable. Ordinary `line` keeps its increasing-x and unique-x-per-series
-rules. Use `show_markers(False)` to hide the existing path or line markers.
+rules. `step(x=..., y=..., where="post", group=None, hue=None)` creates an
+ordered observation step plot (`where` is `"pre"`, `"post"`, or `"mid"`,
+configurable via `.where(...)` and readable via `.get_where()`). Step accepts
+numeric, exact temporal, and categorical x (`where="mid"` requires an
+interpolable x axis), hides observation markers by default (`.show_markers(True)`
+shows real observations only, never step corners), and preserves original-unit
+ordering and midpoints under unit conversion. Use `show_markers(False)` to hide
+the existing path or line markers.
 
 ### Stack independently sampled rates
 

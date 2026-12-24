@@ -1196,6 +1196,18 @@ impl PlotInput {
                     convert(value, source, target, relation)?;
                 }
             }
+            Self::Step { x, y } => {
+                if side == 0 {
+                    // Retain step x in its authored unit so ordering and midpoint
+                    // placement stay invariant under decreasing or nonlinear conversions.
+                    if let AxisValues::Numeric(value) = x {
+                        value.restrict_measurements(rows)?;
+                        Self::retain_samples(value, source);
+                    }
+                } else {
+                    convert(y, source, target, relation)?;
+                }
+            }
             Self::Regression { x, y } => {
                 Self::retain_observations(if side == 0 { x } else { y }, source, target, relation)?;
             }

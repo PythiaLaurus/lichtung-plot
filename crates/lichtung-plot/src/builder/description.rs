@@ -1700,6 +1700,7 @@ pub(crate) struct PlotDescription {
     pub(crate) stack: crate::plots::stackplot::StackOptions,
     pub(super) line_path_style: LinePathStyle,
     pub(crate) line_connection: Option<Box<crate::plots::ConnectionTemplate>>,
+    pub(crate) step_where: crate::spec::StepWhere,
     pub(crate) interaction_connectors: Option<bool>,
     pub(crate) payload: Arc<SharedPayload>,
 }
@@ -2051,6 +2052,7 @@ impl PlotDescription {
         primary.facet_shrink = self.facet_shrink;
         primary.line_path_style = self.line_path_style;
         primary.line_connection.clone_from(&self.line_connection);
+        primary.step_where = self.step_where;
         primary.interaction_connectors = self.interaction_connectors;
         primary.inherit_panel_projection(self);
 
@@ -2261,6 +2263,7 @@ impl PlotDescription {
             stack: crate::plots::stackplot::StackOptions::default(),
             line_path_style: LinePathStyle::default(),
             line_connection: None,
+            step_where: crate::spec::StepWhere::default(),
             interaction_connectors: None,
             payload: Arc::new(SharedPayload {
                 input,
@@ -2338,7 +2341,7 @@ impl PlotDescription {
                 zero_line: false,
                 line_band: None,
                 estimate_status: None,
-                markers_visible: true,
+                markers_visible: kind != PlotKind::Step,
                 coefficient_reference_line: None,
                 interval_selection: None,
                 aspect: crate::coordinates::Aspect::Auto,
@@ -3527,6 +3530,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Qq
         | PlotKind::PointInterval
         | PlotKind::Line
+        | PlotKind::Step
         | PlotKind::Trajectory
         | PlotKind::LinePath
         | PlotKind::Interaction

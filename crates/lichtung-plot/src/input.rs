@@ -497,6 +497,10 @@ pub(crate) enum PlotInput {
         x: AxisValues,
         y: AxisValues,
     },
+    Step {
+        x: AxisValues,
+        y: NumericValues,
+    },
     Trajectory {
         x: AxisValues,
         y: AxisValues,
@@ -675,6 +679,7 @@ impl PlotInput {
             Self::Coefficient { input, .. } => input.values().len(),
             Self::Scatter { x, .. }
             | Self::Line { x, .. }
+            | Self::Step { x, .. }
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => x.len(),
             Self::Dumbbell { left, .. } => left.len(),
@@ -714,6 +719,7 @@ impl PlotInput {
             Self::Coefficient { input, .. } => Some(input.values().raw_name()),
             Self::Scatter { x, .. }
             | Self::Line { x, .. }
+            | Self::Step { x, .. }
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => Some(x.raw_name()),
             Self::Interaction { condition, .. }
@@ -764,7 +770,9 @@ impl PlotInput {
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),
             Self::Stackplot(input) => Some(input.value.raw_name()),
-            Self::Regression { y, .. } | Self::Marginal { y, .. } => Some(y.raw_name()),
+            Self::Step { y, .. } | Self::Regression { y, .. } | Self::Marginal { y, .. } => {
+                Some(y.raw_name())
+            }
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {
                 Some(category.values().raw_name())

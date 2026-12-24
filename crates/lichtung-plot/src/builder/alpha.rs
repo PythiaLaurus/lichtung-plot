@@ -252,6 +252,7 @@ impl PlotDescription {
                 | K::Qq
                 | K::PointInterval
                 | K::Line
+                | K::Step
                 | K::Trajectory
                 | K::LinePath
                 | K::Interaction
@@ -286,7 +287,7 @@ impl PlotDescription {
             AlphaTarget::Line => match self.kind {
                 K::Histogram | K::Density => AlphaRoleOwnership::SingleRole(R::DensityCurve),
                 K::Qq => AlphaRoleOwnership::SingleRole(R::ReferenceLine),
-                K::Ecdf | K::Line | K::Trajectory | K::LinePath => {
+                K::Ecdf | K::Line | K::Step | K::Trajectory | K::LinePath => {
                     AlphaRoleOwnership::SingleRole(R::Line)
                 }
                 K::Coefficient | K::Forest => AlphaRoleOwnership::SingleRole(R::ErrorBar),
@@ -329,6 +330,7 @@ impl PlotDescription {
                 | K::Qq
                 | K::Ecdf
                 | K::PointInterval
+                | K::Step
                 | K::Trajectory
                 | K::LinePath
                 | K::Interaction
@@ -390,7 +392,7 @@ impl PlotDescription {
                 K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell => {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
-                K::Density | K::Ecdf | K::Line | K::Interaction => {
+                K::Density | K::Ecdf | K::Line | K::Step | K::Interaction => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
                 K::Trajectory => Some((AlphaUnitKind::Series, collective(false))),
@@ -431,6 +433,7 @@ impl PlotDescription {
                 | K::Qq
                 | K::Ecdf
                 | K::PointInterval
+                | K::Step
                 | K::Trajectory
                 | K::LinePath
                 | K::Interaction
@@ -658,6 +661,7 @@ impl PlotDescription {
                     axis_ok(x) && axis_ok(y)
                 }
             }
+            PlotInput::Step { x, y } => axis_ok(x) && num_ok(y),
             PlotInput::Trajectory { x, y, .. } | PlotInput::LinePath { x, y, .. } => {
                 axis_ok(x) && axis_ok(y)
             }

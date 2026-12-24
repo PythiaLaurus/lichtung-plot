@@ -301,7 +301,7 @@ pub(crate) fn guide_sources(
             let order = marks.group_order(binding)?;
             marks.guide_entries_in_order(chart, binding, theme, operation, &order)
         }
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Line { marks, .. } => Some(marks),
                 _ => None,
@@ -750,7 +750,8 @@ fn append_added_layer_guide_keys(
         let is_line_like = match &entry.content {
             AddedLayerContent::Scientific(sci) => matches!(
                 sci.source.kind(),
-                PlotKind::Trajectory
+                PlotKind::Step
+                    | PlotKind::Trajectory
                     | PlotKind::LinePath
                     | PlotKind::Regression
                     | PlotKind::Histogram
@@ -1053,7 +1054,7 @@ pub(crate) fn alpha_sources(
         PlotKind::Scatter => standard!(F::Scatter(marks) => marks),
         PlotKind::Qq => standard!(F::Qq(marks) => marks),
         PlotKind::Regression => standard!(F::Regression(marks) => marks),
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             standard!(F::Line { marks, .. } => marks);
         }
         PlotKind::Density => standard!(F::Density(marks) => marks),

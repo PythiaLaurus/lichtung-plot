@@ -182,7 +182,7 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Band, None, 0));
             }
         }
-        PlotKind::LinePath => {
+        PlotKind::Step | PlotKind::LinePath => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
                 out.push((R::Point, None, 0));
@@ -839,7 +839,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         ) => {
             vec![M::Interval, M::Index]
         }
-        (PlotKind::Line | PlotKind::LinePath | PlotKind::Trajectory, R::Line) => {
+        (PlotKind::Line | PlotKind::Step | PlotKind::LinePath | PlotKind::Trajectory, R::Line) => {
             vec![M::Path, M::Segment]
         }
         (PlotKind::Line | PlotKind::LinePath | PlotKind::Regression, R::Band) => vec![M::Interval],
@@ -926,7 +926,10 @@ fn primary_group_columns(
     Option<&CategoryValues>,
     Option<&CategoryValues>,
 ) {
-    if matches!(desc.kind(), PlotKind::Line | PlotKind::LinePath) {
+    if matches!(
+        desc.kind(),
+        PlotKind::Line | PlotKind::Step | PlotKind::LinePath
+    ) {
         let (hue, group) = desc.line_group_columns();
         return (hue, group, None);
     }
@@ -4446,6 +4449,25 @@ fn build_closed_primary_child(
             l.group = Some(group.clone());
             let el = if role == ElementRole::Line {
                 Element::line()
+            } else {
+                Element::point()
+            };
+            Ok((el, l))
+        }
+        (PlotInput::Step { x, y }, ElementRole::Line | ElementRole::Point) => {
+            let mut l = observation_layer();
+            l.x = Some(x.clone());
+            l.y = Some(y.clone().into());
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            let el = if role == ElementRole::Line {
+                let mut el = Element::line();
+                if let Some(connection) = desc.line_connection_spec() {
+                    el = el
+                        .connection(connection.clone())
+                        .map_err(|error| error.to_string())?;
+                }
+                el
             } else {
                 Element::point()
             };

@@ -214,8 +214,8 @@ impl ConnectionTemplate {
 impl Extrapolation {
     pub(crate) fn include(
         &self,
-        from: ConnectionCoordinate,
-        to: ConnectionCoordinate,
+        from: ConnectionCoordinate<'_>,
+        to: ConnectionCoordinate<'_>,
         scale: Option<&crate::coordinates::AxisScale>,
         mut include: impl FnMut(f64),
     ) -> Result<()> {
@@ -240,8 +240,17 @@ impl Extrapolation {
 
 /// One original-axis coordinate used by the shared connection kernel.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ConnectionCoordinate {
+pub(crate) enum ConnectionCoordinate<'a> {
     Numeric(f64),
+    /// Numeric coordinate converted from a distinct source unit. Interior
+    /// fractions interpolate in the original source coordinate and convert to
+    /// the displayed coordinate, preserving scientific midpoints under
+    /// decreasing or nonlinear unit conversions.
+    ConvertedNumeric {
+        display: f64,
+        source: f64,
+        converter: &'a crate::units::Converter,
+    },
     Temporal {
         display: f64,
         exact: i128,
@@ -251,9 +260,21 @@ pub(crate) enum ConnectionCoordinate {
     Categorical(f64),
 }
 
-impl ConnectionCoordinate {
+impl<'a> ConnectionCoordinate<'a> {
     pub(crate) const fn numeric(value: f64) -> Self {
         Self::Numeric(value)
+    }
+
+    pub(crate) const fn converted_numeric(
+        display: f64,
+        source: f64,
+        converter: &'a crate::units::Converter,
+    ) -> Self {
+        Self::ConvertedNumeric {
+            display,
+            source,
+            converter,
+        }
     }
 
     pub(crate) const fn categorical(value: f64) -> Self {
@@ -271,7 +292,7 @@ impl ConnectionCoordinate {
     pub(crate) const fn display(self) -> f64 {
         match self {
             Self::Numeric(value) | Self::Categorical(value) => value,
-            Self::Temporal { display, .. } => display,
+            Self::ConvertedNumeric { display, .. } | Self::Temporal { display, .. } => display,
         }
     }
 
@@ -288,6 +309,32 @@ impl ConnectionCoordinate {
         }
         let value = match (self, other) {
             (
+                Self::ConvertedNumeric {
+                    source: first,
+                    converter,
+                    ..
+                },
+                Self::ConvertedNumeric { source: second, .. },
+            ) => {
+                let raw = if first == second {
+                    first
+                } else {
+                    crate::numeric::binary::linear_combination(first, second, fraction)
+                        .map_err(|e| e.with_prefix(&format!("connection {axis}-axis")))?
+                };
+                converter
+                    .convert(raw)
+                    .map_err(|e| e.with_prefix(&format!("connection {axis}-axis")))?
+            }
+            (Self::ConvertedNumeric { .. }, _) | (_, Self::ConvertedNumeric { .. }) => {
+                return Err(Error::Data(
+                    format!(
+                        "connection: {axis}-axis cannot interpolate between converted and unconverted coordinates"
+                    )
+                    .into(),
+                ));
+            }
+            (
                 Self::Temporal {
                     display: first,
                     exact: first_exact,
@@ -298,44 +345,12 @@ impl ConnectionCoordinate {
                     exact: second_exact,
                     divisor: second_divisor,
                 },
-            ) => {
-                if first_divisor != second_divisor {
-                    return Err(Error::Data(
-                        format!(
-                            "connection: {axis}-axis temporal coordinates use incompatible prepared axes"
-                        )
-                        .into(),
-                    ));
-                }
-                let delta = second_exact.checked_sub(first_exact).ok_or_else(|| {
-                    Error::Data(
-                        format!("connection: {axis}-axis temporal difference overflowed").into(),
-                    )
-                })?;
-                let delta_display =
-                    temporal_delta_display(delta, first_divisor).map_err(|error| {
-                        Error::Data(
-                            format!(
-                                "connection: {axis}-axis temporal interpolation failed: {error}"
-                            )
-                            .into(),
-                        )
-                    })?;
-                if !delta_display.is_finite() {
-                    return Err(Error::Data(
-                        format!(
-                            "connection: {axis}-axis temporal difference is not representable in the display axis"
-                        )
-                        .into(),
-                    ));
-                }
-                let value = fraction.mul_add(delta_display, first);
-                if (0.0..=1.0).contains(&fraction) {
-                    value.max(first.min(second)).min(first.max(second))
-                } else {
-                    value
-                }
-            }
+            ) => interpolate_temporal(
+                (first, first_exact, first_divisor),
+                (second, second_exact, second_divisor),
+                fraction,
+                axis,
+            )?,
             (Self::Temporal { .. }, _) | (_, Self::Temporal { .. }) => {
                 return Err(Error::Data(
                     format!(
@@ -368,15 +383,51 @@ impl ConnectionCoordinate {
     }
 }
 
-/// One original endpoint coordinate pair for the connection kernel.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ConnectionPoint {
-    pub(crate) x: ConnectionCoordinate,
-    pub(crate) y: ConnectionCoordinate,
+fn interpolate_temporal(
+    (first, first_exact, first_divisor): (f64, i128, u128),
+    (second, second_exact, second_divisor): (f64, i128, u128),
+    fraction: f64,
+    axis: &str,
+) -> Result<f64> {
+    if first_divisor != second_divisor {
+        return Err(Error::Data(
+            format!("connection: {axis}-axis temporal coordinates use incompatible prepared axes")
+                .into(),
+        ));
+    }
+    let delta = second_exact.checked_sub(first_exact).ok_or_else(|| {
+        Error::Data(format!("connection: {axis}-axis temporal difference overflowed").into())
+    })?;
+    let delta_display = temporal_delta_display(delta, first_divisor).map_err(|error| {
+        Error::Data(
+            format!("connection: {axis}-axis temporal interpolation failed: {error}").into(),
+        )
+    })?;
+    if !delta_display.is_finite() {
+        return Err(Error::Data(
+            format!(
+                "connection: {axis}-axis temporal difference is not representable in the display axis"
+            )
+            .into(),
+        ));
+    }
+    let value = fraction.mul_add(delta_display, first);
+    Ok(if (0.0..=1.0).contains(&fraction) {
+        value.max(first.min(second)).min(first.max(second))
+    } else {
+        value
+    })
 }
 
-impl ConnectionPoint {
-    pub(crate) const fn new(x: ConnectionCoordinate, y: ConnectionCoordinate) -> Self {
+/// One original endpoint coordinate pair for the connection kernel.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ConnectionPoint<'a> {
+    pub(crate) x: ConnectionCoordinate<'a>,
+    pub(crate) y: ConnectionCoordinate<'a>,
+}
+
+impl<'a> ConnectionPoint<'a> {
+    pub(crate) const fn new(x: ConnectionCoordinate<'a>, y: ConnectionCoordinate<'a>) -> Self {
         Self { x, y }
     }
 
@@ -588,8 +639,8 @@ fn smoothstep_value(t: f64) -> f64 {
 pub(crate) fn connection_piece(
     template: &ConnectionTemplate,
     order: AxisOrder,
-    from: ConnectionPoint,
-    to: ConnectionPoint,
+    from: ConnectionPoint<'_>,
+    to: ConnectionPoint<'_>,
     previous: Option<Sample>,
     project: &mut impl FnMut(f64, f64) -> Result<Projected>,
 ) -> Result<Vec<Sample>> {

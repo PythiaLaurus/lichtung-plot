@@ -79,6 +79,9 @@ records!(PointInterval, new, from_data, estimates_input,
     (category: AxisInput => bind_axis, estimate: NumericInput => bind_numeric,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
     Plot::point_interval(category, estimate, Bounds::new(lower, upper)));
+records!(Step, new, from_data, bind_xy_coords,
+    (x: AxisInput => bind_axis, y: NumericInput => bind_numeric), (),
+    Plot::step(x, y));
 records!(Trajectory, new, from_data, bind_xy_coords,
     (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: CategoryInput => bind_category), (),
     Plot::trajectory(x, y, group));

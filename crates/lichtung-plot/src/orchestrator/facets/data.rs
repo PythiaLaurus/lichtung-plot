@@ -230,7 +230,7 @@ pub(super) fn parent_orders(
             | PlotKind::Ecdf
             | PlotKind::Line
             | PlotKind::Interaction
-    ) || kind == PlotKind::LinePath
+    ) || matches!(kind, PlotKind::LinePath | PlotKind::Step)
         && source.line_path_style_spec() == crate::plots::LinePathStyle::Hue;
     if independent_collectives {
         let channels =

@@ -192,6 +192,17 @@ const STACK_MATRIX: &[Field] = &[
     mandatory::<Vec<crate::data::RawKey>>("series_keys").example(Example::Literal(r#"["A","B"]"#)),
     collection("thickness"),
 ];
+const STEP: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 const LINE_PATH: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
@@ -537,6 +548,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
         ],
+        K::Step => vec![group("xy", STEP)],
         K::Trajectory => vec![group("xy", TRAJECTORY)],
         K::Stackplot => vec![
             group("long", STACK_LONG),

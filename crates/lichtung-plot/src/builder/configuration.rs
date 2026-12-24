@@ -3624,6 +3624,22 @@ impl Plot<crate::kind::Line> {
     }
 }
 
+impl Plot<crate::kind::Step> {
+    /// Choose where vertical transitions occur between adjacent observations
+    /// (`Pre`, `Post`, or `Mid`). Defaults to [`crate::plots::StepWhere::Post`].
+    #[must_use]
+    pub fn step_where(mut self, where_: crate::plots::StepWhere) -> Self {
+        self.description.step_where = where_;
+        self
+    }
+
+    /// Read the configured step transition rule.
+    #[must_use]
+    pub fn get_step_where(&self) -> crate::plots::StepWhere {
+        self.description.step_where_spec()
+    }
+}
+
 impl Plot<crate::kind::LinePath> {
     /// Set the dual-axis geometry template used between adjacent source-order observations.
     ///

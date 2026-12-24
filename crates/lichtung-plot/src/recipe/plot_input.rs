@@ -348,6 +348,20 @@ pub(crate) fn read(
         (PlotKind::Stackplot, _) => {
             stackplot::read(item, mode, &allowed, &prefix, fallback, requirements, axes)
         }
+        (PlotKind::Step, "xy") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let y = group.required("y", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Step {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    y: y.numeric(resolver)?,
+                })
+            }))
+        }
         (PlotKind::LinePath, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -1339,6 +1353,11 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             Ok(group_record("xy", fields))
         }
         PlotInput::Stackplot(input) => stackplot::capture(input, context, path),
+        PlotInput::Step { x, y } => {
+            capture_axis(x, "x", "x_type", &mut fields, context, path)?;
+            put!("xy", "y", y, numeric);
+            Ok(group_record("xy", fields))
+        }
         PlotInput::LinePath { x, y, group } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
             capture_axis(y, "y", "y_type", &mut fields, context, path)?;

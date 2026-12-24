@@ -22,6 +22,7 @@ pub(super) fn supported(kind: PlotKind) -> bool {
             kind,
             PlotKind::Line
                 | PlotKind::Stackplot
+                | PlotKind::Step
                 | PlotKind::LinePath
                 | PlotKind::Scatter
                 | PlotKind::Trajectory

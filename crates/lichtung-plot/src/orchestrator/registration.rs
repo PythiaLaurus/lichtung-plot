@@ -690,6 +690,7 @@ impl PlotRegistration<'_> {
         match kind {
             PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => ScaleChannel::PointColor,
             PlotKind::Line
+            | PlotKind::Step
             | PlotKind::Trajectory
             | PlotKind::LinePath
             | PlotKind::Interaction
@@ -708,7 +709,11 @@ impl PlotRegistration<'_> {
                 let mark = marks.get_points().get_primary().get_fill_alpha();
                 (AlphaTarget::Point, mark)
             }
-            PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath | PlotKind::Interaction => {
+            PlotKind::Line
+            | PlotKind::Step
+            | PlotKind::Trajectory
+            | PlotKind::LinePath
+            | PlotKind::Interaction => {
                 let a = marks.get_data_lines().get_series_line().get_alpha();
                 (AlphaTarget::Line, a)
             }

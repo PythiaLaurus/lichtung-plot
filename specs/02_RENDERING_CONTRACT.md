@@ -319,7 +319,19 @@ each closed family input; appearance cannot substitute another source policy.
 ### Paths, Layers And Specialized Inputs
 
 Ordinary Line sorts each series by x (exact temporal order for dates and
-instants) and rejects repeated x within a series. Trajectory requires
+instants) and rejects repeated x within a series. Step (`Plot::step(x, y)`)
+reuses the same sorted-series, grouping, hue, break, picking and line-element
+rendering path as Line, with `StepWhere::{Pre, Post, Mid}` (default `Post`,
+mapped to `ConnectionTemplate::vh`, `hv`, and `mid`), `show_markers` defaulting
+to `false`, and without arbitrary `connection(...)` overrides. Step accepts
+numeric, exact temporal (including odd nanosecond spacing via exact `i128`
+deltas), and categorical x; `StepWhere::Mid` requires an interpolable x axis
+and is rejected with `Error::Data` on categorical x. When a numeric Step x axis
+undergoes unit conversion, Step retains x in its authored source unit during
+ordering, duplicate checking and midpoint interpolation before converting to
+display units, so decreasing or nonlinear unit conversions (such as wavelength
+to frequency) preserve original-data `Pre`/`Post` semantics and exact source
+midpoints. Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x
 conditions may be numeric or categorical. LinePath takes quantitative x/y, optionally
 an explicit group, and preserves source order/repeated x. With neither a group

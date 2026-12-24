@@ -145,6 +145,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Qq => "qq",
         core::plots::PlotKind::PointInterval => "point_interval",
         core::plots::PlotKind::Line => "line",
+        core::plots::PlotKind::Step => "step",
         core::plots::PlotKind::Trajectory => "trajectory",
         core::plots::PlotKind::LinePath => "line_path",
         core::plots::PlotKind::Interaction => "interaction",

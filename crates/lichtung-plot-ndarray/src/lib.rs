@@ -63,7 +63,7 @@ pub use frontend::{
     Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Ecdf, Forest, Heatmap, Histogram,
     HorizontalBar, Interaction, Line, LinePath, MappedMarginal, MappedMatrix, Marginal, Matrix,
     MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression, Scatter,
-    StackedBar, StackedHorizontalBar, Stackplot, Table, Trajectory, Violin, Waterfall,
+    StackedBar, StackedHorizontalBar, Stackplot, Step, Table, Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;
 pub use lichtung_plot::{

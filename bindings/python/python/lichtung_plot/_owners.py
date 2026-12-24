@@ -3849,6 +3849,21 @@ class Line(
         return self
 
 
+class Step(
+    _NumericX, _NumericY, _CategoricalX, _Hue, _Group, _Facet, _Guides, _Annotations,
+    _Outline, _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def where(self, where: Literal["pre", "post", "mid"]) -> Step:
+        self._owner.step_where(where)
+        return self
+
+    def get_where(self) -> Literal["pre", "post", "mid"]:
+        return self._owner.get_step_where()
+
+
 class Trajectory(
     _NumericX, _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations,
     _Outline, _CategoricalScale, _PointAlpha, _LineAlpha, Plot,
@@ -5109,6 +5124,16 @@ def line(
     return Line._from_owner(_native._PlotOwner.line(
         data, x=x, y=y, hue=hue, group=group, by_row_position=by_row_position,
         numeric_only=numeric_only, unset=_UNSET,
+    ))
+
+
+def step(
+    data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
+    y: _NumericInput, where: Literal["pre", "post", "mid"] = "post",
+    group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+) -> Step:
+    return Step._from_owner(_native._PlotOwner.step(
+        data, x=x, y=y, where=where, group=group, hue=hue,
     ))
 
 

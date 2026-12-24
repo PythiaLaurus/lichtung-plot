@@ -368,7 +368,9 @@ impl AuthoredElementsSnapshot {
                 crate::builder::AddedLayerContent::Scientific(sci) => {
                     let draw = if matches!(
                         sci.source.kind(),
-                        crate::plots::PlotKind::Line | crate::plots::PlotKind::LinePath
+                        crate::plots::PlotKind::Line
+                            | crate::plots::PlotKind::Step
+                            | crate::plots::PlotKind::LinePath
                     ) {
                         lines
                             .ensure(entry.slot, || measure(entry.slot, sci))?

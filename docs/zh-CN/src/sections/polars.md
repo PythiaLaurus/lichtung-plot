@@ -77,7 +77,9 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 `plots::ConnectionTemplate`；例如
 `Line::from_data(&frame, "year", "rank")?.group("team")?.hue("team")?.connection(ConnectionTemplate::smoothstep())?`
 保留各组路径，并在相邻原记录之间按显式平滑模板连接。显式双列模板使用
-`ConnectionTemplate::new`。适配器不重排、丢弃或增加行，排序和原序规则由原生核心负责。
+`ConnectionTemplate::new`。`Step::new` 与 `Step::from_data` 绑定有序观测阶跃系列，
+并通过 `.step_where(...)` 和 `.get_step_where()` 配置及读取 `Pre`、`Post` 或
+`Mid`（默认 `Post`）。适配器不重排、丢弃或增加行，排序和原序规则由原生核心负责。
 
 空选择、重复选择和缺失列在绑定时报错；用 `..` 选择全部字段不会悄悄跳过元数据。
 自动发现数值列时跳过未指定类型的 Null 列，显式按数值选择时则把它读成全空值。

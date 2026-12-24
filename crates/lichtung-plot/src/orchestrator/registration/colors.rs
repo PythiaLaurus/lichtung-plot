@@ -99,6 +99,7 @@ impl CategoricalBinding {
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Line
+                | PlotKind::Step
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
                 | PlotKind::LinePath

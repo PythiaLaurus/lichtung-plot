@@ -356,6 +356,7 @@ fn facet_cell_from_panel(panel: &crate::layout::PanelPath) -> Option<&crate::lay
 fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
     match kind {
         PlotKind::Line
+        | PlotKind::Step
         | PlotKind::Trajectory
         | PlotKind::LinePath
         | PlotKind::Interaction

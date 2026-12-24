@@ -242,6 +242,7 @@ impl PlotDescription {
             PlotKind::Stackplot
                 | PlotKind::Scatter
                 | PlotKind::Line
+                | PlotKind::Step
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
         ) {
@@ -896,6 +897,29 @@ impl PlotDescription {
             }
             self.validate_trajectory_x_axis()?;
         }
+        if kind == PlotKind::Step {
+            if self.step_where_spec() == crate::spec::StepWhere::Mid
+                && matches!(
+                    self.x_col().and_then(|col| self.data_column(col)),
+                    Some(crate::data::DataColumn::Category(_))
+                )
+            {
+                return Err(Error::Data(
+                    "step: where=\"mid\" requires a numeric or temporal x-axis that supports midpoints; use \"pre\" or \"post\" on a categorical axis"
+                        .into(),
+                ));
+            }
+            if self.line_connection.is_some() {
+                return Err(Error::Data(
+                    "step: arbitrary connection templates are not supported; use step_where".into(),
+                ));
+            }
+        }
+        if self.step_where_spec() != crate::spec::StepWhere::Post && kind != PlotKind::Step {
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: StepWhere is supported only by Step").into(),
+            ));
+        }
         if kind == PlotKind::LinePath {
             self.validate_path_x_axis()?;
         }
@@ -919,6 +943,7 @@ impl PlotDescription {
                 | PlotKind::Density
                 | PlotKind::Ecdf
                 | PlotKind::Line
+                | PlotKind::Step
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
                 | PlotKind::LinePath
@@ -942,6 +967,7 @@ impl PlotDescription {
             kind,
             PlotKind::Scatter
                 | PlotKind::Line
+                | PlotKind::Step
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
                 | PlotKind::LinePath

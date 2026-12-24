@@ -195,7 +195,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     }
     selected!(
         [
-            Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Trajectory, LinePath,
+            Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, Step, Trajectory, LinePath,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
@@ -356,11 +356,11 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, Trajectory, LinePath,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, Step, Trajectory, LinePath,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, Step, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
@@ -376,7 +376,7 @@ macro_rules! prepare_capability {
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
-            Line, Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
+            Line, Step, Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
     };
@@ -391,12 +391,12 @@ macro_rules! prepare_capability {
             Boxplot, Violin, Raincloud], $config => $body)
     };
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, Trajectory, LinePath,
+        prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, Step, Trajectory, LinePath,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, Trajectory,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, Step, Trajectory,
             LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Violin, Raincloud, Regression], $config => $body)
     };
@@ -5125,6 +5125,50 @@ owner_api! {
         Self::update(slf, |native| {
             map_capability!(LinePath, native, plot => plot.style(style))
         })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, x, y, r#where="post", group=None, hue=None))]
+    fn step(
+        data: Option<&Bound<'_, PyAny>>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        r#where: &str,
+        group: Option<&Bound<'_, PyAny>>,
+        hue: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(x.py())?;
+        let where_ = policy::step_where(r#where)?;
+        let prepared = input::step(
+            data,
+            input::StepArgs {
+                x,
+                y,
+                where_,
+                group,
+                hue,
+            },
+        )?;
+        Ok(Self::from_initial(
+            prepared,
+            NativePlot::Step,
+            default_theme,
+        ))
+    }
+
+    fn step_where(slf: &Bound<'_, Self>, r#where: &str) -> PyResult<()> {
+        let where_ = policy::step_where(r#where)?;
+        Self::update(slf, |native| {
+            map_capability!(Step, native, plot => plot.step_where(where_))
+        })
+    }
+
+    fn get_step_where(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Step(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("where requires a Step"));
+        };
+        Ok(config.native.get_step_where().name())
     }
 
     fn position(

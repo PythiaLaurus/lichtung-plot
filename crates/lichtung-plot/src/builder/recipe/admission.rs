@@ -348,6 +348,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],
         ),
+        (kind == PlotKind::Step, &["step_where"]),
         (
             !matches!(kind, PlotKind::Matrix | PlotKind::Marginal),
             &["connectors"],

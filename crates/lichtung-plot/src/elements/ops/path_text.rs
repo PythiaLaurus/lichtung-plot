@@ -482,7 +482,12 @@ pub(crate) fn resolve<'a>(
             .map(|sci| &sci.source),
         _ => None,
     };
-    if let Some(source) = line.filter(|s| matches!(s.kind(), PlotKind::Line | PlotKind::LinePath)) {
+    if let Some(source) = line.filter(|s| {
+        matches!(
+            s.kind(),
+            PlotKind::Line | PlotKind::Step | PlotKind::LinePath
+        )
+    }) {
         let id = source
             .payload
             .primary_child_ids

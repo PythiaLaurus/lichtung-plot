@@ -2226,7 +2226,7 @@ pub(crate) fn primary_role_slots_for_kind(
         ],
         K::Stackplot => &[(R::Area, None, 0)],
         K::Line => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
-        K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
+        K::Step | K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
         K::Interaction => &[
             (R::Line, None, 0),
             (R::Point, None, 0),

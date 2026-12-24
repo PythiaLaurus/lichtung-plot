@@ -281,6 +281,7 @@ impl Codec for CategoryOrder {
 choice!(crate::stats::BinMeasure {Data=>"data", Transformed=>"transformed"});
 choice!(crate::plots::KdeOverlay {MatchArea=>"match_area", ExpectedBinMass=>"expected_bin_mass"});
 choice!(crate::plots::HistogramElement {Bars=>"bars", Step=>"step", FrequencyPolygon=>"frequency_polygon"});
+choice!(crate::plots::StepWhere {Pre=>"pre", Post=>"post", Mid=>"mid"});
 
 impl Encode for crate::stats::BinSpace {
     fn encode(&self) -> Value {
@@ -696,6 +697,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::plots::StackBaseline>("stack_baseline"),
     grammar::optional::<LinePathStyle>("line_path_style"),
     grammar::optional::<ConnectionTemplate>("connection"),
+    grammar::optional::<crate::plots::StepWhere>("step_where"),
     grammar::optional::<crate::plots::Positions>("position"),
     grammar::optional::<bool>("interaction_connectors"),
     grammar::optional::<bool>("point_outline_visible"),
@@ -1031,6 +1033,11 @@ impl Blueprint {
         let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
+        let step_where = field(
+            fields,
+            "step_where",
+            Some(crate::plots::StepWhere::default()),
+        )?;
         let interaction_connectors = fields
             .get("interaction_connectors")
             .map(|value| bool::decode(value, None))
@@ -1205,7 +1212,7 @@ impl Blueprint {
         let y_order = field(fields, "y_order", Some(CategoryOrder::default()))?;
         let color_by_sign = field(fields, "color_by_sign", Some(false))?;
         let zero_line = field(fields, "zero_line", Some(false))?;
-        let markers_visible = field(fields, "markers_visible", Some(true))?;
+        let markers_visible = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
         let coefficient_reference_line = field(fields, "coefficient_reference_line", Some(None))?;
         let aspect = fields
             .get("aspect")
@@ -1323,6 +1330,7 @@ impl Blueprint {
                 description.stack = stack;
                 description.line_path_style = line_path_style;
                 description.line_connection = connection.map(Box::new);
+                description.step_where = step_where;
                 description.interaction_connectors = interaction_connectors;
                 description.legend_composition = legend_composition;
                 matrix_numbers::install(description, matrix_tick_formats)?;
@@ -2469,6 +2477,12 @@ impl PlotDescription {
         }
         authored(
             &mut fields,
+            "step_where",
+            &self.step_where,
+            &crate::plots::StepWhere::default(),
+        );
+        authored(
+            &mut fields,
             "legend_composition",
             &self.legend_composition,
             &LegendComposition::default(),
@@ -2664,7 +2678,7 @@ impl PlotDescription {
             &mut fields,
             "markers_visible",
             &payload.markers_visible,
-            &true,
+            &(self.kind != PlotKind::Step),
         );
         if let Some(value) = payload.coefficient_reference_line {
             fields.insert("coefficient_reference_line", value.encode());

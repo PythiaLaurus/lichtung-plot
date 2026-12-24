@@ -55,7 +55,9 @@
 `Line::connection` 与 `LinePath::connection` 转发核心共用的
 `plots::ConnectionTemplate`，例如
 `Line::from_data(a.view(), 0, 1)?.connection(ConnectionTemplate::smoothstep())?`
-或显式 `ConnectionTemplate::new([[0.25, 0.75]])?`。适配器不重排、筛选或增加行；
+或显式 `ConnectionTemplate::new([[0.25, 0.75]])?`。`Step::new` 与
+`Step::from_data` 绑定有序观测阶跃系列，并通过 `.step_where(...)` 和
+`.get_step_where()` 配置及读取 `Pre`、`Post` 或 `Mid`（默认 `Post`）。适配器不重排、筛选或增加行；
 排序与原序合同仍由原生渲染器负责。
 
 空选择、重复选择和越界选择会在绑定时报错。`..` 表示全部列；同质数组源需要

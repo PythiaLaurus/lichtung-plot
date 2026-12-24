@@ -719,6 +719,12 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct an ordered observation step plot (`pre`, `post`, or `mid`).
+    #[must_use]
+    pub fn step(x: impl Into<AxisValues>, y: NumericValues) -> Plot<crate::kind::Step> {
+        Self::new(PlotInput::Step { x: x.into(), y })
+    }
+
     /// Construct explicit-group repeated trajectories.
     #[must_use]
     pub fn trajectory(

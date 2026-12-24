@@ -26,7 +26,7 @@ fn connection_coordinate(
     frame: &FrameContext<'_>,
     is_x: bool,
     row: usize,
-) -> Result<Option<ConnectionCoordinate>> {
+) -> Result<Option<ConnectionCoordinate<'static>>> {
     let side = usize::from(!is_x);
     let axis = if is_x { "x" } else { "y" };
     match values {
@@ -102,7 +102,7 @@ fn temporal_coordinate(
     raw: i128,
     row: usize,
     axis: &str,
-) -> Result<ConnectionCoordinate> {
+) -> Result<ConnectionCoordinate<'static>> {
     let temporal = frame.host_temporal[side].ok_or_else(|| {
         connection_axis_error(
             row,
@@ -141,7 +141,7 @@ fn temporal_coordinate(
 fn connection_coordinates(
     layer: &AuthoredLayer,
     frame: &FrameContext<'_>,
-) -> Result<Vec<Option<ConnectionPoint>>> {
+) -> Result<Vec<Option<ConnectionPoint<'static>>>> {
     let (Some(xv), Some(yv)) = (&layer.x, &layer.y) else {
         return Ok(Vec::new());
     };

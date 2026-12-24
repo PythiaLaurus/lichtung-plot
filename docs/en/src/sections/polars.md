@@ -87,7 +87,9 @@ current row positions rather than guessing original IDs.
 `Line::from_data(&frame, "year", "rank")?.group("team")?.hue("team")?.connection(ConnectionTemplate::smoothstep())?`
 keeps each team's path and uses explicit smooth geometry between adjacent
 source rows. Explicit two-column templates use `ConnectionTemplate::new`.
-The adapter never reorders, drops or adds rows; sorting and source-order
+`Step::new` and `Step::from_data` bind ordered observation step series with
+`.step_where(...)` and `.get_step_where()` (`Pre`, `Post`, or `Mid`, default
+`Post`). The adapter never reorders, drops or adds rows; sorting and source-order
 rules remain native.
 
 Empty, duplicate and missing selections fail at binding; selecting every column

@@ -346,6 +346,9 @@ impl PlotDescription {
             } | PlotInput::Scatter {
                 y: AxisValues::Keys(_),
                 ..
+            } | PlotInput::Step {
+                x: AxisValues::Keys(_),
+                ..
             } | PlotInput::LinePath {
                 x: AxisValues::Keys(_),
                 ..
@@ -392,6 +395,7 @@ impl PlotDescription {
             (
                 PlotInput::Scatter { x, .. }
                 | PlotInput::Line { x, .. }
+                | PlotInput::Step { x, .. }
                 | PlotInput::Trajectory { x, .. }
                 | PlotInput::LinePath { x, .. },
                 true,
@@ -1211,13 +1215,14 @@ impl PlotDescription {
         Ok(DataColumn::Category(position.groups(false)?))
     }
 
-    fn x_data_column(&self) -> Option<DataColumn<'_>> {
+    pub(crate) fn x_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Regression { x, .. } | PlotInput::Marginal { x, .. } => {
                 Some(DataColumn::Numeric(x))
             }
             PlotInput::Scatter { x, .. }
             | PlotInput::Line { x, .. }
+            | PlotInput::Step { x, .. }
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
             PlotInput::Stackplot(input) => Self::axis_column(&input.x),
@@ -1282,9 +1287,9 @@ impl PlotDescription {
             | PlotInput::Line { y, .. }
             | PlotInput::Trajectory { y, .. }
             | PlotInput::LinePath { y, .. } => Self::axis_column(y),
-            PlotInput::Regression { y, .. } | PlotInput::Marginal { y, .. } => {
-                Some(DataColumn::Numeric(y))
-            }
+            PlotInput::Step { y, .. }
+            | PlotInput::Regression { y, .. }
+            | PlotInput::Marginal { y, .. } => Some(DataColumn::Numeric(y)),
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
@@ -1354,6 +1359,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Line
+                | PlotKind::Step
                 | PlotKind::Trajectory
                 | PlotKind::LinePath => self.x_data_column(),
                 _ => None,
@@ -1449,6 +1455,10 @@ impl PlotDescription {
                     DataColumn::Numeric(&input.value),
                     DataColumn::Category(&input.series),
                 ])
+                .collect(),
+            PlotInput::Step { x, y } => Self::axis_column(x)
+                .into_iter()
+                .chain(std::iter::once(DataColumn::Numeric(y)))
                 .collect(),
             PlotInput::LinePath { x, y, group } => {
                 let mut columns: Vec<DataColumn<'_>> = Self::axis_column(x)
@@ -1824,7 +1834,7 @@ impl PlotDescription {
             Target::LineWidthLabel => {
                 matches!(
                     kind,
-                    PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+                    PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath
                 ) && self.payload.line_width.is_some()
             }
             Target::TableValue(key) => {
@@ -2064,7 +2074,15 @@ impl PlotDescription {
     }
 
     pub(crate) fn line_connection_spec(&self) -> Option<&crate::plots::ConnectionTemplate> {
-        self.line_connection.as_deref()
+        if self.kind == PlotKind::Step {
+            Some(self.step_where.connection_template())
+        } else {
+            self.line_connection.as_deref()
+        }
+    }
+
+    pub(crate) const fn step_where_spec(&self) -> crate::spec::StepWhere {
+        self.step_where
     }
 
     /// Configured original-observation overlay.
@@ -2490,7 +2508,7 @@ impl PlotDescription {
 
     /// Neutral LinePath and Trajectory use hue only for point paint.
     pub(crate) fn line_uses_hue_partition(&self) -> bool {
-        self.kind() == PlotKind::Line
+        matches!(self.kind(), PlotKind::Line | PlotKind::Step)
             || (self.kind() == PlotKind::LinePath
                 && self.line_path_style_spec() == LinePathStyle::Hue)
     }
@@ -2511,7 +2529,10 @@ impl PlotDescription {
     }
 
     pub(crate) fn line_group_domain(&self) -> Option<Arc<crate::data::group_key::LineGroupDomain>> {
-        if !matches!(self.kind(), PlotKind::Line | PlotKind::LinePath) {
+        if !matches!(
+            self.kind(),
+            PlotKind::Line | PlotKind::Step | PlotKind::LinePath
+        ) {
             return None;
         }
         let (hue, group) = self.line_group_columns();

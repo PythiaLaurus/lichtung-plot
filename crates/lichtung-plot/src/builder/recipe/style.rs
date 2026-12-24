@@ -18,7 +18,7 @@ use crate::{
     },
     spec::{
         BarSpacing, HistogramElement, LegendComposition, LegendPolicy, LinePathStyle, PlotKind,
-        RawOverlay,
+        RawOverlay, StepWhere,
     },
     text::roles::TextRoles,
     NumericFormat, Result, Theme,
@@ -69,6 +69,7 @@ const FIELDS: &[&str] = &[
     "raw_overlay",
     "line_path_style",
     "connection",
+    "step_where",
     "interaction_connectors",
     "legend",
     "legend_content",
@@ -167,6 +168,12 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
     if let Some(connection) = &description.line_connection {
         fields.insert("connection", connection.encode());
     }
+    authored(
+        fields,
+        "step_where",
+        &description.step_where,
+        &StepWhere::default(),
+    );
     if let Some(value) = description.interaction_connectors {
         fields.insert("interaction_connectors", value.encode());
     }
@@ -195,7 +202,12 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         &payload.point_outline_visible,
         &true,
     );
-    authored(fields, "markers_visible", &payload.markers_visible, &true);
+    authored(
+        fields,
+        "markers_visible",
+        &payload.markers_visible,
+        &(description.kind != PlotKind::Step),
+    );
     authored(fields, "color_by_sign", &payload.color_by_sign, &false);
     authored(fields, "zero_line", &payload.zero_line, &false);
     if let Some(value) = &payload.categorical_color_scale {
@@ -640,6 +652,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
     let line_path_style = field(fields, "line_path_style", Some(LinePathStyle::default()))?;
     let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
+    let step_where = field(fields, "step_where", Some(StepWhere::default()))?;
     let interaction_connectors = fields
         .get("interaction_connectors")
         .map(|item| bool::decode(item, None))
@@ -667,7 +680,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .transpose()?
         .unwrap_or_default();
     let outline = field(fields, "point_outline_visible", Some(true))?;
-    let markers = field(fields, "markers_visible", Some(true))?;
+    let markers = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
     let color_by_sign = field(fields, "color_by_sign", Some(false))?;
     let zero_line = field(fields, "zero_line", Some(false))?;
     let layouts = field(fields, "text_layouts", Some(TextRoles::default()))?;
@@ -699,6 +712,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         description.raw_overlay = raw_overlay;
         description.line_path_style = line_path_style;
         description.line_connection = connection.map(Box::new);
+        description.step_where = step_where;
         description.interaction_connectors = interaction_connectors;
         description.legend_composition = legend_composition;
         description.significance_mark_style = significance;
@@ -1044,6 +1058,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "raw_overlay",
             "line_path_style",
             "connection",
+            "step_where",
             "interaction_connectors",
             "legend",
             "legend_composition",

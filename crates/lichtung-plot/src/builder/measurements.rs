@@ -136,6 +136,7 @@ impl PlotInput {
             | P::Line { x, y }
             | P::LinePath { x, y, .. }
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
+            P::Step { x, y } => [x.as_numeric(), Some(y)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }

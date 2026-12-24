@@ -31,7 +31,7 @@ impl GuideSourceKey {
         } else {
             crate::theme::AccentColors::resolve(theme.marks.get_accents(), 1)?.color(0)?
         };
-        if plot.kind() == PlotKind::Line {
+        if matches!(plot.kind(), PlotKind::Line | PlotKind::Step) {
             let edit = resolve_primary_role_override(plot, ElementRole::Line, None, panel);
             if edit.visible != Some(false) && !matches!(edit.stroke, StyleOverride::Disabled) {
                 let mut line = theme
@@ -122,7 +122,7 @@ fn series_point(
     let mut point = plot.legend_point_style(
         theme,
         rgb,
-        if plot.kind() == PlotKind::Line {
+        if matches!(plot.kind(), PlotKind::Line | PlotKind::Step) {
             radii.get_path()
         } else {
             radii.get_scatter()

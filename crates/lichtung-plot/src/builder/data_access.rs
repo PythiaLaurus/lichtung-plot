@@ -1208,6 +1208,10 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::X, x);
                 self.axis(Role::Y, y);
             }
+            PlotInput::Step { x, y } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::Y, y);
+            }
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 self.numeric(Role::X, x);
                 self.numeric(Role::Y, y);

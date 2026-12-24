@@ -35,6 +35,10 @@ mod labels_tests;
 #[cfg(test)]
 mod tests;
 
+fn is_series_line(kind: PlotKind) -> bool {
+    matches!(kind, PlotKind::Line | PlotKind::Step)
+}
+
 #[derive(Debug)]
 pub(crate) struct PreparedLine {
     pub(crate) mark_ranges: [(f64, f64); 2],
@@ -42,6 +46,8 @@ pub(crate) struct PreparedLine {
     layers: Vec<PointLayer>,
     primary_accent_slots: usize,
     temporal_divisors: [Option<u128>; 2],
+    x_converter: Option<crate::units::Converter>,
+    categorical_x: bool,
 }
 
 #[derive(Debug)]
@@ -62,6 +68,7 @@ struct LineGroup {
 #[derive(Debug)]
 struct LinePoint {
     x: f64,
+    source_x: Option<f64>,
     exact_x: Option<i128>,
     y: f64,
     exact_y: Option<i128>,
@@ -117,26 +124,53 @@ fn exact_temporal_values(
     )?))
 }
 
-fn line_connection_point(
+fn line_connection_point<'a>(
     point: &LinePoint,
+    order: crate::builder::AxisOrder,
     temporal_divisors: [Option<u128>; 2],
-) -> ConnectionPoint {
-    let x = match (point.exact_x, temporal_divisors[0]) {
-        (Some(exact), Some(divisor)) => ConnectionCoordinate::temporal(point.x, exact, divisor),
-        _ => ConnectionCoordinate::numeric(point.x),
+    x_converter: Option<&'a crate::units::Converter>,
+    categorical_x: bool,
+) -> ConnectionPoint<'a> {
+    let x_side = order.pair([0, 1])[0];
+    let coord = |side: usize, display: f64, exact: Option<i128>| {
+        if side == x_side && categorical_x {
+            ConnectionCoordinate::categorical(display)
+        } else if side == x_side {
+            match (point.source_x, x_converter, exact, temporal_divisors[side]) {
+                (Some(source), Some(converter), _, _) => {
+                    ConnectionCoordinate::converted_numeric(display, source, converter)
+                }
+                (_, _, Some(exact), Some(divisor)) => {
+                    ConnectionCoordinate::temporal(display, exact, divisor)
+                }
+                _ => ConnectionCoordinate::numeric(display),
+            }
+        } else {
+            match (exact, temporal_divisors[side]) {
+                (Some(exact), Some(divisor)) => {
+                    ConnectionCoordinate::temporal(display, exact, divisor)
+                }
+                _ => ConnectionCoordinate::numeric(display),
+            }
+        }
     };
-    let y = match (point.exact_y, temporal_divisors[1]) {
-        (Some(exact), Some(divisor)) => ConnectionCoordinate::temporal(point.y, exact, divisor),
-        _ => ConnectionCoordinate::numeric(point.y),
-    };
-    ConnectionPoint::new(x, y)
+    ConnectionPoint::new(
+        coord(0, point.x, point.exact_x),
+        coord(1, point.y, point.exact_y),
+    )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "threads axis order, temporal divisors, optional unit converter and categorical flag into connection_piece"
+)]
 fn group_connection_pieces(
     template: &ConnectionTemplate,
     order: crate::builder::AxisOrder,
     group: &LineGroup,
     temporal_divisors: [Option<u128>; 2],
+    x_converter: Option<&crate::units::Converter>,
+    categorical_x: bool,
     project: &mut impl FnMut(f64, f64) -> Result<Projected, Error>,
     context: &str,
 ) -> Result<Vec<ConnectionPiece>, Error> {
@@ -145,8 +179,20 @@ fn group_connection_pieces(
     let mut previous = None;
     for (pair_index, pair) in group.points.windows(2).enumerate() {
         crate::operation::check()?;
-        let from = line_connection_point(&pair[0], temporal_divisors);
-        let to = line_connection_point(&pair[1], temporal_divisors);
+        let from = line_connection_point(
+            &pair[0],
+            order,
+            temporal_divisors,
+            x_converter,
+            categorical_x,
+        );
+        let to = line_connection_point(
+            &pair[1],
+            order,
+            temporal_divisors,
+            x_converter,
+            categorical_x,
+        );
         let vertices =
             connection_piece(template, order, from, to, previous, project).map_err(|error| {
                 error.with_prefix(&format!(
@@ -295,7 +341,7 @@ pub(crate) fn intrinsic_body_minimum(
             "Line has no prepared primary vertices".into(),
         ));
     }
-    let path_style = if chart.kind() == PlotKind::Line {
+    let path_style = if is_series_line(chart.kind()) {
         theme.marks.get_data_lines().get_series_line()
     } else {
         theme.marks.get_data_lines().get_path_line()
@@ -310,7 +356,7 @@ pub(crate) fn intrinsic_body_minimum(
     }
     let points_visible = chart.kind() == PlotKind::Trajectory || chart.markers_visible();
     let mark = if points_visible {
-        let radius = if chart.kind() == PlotKind::Line {
+        let radius = if is_series_line(chart.kind()) {
             theme.marks.get_points().get_radii().get_path()
         } else {
             theme.marks.get_points().get_radii().get_trajectory()
@@ -516,12 +562,12 @@ impl PreparedLine {
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
-        let line = if chart.kind() == PlotKind::Line {
+        let line = if is_series_line(chart.kind()) {
             theme.marks.get_data_lines().get_series_line()
         } else {
             theme.marks.get_data_lines().get_path_line()
         };
-        let radius = if chart.kind() == PlotKind::Line {
+        let radius = if is_series_line(chart.kind()) {
             theme.marks.get_points().get_radii().get_path()
         } else {
             theme.marks.get_points().get_radii().get_trajectory()
@@ -585,7 +631,7 @@ impl PreparedLine {
     ) -> Result<(u8, u8, u8), Error> {
         let hue_paths = chart.kind() == PlotKind::LinePath
             && chart.line_path_style_spec() == LinePathStyle::Hue;
-        if chart.kind() == PlotKind::Line {
+        if is_series_line(chart.kind()) {
             if let Some(hue) = group
                 .identity
                 .as_ref()
@@ -695,7 +741,7 @@ impl PreparedLine {
 
             let has_fill = chart.kind() == PlotKind::Line
                 && group.points.iter().all(|point| point.interval.is_some());
-            let (line, line_role) = if chart.kind() == PlotKind::Line {
+            let (line, line_role) = if is_series_line(chart.kind()) {
                 (
                     theme.marks.get_data_lines().get_series_line(),
                     LineRole::SeriesLine,
@@ -726,7 +772,7 @@ impl PreparedLine {
                     chart.legend_point_style(
                         theme,
                         color,
-                        if chart.kind() == PlotKind::Line {
+                        if is_series_line(chart.kind()) {
                             theme.marks.get_points().get_radii().get_path()
                         } else {
                             theme.marks.get_points().get_radii().get_trajectory()
@@ -744,7 +790,7 @@ impl PreparedLine {
             }
             entries.push(key);
         }
-        if chart.kind() != PlotKind::Line
+        if !is_series_line(chart.kind())
             && (chart.kind() == PlotKind::Trajectory || chart.markers_visible())
             && !hue_paths
         {
@@ -853,6 +899,7 @@ impl PreparedLine {
         let kind = chart.kind();
         let family = match kind {
             PlotKind::Line => "line",
+            PlotKind::Step => "step",
             PlotKind::Trajectory => "trajectory",
             PlotKind::LinePath => "line path",
             _ => {
@@ -906,7 +953,13 @@ impl PreparedLine {
         let exact_y_values = exact_temporal_values(data, y_column, family)?;
         let (x, conditions) = if x_column.is_numeric() || x_column.is_temporal() {
             (crate::data::strict_finite_f64(data, x_col, family)?, None)
-        } else if kind == PlotKind::Trajectory {
+        } else if matches!(kind, PlotKind::Trajectory | PlotKind::Step) {
+            if kind == PlotKind::Step && chart.step_where_spec() == crate::spec::StepWhere::Mid {
+                return Err(Error::Data(
+                    "step: where=\"mid\" requires a numeric or temporal x-axis that supports midpoints; use \"pre\" or \"post\" on a categorical axis"
+                        .into(),
+                ));
+            }
             let labels = crate::data::strict_normalized_strings(data, x_col, family, "condition")?;
             let levels = if let Some(levels) = conditions {
                 crate::data::source::collect_source(
@@ -922,7 +975,7 @@ impl PreparedLine {
                     .ok_or_else(|| {
                     Error::Data(
                         format!(
-                            "trajectory: condition {} is absent from global order",
+                            "{family}: condition {} is absent from global order",
                             chart.get_labels().describe_identity(label)
                         )
                         .into(),
@@ -933,6 +986,30 @@ impl PreparedLine {
             (positions, Some(levels))
         } else {
             return Err(Error::Data(format!("{family}: x must be numeric").into()));
+        };
+        let categorical_x = conditions.is_some();
+        let source_x_column = if kind == PlotKind::Step && x_column.is_numeric() {
+            match chart.x_data_column() {
+                Some(crate::data::DataColumn::Numeric(col)) => Some(col),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let x_converter = if kind == PlotKind::Step && x_column.is_numeric() {
+            let x_side = chart.payload.axis_order.pair([0, 1])[0];
+            let from = source_x_column
+                .and_then(crate::NumericValues::get_unit)
+                .or_else(|| chart.source_unit(x_side));
+            let to = chart.payload.axes[x_side].effective_unit();
+            match (from, to) {
+                (Some(from), Some(to)) if !from.same_representation(to) => {
+                    Some(from.converter_in(to, chart.axis_equivalency(x_side))?)
+                }
+                _ => None,
+            }
+        } else {
+            None
         };
         if x.is_empty() || x.len() != y.len() || channels.rows.len() != x.len() {
             return Err(Error::Data(
@@ -1038,7 +1115,7 @@ impl PreparedLine {
                     .map(crate::data::source::copy_source_string)
                     .transpose()?,
             };
-            if kind != PlotKind::Line && rows.len() < 2 {
+            if !is_series_line(kind) && rows.len() < 2 {
                 let units = if kind == PlotKind::Trajectory {
                     "conditions"
                 } else {
@@ -1078,8 +1155,25 @@ impl PreparedLine {
                 } else {
                     None
                 };
+                let (display_x, source_x) = if let Some(converter) = &x_converter {
+                    let raw = x[row];
+                    let converted = converter.convert(raw)?;
+                    if !converted.is_finite() {
+                        return Err(Error::Data(
+                            format!(
+                                "{family}: converted x value at source row {} is not finite",
+                                data.source_row(row)
+                            )
+                            .into(),
+                        ));
+                    }
+                    (converted, Some(raw))
+                } else {
+                    (x[row], None)
+                };
                 Ok(LinePoint {
-                    x: x[row],
+                    x: display_x,
+                    source_x,
                     exact_x: exact_x_values.as_ref().map(|exact| exact[row]),
                     y: y[row],
                     exact_y: exact_y_values.as_ref().map(|exact| exact[row]),
@@ -1095,21 +1189,27 @@ impl PreparedLine {
                 crate::data::source::sort_source_by(&mut points, |a, b| {
                     match (a.exact_x, b.exact_x) {
                         (Some(la), Some(lb)) => la.cmp(&lb),
-                        _ => a.x.total_cmp(&b.x),
+                        _ => match (a.source_x, b.source_x) {
+                            (Some(sa), Some(sb)) => sa.total_cmp(&sb),
+                            _ => a.x.total_cmp(&b.x),
+                        },
                     }
                 })?;
 
-                if kind == PlotKind::Line
+                if is_series_line(kind)
                     && points
                         .windows(2)
                         .any(|pair| match (pair[0].exact_x, pair[1].exact_x) {
                             (Some(la), Some(lb)) => la == lb,
-                            _ => pair[0].x == pair[1].x,
+                            _ => match (pair[0].source_x, pair[1].source_x) {
+                                (Some(sa), Some(sb)) => sa == sb,
+                                _ => pair[0].x == pair[1].x,
+                            },
                         })
                 {
                     return Err(Error::Data(
                         format!(
-                            "line: duplicate x value within series {}",
+                            "{family}: duplicate x value within series {}",
                             identity.description(channels.collapsed)
                         )
                         .into(),
@@ -1226,7 +1326,13 @@ impl PreparedLine {
                 for group in &groups {
                     for pair in group.points.windows(2) {
                         let coord = |point| {
-                            let p = line_connection_point(point, temporal_divisors);
+                            let p = line_connection_point(
+                                point,
+                                chart.payload.axis_order,
+                                temporal_divisors,
+                                x_converter.as_ref(),
+                                categorical_x,
+                            );
                             [p.x, p.y][side]
                         };
                         extent
@@ -1266,6 +1372,8 @@ impl PreparedLine {
                 layers,
                 primary_accent_slots,
                 temporal_divisors,
+                x_converter,
+                categorical_x,
             },
             ranges,
             conditions,
@@ -1501,6 +1609,8 @@ fn project(
                 chart.payload.axis_order,
                 group,
                 prepared.temporal_divisors,
+                prepared.x_converter.as_ref(),
+                prepared.categorical_x,
                 &mut fit_project,
                 &context,
             )?)
@@ -1545,7 +1655,7 @@ fn project(
             )?
         };
         if has_breaks {
-            let line = if chart.kind() == PlotKind::Line {
+            let line = if is_series_line(chart.kind()) {
                 theme.marks.get_data_lines().get_series_line()
             } else {
                 theme.marks.get_data_lines().get_path_line()
@@ -1568,7 +1678,7 @@ fn project(
             let point_style = chart.point_style(
                 theme,
                 color,
-                if chart.kind() == PlotKind::Line {
+                if is_series_line(chart.kind()) {
                     theme.marks.get_points().get_radii().get_path()
                 } else {
                     theme.marks.get_points().get_radii().get_trajectory()
@@ -1641,7 +1751,7 @@ fn project(
                     }
                 }
             }
-            if chart.kind() == PlotKind::Line && chart.markers_visible() {
+            if is_series_line(chart.kind()) && chart.markers_visible() {
                 let mut markers = Vec::new();
                 let mut marker_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> =
                     Vec::new();
@@ -1732,7 +1842,7 @@ fn project(
                 }
             }
         }
-        let line = if chart.kind() == PlotKind::Line {
+        let line = if is_series_line(chart.kind()) {
             theme.marks.get_data_lines().get_series_line()
         } else {
             theme.marks.get_data_lines().get_path_line()
@@ -1755,7 +1865,7 @@ fn project(
         let point_style = chart.point_style(
             theme,
             color,
-            if chart.kind() == PlotKind::Line {
+            if is_series_line(chart.kind()) {
                 theme.marks.get_points().get_radii().get_path()
             } else {
                 theme.marks.get_points().get_radii().get_trajectory()
@@ -1849,7 +1959,7 @@ fn project(
         } else {
             None
         };
-        if chart.kind() == PlotKind::Line && chart.markers_visible() {
+        if is_series_line(chart.kind()) && chart.markers_visible() {
             let mut markers = Vec::new();
             let mut marker_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> =
                 Vec::new();
@@ -1892,7 +2002,7 @@ fn project(
         }
     }
     // Trajectories and paths paint every connector before any point.
-    if chart.kind() != PlotKind::Line
+    if !is_series_line(chart.kind())
         && (chart.kind() == PlotKind::Trajectory || chart.markers_visible())
     {
         for &index in &order {

@@ -210,6 +210,7 @@ families!(
     Qq,
     PointInterval,
     Line,
+    Step,
     Trajectory,
     LinePath,
     Interaction,

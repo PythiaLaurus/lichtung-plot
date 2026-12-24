@@ -57,6 +57,14 @@ arguments!(LinePathArgs {
     x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, group: Option<&'a Bound<'py, PyAny>>,
     hue: Option<&'a Bound<'py, PyAny>>,
 });
+#[derive(Clone, Copy)]
+pub(crate) struct StepArgs<'a, 'py> {
+    pub(crate) x: &'a Bound<'py, PyAny>,
+    pub(crate) y: &'a Bound<'py, PyAny>,
+    pub(crate) where_: core::plots::StepWhere,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -329,6 +337,64 @@ record!(point_interval, PointIntervalArgs, PointInterval, new,
     Plot::point_interval(category, estimate, core::data::Bounds::new(lower, upper)), ());
 record!(trajectory, TrajectoryArgs, Trajectory, new,
     (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue => initial_hue));
+
+pub(crate) fn step(
+    data: Option<&Bound<'_, PyAny>>,
+    args: StepArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Step>> {
+    required(&[("x", args.x), ("y", args.y)])?;
+    let mut inputs = vec![args.x, args.y];
+    if let Some(group) = args.group.filter(|value| !value.is_none()) {
+        inputs.push(group);
+    }
+    if let Some(hue) = args.hue.filter(|value| !value.is_none()) {
+        inputs.push(hue);
+    }
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+    let y = bind_role!(
+        source.as_ref(),
+        args.y,
+        &mut roots,
+        &mut aliases,
+        y,
+        numeric
+    )?;
+    let config = if native {
+        Config {
+            native: Plot::step(x, y).step_where(args.where_),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(
+            pl::Step::new(x, y)
+                .map_err(super::pl_error)?
+                .step_where(args.where_),
+        )
+    } else {
+        from_nd(
+            nd::Step::new(x, y)
+                .map_err(super::nd_error)?
+                .step_where(args.where_),
+        )
+    };
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
 
 pub(crate) fn line_path(
     data: Option<&Bound<'_, PyAny>>,

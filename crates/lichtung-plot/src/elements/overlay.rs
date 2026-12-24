@@ -857,6 +857,7 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::from_axis_values(x),
             AxisDomainKind::from_axis_values(y),
         ],
+        PlotInput::Step { x, .. } => [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric],
         PlotInput::Histogram { .. }
         | PlotInput::Density { .. }
         | PlotInput::DensityCurve { .. }

@@ -94,6 +94,11 @@ choice!(line_path_style, core::plots::LinePathStyle, {
     "neutral" => core::plots::LinePathStyle::Neutral,
     "hue" => core::plots::LinePathStyle::Hue,
 });
+choice!(step_where, core::plots::StepWhere, {
+    "pre" => core::plots::StepWhere::Pre,
+    "post" => core::plots::StepWhere::Post,
+    "mid" => core::plots::StepWhere::Mid,
+});
 choice!(endpoints, core::plots::LabelEndpoints, {
     "none" => core::plots::LabelEndpoints::None,
     "first" => core::plots::LabelEndpoints::First,

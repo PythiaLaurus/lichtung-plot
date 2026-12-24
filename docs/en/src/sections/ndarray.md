@@ -63,7 +63,9 @@ one another, while `.labels(...)` replaces the complete label policy.
 `Line::connection` and `LinePath::connection` forward the shared
 `plots::ConnectionTemplate` used by the core, for example
 `Line::from_data(a.view(), 0, 1)?.connection(ConnectionTemplate::smoothstep())?`
-or an explicit `ConnectionTemplate::new([[0.25, 0.75]])?`. The adapter does
+or an explicit `ConnectionTemplate::new([[0.25, 0.75]])?`. `Step::new` and
+`Step::from_data` bind ordered observation step series with `.step_where(...)`
+and `.get_step_where()` (`Pre`, `Post`, or `Mid`, default `Post`). The adapter does
 not reorder, filter, or add rows; sorting and source-order contracts stay in
 the native renderer.
 

@@ -773,7 +773,7 @@ pub(crate) fn prepare_single_plot_axes(
     }
     if matches!(
         kind,
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath
     ) {
         let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
             source,
@@ -1125,7 +1125,7 @@ pub(crate) fn prepare_registered(
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
                     PreparedFamily::Scatter(marks)
                 }
-                PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+                PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
                     let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
                         source,
                         data,
@@ -1700,7 +1700,7 @@ fn prepare(
         PlotKind::Density => marks!(family, PreparedFamily::Density(marks) => marks, "Density axes require prepared semantics").ranges(windows)?,
         PlotKind::Ecdf => marks!(family, PreparedFamily::Ecdf(marks) => marks, "Ecdf axes require prepared semantics").ranges(windows)?,
         PlotKind::Qq => marks!(family, PreparedFamily::Qq(marks) => marks, "Qq axes require prepared semantics").ranges(windows)?,
-        PlotKind::Stackplot | PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Stackplot | PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let axes = prepared_axes.as_mut().expect("prepared line axes");
             categories[0] = axes.sources_mut()[0]
                 .categories
@@ -1986,6 +1986,7 @@ fn prepare(
             PlotKind::Stackplot
                 | PlotKind::Scatter
                 | PlotKind::Line
+                | PlotKind::Step
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
         );

@@ -285,7 +285,7 @@ pub(crate) fn mark_preference(
                 point_ink(theme.marks.get_points().get_radii().get_scatter())?,
             )
         }
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let marks = standard!("Line", F::Line { marks, .. } => marks);
             let stroke = if plot.kind() == PlotKind::Line {
                 theme.marks.get_data_lines().get_series_line()

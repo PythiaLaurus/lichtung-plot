@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Line, Trajectory, LinePath, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
+    StandardCoordinate { Scatter, Line, Step, Trajectory, LinePath, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -178,7 +178,7 @@ pub(crate) fn measure_selected_interior(
         };
     match plot.kind() {
         PlotKind::Scatter => crate::plots::scatter::measure_marks(plot, context, request, layout),
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             crate::plots::line::measure_marks(plot, context, request, layout)
         }
         PlotKind::Histogram => crate::plots::histogram::measure_marks(context, request, layout),
@@ -340,7 +340,7 @@ impl PlotDescription {
             PlotKind::Regression => Some(crate::plots::regression::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
-            PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => Some(
+            PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => Some(
                 crate::plots::line::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Density => Some(crate::plots::density::intrinsic_body_minimum(

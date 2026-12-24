@@ -379,6 +379,40 @@ impl HistogramStat {
     }
 }
 
+/// Where vertical transitions occur between adjacent observations in [`crate::Plot::step`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum StepWhere {
+    /// Transition vertically at the left endpoint, then hold the right value across the interval.
+    Pre,
+    /// Hold the left value across the interval, then transition vertically at the right endpoint.
+    #[default]
+    Post,
+    /// Transition vertically at the midpoint between adjacent endpoints in the original x coordinate.
+    Mid,
+}
+
+impl StepWhere {
+    /// Canonical spelling in plot declarations and recipes.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Pre => "pre",
+            Self::Post => "post",
+            Self::Mid => "mid",
+        }
+    }
+
+    pub(crate) const fn connection_template(self) -> &'static crate::plots::ConnectionTemplate {
+        static PRE: crate::plots::ConnectionTemplate = crate::plots::ConnectionTemplate::vh();
+        static POST: crate::plots::ConnectionTemplate = crate::plots::ConnectionTemplate::hv();
+        static MID: crate::plots::ConnectionTemplate = crate::plots::ConnectionTemplate::mid();
+        match self {
+            Self::Pre => &PRE,
+            Self::Post => &POST,
+            Self::Mid => &MID,
+        }
+    }
+}
+
 /// How a histogram KDE overlay is scaled to share the displayed histogram axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KdeOverlay {
@@ -1169,6 +1203,7 @@ define_plot_kinds! {
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
+    Step => "Ordered observation step plot with pre, post, or mid transitions.",
     Trajectory => "Explicit-group repeated trajectories with neutral connectors.",
     Stackplot => "Stacked areas on ordered quantitative support.",
     LinePath => "Numeric paths in source-row order with optional group keys.",
@@ -1204,6 +1239,7 @@ impl PlotKind {
             Self::Qq => "qq",
             Self::PointInterval => "point_interval",
             Self::Line => "line",
+            Self::Step => "step",
             Self::Trajectory => "trajectory",
             Self::Stackplot => "stackplot",
             Self::LinePath => "line_path",
