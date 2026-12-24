@@ -2713,12 +2713,12 @@ type mismatches. A measured numeric column converts to the declared unit;
 bare numbers in that field are already in the declared unit. Field labels
 are independent of declaration identity.
 
-For an independently bound authored `Layer`, `Stat::compute` partitions the
-actual source rows by observed keys in first-occurrence order. Statistical
-layers use (group, hue) in this order for results, selection and drawing,
-omitting unbound roles. Two roles bound to one original field must agree on
-all selected rows and contribute one group key. Ordinary line connection
-keys retain their own order.
+For an independently bound authored `Layer`, `Stat::compute(layer)` partitions
+the actual source rows by observed keys in first-occurrence order and returns
+one result per nonempty group in that order. Statistical layers use (group,
+hue) in this order for results, selection and drawing, omitting unbound roles.
+Two roles bound to one original field must agree on all selected rows and
+contribute one group key. Ordinary line connection keys retain their own order.
 It calls the function once per nonempty group, preserving input order,
 validity, native measurements and optional record IDs. Missing partition keys
 fail before any invocation. The callback builds its result through
@@ -2729,14 +2729,24 @@ through several roles contributes its original member once per selected
 observation. Repeated positions in `take` preserve their order and multiplicity.
 A pick reports `source_rows` only for a unique, aligned sequence of IDs;
 the complete member relations remain available independently. A known empty
-selection differs from an unavailable relation. Every invocation owns a new
-domain, even for a zero-row result. Stale selections or results from another
-invocation fail. Errors and cancellation discard the operation's results.
+selection differs from an unavailable relation. A custom function returns one
+fresh domain, even for a zero-row result. Stale selections or results from
+another invocation fail. Errors and cancellation discard the operation's results.
 Reading a declaration or an already computed result never invokes the function.
 
-`Layer::stat` binds a producer to the input layer. `Layer::stat_result`
-starts a new computation. In a plot, `after_stat` maps the producer's actual
-fields to point and line coordinates or the abscissa and bounds of a ribbon.
+`Layer::stat` binds a producer to the input layer. `Layer::stat_result` and
+`stat_result_with_operation` start a new computation and return one
+`StatResult` for the unique observed group. Several distinct groups fail
+before invoking a callback and require selecting an original complete group
+key with `Layer::stat_result_group(&GroupKey)` or
+`stat_result_group_with_operation`. Selection validates all partition keys and
+same-source roles before matching the exact group key: ambiguous, unknown and
+no observed groups never invoke the callback, while an explicit selection
+invokes only that group. A selected group's result may contain one or more
+actual scientific domains; selection uses the group key, never the domain
+count, and never mixes domains or defaults to another group. In a plot,
+`after_stat` maps the producer's actual fields to point and line coordinates
+or the abscissa and bounds of a ribbon.
 A field belonging to another declaration fails during binding, including
 when a setter changes a previously bound element. Each plotted coordinate of
 a custom reduction needs an explicit output field. Source row numbers cannot
@@ -2759,8 +2769,10 @@ still have a different original key. Row identity never joins the key
 implicitly. Finite numbers compare exactly, signed zero compares equal,
 and instants compare by UTC nanosecond. The first occurrence determines
 cell order. Both operations retain each cell's source relations in input
-order. A `Drawing` with one unambiguous statistical result can compute it
-through `stat_result` without a rendering operation.
+order and return one whole scientific table from `Layer::stat_result`; an
+explicit group query fails because these tables have no per-group split. A
+`Drawing` with one unambiguous statistical result can compute it through
+`stat_result` without a rendering operation.
 
 A count excludes the weight role from the key. `CountPointsField::Count`
 is an exact integer including zero-weight rows. `WeightSum` adds finite

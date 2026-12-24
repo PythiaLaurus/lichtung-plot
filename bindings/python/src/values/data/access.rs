@@ -1340,21 +1340,28 @@ impl PyLayer {
         Ok(slf.clone())
     }
 
-    #[pyo3(signature=(*,cancel=None))]
+    #[pyo3(signature=(*,group=None,cancel=None))]
     fn stat_result<'py>(
         slf: &Bound<'py, Self>,
+        group: Option<&Bound<'py, PyAny>>,
         cancel: Option<PyRef<'_, crate::operation::PyCancelToken>>,
-    ) -> PyResult<Bound<'py, PyTuple>> {
+    ) -> PyResult<PyStatResult> {
         let py = slf.py();
+        let group = group
+            .map(crate::values::object_model::extract_group_key)
+            .transpose()?;
         let (layer, roots) = slf.try_borrow()?.snapshot_parts(py)?;
-        let values = crate::callbacks::with_operation(
+        let native = crate::callbacks::with_operation(
             py,
             roots,
             None,
             crate::operation::options(cancel),
-            |options| layer.stat_result_with_operation(options),
+            move |options| match group {
+                Some(group) => layer.stat_result_group_with_operation(&group, options),
+                None => layer.stat_result_with_operation(options),
+            },
         )?;
-        PyTuple::new(py, values.into_iter().map(|native| PyStatResult { native }))
+        Ok(PyStatResult { native })
     }
 
     fn set_elements<'py>(

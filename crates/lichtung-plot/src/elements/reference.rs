@@ -873,19 +873,52 @@ impl Layer {
         }
     }
 
-    /// Compute the attached producer for each observed group of this standalone layer.
-    pub fn stat_result(&self) -> Result<Vec<crate::stats::StatResult>> {
+    /// Compute the attached producer for this standalone layer's unique group.
+    ///
+    /// A point table from `Stat::count_points` or `Stat::unique_rows` is
+    /// returned whole. Several observed groups require
+    /// [`Self::stat_result_group`] with an original key.
+    pub fn stat_result(&self) -> Result<crate::stats::StatResult> {
         self.stat_result_with_operation(&crate::operation::OperationOptions::default())
     }
 
-    /// Compute with the supplied interruption policy, independently of rendering.
+    /// Compute the unique group with the supplied interruption policy,
+    /// independently of rendering.
     pub fn stat_result_with_operation(
         &self,
         options: &crate::operation::OperationOptions,
-    ) -> Result<Vec<crate::stats::StatResult>> {
+    ) -> Result<crate::stats::StatResult> {
+        self.selected_stat_result(None, options)
+    }
+
+    /// Compute one explicitly selected original group of this standalone layer.
+    ///
+    /// The key matches the complete observed group key, including the ordered
+    /// group-then-hue tuple when both roles are bound.
+    pub fn stat_result_group(
+        &self,
+        group: &crate::data::GroupKey,
+    ) -> Result<crate::stats::StatResult> {
+        self.stat_result_group_with_operation(group, &crate::operation::OperationOptions::default())
+    }
+
+    /// Compute one explicitly selected original group with supplied operation options.
+    pub fn stat_result_group_with_operation(
+        &self,
+        group: &crate::data::GroupKey,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<crate::stats::StatResult> {
+        self.selected_stat_result(Some(group), options)
+    }
+
+    fn selected_stat_result(
+        &self,
+        group: Option<&crate::data::GroupKey>,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<crate::stats::StatResult> {
         self.get_stat()
             .ok_or_else(|| crate::Error::Data("layer has no statistical producer".into()))?
-            .compute_with_operation(self, options)
+            .result_for_layer(self, group, options)
     }
 
     /// Inspect ordered element declarations when this is an authored layer.

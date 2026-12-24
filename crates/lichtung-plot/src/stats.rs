@@ -19,6 +19,7 @@ pub(crate) mod results;
 mod summary;
 mod weights;
 pub use field::CustomField;
+pub(crate) use function::StatSelection;
 pub use function::{Stat, StatGroup, StatResultBuilder};
 pub use kernel::{
     Bandwidth, BandwidthFunction, DensityBoundary, Kernel, KernelFunction, SupportNorm,

@@ -895,6 +895,22 @@ aliases. Native collision behavior remains.
 
 ## Facets, Status And Independent Layers
 
+Both adapter `LayerAdapter` values forward `stat_result()` and
+`stat_result_with_operation(...)`, returning one `StatResult` for the layer's
+unique observed group, plus `stat_result_group(&GroupKey)` and
+`stat_result_group_with_operation(...)` for an explicitly selected original
+group. `Stat::compute(layer)` remains the batch query returning every
+observed group. Python `Layer.stat_result(group=..., cancel=...)` returns one
+`StatResult` and reuses the shared GroupKey parser: `GroupKey.single(...)`
+selects one complete original key (including a tuple-valued key), a non-tuple
+raw key selects that single key, and a tuple or `GroupKey.tuple(...)` selects
+the ordered group-then-hue combination. Ambiguous, unknown and empty selections
+fail before any custom callback runs; an explicitly selected group invokes only
+that group. A group result can own multiple actual scientific domains;
+selection uses the original group key, never the domain count, and never mixes
+domains or defaults to a group. `count_points` and `unique_rows` remain one
+whole scientific table and reject explicit group selection.
+
 `facet_row`, `facet_column`, `facet_grid`, `facet_wrap` and the Rust adapters' explicit scope variants
 snapshot categorical bindings and construct native FacetSpec. `facet(native)`
 forwards and caches the complete supplied spec. `facet_scales(policy)` requires an

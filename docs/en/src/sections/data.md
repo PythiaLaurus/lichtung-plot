@@ -252,9 +252,18 @@ Reuse each `StatField` declaration wherever you select that column. A new
 field with the same name has its own identity. `group.take` uses positions
 within the current group; use `group.take([])` for a known empty set and
 `None` for unknown membership. Reading `stat.outputs()` or exporting the
-frozen `page.output` does not run the function. `layer.stat_result()` starts
-a separate computation. Functions live in the current process and cannot
-be saved in a portable recipe.
+frozen `page.output` does not run the function. `Stat.compute(layer)` returns
+a tuple with one `StatResult` per observed group. `layer.stat_result()`
+returns the single result when the layer has one observed group (or one whole
+point table); if several groups exist, select an original key with
+`layer.stat_result(group=...)` in Python or
+`layer.stat_result_group(&GroupKey)` in Rust. The `group` argument accepts a
+`GroupKey`, one non-tuple original key, or a tuple of group-and-hue keys. Pass
+`GroupKey.single((g, h))` to select one tuple-valued original key; a bare tuple
+(or `GroupKey.tuple((g, h))`) is the distinct ordered group-and-hue combination.
+Both adapter `LayerAdapter` values forward these result methods. Ambiguous,
+unknown and empty selections fail without calling the function. Functions live
+in the current process and cannot be saved in a portable recipe.
 
 ### Count coincident points or keep one observation
 
@@ -282,13 +291,15 @@ assert list(result.values(F.WEIGHT_SUM)) == [4, 2]
 assert list(result.values(F.PROP)) == [4 / 6, 2 / 6]
 
 kept = Layer(Element.point(), **sample, stat=Stat.unique_rows())
-unique, = kept.stat_result()
+unique = kept.stat_result()
 assert unique.representative_slots == (0, 2)
 assert unique.domains()[0].source_rows == (41, 30)
 ```
 
-`group` defines each denominator within a panel. Without it, each `hue`
-has its own denominator; without either, the denominator covers the panel.
+`count_points` and `unique_rows` produce one whole scientific table; an
+explicit group selection fails. `group` defines each denominator within a
+panel. Without it, each `hue` has its own denominator; without either, the
+denominator covers the panel.
 Distinct hues still yield separate points within a group. Counts include
 zero-weight observations. When a group has zero total weight its share is
 undefined. Select `F.COUNT` to show the number of observations instead.

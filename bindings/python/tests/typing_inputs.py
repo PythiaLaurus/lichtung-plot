@@ -307,7 +307,7 @@ def histogram_bin_policies() -> None:
 def custom_stat_fields(values: list[float]) -> None:
     from lichtung_plot import Drawing, Layer
     from lichtung_plot.elements import after_stat, MappingExpression, ElementMapping
-    from lichtung_plot.data import DataRole, SourceMembers
+    from lichtung_plot.data import DataRole, GroupKey, SourceMembers
     from lichtung_plot.stats import Stat, StatField, StatFieldRef, StatResult
 
     position = StatField.numeric("position", unit="Hz")
@@ -327,7 +327,9 @@ def custom_stat_fields(values: list[float]) -> None:
     assert_type(Drawing().add([point], stat=producer, x=values), Drawing)
     layer = Layer(point, stat=producer, x=values)
     assert_type(layer.get_stat(), Stat | None)
-    assert_type(layer.stat_result(), tuple[StatResult, ...])
+    assert_type(layer.stat_result(), StatResult)
+    grouped = Layer(point, stat=producer, x=values, group=["a"] * len(values))
+    assert_type(grouped.stat_result(group=GroupKey.single("a")), StatResult)
     computed = producer.compute(layer)
     assert_type(computed, tuple[StatResult, ...])
     assert_type(computed[0].members(position), tuple[SourceMembers | None, ...])
@@ -351,7 +353,7 @@ def point_reduction_mappings() -> None:
     assert_type(figure.stat_result().representative_slots, tuple[int, ...] | None)
     assert_type(figure.render_for_picking().elements[0].source_members, SourceMembers | None)
     assert_type(Layer(Element.point(), stat=Stat.unique_rows(), data=point_table, x="x", y="y",
-                      compare_key="w").stat_result(), tuple[StatResult, ...])
+                      compare_key="w").stat_result(), StatResult)
 
 
 def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:

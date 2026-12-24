@@ -442,9 +442,36 @@ impl<'source> LayerAdapter<'source> {
         self.layer.get_stat()
     }
 
-    /// Compute once per observed group of this independently bound layer.
-    pub fn stat_result(&self) -> std::result::Result<Vec<crate::stats::StatResult>, AdapterError> {
+    /// Compute this independently bound layer's unique observed group.
+    pub fn stat_result(&self) -> std::result::Result<crate::stats::StatResult, AdapterError> {
         Ok(self.layer.stat_result()?)
+    }
+
+    /// Compute the unique group with explicit native operation options.
+    pub fn stat_result_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> std::result::Result<crate::stats::StatResult, AdapterError> {
+        Ok(self.layer.stat_result_with_operation(options)?)
+    }
+
+    /// Compute one explicitly selected original group of this layer.
+    pub fn stat_result_group(
+        &self,
+        group: &crate::data::GroupKey,
+    ) -> std::result::Result<crate::stats::StatResult, AdapterError> {
+        Ok(self.layer.stat_result_group(group)?)
+    }
+
+    /// Compute one explicitly selected group with native operation options.
+    pub fn stat_result_group_with_operation(
+        &self,
+        group: &crate::data::GroupKey,
+        options: &crate::operation::OperationOptions,
+    ) -> std::result::Result<crate::stats::StatResult, AdapterError> {
+        Ok(self
+            .layer
+            .stat_result_group_with_operation(group, options)?)
     }
 
     /// Replace the ordered element templates without rebinding columns.

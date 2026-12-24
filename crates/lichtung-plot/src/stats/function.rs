@@ -16,6 +16,12 @@ use crate::{
 
 type Compute = dyn Fn(&StatGroup) -> Result<StatResult> + Send + Sync + std::panic::RefUnwindSafe;
 
+#[derive(Clone, Copy)]
+pub(crate) enum StatSelection<'a> {
+    All,
+    One(Option<&'a GroupKey>),
+}
+
 /// A reusable statistical producer. Inspecting its output declarations never
 /// runs the computation or fabricates an output domain.
 #[derive(Clone)]
@@ -190,24 +196,27 @@ impl Stat {
         options: &OperationOptions,
     ) -> Result<Vec<StatResult>> {
         operation::run(options, || {
-            operation::phase(crate::errors::OperationPhase::Prepare)?;
-            let LayerDeclaration::Authored(authored) = &layer.declaration else {
-                return Err(Error::Data(
-                    "statistical functions require an authored input layer".into(),
-                ));
-            };
-            if authored.split.is_some() || authored.facet_target.is_some() {
-                return Err(Error::Data(
-                    "a faceted statistical input requires its panel context".into(),
-                ));
-            }
+            let authored = authored_layer(layer)?;
             self.prepare(
                 authored,
                 &layer.reference,
                 layer.data_values(),
                 None,
+                StatSelection::All,
                 |_, value| Ok(value),
             )
+        })
+    }
+
+    pub(crate) fn result_for_layer(
+        &self,
+        layer: &Layer,
+        group: Option<&GroupKey>,
+        options: &OperationOptions,
+    ) -> Result<StatResult> {
+        operation::run(options, || {
+            let authored = authored_layer(layer)?;
+            self.prepare_one(authored, &layer.reference, layer.data_values(), None, group)
         })
     }
 
@@ -217,6 +226,7 @@ impl Stat {
         owner: &ElementRef,
         inputs: Vec<DataValue>,
         facet: Option<&crate::layout::FacetCell>,
+        selection: StatSelection<'_>,
         mut consume: impl FnMut(Option<usize>, StatResult) -> Result<T>,
     ) -> Result<Vec<T>> {
         layer.validate_alignment()?;
@@ -244,12 +254,21 @@ impl Stat {
         let compute = match &self.producer {
             Producer::Function(compute) => compute,
             Producer::Points(op) => {
+                if matches!(selection, StatSelection::One(Some(_))) {
+                    return Err(Error::Data(
+                        "count_points and unique_rows produce one whole scientific table; explicit group selection is unavailable".into(),
+                    ));
+                }
                 let result = op.compute(layer, owner, &inputs, rows, mask.as_deref())?;
                 return Ok(vec![consume(None, result)?]);
             }
         };
         let sources: Arc<[DataValue]> = inputs.into();
-        let groups = partition(layer, columns, rows, mask.as_deref())?;
+        let groups = select_groups(
+            partition(layer, columns, rows, mask.as_deref())?,
+            selection,
+            owner,
+        )?;
         collect_source(groups.into_iter().map(|(key, slots)| {
             operation::checkpoint()?;
             let domain = DataDomainRef::scientific(owner, key.as_ref());
@@ -269,6 +288,104 @@ impl Stat {
             }
             consume(Some(group.slots[0]), result)
         }))
+    }
+
+    pub(crate) fn prepare_one(
+        &self,
+        layer: &AuthoredLayer,
+        owner: &ElementRef,
+        inputs: Vec<DataValue>,
+        facet: Option<&crate::layout::FacetCell>,
+        group: Option<&GroupKey>,
+    ) -> Result<StatResult> {
+        let results = self.prepare(
+            layer,
+            owner,
+            inputs,
+            facet,
+            StatSelection::One(group),
+            |_, value| Ok(value),
+        )?;
+        let [only]: [StatResult; 1] = results.try_into().map_err(|values: Vec<StatResult>| {
+            Error::Data(
+                format!(
+                    "statistical selection produced {} results instead of one",
+                    values.len()
+                )
+                .into(),
+            )
+        })?;
+        Ok(only)
+    }
+}
+
+fn authored_layer(layer: &Layer) -> Result<&AuthoredLayer> {
+    operation::phase(crate::errors::OperationPhase::Prepare)?;
+    let LayerDeclaration::Authored(authored) = &layer.declaration else {
+        return Err(Error::Data(
+            "statistical functions require an authored input layer".into(),
+        ));
+    };
+    if authored.split.is_some() || authored.facet_target.is_some() {
+        return Err(Error::Data(
+            "a faceted statistical input requires its panel context".into(),
+        ));
+    }
+    Ok(authored)
+}
+
+fn select_groups(
+    groups: Vec<(Option<GroupKey>, Vec<usize>)>,
+    selection: StatSelection<'_>,
+    owner: &ElementRef,
+) -> Result<Vec<(Option<GroupKey>, Vec<usize>)>> {
+    use crate::errors::{
+        Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase,
+    };
+    match selection {
+        StatSelection::All => Ok(groups),
+        StatSelection::One(None) => match groups.len() {
+            0 => Err(Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::UnknownKey { key: None },
+                    "statistical layer has no observed groups",
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+            )),
+            1 => Ok(groups),
+            _ => {
+                let candidates = collect_source(groups.iter().map(|(key, _)| {
+                    let key = key.clone().ok_or_else(|| {
+                        Error::Data("grouped statistical layer has an unkeyed group".into())
+                    })?;
+                    Ok(DiagnosticReference::Element(owner.group(key)))
+                }))?;
+                Err(Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::Ambiguous { candidates },
+                        "statistical layer has several scientific groups; select an actual group",
+                    )
+                    .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+                ))
+            }
+        },
+        StatSelection::One(Some(group)) => {
+            let selected = groups
+                .into_iter()
+                .find(|(key, _)| key.as_ref() == Some(group))
+                .ok_or_else(|| {
+                    Error::Data(
+                        Diagnostic::new(
+                            DiagnosticKind::UnknownKey {
+                                key: Some(crate::data::RawKey::Tuple(group.keys().to_vec())),
+                            },
+                            "statistical layer has no result for the selected group",
+                        )
+                        .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+                    )
+                })?;
+            Ok(vec![selected])
+        }
     }
 }
 
@@ -560,16 +677,12 @@ mod tests {
 
     #[test]
     fn observed_groups_keep_order_explicit_members_and_row_ids() -> Result<()> {
-        let readings = NumericValues::new("x", [10., 20., 30., 40.]);
-        let layer = Layer::new([Element::point()])
-            .x(readings.clone())?
-            .y(readings)?
-            .group(CategoryValues::new("batch", ["b", "a", "b", "b"])?)?
-            .hue(CategoryValues::new("arm", ["red", "red", "red", "blue"])?)?
-            .source_rows(SourceRows::new([90, 13, 57, 9])?)?;
         let n = StatField::integer("n")?;
         let output = n.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
         let stat = Stat::function([n.clone()], move |group| {
+            seen.fetch_add(1, Ordering::Relaxed);
             let values = group.numeric(DataRole::X)?;
             let ids = group.source_rows()?.unwrap();
             assert_eq!(ids.len(), values.len());
@@ -577,35 +690,37 @@ mod tests {
                 assert_eq!(ids.iter().collect::<Vec<_>>(), [90, 57]);
                 let repeated = group.take([1, 0, 1])?;
                 assert!(repeated.aligned_row_ids()?.is_none());
-                assert_eq!(
-                    repeated.entries()[0]
-                        .members()
-                        .unwrap()
-                        .iter()
-                        .map(crate::data::SourceMember::row_id)
-                        .collect::<Vec<_>>(),
-                    [Some(57), Some(90), Some(57)]
-                );
+                let ids: Vec<_> = repeated.entries()[0]
+                    .members()
+                    .unwrap()
+                    .iter()
+                    .map(crate::data::SourceMember::row_id)
+                    .collect();
+                assert_eq!(ids, [Some(57), Some(90), Some(57)]);
                 assert_eq!(values.iter().collect::<Vec<_>>(), [Some(10.), Some(30.)]);
             }
             assert!(group.take([values.len()]).is_err());
-            group
-                .result()
-                .integer(
-                    &output,
-                    IntegerValues::new(
-                        "count",
-                        [values.len().into(), 0_usize.into(), 0_usize.into()],
-                    )?,
-                )?
-                .members([
-                    Some(group.take((0..values.len()).rev())?),
-                    Some(group.take([])?),
-                    None,
-                ])
+            let counts = IntegerValues::new(
+                "count",
+                [values.len().into(), 0_usize.into(), 0_usize.into()],
+            )?;
+            group.result().integer(&output, counts)?.members([
+                Some(group.take((0..values.len()).rev())?),
+                Some(group.take([])?),
+                None,
+            ])
         })?;
+        let readings = NumericValues::new("x", [10., 20., 30., 40.]);
+        let layer = Layer::new([Element::point()])
+            .x(readings.clone())?
+            .y(readings)?
+            .group(CategoryValues::new("batch", ["b", "a", "b", "b"])?)?
+            .hue(CategoryValues::new("arm", ["red", "red", "red", "blue"])?)?
+            .source_rows(SourceRows::new([90, 13, 57, 9])?)?
+            .stat(stat.clone())?;
         let results = stat.compute(&layer)?;
         assert_eq!(results.len(), 3);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
         let keys = results
             .iter()
             .map(|result| result.domains()[0].reference().group_key().unwrap().clone())
@@ -620,19 +735,26 @@ mod tests {
         assert_eq!(relation.aligned_row_ids()?.unwrap().as_slice(), &[57, 90]);
         let entries = relation.entries();
         assert!(!entries.is_empty());
-        for relation in entries {
-            assert_eq!(
-                relation
-                    .members()
-                    .unwrap()
-                    .iter()
-                    .map(crate::data::SourceMember::row_id)
-                    .collect::<Vec<_>>(),
-                [Some(57), Some(90)]
-            );
+        for entry in entries {
+            let ids: Vec<_> = entry
+                .members()
+                .unwrap()
+                .iter()
+                .map(crate::data::SourceMember::row_id)
+                .collect();
+            assert_eq!(ids, [Some(57), Some(90)]);
         }
         assert!(relations[1].as_ref().unwrap().entries().is_empty());
         assert!(relations[2].is_none());
+        assert!(layer.stat_result().is_err());
+        assert!(layer
+            .stat_result_group(&GroupKey::single("missing"))
+            .is_err());
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        let second = GroupKey::tuple(["a".into(), "red".into()]);
+        let selected = layer.stat_result_group(&second)?;
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert_eq!(selected.domains()[0].reference().group_key(), Some(&second));
         let alias = layer
             .clone()
             .hue(CategoryValues::new("batch", ["b", "a", "b", "b"])?)?;

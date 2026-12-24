@@ -426,8 +426,12 @@ macro_rules! stat_result_api {
 pub(crate) use stat_result_api;
 
 impl crate::Plot<crate::kind::Drawing> {
-    /// Compute the drawing's single statistical result without measuring text
-    /// or rendering. For multiple producers use the selected layer's `stat_result`.
+    /// Compute the drawing's single unambiguous statistical result without
+    /// measuring text or rendering.
+    ///
+    /// Multiple statistical producers require selecting a layer; several
+    /// observed groups of one producer require that layer's
+    /// `stat_result_group`.
     pub fn stat_result(&self) -> Result<crate::stats::StatResult> {
         self.stat_result_with_operation(&OperationOptions::default())
     }
@@ -491,13 +495,7 @@ impl crate::Plot<crate::kind::Drawing> {
                     .panel(panel.clone()),
             )?;
             let inputs = crate::elements::ops::authored_layer_data(layer, &owner, Some(leaf));
-            let mut results = stat.prepare(layer, &owner, inputs, facet, |_, result| Ok(result))?;
-            if results.len() != 1 {
-                return Err(Error::Data(
-                    "expected one statistical result; use Layer.stat_result for all groups".into(),
-                ));
-            }
-            Ok(results.remove(0))
+            stat.prepare_one(layer, &owner, inputs, facet, None)
         })
     }
 }

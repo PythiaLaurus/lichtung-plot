@@ -74,6 +74,7 @@ fn prepare(
         &owner,
         inputs,
         scope.numeric_owner.original_facet.as_ref(),
+        crate::stats::StatSelection::All,
         |first, value| Ok((first, value)),
     )?;
     let mut views = Vec::new();

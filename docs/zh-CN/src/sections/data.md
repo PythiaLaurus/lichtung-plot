@@ -206,8 +206,14 @@ assert [m.row_id for m in result.members(height)[0].entries[0].members] == [10, 
 选取同一列时要复用原来的 `StatField`。重新声明的同名字段有独立的身份。
 `group.take` 接收组内位置；已知没有成员时用 `group.take([])`，
 成员未知时用 `None`。读取 `stat.outputs()` 或导出已定稿的 `page.output`
-都不会调用函数。单独调用 `layer.stat_result()` 会重新计算。函数只在当前
-进程有效，不能写入可移植配方。
+都不会调用函数。`Stat.compute(layer)` 返回每个实际组一个 `StatResult` 的
+元组。层只有一个实际组（或一张完整点表）时，`layer.stat_result()` 返回这单个
+结果；有多个组时，用 Python 的 `layer.stat_result(group=...)` 或 Rust 的
+`layer.stat_result_group(&GroupKey)` 选择原始键。`group` 参数接受
+`GroupKey`、单个非 tuple 原始键，或 group 与 hue 组成的元组。单个 tuple 原键用
+`GroupKey.single((g, h))`；裸元组（或 `GroupKey.tuple((g, h))`）表示独立的
+有序 group+hue 组合。两适配器的 `LayerAdapter` 都转发这些结果方法。
+歧义、未知或无组时不会调用函数并报错。函数只在当前进程有效，不能写入可移植配方。
 
 ### 统计重合点或保留首次观测
 
@@ -234,11 +240,12 @@ assert list(result.values(F.WEIGHT_SUM)) == [4, 2]
 assert list(result.values(F.PROP)) == [4 / 6, 2 / 6]
 
 kept = Layer(Element.point(), **sample, stat=Stat.unique_rows())
-unique, = kept.stat_result()
+unique = kept.stat_result()
 assert unique.representative_slots == (0, 2)
 assert unique.domains()[0].source_rows == (41, 30)
 ```
 
+`count_points` 与 `unique_rows` 保持一张完整科学表；显式按组选择会报错。
 每个分面内按 `group` 算分母。未指定 `group` 时按 `hue` 分别计算；两者均未指定时，
 分母是全板总权重。组内不同的 `hue` 仍分成不同的点。零权重观测计入行数。
 整组总权重为零时，占比没有定义，可选 `F.COUNT` 显示行数。权重必须有限且非负。
