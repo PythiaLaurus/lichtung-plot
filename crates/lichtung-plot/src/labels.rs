@@ -373,6 +373,15 @@ impl Labels {
         .then_some(alias.as_str())
     }
 
+    // A typed column can have a distinct local spelling for the same
+    // string (for example, after an integer with identical display text).
+    fn original_string_alias(&self, key: &crate::data::RawKey) -> Option<&str> {
+        let crate::data::RawKey::String(original) = key else {
+            return None;
+        };
+        self.aliases.as_ref()?.get(original).map(String::as_str)
+    }
+
     fn host_alias_display(&self, raw: &str, key: &crate::data::RawKey) -> Option<&str> {
         self.raw_source_alias(raw, key)
             .or_else(|| self.captured_alias_display(raw))
@@ -476,12 +485,7 @@ impl Labels {
                 return aliases.values().next().map(String::as_str);
             }
         }
-        if let crate::data::RawKey::String(original) = key {
-            if let Some(alias) = self.aliases.as_ref().and_then(|map| map.get(original)) {
-                return Some(alias.as_str());
-            }
-        }
-        None
+        self.original_string_alias(key)
     }
 
     pub(crate) fn with_fallback_from(&self, child: &Self) -> Self {
@@ -710,7 +714,10 @@ impl Labels {
             let (display, used_humanize_only) = if let Some(label) = overrides.get(key) {
                 (label.label_content()?, false)
             } else if from_host {
-                if let Some(alias) = self.host_alias_display(raw, key) {
+                if let Some(alias) = self
+                    .host_alias_display(raw, key)
+                    .or_else(|| self.original_string_alias(key))
+                {
                     (copy_label(alias)?, false)
                 } else if self.mode == LabelMode::Humanized {
                     match key {
@@ -736,12 +743,7 @@ impl Labels {
                     .or_else(|| (inner.len() == 1).then(|| inner.values().next()).flatten())
             }) {
                 (copy_label(host_key_alias)?, false)
-            } else if let Some(host_str_alias) = match key {
-                crate::data::RawKey::String(orig) => {
-                    self.aliases.as_ref().and_then(|a| a.get(orig))
-                }
-                _ => None,
-            } {
+            } else if let Some(host_str_alias) = self.original_string_alias(key) {
                 (copy_label(host_str_alias)?, false)
             } else if let Some(host_raw_alias) = self.raw_source_alias(raw, key) {
                 (copy_label(host_raw_alias)?, false)
