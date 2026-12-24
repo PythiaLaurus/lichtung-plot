@@ -2768,6 +2768,53 @@ one entry per group with its actual layer and panel. Exporting a process-local
 producer to a portable recipe fails without executing it. Frozen output can
 be reused after the producer is dropped.
 
+`Stat::summary` reduces the finite y observations of each observed x in
+each actual group, preserving input order within cells. Numeric and temporal
+positions are ordered by their original values, using exact instant or duration
+ticks. Category positions retain first-observed order. A null numeric input is
+omitted jointly only under `omit_null`. Non-finite inputs and missing category
+or sampling-unit keys are errors. The `SampleView` exposes the original
+position, dimensions, measurement unit, aligned weights, units of resampling,
+slots and optional IDs. An interval callback also sees the observed estimate.
+Only built-in estimates inherit the input unit; a custom output unit is explicit.
+
+Before computing, `StatFieldInfo::key_fields()` describes the row key
+within a group: `[SummaryField::X]` or `[IntervalField::X,IntervalField::Level]`.
+`nullable()` reports whether the producer permits missing values. An empty
+key description or absent nullability means the producer does not declare it.
+Only evaluation creates a real domain identity. Position equality and
+bootstrap streams use one numeric zero and exact UTC timestamps; the first
+observation retains its original sign or zone in the output.
+
+The summary domain contains `SummaryField::{X,Estimate,N}`, the actual
+`Group` and `Hue` fields when present, and `WeightSum` when weighted. N counts
+retained records, including records with zero weight. Frequency sums are exact
+integers. A single interval adds nullable absolute `Lower` and `Upper` columns.
+SD and SE follow the sample bar rules. Bootstrap draws rerun the estimator
+with their aligned observations. Percentile endpoints use numbers in `[0,100]`.
+
+`DisplayInterval::levels` instead produces a second domain, in requested
+level order and then position order. `IntervalField::{X,Level,Lower,Upper}`
+and any actual `Group` and `Hue` fields describe this domain. Members at each
+level are those of the corresponding cell. Each level must be distinct and
+in `(0,1]`. Quantile endpoints use `(1-level)/2` and `(1+level)/2`, with type 7
+on unweighted observations and the generalized inverse of the empirical CDF
+on weighted observations. `Hdi` selects one shortest closed interval with at
+least the requested empirical mass, resolving equal widths by the smaller
+lower endpoint. Zero mass cannot supply a bound. Bands connect positions
+only within one actual group, hue and level, drawing higher coverage first.
+Independent intervals need not nest; the result reports the method and
+whether the bounds nest at every position. `Element::ribbon(lower, upper)`
+accepts two mapped bounds, `Element::ribbon_xy(x, lower, upper)` takes supplied
+coordinates, and `Element::ribbon_template()` inherits layer roles.
+A band level is addressed with `MemberKey::level` and the actual group if
+present. Its membership covers the observed cells in position order.
+Full recipes preserve the group qualifier on a member key as a nested
+`group` array of original keys, separate from a whole-group selection.
+The same preparation supplies the line,
+the bands and the returned tables. Portable recipes preserve built-in choices
+and the distinct summary and interval field families.
+
 `Stat::count_points()` and `Stat::unique_rows()` each produce one ordered
 domain of observed cells per panel. Equality uses the bound input columns
 in their original representations, before coordinate conversion, scales,

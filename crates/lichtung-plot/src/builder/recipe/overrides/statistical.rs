@@ -7,10 +7,12 @@ use super::{
 use crate::{
     data::DataRole,
     elements::after_stat,
-    stats::{CountPointsField, Stat, StatField},
+    stats::{CountPointsField, IntervalField, Stat, StatField, SummaryField},
 };
 
-pub(super) fn declaration_schema() -> serde_json::Value {
+mod summary;
+
+pub(super) fn declaration_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::one_of([
         grammar::object(
             [
@@ -20,11 +22,41 @@ pub(super) fn declaration_schema() -> serde_json::Value {
             &["kind"],
         ),
         grammar::object([("kind", grammar::literal("unique_rows"))], &["kind"]),
+        summary::schema(ctx),
     ])
 }
 
 pub(super) fn mapping_schema(ctx: &mut Schema) -> serde_json::Value {
     let selection = grammar::one_of([
+        grammar::object(
+            [
+                ("kind", grammar::literal("summary")),
+                (
+                    "field",
+                    grammar::choices(&[
+                        "x",
+                        "group",
+                        "hue",
+                        "n",
+                        "estimate",
+                        "lower",
+                        "upper",
+                        "weight_sum",
+                    ]),
+                ),
+            ],
+            &["kind", "field"],
+        ),
+        grammar::object(
+            [
+                ("kind", grammar::literal("interval")),
+                (
+                    "field",
+                    grammar::choices(&["x", "group", "hue", "level", "lower", "upper"]),
+                ),
+            ],
+            &["kind", "field"],
+        ),
         grammar::object(
             [
                 ("kind", grammar::literal("count_points")),
@@ -73,10 +105,14 @@ pub(super) fn encode(stat: &Stat, path: &str) -> Result<Value> {
     if stat.omits_null() {
         fields.insert("missing", Value::from("omit_null"));
     }
+    summary::encode(stat, &mut fields)?;
     Ok(Value::from(fields))
 }
 
 pub(super) fn decode(item: &Item) -> Result<Stat> {
+    if item.get("kind").and_then(Item::as_str) == Some("summary") {
+        return summary::decode(item);
+    }
     let fields = table(item, &["kind", "missing"])?;
     match str_field(fields, "kind")? {
         "count_points" => match fields.get("missing").map(Item::as_str) {
@@ -102,9 +138,14 @@ pub(super) fn capture(element: &Element, stat: &Stat, encoded: &mut Value) -> Re
         let kind = stat
             .builtin_name()
             .ok_or_else(|| invalid("non-portable statistical producer"))?;
-        selection.insert("kind", Value::from(kind));
+        let family = if matches!(field, StatField::Interval(_)) {
+            "interval"
+        } else {
+            kind
+        };
+        selection.insert("kind", Value::from(family));
         let key = match field {
-            StatField::CountPoints(_) => "field",
+            StatField::CountPoints(_) | StatField::Summary(_) | StatField::Interval(_) => "field",
             StatField::Original(_) => "role",
             _ => return Err(invalid("incompatible statistical output family")),
         };
@@ -128,7 +169,18 @@ pub(super) fn capture(element: &Element, stat: &Stat, encoded: &mut Value) -> Re
 
 fn output(item: &Item, producer: &str) -> Result<StatField> {
     let fields = table(item, &["kind", "field", "role"])?;
-    if str_field(fields, "kind")? != producer {
+    let family = str_field(fields, "kind")?;
+    if producer == "summary" {
+        table(item, &["kind", "field"])?;
+        let name = str_field(fields, "field")?;
+        return match family {
+            "summary" => SummaryField::from_name(name).map(Into::into),
+            "interval" => IntervalField::from_name(name).map(Into::into),
+            _ => None,
+        }
+        .ok_or_else(|| invalid(format!("unknown summary selection {family}.{name}")));
+    }
+    if family != producer {
         return Err(invalid(
             "after_stat output family does not match the layer's stat",
         ));

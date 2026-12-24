@@ -1245,41 +1245,46 @@ impl MemberAccumulator {
             let Some(entry) = component.origin(domain, slot) else {
                 continue;
             };
-            let index = self.entries.iter().position(|pending| {
-                let current = &pending.entry;
-                current.source == entry.source
-                    && current.domain.reference == entry.domain.reference
-                    && current.field_key == entry.field_key
+            self.append_entry(&entry)?;
+        }
+        Ok(())
+    }
+
+    fn append_entry(&mut self, entry: &SourceMembersEntry) -> Result<()> {
+        let index = self.entries.iter().position(|pending| {
+            let current = &pending.entry;
+            current.source == entry.source
+                && current.domain.reference == entry.domain.reference
+                && current.field_key == entry.field_key
+        });
+        let index = if let Some(index) = index {
+            index
+        } else {
+            super::source::reserve_source(&mut self.entries, 1)?;
+            let index = self.entries.len();
+            self.entries.push(PendingMembers {
+                entry: entry.clone(),
+                members: Vec::new(),
+                observation_start: 0,
             });
-            let index = if let Some(index) = index {
-                index
-            } else {
-                super::source::reserve_source(&mut self.entries, 1)?;
-                let index = self.entries.len();
-                self.entries.push(PendingMembers {
-                    entry: entry.clone(),
-                    members: Vec::new(),
-                    observation_start: 0,
-                });
-                index
-            };
-            if let Some(members) = entry.members() {
-                let pending = &mut self.entries[index];
-                let retained = &mut pending.members;
-                if let [member] = members {
-                    if retained[pending.observation_start..].iter().any(|prior| {
-                        prior.address == member.address
-                            && prior.key == member.key
-                            && prior.row_id == member.row_id
-                    }) {
-                        continue;
-                    }
+            index
+        };
+        if let Some(members) = entry.members() {
+            let pending = &mut self.entries[index];
+            let retained = &mut pending.members;
+            if let [member] = members {
+                if retained[pending.observation_start..].iter().any(|prior| {
+                    prior.address == member.address
+                        && prior.key == member.key
+                        && prior.row_id == member.row_id
+                }) {
+                    return Ok(());
                 }
-                if retained.capacity() - retained.len() < members.len() {
-                    super::source::reserve_source(retained, retained.len().max(members.len()))?;
-                }
-                retained.extend_from_slice(members);
             }
+            if retained.capacity() - retained.len() < members.len() {
+                super::source::reserve_source(retained, retained.len().max(members.len()))?;
+            }
+            retained.extend_from_slice(members);
         }
         Ok(())
     }
@@ -1287,6 +1292,7 @@ impl MemberAccumulator {
     fn finish(self) -> Result<SourceMembers> {
         let entries =
             super::source::collect_source(self.entries.into_iter().map(|mut pending| {
+                pending.entry.member_limit = None;
                 pending.entry.members = Some(pending.members.into());
                 Ok(pending.entry)
             }))?;
@@ -1298,6 +1304,26 @@ impl MemberAccumulator {
 }
 
 impl SourceMembers {
+    /// Concatenate the relations of disjoint cells in their scientific order.
+    /// A missing relation makes the combined membership unknown.
+    pub(crate) fn concatenate(cells: &[Option<Self>]) -> Result<Option<Self>> {
+        let mut accumulator = MemberAccumulator::default();
+        for cell in cells {
+            crate::operation::check()?;
+            let Some(cell) = cell else {
+                return Ok(None);
+            };
+            accumulator.begin_observation();
+            for entry in cell.entries() {
+                if entry.members().is_none() {
+                    return Ok(None);
+                }
+                accumulator.append_entry(entry)?;
+            }
+        }
+        accumulator.finish().map(Some)
+    }
+
     pub(crate) fn from_slots(
         values: &[&DataValue],
         slots: impl IntoIterator<Item = usize>,

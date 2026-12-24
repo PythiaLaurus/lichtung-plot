@@ -54,6 +54,7 @@ pub struct SampleView<'a> {
     pub(crate) values: &'a [f64],
     pub(crate) rows: &'a SampleRows,
     pub(crate) estimate: Option<f64>,
+    pub(crate) position: Option<&'a RawKey>,
     pub(crate) category: Option<&'a RawKey>,
     pub(crate) dimensions: &'a [(crate::data::GroupDimension, RawKey)],
     pub(crate) series: Option<&'a RawKey>,
@@ -93,6 +94,10 @@ impl<'a> SampleView<'a> {
     pub const fn estimate(&self) -> Option<f64> {
         self.estimate
     }
+    /// The original x of an observed summary cell, before display conversion.
+    pub const fn position(&self) -> Option<&'a RawKey> {
+        self.position
+    }
     /// The original category key for a categorical cell.
     pub const fn category(&self) -> Option<&'a RawKey> {
         self.category
@@ -118,6 +123,26 @@ pub(super) type SampleFn<T> =
 /// A user-supplied estimator over an observation cell.
 #[derive(Clone)]
 pub struct SummaryFunction(Arc<SampleFn<f64>>);
+
+// A cloned declaration carries the same callback. This identity lets
+// language bindings retain exactly the estimators used by an occurrence.
+macro_rules! callback_identity {
+    ($name:ident) => {
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                Arc::ptr_eq(&self.0, &other.0)
+            }
+        }
+        impl Eq for $name {}
+        impl std::hash::Hash for $name {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                std::ptr::hash(Arc::as_ptr(&self.0).cast::<()>(), state);
+            }
+        }
+    };
+}
+callback_identity!(SummaryFunction);
+callback_identity!(IntervalFunction);
 
 impl std::fmt::Debug for SummaryFunction {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -180,7 +205,7 @@ impl PartialEq for Summary {
                 true
             }
             (Self::Quantile(left), Self::Quantile(right)) => left == right,
-            (Self::Function(left), Self::Function(right)) => Arc::ptr_eq(&left.0, &right.0),
+            (Self::Function(left), Self::Function(right)) => left == right,
             _ => false,
         }
     }

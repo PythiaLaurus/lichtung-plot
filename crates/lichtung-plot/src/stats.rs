@@ -2,12 +2,16 @@
 
 use statrs::distribution::{ContinuousCDF, StudentsT};
 
+mod axis;
 pub(crate) mod cell;
 /// KDE, quantiles, and other distribution primitives.
 pub mod distribution;
 mod field;
 mod function;
+pub(crate) mod grouped;
+mod interval;
 mod kernel;
+mod ordered;
 mod points;
 mod population;
 pub(crate) use population::{reserve_key, Partition, PopulationKeys};
@@ -20,14 +24,16 @@ mod summary;
 mod weights;
 pub use field::CustomField;
 pub(crate) use function::StatSelection;
-pub use function::{Stat, StatGroup, StatResultBuilder};
+pub use function::{Stat, StatGroup, StatResultBuilder, SummaryStat};
+pub use interval::{DisplayInterval, IntervalLevels, IntervalMethod};
 pub use kernel::{
     Bandwidth, BandwidthFunction, DensityBoundary, Kernel, KernelFunction, SupportNorm,
 };
 pub(crate) use kernel::{DensityDomain, WidthRule};
 pub use results::{
-    BinField, CountPointsField, DensityField, FitField, RenderWithResults, ScientificResult,
-    ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
+    BinField, CountPointsField, DensityField, FitField, IntervalField, RenderWithResults,
+    ScientificResult, ScientificResultEntry, StatField, StatFieldInfo, StatResult, SummaryField,
+    WaterfallField,
 };
 pub(crate) use summary::{stable_sum, stat_error, SampleRows};
 pub use summary::{IntervalFunction, SampleView, Summary, SummaryFunction};

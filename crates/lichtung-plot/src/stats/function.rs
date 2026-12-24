@@ -14,6 +14,108 @@ use crate::{
     BooleanValues, CategoryValues, Error, Layer, NumericValues, Result,
 };
 
+use super::{grouped::SummarySpec, DisplayInterval, Summary};
+
+/// A summary producer whose interval and unit can be configured before binding.
+/// It dereferences to [`Stat`] for inspection and unmounted computation.
+#[derive(Clone, Debug)]
+pub struct SummaryStat(Stat);
+
+impl std::ops::Deref for SummaryStat {
+    type Target = Stat;
+    fn deref(&self) -> &Stat {
+        &self.0
+    }
+}
+
+impl From<SummaryStat> for Stat {
+    fn from(stat: SummaryStat) -> Self {
+        stat.0
+    }
+}
+
+impl SummaryStat {
+    fn new(spec: SummarySpec) -> Self {
+        Self(Stat {
+            outputs: spec.outputs(None),
+            producer: Producer::Summary(Arc::new(spec)),
+        })
+    }
+
+    /// Validate the selected estimator and interval without computing any observations.
+    pub fn validate(&self) -> Result<()> {
+        let spec = self.summary_spec().expect("summary declaration");
+        spec.interval.policy(&spec.statistic).map(|_| ())
+    }
+
+    fn configure(mut self, change: impl FnOnce(&mut SummarySpec)) -> Self {
+        let Producer::Summary(spec) = &mut self.0.producer else {
+            unreachable!("summary declaration")
+        };
+        change(Arc::make_mut(spec));
+        self.0.outputs = spec.outputs(None);
+        self
+    }
+
+    /// Replace the interval without evaluating any observations.
+    #[must_use]
+    pub fn interval(self, interval: DisplayInterval) -> Self {
+        self.configure(|s| s.interval = interval)
+    }
+
+    /// Omit rows with null numeric inputs. Non-finite observations remain errors.
+    #[must_use]
+    pub fn omit_null(self) -> Self {
+        self.configure(|s| s.omit_null = true)
+    }
+
+    /// Declare a custom estimator's output unit. Built-in estimators retain the input unit.
+    pub fn output_unit(self, unit: impl crate::units::IntoUnit) -> Result<Self> {
+        if !matches!(self.0.get_statistic(), Some(Summary::Function(_))) {
+            return Err(Error::Data(
+                "only a custom summary requires a declared output unit".into(),
+            ));
+        }
+        let unit = unit.into_unit()?;
+        Ok(self.configure(|s| s.output_unit = Some(unit)))
+    }
+}
+
+impl Stat {
+    /// Estimate one value for each observed x in each actual group.
+    pub fn summary(statistic: Summary) -> SummaryStat {
+        SummaryStat::new(SummarySpec {
+            statistic,
+            interval: DisplayInterval::None,
+            omit_null: false,
+            output_unit: None,
+        })
+    }
+
+    pub(crate) fn summary_spec(&self) -> Option<&SummarySpec> {
+        if let Producer::Summary(spec) = &self.producer {
+            Some(spec)
+        } else {
+            None
+        }
+    }
+
+    /// The configured summary, if this is a summary producer.
+    pub fn get_statistic(&self) -> Option<&Summary> {
+        self.summary_spec().map(|s| &s.statistic)
+    }
+
+    /// The configured uncertainty policy, if this is a summary producer.
+    pub fn get_interval(&self) -> Option<&DisplayInterval> {
+        self.summary_spec().map(|s| &s.interval)
+    }
+
+    /// Only the point reductions preserve per-record visual columns.
+    pub(crate) fn retains_visual_columns(&self) -> bool {
+        matches!(self.producer, Producer::Points(_))
+    }
+}
+
 type Compute = dyn Fn(&StatGroup) -> Result<StatResult> + Send + Sync + std::panic::RefUnwindSafe;
 
 #[derive(Clone, Copy)]
@@ -34,6 +136,7 @@ pub struct Stat {
 enum Producer {
     Function(Arc<Compute>),
     Points(Reduction),
+    Summary(Arc<SummarySpec>),
 }
 
 impl PartialEq for Stat {
@@ -41,6 +144,7 @@ impl PartialEq for Stat {
         match (&self.producer, &other.producer) {
             (Producer::Function(a), Producer::Function(b)) => Arc::ptr_eq(a, b),
             (Producer::Points(a), Producer::Points(b)) => a == b,
+            (Producer::Summary(a), Producer::Summary(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -51,6 +155,7 @@ impl std::hash::Hash for Stat {
         match &self.producer {
             Producer::Function(f) => std::ptr::hash(Arc::as_ptr(f).cast::<()>(), state),
             Producer::Points(op) => op.hash(state),
+            Producer::Summary(s) => std::ptr::hash(Arc::as_ptr(s), state),
         }
     }
 }
@@ -96,11 +201,13 @@ impl Stat {
     /// Whether this declaration contains a process-local computation.
     pub fn is_function(&self) -> bool {
         matches!(self.producer, Producer::Function(_))
+            || self.summary_spec().is_some_and(SummarySpec::local)
     }
 
     pub(crate) fn builtin_name(&self) -> Option<&'static str> {
         match self.producer {
             Producer::Function(_) => None,
+            Producer::Summary(ref s) => (!s.local()).then_some("summary"),
             Producer::Points(Reduction::Unique) => Some("unique_rows"),
             Producer::Points(Reduction::Count { .. }) => Some("count_points"),
         }
@@ -110,7 +217,7 @@ impl Stat {
         matches!(
             self.producer,
             Producer::Points(Reduction::Count { omit_null: true })
-        )
+        ) || self.summary_spec().is_some_and(|s| s.omit_null)
     }
 
     pub(crate) fn is_count(&self) -> bool {
@@ -118,6 +225,17 @@ impl Stat {
     }
 
     pub(crate) fn may_bind(&self, field: &StatField) -> bool {
+        if let Some(spec) = self.summary_spec() {
+            use super::{IntervalField as I, SummaryField as S};
+            return matches!(field, StatField::Summary(S::Group | S::Hue | S::WeightSum))
+                || matches!(
+                    (&spec.interval, field),
+                    (
+                        DisplayInterval::Levels(_),
+                        StatField::Interval(I::Group | I::Hue)
+                    )
+                );
+        }
         let Producer::Points(reduction) = self.producer else {
             return false;
         };
@@ -133,6 +251,7 @@ impl Stat {
     pub(crate) fn coordinate(&self, role: DataRole) -> Option<StatField> {
         match self.producer {
             Producer::Function(_) => None,
+            Producer::Summary(ref s) => s.coordinate(role),
             Producer::Points(reduction) => reduction
                 .field(role)
                 .filter(|field| self.outputs.iter().any(|output| output.field() == *field)),
@@ -142,6 +261,8 @@ impl Stat {
     pub(crate) fn bound_to(mut self, layer: &AuthoredLayer) -> Self {
         if let Producer::Points(reduction) = self.producer {
             self.outputs = reduction.outputs(Some(layer));
+        } else if let Some(spec) = self.summary_spec() {
+            self.outputs = spec.outputs(Some(layer));
         }
         self
     }
@@ -216,6 +337,9 @@ impl Stat {
     ) -> Result<StatResult> {
         operation::run(options, || {
             let authored = authored_layer(layer)?;
+            if self.summary_spec().is_some() {
+                authored.validate_mappings(true)?;
+            }
             self.prepare_one(authored, &layer.reference, layer.data_values(), None, group)
         })
     }
@@ -225,7 +349,7 @@ impl Stat {
         layer: &AuthoredLayer,
         owner: &ElementRef,
         inputs: Vec<DataValue>,
-        facet: Option<&crate::layout::FacetCell>,
+        facet: Option<(&crate::layout::FacetCell, &crate::layout::FacetSpec)>,
         selection: StatSelection<'_>,
         mut consume: impl FnMut(Option<usize>, StatResult) -> Result<T>,
     ) -> Result<Vec<T>> {
@@ -249,20 +373,20 @@ impl Stat {
             layer.group.as_ref(),
             layer.hue.as_ref(),
         );
-        let mask = layer.row_mask(facet);
+        let mask = layer.row_mask(facet.map(|(cell, _)| cell));
         columns.validate_alias(mask.as_deref(), layer.source_rows.as_ref())?;
-        let compute = match &self.producer {
-            Producer::Function(compute) => compute,
-            Producer::Points(op) => {
-                if matches!(selection, StatSelection::One(Some(_))) {
-                    return Err(Error::Data(
+        if let Producer::Points(op) = &self.producer {
+            if matches!(selection, StatSelection::One(Some(_))) {
+                return Err(Error::Data(
                         "count_points and unique_rows produce one whole scientific table; explicit group selection is unavailable".into(),
                     ));
-                }
-                let result = op.compute(layer, owner, &inputs, rows, mask.as_deref())?;
-                return Ok(vec![consume(None, result)?]);
             }
-        };
+            let result = op.compute(layer, owner, &inputs, rows, mask.as_deref())?;
+            return Ok(vec![consume(None, result)?]);
+        }
+        if let Some(spec) = self.summary_spec() {
+            spec.validate(layer)?;
+        }
         let sources: Arc<[DataValue]> = inputs.into();
         let groups = select_groups(
             partition(layer, columns, rows, mask.as_deref())?,
@@ -271,6 +395,27 @@ impl Stat {
         )?;
         collect_source(groups.into_iter().map(|(key, slots)| {
             operation::checkpoint()?;
+            let first = slots[0];
+            if let Producer::Summary(spec) = &self.producer {
+                let group = super::grouped::Group {
+                    layer,
+                    owner,
+                    inputs: &sources,
+                    weights: layer.weights.clone().map(super::FitWeights::from),
+                    sampling_units: sources
+                        .iter()
+                        .find(|v| v.info().role() == Some(DataRole::SamplingUnits))
+                        .map(DataValue::category)
+                        .transpose()?,
+                    slots: &slots,
+                    key: key.as_ref(),
+                    facet,
+                };
+                return consume(Some(first), group.compute(spec)?);
+            }
+            let Producer::Function(compute) = &self.producer else {
+                unreachable!("grouped producer")
+            };
             let domain = DataDomainRef::scientific(owner, key.as_ref());
             let group = StatGroup {
                 sources: Arc::clone(&sources),
@@ -286,7 +431,7 @@ impl Stat {
                     "statistical result was not built for the current group".into(),
                 ));
             }
-            consume(Some(group.slots[0]), result)
+            consume(Some(first), result)
         }))
     }
 
@@ -295,7 +440,7 @@ impl Stat {
         layer: &AuthoredLayer,
         owner: &ElementRef,
         inputs: Vec<DataValue>,
-        facet: Option<&crate::layout::FacetCell>,
+        facet: Option<(&crate::layout::FacetCell, &crate::layout::FacetSpec)>,
         group: Option<&GroupKey>,
     ) -> Result<StatResult> {
         let results = self.prepare(

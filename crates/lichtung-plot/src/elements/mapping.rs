@@ -184,6 +184,25 @@ impl Element {
                 ));
             }
         }
+        // Domain families and supported marks are already known on a
+        // detached layer. Reject invalid combinations before any callback.
+        let x = self.coordinate(stat, DataRole::X);
+        for field in required
+            .iter()
+            .copied()
+            .chain([DataRole::PointSize])
+            .filter_map(|role| self.coordinate(stat, role))
+        {
+            if matches!(field, StatField::Interval(_))
+                && !matches!(self.kind, ElementKind::Ribbon { .. })
+            {
+                return Err(Error::Data("interval fields require a band element".into()));
+            }
+            if matches!(field, StatField::Interval(_)) != matches!(x, Some(StatField::Interval(_)))
+            {
+                return Err(Error::Data("after_stat: summary and interval fields belong to different result domains; use separate marks".into()));
+            }
+        }
         if complete {
             for &role in required {
                 if self.coordinate(stat, role).is_none() {

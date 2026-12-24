@@ -57,7 +57,7 @@ fn prepare(
     .authored_owner(host, LayerSlot::Added(slot), layer);
     let producer = layer.stat.as_ref().expect("statistical layer");
     layer.validate_mappings(true)?;
-    if producer.is_function()
+    if !producer.retains_visual_columns()
         && (layer.point_size.is_some()
             || layer.line_width.is_some()
             || layer
@@ -74,7 +74,11 @@ fn prepare(
         layer,
         &owner,
         inputs,
-        scope.numeric_owner.original_facet.as_ref(),
+        scope
+            .numeric_owner
+            .original_facet
+            .as_ref()
+            .zip(host.facet_spec()),
         crate::stats::StatSelection::All,
         |first, value| Ok((first, value)),
     )?;

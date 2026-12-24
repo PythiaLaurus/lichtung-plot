@@ -20,6 +20,7 @@ pub(crate) use placement::{
 mod bracket;
 mod polyline;
 mod record;
+mod ribbon;
 mod standalone;
 pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
@@ -3757,7 +3758,14 @@ fn apply_authored_layer_overrides(
     Ok((out, grp))
 }
 
-type PickSpanTuple = (usize, usize, Option<usize>, Option<usize>, Option<u32>);
+struct PickSpan {
+    start: usize,
+    end: usize,
+    slot: Option<usize>,
+    row_id: Option<usize>,
+    group: Option<u32>,
+    member: Option<u32>,
+}
 
 fn strip_pick_ops(ops: &[DrawOp], capturing_picks: bool) -> Vec<DrawOp> {
     if !capturing_picks {
@@ -4697,7 +4705,7 @@ fn emit_leaf_captured(
 
         let (mut member_spans, group_palette, member_palette, hidden_members) =
             recorder.into_parts();
-        let pick_spans: Option<Vec<PickSpanTuple>> = if capturing_picks {
+        let pick_spans: Option<Vec<PickSpan>> = if capturing_picks {
             let mut spans = Vec::with_capacity(member_spans.len());
             let mut cursor = 0;
             let line = matches!(el.kind, ElementKind::Line { .. });
@@ -4706,25 +4714,41 @@ fn emit_leaf_captured(
             for sp in &member_spans {
                 let start = (sp.start as usize).saturating_sub(inner_start);
                 if line && cursor < start {
-                    spans.push((cursor, start, None, None, None));
+                    spans.push(PickSpan {
+                        start: cursor,
+                        end: start,
+                        slot: None,
+                        row_id: None,
+                        group: None,
+                        member: None,
+                    });
                 }
                 cursor = (sp.end as usize).saturating_sub(inner_start);
-                spans.push((
+                spans.push(PickSpan {
                     start,
-                    cursor,
-                    sp.row_slot.map(|v| v as usize),
-                    sp.row_id,
-                    sp.group_id,
-                ));
+                    end: cursor,
+                    slot: sp.row_slot.map(|v| v as usize),
+                    row_id: sp.row_id,
+                    group: sp.group_id,
+                    member: sp.member_id,
+                });
             }
             if line && cursor < inner_end - inner_start {
-                spans.push((cursor, inner_end - inner_start, None, None, None));
+                spans.push(PickSpan {
+                    start: cursor,
+                    end: inner_end - inner_start,
+                    slot: None,
+                    row_id: None,
+                    group: None,
+                    member: None,
+                });
             }
             Some(spans)
         } else {
             None
         };
-        let pick_groups = capturing_picks.then(|| Arc::clone(&group_palette));
+        let pick_groups =
+            capturing_picks.then(|| (Arc::clone(&group_palette), Arc::clone(&member_palette)));
 
         if invisible_opacity && el.kind.declared_text().is_none() {
             let el_ops =
@@ -4807,6 +4831,7 @@ fn emit_leaf_captured(
                         }
                 );
                 let is_group_pick = label_ops::repeated(el)
+                    || matches!(el.kind, ElementKind::Ribbon { .. })
                     || matches!(el.kind, ElementKind::Line { .. })
                     || matches!(
                         &el.kind,
@@ -4818,12 +4843,19 @@ fn emit_leaf_captured(
                 let mut spliced = false;
                 if is_row_pick && !invisible_opacity {
                     if let Some(spans) = &pick_spans {
-                        if spans.iter().any(|s| s.2.is_some()) {
+                        if spans.iter().any(|s| s.slot.is_some()) {
                             let mut row_owner: std::collections::HashMap<usize, u32> =
                                 std::collections::HashMap::new();
                             let mut tagged = Vec::with_capacity(spans.len());
                             if let Ok(mut guard) = pick_arc.lock() {
-                                for &(rs, re, rslot, rid, _) in spans {
+                                for &PickSpan {
+                                    start: rs,
+                                    end: re,
+                                    slot: rslot,
+                                    row_id: rid,
+                                    ..
+                                } in spans
+                                {
                                     let Some(row_idx) = rslot else {
                                         continue;
                                     };
@@ -4964,21 +4996,46 @@ fn emit_leaf_captured(
                         }
                     }
                 } else if is_group_pick && !invisible_opacity {
-                    if let (Some(spans), Some(gpal)) = (&pick_spans, &pick_groups) {
-                        if spans.iter().any(|s| s.4.is_some()) {
-                            let mut grp_owner: std::collections::HashMap<Option<u32>, u32> =
-                                std::collections::HashMap::new();
+                    if let (Some(spans), Some((gpal, mpal))) = (&pick_spans, &pick_groups) {
+                        if spans
+                            .iter()
+                            .any(|s| s.group.is_some() || s.member.is_some())
+                        {
+                            let band_members = layer
+                                .mapped_result
+                                .as_ref()
+                                .map(crate::stats::results::MappedDomain::band_members)
+                                .transpose()?
+                                .flatten();
+                            let band_rows = band_members
+                                .as_ref()
+                                .map(crate::data::SourceMembers::aligned_row_ids)
+                                .transpose()?
+                                .flatten();
+                            let mut grp_owner = std::collections::HashMap::new();
                             let mut tagged = Vec::with_capacity(spans.len());
                             if let Ok(mut guard) = pick_arc.lock() {
-                                for &(rs, re, _, _, gid) in spans {
-                                    let oid = if let Some(&existing) = grp_owner.get(&gid) {
+                                for &PickSpan {
+                                    start: rs,
+                                    end: re,
+                                    group: gid,
+                                    member: mid,
+                                    ..
+                                } in spans
+                                {
+                                    let oid = if let Some(&existing) = grp_owner.get(&(gid, mid)) {
                                         existing
                                     } else {
-                                        let g_ref =
+                                        let member_key =
+                                            mid.and_then(|i| mpal.get(i as usize)).cloned();
+                                        let g_ref = if let Some(key) = &member_key {
+                                            decl_ref.member(key.clone())
+                                        } else {
                                             gid.and_then(|id| gpal.get(id as usize)).map_or_else(
                                                 || decl_ref.clone(),
                                                 |gk| decl_ref.group(gk.clone()),
-                                            );
+                                            )
+                                        };
                                         let picked = crate::elements::PickedElement {
                                             placement_index: None,
                                             frame_id: crate::elements::FrameId::new(),
@@ -4988,9 +5045,9 @@ fn emit_leaf_captured(
                                             geometry_kinds: geometry_kind_for_element(el),
                                             declaration: Some(decl_ref.clone()),
                                             reference: Some(g_ref),
-                                            member_key: None,
-                                            source_rows: None,
-                                            source_members: None,
+                                            member_key,
+                                            source_rows: band_rows.clone(),
+                                            source_members: band_members.clone(),
                                             data_position: None,
                                             draw_order: 0,
                                             ink_bounds: None,
@@ -5002,7 +5059,7 @@ fn emit_leaf_captured(
                                         else {
                                             continue;
                                         };
-                                        grp_owner.insert(gid, id);
+                                        grp_owner.insert((gid, mid), id);
                                         id
                                     };
                                     tagged.push((rs, re, oid));
@@ -6268,38 +6325,79 @@ fn emit_leaf_element(
                 layer,
                 frame,
             );
-            let base_fill = match &el.fill {
-                StyleOverride::Disabled => None,
-                StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
-                StyleOverride::Inherited => {
-                    Some(CanonicalSvgPaint::Solid(default_fill_color.alpha(0.3)?))
-                }
+            let colors = if x.is_none() && matches!(el.fill, StyleOverride::Inherited) {
+                PreparedRowColors::prepare(None, layer, layer_scales, row_mask, theme)?
+            } else {
+                PreparedRowColors::None
             };
-            let base_stroke = resolve_style_stroke(&el.stroke, None, &eff_tf, frame, theme)?;
-            let groups = group_indices(triples.len(), layer, row_mask)?;
-            for indices in groups {
-                let first_valid = indices.iter().copied().find(|&i| triples[i].is_some());
-                let valid: Vec<(f64, f64, f64)> =
-                    indices.into_iter().filter_map(|i| triples[i]).collect();
-                if valid.len() >= 2 {
-                    let mut ring = Vec::with_capacity(valid.len() * 2);
-                    for &(xv, _, uv) in &valid {
-                        ring.push((xv, uv));
+            for track in ribbon::tracks(triples.len(), layer, row_mask)? {
+                let Some(first) = track.rows.iter().copied().find(|&i| triples[i].is_some()) else {
+                    continue;
+                };
+                let identity = track.identity(layer, first)?;
+                let color = colors
+                    .color_at(first)
+                    .unwrap_or(default_fill_color)
+                    .alpha(0.3)?;
+                let styled =
+                    ribbon::edited(el, layer, layer_scales, identity.as_ref(), theme, color);
+                if styled.visible == Some(false) {
+                    if let (Some(recorder), Some(key)) = (
+                        member_recorder.as_deref_mut(),
+                        identity.and_then(|m| m.member_key),
+                    ) {
+                        recorder.hidden_members.push(
+                            crate::elements::drawn_store::HiddenMember::Selection(
+                                crate::elements::ElementSelection::Member(key),
+                            ),
+                        );
                     }
-                    for &(xv, lv, _) in valid.iter().rev() {
-                        ring.push((xv, lv));
+                    continue;
+                }
+                let base_fill = match &styled.fill {
+                    StyleOverride::Disabled => None,
+                    StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
+                    StyleOverride::Inherited => Some(CanonicalSvgPaint::Solid(color)),
+                };
+                let base_stroke =
+                    resolve_style_stroke(&styled.stroke, None, &eff_tf, frame, theme)?;
+                // A missing estimate opens a gap, even when the cells on both
+                // sides belong to the same group.
+                for rows in track
+                    .rows
+                    .split(|&i| triples[i].is_none())
+                    .filter(|v| v.len() >= 2)
+                {
+                    let mut ring = Vec::new();
+                    crate::data::source::reserve_source(
+                        &mut ring,
+                        rows.len()
+                            .checked_mul(2)
+                            .ok_or_else(|| Error::Render("band vertex count overflow".into()))?,
+                    )?;
+                    for &i in rows {
+                        let (x, _, upper) = triples[i].expect("valid band row");
+                        ring.push((x, upper));
+                    }
+                    for &i in rows.iter().rev() {
+                        let (x, lower, _) = triples[i].expect("valid band row");
+                        ring.push((x, lower));
+                    }
+                    ring.dedup();
+                    if ring.first() == ring.last() {
+                        ring.pop();
+                    }
+                    if ring.len() < 3 {
+                        continue;
                     }
                     let raw = Path2D::from_points(ring, true)?;
                     let mapped = project_path(&raw, &eff_tf, frame);
-                    let group_meta = first_valid
-                        .and_then(|rep| layer.and_then(|l| authored_row_group_key(l, rep)))
-                        .map(crate::elements::drawn_store::ScatterPointMeta::group);
                     shapes.push(PreparedShape {
                         path_css: ShapePath::Plain(mapped),
                         base_fill: base_fill.clone(),
                         base_stroke: base_stroke.clone(),
-                        fill_rule: FillRule::NonZero,
-                        member: group_meta,
+                        fill_rule: styled.fill_rule.unwrap_or(FillRule::NonZero),
+                        member: identity.clone(),
                     });
                 }
             }

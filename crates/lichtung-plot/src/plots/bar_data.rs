@@ -2529,6 +2529,7 @@ fn summarize(
                 .map(|rows| rows.select(slots))
                 .transpose()?;
             let view = members.as_ref().map(|rows| SampleView {
+                position: None,
                 values,
                 rows,
                 category: Some(&category),

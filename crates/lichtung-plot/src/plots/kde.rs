@@ -107,6 +107,7 @@ impl<'a> WidthFit<'a> {
                 .transpose()?,
         };
         let view = SampleView {
+            position: None,
             values,
             rows: &rows,
             category: category.as_ref(),

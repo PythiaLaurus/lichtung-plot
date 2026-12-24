@@ -878,3 +878,89 @@ fn horizontal_bar_publishes_frozen_variance_in_the_declared_area_unit() -> Resul
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     Ok(())
 }
+
+#[test]
+fn published_summary_draws_one_ribbon_per_mass_from_the_same_reduction() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        data::{DataPayload, SourceRows},
+        elements::{after_stat, DrawnSelector, LayerSlot, MemberKey},
+        layout::PanelPath,
+        stats::{
+            DisplayInterval, IntervalField as I, IntervalMethod, ScientificResult, Stat, Summary,
+            SummaryField as S,
+        },
+        Canvas,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&calls);
+    let center = Summary::function(move |g| {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(f64::midpoint(g.values()[0], g.values()[1]))
+    });
+    let band = Element::ribbon(after_stat(I::Lower), after_stat(I::Upper)).x(after_stat(I::X));
+    let line = Element::line().y(after_stat(S::Estimate));
+    let stat = Stat::summary(center).interval(DisplayInterval::levels(
+        [0.5, 1.],
+        IntervalMethod::Quantile,
+    )?);
+    let layer = Layer::new([band, line])
+        .stat(stat)?
+        .x(NumericValues::new("day", [2., 1., 2., 1.]))?
+        .y(NumericValues::new("response", [3., 0., 7., 8.]))?
+        .source_rows(SourceRows::new([3, 5, 11, 17])?)?;
+    let scene = Plot::drawing().axes([AxisRef::X, AxisRef::Y])?.add(layer)?;
+    let page = Canvas::grid(1, 1)?.panel(0, 0, scene)?;
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let run = page.render_with_results()?;
+    drop(page);
+    let [entry] = run.results() else {
+        panic!("one scientific group")
+    };
+    let ScientificResult::Stat(result) = entry.value() else {
+        panic!("summary tables")
+    };
+    let numbers = |field: lichtung_plot::stats::StatField| -> Result<Vec<f64>> {
+        let DataPayload::Numeric(v) = result.values(field)? else {
+            panic!("numeric column")
+        };
+        Ok(v.iter().flatten().collect())
+    };
+    assert_eq!(numbers(S::Estimate.into())?, [4., 5.]);
+    assert_eq!(result.interval_method(), Some(IntervalMethod::Quantile));
+    assert_eq!(result.intervals_nested(), Some(true));
+    assert_eq!(numbers(I::Level.into())?, [0.5, 0.5, 1., 1.]);
+    assert_eq!(numbers(I::Lower.into())?, [2., 4., 0., 3.]);
+    assert_eq!(numbers(I::Upper.into())?, [6., 6., 8., 7.]);
+    let ids = |field: lichtung_plot::stats::StatField, slot: usize| -> Result<Vec<usize>> {
+        let source = result.get_members(field)?[slot].as_ref().unwrap();
+        Ok(source.entries()[0]
+            .members()
+            .unwrap()
+            .iter()
+            .filter_map(lichtung_plot::data::SourceMember::row_id)
+            .collect())
+    };
+    assert_eq!(ids(S::X.into(), 0)?, [5, 17]);
+    assert_eq!(ids(I::X.into(), 2)?, [5, 17]);
+    let frozen_band = |level: f64| {
+        let selector = DrawnSelector::new()
+            .panel(PanelPath::root().panel(0, 0))
+            .slot(LayerSlot::Added(0))
+            .role(ElementRole::Band)
+            .member(MemberKey::level(level)?);
+        run.output().select_drawn(&selector)
+    };
+    let inner = frozen_band(0.5)?;
+    let outer = frozen_band(1.)?;
+    assert!(!inner.is_empty() && outer.height() > inner.height());
+    assert!(svg(run.output())?.contains("<svg"));
+    assert!(run.output().encode(Format::pdf())?.starts_with(b"%PDF"));
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    Ok(())
+}

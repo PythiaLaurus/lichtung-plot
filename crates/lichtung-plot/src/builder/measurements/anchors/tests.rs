@@ -445,7 +445,7 @@ fn reciprocal_extents_ribbons_and_columns_keep_endpoint_semantics() -> Result<()
         .y_unit("s")?
         .guide_x_band(2., 4.)?
         .add(Element::rect(2., 2., Quantity::new(2000., "ms")?, 6.)?)?
-        .add(Element::ribbon([1., 2.], [1., 2.], [4., 8.])?)?
+        .add(Element::ribbon_xy([1., 2.], [1., 2.], [4., 8.])?)?
         .add(layer)?
         .x_target_unit_with("Hz", r)?
         .y_target_unit_with("Hz", r)?;

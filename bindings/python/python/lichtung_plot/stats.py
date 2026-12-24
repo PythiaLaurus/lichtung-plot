@@ -8,6 +8,7 @@ from .data import DataRole as _DataRole
 
 from ._native import (
     Bandwidth,
+    DisplayInterval,
     KernelFunction,
     Bootstrap,
     ConfidenceInterval,
@@ -82,6 +83,15 @@ class FitField(_Enum):
     UPPER = "upper"
 
 
+class IntervalField(_Enum):
+    X = "x"
+    GROUP = "group"
+    HUE = "hue"
+    LEVEL = "level"
+    LOWER = "lower"
+    UPPER = "upper"
+
+
 class SummaryField(_Enum):
     X = "x"
     GROUP = "group"
@@ -120,13 +130,15 @@ class Kernel(_Enum):
                               atol=atol, rtol=rtol, max_evals=max_evals)
 
 
-StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | FitField | SummaryField | WaterfallField | _DataRole
+StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | FitField | SummaryField | IntervalField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
 ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
 
 
 __all__ = [
     "SummaryField",
+    "IntervalField",
+    "DisplayInterval",
     "WaterfallField",
     "DensityField",
     "FitField",

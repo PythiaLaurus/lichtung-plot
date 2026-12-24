@@ -265,6 +265,47 @@ Both adapter `LayerAdapter` values forward these result methods. Ambiguous,
 unknown and empty selections fail without calling the function. Functions live
 in the current process and cannot be saved in a portable recipe.
 
+### Summarize repeated measurements
+
+At day 1 the readings 0 and 8 have median 4. Their central 50% interval
+runs from 2 to 6, and their full range runs from 0 to 8. The line reads
+one estimate per day. The bands read a separate table with one row per
+day and probability level.
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import DisplayInterval, IntervalField as I, Stat, SummaryField as S
+
+band = Element.ribbon(x=after_stat(I.X), lower=after_stat(I.LOWER),
+                      upper=after_stat(I.UPPER))
+trend = Element.line(x=after_stat(S.X), y=after_stat(S.ESTIMATE))
+levels = DisplayInterval.levels([0.5, 1.0], method="quantile")
+layer = Layer([band, trend], x=[1, 1, 2, 2], y=[0, 8, 3, 7],
+              stat=Stat.summary("median", interval=levels))
+run = Drawing(axes=("x", "y")).add(layer).render_with_results()
+result = run.results[0].value
+assert list(result.values(S.ESTIMATE)) == [4, 5]
+assert list(result.values(S.N)) == [2, 2]
+assert list(result.values(I.LOWER)) == [2, 4, 0, 3]
+```
+
+By default `Stat.summary()` computes means without intervals. Use
+`interval="sd"` for one sample standard deviation on either side of the
+estimate, or `DisplayInterval.percentile(10, 90)` for the 10th and 90th
+percentiles. These single intervals use `S.LOWER` and `S.UPPER`. A custom
+interval receives the original observations and `g.estimate`; return
+absolute endpoints or `None` to leave a gap.
+
+`DisplayInterval.levels` accepts distinct probabilities in `(0, 1]`.
+Quantiles use linear interpolation for ordinary samples and the empirical
+inverse CDF for weighted samples. With `method="hdi"`, each band spans the
+shortest closed interval containing at least the requested mass. Equal
+widths favor the lower interval. These intervals can overlap without nesting.
+Read `result.interval_method` and `result.intervals_nested` to check how the
+bounds were computed and whether they nest. Use `result.members(I.LOWER)`
+to trace each endpoint to its observations.
+
 ### Count coincident points or keep one observation
 
 At the same position, several observations may represent a large share of

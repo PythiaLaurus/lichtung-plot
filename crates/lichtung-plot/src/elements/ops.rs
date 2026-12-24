@@ -2955,6 +2955,38 @@ fn repeated_groups(
     Some(polyline::groups(path.layer, Some(path.leaf)))
 }
 
+fn interval_tracks<'a>(
+    desc: &'a PlotDescription,
+    target: &ResolvedTarget,
+) -> Option<(&'a AuthoredLayer, &'a [f64])> {
+    let (layer, element) = match target {
+        ResolvedTarget::AuthoredRoot { vec_index, .. } => {
+            let layer = desc.payload.added_layers[*vec_index].as_authored()?;
+            (layer, None)
+        }
+        ResolvedTarget::AuthoredElement {
+            vec_index, path, ..
+        } => {
+            let layer = desc.payload.added_layers[*vec_index].as_authored()?;
+            (layer, Some(element_at_path(layer, path)?))
+        }
+        _ => return None,
+    };
+    let crate::stats::DisplayInterval::Levels(spec) = layer.stat.as_ref()?.get_interval()? else {
+        return None;
+    };
+    let band = |el: &Element| {
+        matches!(el.kind, crate::elements::ElementKind::Ribbon { .. })
+            && el
+                .get_mappings()
+                .iter()
+                .any(|m| matches!(m.stat_field(), Some(crate::stats::StatField::Interval(_))))
+    };
+    element
+        .map_or_else(|| layer.elements.iter().any(band), band)
+        .then_some((layer, spec.levels()))
+}
+
 pub(crate) fn validate_selection(
     desc: &PlotDescription,
     placement: &InstanceId,
@@ -2965,6 +2997,22 @@ pub(crate) fn validate_selection(
         return Ok(());
     };
     reference.check_record_domain()?;
+    if let ElementSelection::Member(key) = sel {
+        if let Some((layer, levels)) = interval_tracks(desc, target) {
+            if !matches!(key.value(),crate::elements::MemberKeyValue::Level(RawKey::Float(p)) if levels.contains(p))
+            {
+                return Err(unknown_key_error("select an actual interval level"));
+            }
+            let groups = layer.authored_group_keys().1;
+            return match key.group_key() {
+                Some(group) => validate_group_key(&groups, group),
+                None if groups.is_empty() => Ok(()),
+                None => Err(unknown_key_error(
+                    "qualify the interval level with the actual group key",
+                )),
+            };
+        }
+    }
     if let Some((layer, el)) = record::owner(desc, target) {
         if !matches!(sel, ElementSelection::Group(_)) {
             return record::selected(layer, el, reference).map(|_| ());
@@ -3194,6 +3242,10 @@ pub(crate) fn element_info(
         .then(|| repeated_groups(desc, &target))
         .flatten();
     let authored_members = |layer: &AuthoredLayer| {
+        if interval_tracks(desc, &target).is_some() {
+            let (dims, keys) = layer.authored_group_keys();
+            return (dims, keys, vec![MemberKind::Level]);
+        }
         if let Some((owner, line)) = polyline::owner(desc, &target) {
             let (dims, keys) = polyline::groups(owner, line);
             (dims, keys, Vec::new())

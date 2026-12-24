@@ -16,6 +16,8 @@ use super::CallbackRoots;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum ElementCallback {
     Stat(core::stats::Stat),
+    Summary(core::stats::SummaryFunction),
+    Interval(core::stats::IntervalFunction),
     Build(core::elements::CustomElementCallback),
     Forward(core::scales::CustomNormalization),
     Inverse(core::scales::CustomNormalization),

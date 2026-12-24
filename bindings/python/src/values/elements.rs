@@ -3187,7 +3187,7 @@ impl PyElement {
         }
         match (x, lower, upper) {
             (None, None, None) => Ok(Self::plain(Element::ribbon_template())),
-            (Some(xv), Some(lo), Some(hi)) => Element::ribbon(
+            (Some(xv), Some(lo), Some(hi)) => Element::ribbon_xy(
                 extract_f64_vec(xv, "x")?,
                 extract_f64_vec(lo, "lower")?,
                 extract_f64_vec(hi, "upper")?,

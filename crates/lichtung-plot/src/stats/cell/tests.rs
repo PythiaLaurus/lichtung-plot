@@ -51,6 +51,7 @@ fn resampled_observations_keep_their_actual_slots_units_and_ids() -> Result<(), 
         (GroupDimension::FacetColumn, RawKey::from("east")),
     ];
     let sample = SampleView {
+        position: None,
         values: &values,
         category: Some(&RawKey::from("a")),
         dimensions: &dimensions,

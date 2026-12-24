@@ -56,6 +56,10 @@ fields!(FitField {
     X => "x", Fitted => "fitted", Lower => "lower", Upper => "upper",
 });
 
+fields!(IntervalField {
+    X=>"x", Group=>"group", Hue=>"hue", Level=>"level", Lower=>"lower", Upper=>"upper",
+});
+
 fields!(SummaryField {
     X => "x", Group => "group", Hue => "hue", Estimate => "estimate", Lower => "lower", Upper => "upper", N => "n", WeightSum => "weight_sum",
 });
@@ -76,7 +80,9 @@ pub enum StatField {
     Density(DensityField),
     /// Actual prediction field from one fitted model.
     Fit(FitField),
-    /// Actual categorical statistical summary field.
+    /// A level-specific field from a summary interval table.
+    Interval(IntervalField),
+    /// A field from a summary table.
     Summary(SummaryField),
     /// Actual ordered cumulative contribution field.
     Waterfall(WaterfallField),
@@ -116,6 +122,12 @@ impl From<FitField> for StatField {
     }
 }
 
+impl From<IntervalField> for StatField {
+    fn from(value: IntervalField) -> Self {
+        Self::Interval(value)
+    }
+}
+
 impl From<SummaryField> for StatField {
     fn from(value: SummaryField) -> Self {
         Self::Summary(value)
@@ -137,6 +149,7 @@ impl StatField {
             Self::Density(field) => field.name(),
             Self::Fit(field) => field.name(),
             Self::Summary(field) => field.name(),
+            Self::Interval(field) => field.name(),
             Self::Waterfall(field) => field.name(),
             Self::Original(role) => role.as_str(),
             Self::Custom(field) => field.name(),
@@ -149,6 +162,8 @@ impl StatField {
 pub struct StatFieldInfo<D = DataDomainRef> {
     field: StatField,
     domain: D,
+    key_fields: &'static [StatField],
+    nullable: Option<bool>,
     value_type: DataValueType,
     unit: Option<crate::units::Unit>,
 }
@@ -171,6 +186,8 @@ impl StatFieldInfo<()> {
             value_type,
             unit: unit.cloned(),
             domain: (),
+            key_fields: &[],
+            nullable: None,
         }
     }
 
@@ -181,11 +198,41 @@ impl StatFieldInfo<()> {
             unit: declaration.unit().cloned(),
             field,
             domain: (),
+            key_fields: &[],
+            nullable: None,
         })
     }
 }
 
 impl<D> StatFieldInfo<D> {
+    // Other producers (including supplied estimates) can use the same
+    // field family with different keys. Only the producer declares a row key.
+    pub(super) fn summary_cell(&mut self) {
+        self.key_fields = match self.field {
+            StatField::Summary(_) => &[StatField::Summary(SummaryField::X)],
+            StatField::Interval(_) => &[
+                StatField::Interval(IntervalField::X),
+                StatField::Interval(IntervalField::Level),
+            ],
+            _ => unreachable!("grouped summary field"),
+        };
+        self.nullable = Some(matches!(
+            self.field,
+            StatField::Summary(SummaryField::Lower | SummaryField::Upper)
+        ));
+    }
+
+    /// Fields identifying one row within the producer's group. Empty when no
+    /// key is declared. This does not identify a particular invocation.
+    pub const fn key_fields(&self) -> &[StatField] {
+        self.key_fields
+    }
+
+    /// Whether the producer permits a missing value, if declared.
+    pub const fn nullable(&self) -> Option<bool> {
+        self.nullable
+    }
+
     /// Typed producer field.
     pub fn field(&self) -> StatField {
         self.field.clone()
@@ -361,7 +408,14 @@ struct PointCells {
 }
 
 #[derive(Debug)]
+struct IntervalReport {
+    method: super::IntervalMethod,
+    nested: bool,
+}
+
+#[derive(Debug)]
 struct StatData {
+    intervals: Option<IntervalReport>,
     point_cells: Option<PointCells>,
     fields: Vec<StatFieldInfo>,
     values: Vec<DataPayload>,
@@ -387,6 +441,29 @@ impl MappedDomain {
 
     pub(crate) fn members(&self, row: usize) -> Result<Option<SourceMembers>> {
         self.result.members_in(self.info().reference(), row)
+    }
+
+    pub(crate) fn interval_levels(&self) -> Option<&crate::NumericValues> {
+        let level = StatField::Interval(IntervalField::Level);
+        let index = self
+            .result
+            .0
+            .fields
+            .iter()
+            .position(|info| info.field == level && info.domain() == self.info().reference())?;
+        let DataPayload::Numeric(levels) = &self.result.0.values[index] else {
+            unreachable!("level is numeric")
+        };
+        Some(levels)
+    }
+
+    // Each level covers the same observed positions. Concatenate the disjoint
+    // cells once in position order, never the repeated rows from every level.
+    pub(crate) fn band_members(&self) -> Result<Option<SourceMembers>> {
+        if self.interval_levels().is_none() {
+            return Ok(None);
+        }
+        SourceMembers::concatenate(self.result.get_members(SummaryField::Estimate)?)
     }
 
     pub(crate) fn representative(&self, row: usize) -> Option<usize> {
@@ -523,6 +600,8 @@ impl StatResult {
             for (field, value) in input.columns {
                 fields.push(StatFieldInfo {
                     domain: reference.clone(),
+                    key_fields: &[],
+                    nullable: None,
                     value_type: value.value_type(),
                     unit: match &value {
                         DataPayload::Numeric(column) => column.get_unit().cloned(),
@@ -549,6 +628,7 @@ impl StatResult {
             }
         }
         Ok(Self(crate::data::source::source_arc(StatData {
+            intervals: None,
             point_cells: None,
             fields,
             values,
@@ -558,6 +638,29 @@ impl StatResult {
 
     pub(crate) fn result_domains(&self) -> &ResultDomains {
         &self.0.domains
+    }
+
+    pub(super) fn with_summary_cells(
+        mut self,
+        intervals: Option<(super::IntervalMethod, bool)>,
+    ) -> Self {
+        let data = Arc::get_mut(&mut self.0).expect("new result");
+        for field in &mut data.fields {
+            field.summary_cell();
+        }
+        data.intervals = intervals.map(|(method, nested)| IntervalReport { method, nested });
+        self
+    }
+
+    /// Estimation method used for a separate table of probability intervals.
+    pub fn interval_method(&self) -> Option<super::IntervalMethod> {
+        self.0.intervals.as_ref().map(|r| r.method)
+    }
+
+    /// Whether every wider probability interval contains all smaller levels at each position.
+    /// Absent for results without a separate interval table.
+    pub fn intervals_nested(&self) -> Option<bool> {
+        self.0.intervals.as_ref().map(|r| r.nested)
     }
 
     pub(super) fn with_point_cells(mut self, first_slots: Vec<usize>, retains_rows: bool) -> Self {

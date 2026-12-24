@@ -440,7 +440,10 @@ impl<'source> LayerAdapter<'source> {
     }
 
     /// Attach a native producer without interpreting its field names as source selectors.
-    pub fn stat(mut self, stat: crate::stats::Stat) -> std::result::Result<Self, AdapterError> {
+    pub fn stat(
+        mut self,
+        stat: impl Into<crate::stats::Stat>,
+    ) -> std::result::Result<Self, AdapterError> {
         self.layer = self.layer.stat(stat)?;
         Ok(self)
     }

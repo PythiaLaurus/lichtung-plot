@@ -161,7 +161,7 @@ impl FitWeights {
 
     // Numeric masses use a common exact unit of 2^-1074. Integer weights
     // have no scale factor. Neither path needs a rounded cumulative sum.
-    fn mass(&self, slot: usize) -> Result<BigUint> {
+    pub(super) fn mass(&self, slot: usize) -> Result<BigUint> {
         crate::operation::check()?;
         match self {
             Self::Frequency(v) => v.get(slot).flatten().map(|v| v.to_bigint().into_parts().1),

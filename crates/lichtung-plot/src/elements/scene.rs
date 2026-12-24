@@ -2016,8 +2016,15 @@ impl Element {
         })
     }
 
-    /// Ribbon spanning `(x, lower)` to `(x, upper)`.
-    pub fn ribbon(
+    /// Map the lower and upper bounds of a statistical band. Supply `x` for
+    /// a separate interval domain, or inherit the producer's default position.
+    #[must_use]
+    pub fn ribbon(lower: super::MappingExpression, upper: super::MappingExpression) -> Self {
+        Self::ribbon_template().lower(lower).upper(upper)
+    }
+
+    /// Ribbon spanning explicit `(x, lower)` and `(x, upper)` coordinates.
+    pub fn ribbon_xy(
         x: impl IntoIterator<Item = f64>,
         lower: impl IntoIterator<Item = f64>,
         upper: impl IntoIterator<Item = f64>,
@@ -2030,7 +2037,7 @@ impl Element {
         if xv.len() != lv.len() || xv.len() != uv.len() {
             return Err(Error::Data(
                 format!(
-                    "Element::ribbon length mismatch: x={}, lower={}, upper={}",
+                    "Element::ribbon_xy length mismatch: x={}, lower={}, upper={}",
                     xv.len(),
                     lv.len(),
                     uv.len()

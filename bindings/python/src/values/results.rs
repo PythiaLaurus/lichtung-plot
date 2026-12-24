@@ -5,8 +5,8 @@ use lichtung_plot::{
     stats::{
         BinField, CountPointsField, DensityField, Fit, FitCoefficients, FitDiagnostics, FitField,
         FitGroupResult, FitObservationRows, FitParameters, FitPredictionRows, FitResponse,
-        FitResult, RenderWithResults, ScientificResult, ScientificResultEntry, StatField,
-        StatFieldInfo, StatResult, SummaryField, WaterfallField,
+        FitResult, IntervalField, RenderWithResults, ScientificResult, ScientificResultEntry,
+        StatField, StatFieldInfo, StatResult, SummaryField, WaterfallField,
     },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
@@ -28,6 +28,7 @@ use super::{
 use crate::{native_error, output::PyOutput};
 
 pub(crate) mod function;
+mod interval;
 
 const STATS: &str = "lichtung_plot.stats";
 
@@ -69,6 +70,8 @@ record!(
 );
 #[pyclass(name = "StatFieldInfo", module = "lichtung_plot.stats", frozen)]
 struct PyStatFieldInfo {
+    key_fields: Vec<StatField>,
+    nullable: Option<bool>,
     field: StatField,
     unit: Option<lichtung_plot::units::Unit>,
     value_type: lichtung_plot::data::DataValueType,
@@ -78,6 +81,8 @@ struct PyStatFieldInfo {
 impl PyStatFieldInfo {
     fn declared<D>(native: &StatFieldInfo<D>) -> Self {
         Self {
+            key_fields: native.key_fields().to_vec(),
+            nullable: native.nullable(),
             field: native.field(),
             unit: native.get_unit().cloned(),
             value_type: native.value_type(),
@@ -219,7 +224,7 @@ pub(crate) fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
         return Ok(field.get().native.clone());
     }
     let module = PyModule::import(value.py(), STATS)?;
-    let parsers: [(&str, FieldParser); 6] = [
+    let parsers: [(&str, FieldParser); 7] = [
         ("CountPointsField", |name| {
             CountPointsField::from_name(name).map(Into::into)
         }),
@@ -228,6 +233,9 @@ pub(crate) fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
             DensityField::from_name(name).map(Into::into)
         }),
         ("FitField", |name| FitField::from_name(name).map(Into::into)),
+        ("IntervalField", |name| {
+            IntervalField::from_name(name).map(Into::into)
+        }),
         ("SummaryField", |name| {
             SummaryField::from_name(name).map(Into::into)
         }),
@@ -268,6 +276,7 @@ pub(crate) fn field_object(py: Python<'_>, field: &StatField) -> PyResult<Py<PyA
         StatField::Bin(field) => enum_member(py, STATS, "BinField", field.name()),
         StatField::Density(field) => enum_member(py, STATS, "DensityField", field.name()),
         StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
+        StatField::Interval(field) => enum_member(py, STATS, "IntervalField", field.name()),
         StatField::Summary(field) => enum_member(py, STATS, "SummaryField", field.name()),
         StatField::Waterfall(field) => enum_member(py, STATS, "WaterfallField", field.name()),
         StatField::Original(role) => {
@@ -430,6 +439,20 @@ impl PyScientificResultEntry {
 
 #[pymethods]
 impl PyStatFieldInfo {
+    #[getter]
+    fn key_fields<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.key_fields
+                .iter()
+                .map(|f| field_object(py, f))
+                .collect::<PyResult<Vec<_>>>()?,
+        )
+    }
+    #[getter]
+    fn nullable(&self) -> Option<bool> {
+        self.nullable
+    }
     /// Physical unit of the actual result field, including exact counts when measured.
     fn get_unit(&self) -> Option<PyUnit> {
         self.unit.as_ref().map(Into::into)
@@ -463,6 +486,14 @@ impl PyStatFieldInfo {
 
 #[pymethods]
 impl PyStatResult {
+    #[getter]
+    fn interval_method(&self) -> Option<&'static str> {
+        self.native.interval_method().map(interval::method_name)
+    }
+    #[getter]
+    fn intervals_nested(&self) -> Option<bool> {
+        self.native.intervals_nested()
+    }
     #[getter]
     fn representative_slots<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         self.native

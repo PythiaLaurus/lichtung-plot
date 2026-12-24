@@ -147,18 +147,26 @@ impl<'a> ElementCallbacks<'a> {
         py: Python<'_>,
         stat: &lichtung_plot::stats::Stat,
     ) -> PyResult<CallbackRoots> {
+        use lichtung_plot::stats::{DisplayInterval, Summary};
         let mut pins = Vec::new();
-        if stat.is_function() {
+        if let Some(center) = stat.get_statistic() {
+            if let Summary::Function(f) = center {
+                self.pin(py, &ElementCallback::Summary(f.clone()), &mut pins)?;
+            }
+            if let Some(DisplayInterval::Function(f)) = stat.get_interval() {
+                self.pin(py, &ElementCallback::Interval(f.clone()), &mut pins)?;
+            }
+        } else if stat.is_function() {
             self.pin(py, &ElementCallback::Stat(stat.clone()), &mut pins)?;
         }
         Ok(pins)
     }
 
     pub(crate) fn layer(&self, py: Python<'_>, layer: &Layer) -> PyResult<CallbackRoots> {
-        let mut pins = Vec::new();
-        if let Some(stat) = layer.get_stat().filter(|v| v.is_function()) {
-            self.pin(py, &ElementCallback::Stat(stat.clone()), &mut pins)?;
-        }
+        let mut pins = match layer.get_stat() {
+            Some(stat) => self.stat(py, stat)?,
+            None => Vec::new(),
+        };
         self.bindings(py, layer.binding_colors(), &mut pins)?;
         for el in layer.get_elements().unwrap_or_default() {
             Self::subtree(py, el, &mut pins, || Ok(self))?;

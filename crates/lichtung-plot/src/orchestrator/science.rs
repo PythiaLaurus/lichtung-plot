@@ -495,7 +495,7 @@ impl crate::Plot<crate::kind::Drawing> {
                     .panel(panel.clone()),
             )?;
             let inputs = crate::elements::ops::authored_layer_data(layer, &owner, Some(leaf));
-            stat.prepare_one(layer, &owner, inputs, facet, None)
+            stat.prepare_one(layer, &owner, inputs, facet.zip(leaf.facet_spec()), None)
         })
     }
 }

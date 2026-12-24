@@ -94,25 +94,7 @@ impl Reduction {
             let Some(field) = self.field(role) else {
                 return;
             };
-            let kind = match column {
-                None => Type::Axis,
-                Some(AxisValues::Numeric(_)) => Type::Numeric,
-                Some(AxisValues::Category(v)) => match v.key_values() {
-                    crate::data::KeyValues::Strings(_) => Type::Category,
-                    crate::data::KeyValues::Raw(_) => Type::RawKeys,
-                },
-                Some(AxisValues::Keys(_)) => Type::RawKeys,
-                Some(AxisValues::Date(_)) => Type::Date,
-                Some(AxisValues::Instant(_)) => Type::Instant,
-                Some(AxisValues::Duration(_)) => Type::Duration,
-            };
-            fields.push(Info::builtin(
-                field,
-                kind,
-                column
-                    .and_then(AxisValues::as_numeric)
-                    .and_then(NumericValues::get_unit),
-            ));
+            fields.push(super::axis::declaration(field, column));
         };
         declare(DataRole::X, layer.and_then(|l| l.x.as_ref()));
         declare(DataRole::Y, layer.and_then(|l| l.y.as_ref()));
@@ -273,7 +255,7 @@ impl Reduction {
         let mut output = Vec::new();
         for (role, column) in &columns {
             if let Some(field) = self.field(*role) {
-                push(&mut output, (field, select(column, slots)?))?;
+                push(&mut output, (field, super::axis::select(column, slots)?))?;
             }
         }
         let ids = if self == Self::Unique {
@@ -311,17 +293,6 @@ impl Reduction {
         )?;
         Ok(value.with_point_cells(cells.representatives, self == Self::Unique))
     }
-}
-
-fn select(column: &AxisValues, slots: &[usize]) -> Result<DataPayload> {
-    Ok(match column {
-        AxisValues::Numeric(v) => DataPayload::Numeric(v.select(slots)?),
-        AxisValues::Category(v) => DataPayload::Category(v.select(slots)?),
-        AxisValues::Keys(v) => DataPayload::RawKeys(v.select(slots)?),
-        AxisValues::Date(v) => DataPayload::Date(v.select(slots)?),
-        AxisValues::Instant(v) => DataPayload::Instant(v.select(slots)?),
-        AxisValues::Duration(v) => DataPayload::Duration(v.select(slots)?),
-    })
 }
 
 impl Partition {

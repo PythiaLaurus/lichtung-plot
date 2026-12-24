@@ -215,6 +215,41 @@ assert [m.row_id for m in result.members(height)[0].entries[0].members] == [10, 
 有序 group+hue 组合。两适配器的 `LayerAdapter` 都转发这些结果方法。
 歧义、未知或无组时不会调用函数并报错。函数只在当前进程有效，不能写入可移植配方。
 
+### 汇总重复测量
+
+第 1 天的读数是 0 和 8，中位数为 4，中间 50% 的区间是 [2, 6]，
+全距对应 [0, 8]。折线每天只读一个估计值，区间带从另一张表读取每一天、
+每个概率级的上下界。
+
+```python
+from lichtung_plot import Drawing, Element, Layer
+from lichtung_plot.elements import after_stat
+from lichtung_plot.stats import DisplayInterval, IntervalField as I, Stat, SummaryField as S
+
+band = Element.ribbon(x=after_stat(I.X), lower=after_stat(I.LOWER),
+                      upper=after_stat(I.UPPER))
+trend = Element.line(x=after_stat(S.X), y=after_stat(S.ESTIMATE))
+levels = DisplayInterval.levels([0.5, 1.0], method="quantile")
+layer = Layer([band, trend], x=[1, 1, 2, 2], y=[0, 8, 3, 7],
+              stat=Stat.summary("median", interval=levels))
+run = Drawing(axes=("x", "y")).add(layer).render_with_results()
+result = run.results[0].value
+assert list(result.values(S.ESTIMATE)) == [4, 5]
+assert list(result.values(S.N)) == [2, 2]
+assert list(result.values(I.LOWER)) == [2, 4, 0, 3]
+```
+
+`Stat.summary()` 默认求均值，不计算区间。使用 `interval="sd"` 在估计值两侧各取
+一个样本标准差，或用 `DisplayInterval.percentile(10, 90)` 取第 10 和第 90 百分位数。
+这两种单级区间的端点用 `S.LOWER` 和 `S.UPPER` 读取。自定义区间函数可以读取
+原观测和 `g.estimate`，返回绝对端点，或返回 `None` 让该处留空。
+
+`DisplayInterval.levels` 接受 `(0, 1]` 内互不重复的概率。普通样本用线性插值
+计算分位数，带权样本用经验分布的广义逆。选择 `method="hdi"` 时，每级独立取
+至少包含指定质量的最短闭区间，宽度相同时优先取下界较小的区间。这些区间
+可能重叠而不嵌套。读取 `result.interval_method` 和 `result.intervals_nested`
+可核实计算方法及嵌套情况。用 `result.members(I.LOWER)` 可追溯每个端点的原观测。
+
 ### 统计重合点或保留首次观测
 
 多个观测落在同一位置时，`Stat.count_points()` 默认用点面积表示该位置的权重和。

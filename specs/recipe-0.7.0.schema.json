@@ -9350,6 +9350,115 @@
         "reflect"
       ]
     },
+    "DisplayInterval": {
+      "oneOf": [
+        {
+          "const": false
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "sd",
+                "se"
+              ]
+            },
+            "scale": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "percentile"
+            },
+            "lower": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            "upper": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "lower",
+            "upper"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bootstrap"
+            },
+            "level": {
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "resamples": {
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "seed": {
+              "$ref": "#/$defs/ExactInteger"
+            }
+          },
+          "required": [
+            "kind",
+            "level",
+            "resamples",
+            "seed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "levels"
+            },
+            "levels": {
+              "items": {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "method": {
+              "enum": [
+                "quantile",
+                "hdi"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "levels",
+            "method"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "DistributionNormalization": {
       "oneOf": [
         {
@@ -24611,6 +24720,13 @@
             "column": {
               "$ref": "#/$defs/RawKey"
             },
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "kind": {
               "const": "cell"
             },
@@ -24628,6 +24744,13 @@
         {
           "additionalProperties": false,
           "properties": {
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "keys": {
               "items": {
                 "$ref": "#/$defs/RawKey"
@@ -24648,6 +24771,13 @@
         {
           "additionalProperties": false,
           "properties": {
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "kind": {
               "const": "bin"
             },
@@ -24668,6 +24798,13 @@
         {
           "additionalProperties": false,
           "properties": {
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "kind": {
               "const": "interval"
             },
@@ -24688,6 +24825,13 @@
         {
           "additionalProperties": false,
           "properties": {
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "indices": {
               "items": {
                 "$ref": "#/$defs/usize"
@@ -24711,6 +24855,13 @@
             "end": {
               "$ref": "#/$defs/RawKey"
             },
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "kind": {
               "const": "segment"
             },
@@ -24728,6 +24879,13 @@
         {
           "additionalProperties": false,
           "properties": {
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "key": {
               "$ref": "#/$defs/RawKey"
             },
@@ -24744,6 +24902,13 @@
         {
           "additionalProperties": false,
           "properties": {
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "key": {
               "$ref": "#/$defs/RawKey"
             },
@@ -24760,6 +24925,13 @@
         {
           "additionalProperties": false,
           "properties": {
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
             "key": {
               "$ref": "#/$defs/RawKey"
             },
@@ -27795,6 +27967,31 @@
                         },
                         "required": [
                           "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "interval": {
+                            "$ref": "#/$defs/DisplayInterval"
+                          },
+                          "kind": {
+                            "const": "summary"
+                          },
+                          "missing": {
+                            "enum": [
+                              "error",
+                              "omit_null"
+                            ]
+                          },
+                          "statistic": {
+                            "$ref": "#/$defs/Summary"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "statistic"
                         ],
                         "type": "object"
                       }
@@ -56975,6 +57172,31 @@
                           "kind"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "interval": {
+                            "$ref": "#/$defs/DisplayInterval"
+                          },
+                          "kind": {
+                            "const": "summary"
+                          },
+                          "missing": {
+                            "enum": [
+                              "error",
+                              "omit_null"
+                            ]
+                          },
+                          "statistic": {
+                            "$ref": "#/$defs/Summary"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "statistic"
+                        ],
+                        "type": "object"
                       }
                     ]
                   },
@@ -76965,6 +77187,31 @@
                     "kind"
                   ],
                   "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "interval": {
+                      "$ref": "#/$defs/DisplayInterval"
+                    },
+                    "kind": {
+                      "const": "summary"
+                    },
+                    "missing": {
+                      "enum": [
+                        "error",
+                        "omit_null"
+                      ]
+                    },
+                    "statistic": {
+                      "$ref": "#/$defs/Summary"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "statistic"
+                  ],
+                  "type": "object"
                 }
               ]
             },
@@ -77372,6 +77619,54 @@
                       "field": {
                         "enum": [
                           "x",
+                          "group",
+                          "hue",
+                          "n",
+                          "estimate",
+                          "lower",
+                          "upper",
+                          "weight_sum"
+                        ]
+                      },
+                      "kind": {
+                        "const": "summary"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "x",
+                          "group",
+                          "hue",
+                          "level",
+                          "lower",
+                          "upper"
+                        ]
+                      },
+                      "kind": {
+                        "const": "interval"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "x",
                           "y",
                           "hue",
                           "group",
@@ -77431,6 +77726,54 @@
             "properties": {
               "after_stat": {
                 "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "x",
+                          "group",
+                          "hue",
+                          "n",
+                          "estimate",
+                          "lower",
+                          "upper",
+                          "weight_sum"
+                        ]
+                      },
+                      "kind": {
+                        "const": "summary"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "x",
+                          "group",
+                          "hue",
+                          "level",
+                          "lower",
+                          "upper"
+                        ]
+                      },
+                      "kind": {
+                        "const": "interval"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
                   {
                     "additionalProperties": false,
                     "properties": {

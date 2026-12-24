@@ -4882,7 +4882,7 @@ fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
             ("binding", grammar::primitive("string")),
             ("name", grammar::primitive("string")),
             ("elements", grammar::array(element_schema(ctx))),
-            ("stat", statistical::declaration_schema()),
+            ("stat", statistical::declaration_schema(ctx)),
             ("weights", vec_ref.clone()),
             ("compare_key", vec_ref.clone()),
             ("compare_key_type", axis_type_schema()),
@@ -6476,6 +6476,9 @@ fn encode_member_key(mk: &MemberKey) -> Result<Value> {
             t.insert("key", portable_key(lv)?);
         }
     }
+    if let Some(group) = mk.group_key() {
+        t.insert("group", encode_group_key(group)?);
+    }
     Ok(Value::from(t))
 }
 
@@ -6504,6 +6507,7 @@ pub(crate) fn member_key_schema(ctx: &mut Schema) -> serde_json::Value {
                 fields.push((key, field));
             }
             let required = fields.iter().map(|(key, _)| *key).collect::<Vec<_>>();
+            fields.push(("group",serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<RawKey>()})));
             grammar::object(fields, &required)
         }))
     })
@@ -6518,9 +6522,11 @@ pub(crate) fn decode_member_key(item: &Item) -> Result<MemberKey> {
         .iter()
         .find(|(name, _)| *name == kind)
         .ok_or_else(|| invalid(format!("unknown member key kind {kind:?}")))?;
-    let t = table_checked(item, |key| key == "kind" || keys.contains(&key))?;
+    let t = table_checked(item, |key| {
+        matches!(key, "kind" | "group") || keys.contains(&key)
+    })?;
     let raw = |key| field::<RawKey>(t, key, None);
-    match kind {
+    let member = match kind {
         "cell" => MemberKey::cell(raw("row")?, raw("column")?),
         "aggregate" => MemberKey::aggregate(decode_group_key(
             t.get("keys")
@@ -6534,6 +6540,10 @@ pub(crate) fn decode_member_key(item: &Item) -> Result<MemberKey> {
         "stage" => MemberKey::stage(raw("key")?),
         "level" => MemberKey::level(raw("key")?),
         _ => unreachable!("validated member kind"),
+    }?;
+    match t.get("group") {
+        None => Ok(member),
+        Some(group) => Ok(member.group(decode_group_key(group)?)),
     }
 }
 

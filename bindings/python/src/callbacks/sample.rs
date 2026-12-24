@@ -26,6 +26,7 @@ struct Sample {
     sampling_units: Option<Vec<RawKey>>,
     unit: Option<Unit>,
     category: Option<RawKey>,
+    position: Option<RawKey>,
     keys: Vec<(GroupDimension, RawKey)>,
     series: Option<RawKey>,
     estimate: Option<f64>,
@@ -144,6 +145,15 @@ impl PySampleView {
     }
 
     #[getter]
+    fn position(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.sample
+            .live(py)?
+            .position
+            .as_ref()
+            .map(|k| key_object(py, k))
+            .transpose()
+    }
+    #[getter]
     fn category(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.sample
             .live(py)?
@@ -195,6 +205,7 @@ fn call<'py>(callback: &Bound<'py, PyAny>, view: &SampleView<'_>) -> PyResult<Bo
         sampling_units: view.sampling_units().map(copy_column).transpose()?,
         unit: view.get_unit().cloned(),
         category: view.category().cloned(),
+        position: view.position().cloned(),
         keys: [
             GroupDimension::FacetRow,
             GroupDimension::FacetColumn,
@@ -269,6 +280,11 @@ pub(crate) fn summary_function(callback: &Bound<'_, PyAny>) -> PyResult<(Summary
             |_, cb| numeric_argument(&call(cb, view)?),
         )
     });
+    if let Summary::Function(f) = &native {
+        roots[0]
+            .try_borrow(callback.py())?
+            .bind_element(gc::ElementCallback::Summary(f.clone()));
+    }
     Ok((native, roots))
 }
 
@@ -300,6 +316,11 @@ pub(crate) fn interval_function(
             },
         )
     });
+    if let lichtung_plot::stats::ErrorBarKind::Function(f) = native.kind() {
+        roots[0]
+            .try_borrow(callback.py())?
+            .bind_element(gc::ElementCallback::Interval(f.clone()));
+    }
     Ok((native, roots))
 }
 

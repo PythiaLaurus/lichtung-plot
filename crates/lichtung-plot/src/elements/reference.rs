@@ -857,9 +857,9 @@ impl Layer {
     }
 
     /// Attach a statistical producer. The element mappings must select its own fields.
-    pub fn stat(mut self, stat: crate::stats::Stat) -> Result<Self> {
+    pub fn stat(mut self, stat: impl Into<crate::stats::Stat>) -> Result<Self> {
         let layer = self.authored_mut()?;
-        layer.stat = Some(stat.bound_to(layer));
+        layer.stat = Some(stat.into().bound_to(layer));
         layer.validate_mappings(false)?;
         Ok(self)
     }

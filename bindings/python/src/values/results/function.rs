@@ -109,6 +109,34 @@ pub(crate) struct PyStat {
 #[pymethods]
 impl PyStat {
     #[staticmethod]
+    #[pyo3(signature=(statistic=None,*,interval=None,missing="error",output_unit=None))]
+    fn summary(
+        statistic: Option<&Bound<'_, PyAny>>,
+        interval: Option<&Bound<'_, PyAny>>,
+        missing: &str,
+        output_unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        super::interval::summary(statistic, interval, missing, output_unit)
+    }
+    fn get_statistic(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .get_statistic()
+            .map(|s| {
+                crate::values::summary_value(
+                    py,
+                    s,
+                    self.roots
+                        .first_chunk::<1>()
+                        .map_or(&[][..], |v| v.as_slice()),
+                )
+            })
+            .transpose()
+    }
+    fn get_interval(&self, py: Python<'_>) -> PyResult<Option<super::interval::PyDisplayInterval>> {
+        super::interval::interval_snapshot(py, self)
+    }
+
+    #[staticmethod]
     #[pyo3(signature=(*,missing="error"))]
     fn count_points(missing: &str) -> PyResult<Self> {
         let native = match missing {
@@ -357,6 +385,7 @@ fn bind<'a>(
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<super::interval::PyDisplayInterval>()?;
     module.add_class::<PyStatField>()?;
     module.add_class::<PyStatGroup>()?;
     module.add_class::<PyStat>()
