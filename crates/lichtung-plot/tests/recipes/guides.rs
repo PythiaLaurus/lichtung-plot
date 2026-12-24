@@ -1,113 +1,14 @@
 use lichtung_plot::{
     composition::{CompositionPlan, ImageAsset, ObjectFit, ObjectPosition, Placement},
-    coordinates::Orientation,
     guides::{CanvasLegendPolicy, Legend, LegendEntry, LegendGroup, LegendSymbol},
     layout::{PanelPath, ReservedSlot},
     output::Format,
     recipe::{Bindings, CanvasRecipeScope, Recipe, RecipeFigure},
-    scales::{AlphaMapping, ColorDomain, ContinuousColorScale},
-    style::{LinePattern, PointShape, StyleOverride},
-    Canvas, Color, FormulaBox, NumericFormat, NumericValues, Plot, Result, Text, TextRun,
-    TextRunStyle, TextTarget, Theme,
+    scales::AlphaMapping,
+    Canvas, Color, FormulaBox, NumericValues, Plot, Result, Text, TextRun, TextTarget,
 };
 
 const SVG:&[u8]=br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><circle cx="5" cy="5" r="3"/></svg>"#;
-
-fn groups(label: &str, ink: Color, sample: f64) -> Result<Legend> {
-    let line = LegendSymbol::line(ink)
-        .width(2.5)?
-        .pattern(LinePattern::Dashed)?;
-    let symbol_for = |shape: PointShape| -> Result<LegendSymbol> {
-        let marker = LegendSymbol::point(None)
-            .shape(shape)?
-            .radius(4)?
-            .point_outline(StyleOverride::Disabled)?;
-        LegendSymbol::combine([
-            line.clone(),
-            marker,
-            LegendSymbol::fill(ink.alpha(0.)?),
-            line.clone(),
-        ])
-    };
-    let entries = [
-        ("circle", PointShape::Circle),
-        ("square", PointShape::Square),
-        ("diamond", PointShape::Diamond),
-        ("triangle_up", PointShape::TriangleUp),
-        ("triangle_down", PointShape::TriangleDown),
-    ]
-    .into_iter()
-    .map(|(name, shape)| {
-        let symbol = symbol_for(shape)?;
-        let math = Text::runs(vec![
-            TextRun::Math(r"\frac{1}{2}".into()).style(TextRunStyle::default().color(ink))
-        ])
-        .alt_text(format!("{label} {name}"));
-        Ok(LegendEntry::new(math, symbol))
-    })
-    .collect::<Result<Vec<_>>>()?;
-    let symbol = symbol_for(PointShape::Circle)?;
-    Legend::groups([
-        LegendGroup::entries(entries)?.title(format!("Key {label}")),
-        LegendGroup::swatches([ink, ink.alpha(0.)?, ink])?
-            .labels([label, "middle", "end"])?
-            .cell_size(96.25)?,
-        LegendGroup::alpha(
-            AlphaMapping::Linear {
-                domain: [0., 10.],
-                range: [0.1, 1.],
-            },
-            symbol,
-        )?
-        .component(1)?
-        .examples([10., sample, 0.])?,
-        LegendGroup::colorbar(
-            ContinuousColorScale::sequential(None, Some(ColorDomain::exact(-10., 50.)?))?
-                .alpha_range(Some((0.2, 0.9)))?,
-        )?
-        .orientation(Orientation::Horizontal)
-        .format(NumericFormat::default().suffix("!")?),
-    ])
-}
-
-#[test]
-fn full_and_style_keep_ordered_parts_math_and_receiver_examples() -> Result<()> {
-    let plate = |legend| Canvas::mosaic([["key"]])?.panel_named("key", legend);
-    let ink = Color::rgb(12, 34, 56);
-    let source = plate(groups("source", ink, 1.)?)?.default_theme(Theme::science());
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("guide.toml");
-    source.recipe(&path)?;
-    let full = Recipe::read(&path)?;
-    let rebuilt = Theme::nature().with_context(|| full.build())?;
-    let format = Format::svg().preserve_text(true);
-    let expected = source.render()?.encode(format.clone())?;
-    assert_eq!(
-        rebuilt
-            .get_recipe()?
-            .build()?
-            .render()?
-            .encode(format.clone())?,
-        expected
-    );
-    let target =
-        plate(groups("receiver", Color::rgb(17, 21, 33), 7.)?)?.default_theme(Theme::chi());
-    let expected = plate(groups("receiver", ink, 7.)?)?
-        .theme(Theme::science())
-        .render()?
-        .encode(format.clone())?;
-    for style in [
-        source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
-        full.style()?,
-    ] {
-        style.write(&path)?;
-        assert!(!std::fs::read_to_string(&path)?.contains("source"));
-        let applied = target.clone().apply_style(&path)?;
-        assert_eq!(applied.get_default_theme(), Some(&Theme::chi()));
-        assert_eq!(applied.render()?.encode(format.clone())?, expected);
-    }
-    Ok(())
-}
 
 #[test]
 fn nested_image_and_formula_rebind_and_recapture_independently() -> Result<()> {

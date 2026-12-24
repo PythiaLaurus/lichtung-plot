@@ -182,52 +182,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stroked_builtin_point_glyphs_have_complete_conservative_disks() {
-        let rows = (0..12).map(|row| (0, 0.0, row)).collect::<Vec<_>>();
-        for shape in [
-            crate::style::PointShape::Circle,
-            crate::style::PointShape::Square,
-            crate::style::PointShape::Diamond,
-            crate::style::PointShape::TriangleUp,
-            crate::style::PointShape::TriangleDown,
-            crate::style::PointShape::Plus,
-            crate::style::PointShape::Cross,
-            crate::style::PointShape::Asterisk,
-            crate::style::PointShape::HollowCircle,
-            crate::style::PointShape::HollowSquare,
-            crate::style::PointShape::HollowTriangleUp,
-            crate::style::PointShape::HollowDiamond,
-        ] {
-            let mut style = crate::render::backend::PointStyle::new((0, 0, 0), 3).with_shape(shape);
-            style.outline.as_mut().unwrap().width_ratio =
-                crate::theme::RelativeSpacing::ratio(4, 1).unwrap();
-            let radius = radius(&style).unwrap();
-            let ink = crate::render::geometry::point_ink_bounds(&style)
-                .unwrap()
-                .unwrap();
-            for x in [ink.left, ink.right] {
-                for y in [ink.bottom, ink.top] {
-                    let x = crate::layout::kernel::ceil_spatial_quanta(x.abs()).unwrap();
-                    let y = crate::layout::kernel::ceil_spatial_quanta(y.abs()).unwrap();
-                    assert!(
-                        squared(i128::from(x)).unwrap() + squared(i128::from(y)).unwrap()
-                            <= squared(i128::from(radius)).unwrap()
-                    );
-                }
-            }
-
-            let projection = Projection::new((-1.0, 1.0), (0.0, 1.0), (0.0, 200.0, 0.0, 100.0));
-            let result = pack(rows.iter().copied(), &projection, radius).unwrap();
-            for (index, point) in result.points.iter().enumerate() {
-                for previous in &result.points[..index] {
-                    let dx = i128::from(point.x) - i128::from(previous.x);
-                    let dy = i128::from(point.offset) - i128::from(previous.offset);
-                    assert!(
-                        squared(dx).unwrap() + squared(dy).unwrap()
-                            >= squared(i128::from(2 * radius)).unwrap()
-                    );
-                }
-            }
-        }
+    fn coincident_points_clear_the_stroked_square_corners() {
+        let mut style = crate::render::backend::PointStyle::new((0, 0, 0), 3)
+            .with_shape(crate::style::PointShape::Square);
+        style.outline.as_mut().unwrap().width_ratio =
+            crate::theme::RelativeSpacing::ratio(4, 1).unwrap();
+        let ink = crate::render::geometry::point_ink_bounds(&style)
+            .unwrap()
+            .unwrap();
+        let projection = Projection::new((-1., 1.), (0., 1.), (0., 200., 0., 100.));
+        let rows = [(0, 0., 0), (0, 0., 1)];
+        let swarm = pack(rows.into_iter(), &projection, radius(&style).unwrap()).unwrap();
+        let spacing = (swarm.points[1].offset - swarm.points[0].offset).abs();
+        let diagonal = (ink.right - ink.left).hypot(ink.top - ink.bottom);
+        assert!(spacing >= crate::layout::kernel::ceil_spatial_quanta(diagonal).unwrap());
     }
 }

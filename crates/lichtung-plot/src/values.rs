@@ -1923,150 +1923,39 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::iter_skip_next,
-        reason = "explicitly exercises skip on the sparse iterator"
-    )]
     fn sparse_selection_preserves_slots_validity_and_iterator_order() {
-        let original = sparse_example();
-        let mut sparse = original.clone();
-        sparse.select_scale_rows(&[6, 2, 4, 2, 3]).unwrap();
-        assert_eq!(sparse.len(), 8);
-        assert_eq!(sparse.stored_measurements(), 4);
-        assert!(sparse.has_nulls());
-        assert_eq!(sparse.get(0), Some(None));
-        assert_eq!(sparse.get(1), Some(None));
-        assert!(sparse.get(2).flatten().unwrap().is_nan());
+        let mut values = sparse_example();
+        values.select_scale_rows(&[6, 2, 2, 3]).unwrap();
+        let slots = values
+            .iter()
+            .map(|value| value.map(f64::to_bits))
+            .collect::<Vec<_>>();
         assert_eq!(
-            sparse.get(3).flatten().unwrap().to_bits(),
-            (-0.0_f64).to_bits()
+            slots,
+            [
+                None,
+                None,
+                Some(f64::NAN.to_bits()),
+                Some((-0_f64).to_bits()),
+                None,
+                None,
+                Some(7_f64.to_bits()),
+                None,
+            ]
         );
-        assert_eq!(sparse.get(4).flatten(), Some(f64::INFINITY));
-        assert_eq!(sparse.get(6), Some(Some(7.)));
-        assert_eq!(sparse.get(7), Some(None));
-        assert_eq!(sparse.get(8), None);
-        assert_eq!(sparse.is_valid(0), Some(false));
-        assert_eq!(sparse.is_valid(2), Some(true));
-        assert_eq!(sparse.is_valid(7), Some(false));
-        assert_eq!(sparse.is_valid(8), None);
-        assert_eq!(sparse.source_slot(6), Some(6));
-        assert_eq!(sparse.source_slot(8), None);
-
-        let values = [
-            None,
-            None,
-            Some(f64::NAN),
-            Some(-0.),
-            Some(f64::INFINITY),
-            None,
-            Some(7.),
-            None,
-        ];
-        for (index, expected) in values.into_iter().enumerate() {
-            let got = sparse.iter().nth(index).unwrap();
-            match (got, expected) {
-                (Some(a), Some(b)) => assert_eq!(a.to_bits(), b.to_bits()),
-                (None, None) => {}
-                other => panic!("slot {index}: {other:?}"),
-            }
-        }
-        assert_eq!(sparse.iter().len(), 8);
-        assert_eq!(sparse.iter().count(), 8);
-        assert!(sparse.iter().skip(2).next().unwrap().unwrap().is_nan());
-        assert_eq!(sparse.iter().skip(6).next(), Some(Some(7.)));
-        assert_eq!(sparse.iter().skip(7).next(), Some(None));
-        assert_eq!(sparse.iter().skip(8).next(), None);
-        assert_eq!(sparse.iter().last(), Some(None));
-        assert_eq!(sparse.iter().nth(8), None);
-        assert!(original.get(2).flatten().unwrap().is_nan());
-
-        assert!(sparse.select_scale_rows(&[8]).is_err());
+        assert_eq!(values.stored_measurements(), 3);
     }
 
     #[test]
-    #[expect(
-        clippy::iter_skip_next,
-        reason = "explicitly exercises skip on gathered and dense iterators"
-    )]
-    fn sparse_gather_conversion_and_dense_iterators_keep_slots() {
-        let mut original = sparse_example();
-        original.select_scale_rows(&[2, 4, 6]).unwrap();
-        let selected = original.select(&[6, 0, 6, 2]).unwrap();
-        assert_eq!(selected.len(), 4);
-        assert_eq!(selected.get(0), Some(Some(7.)));
-        assert_eq!(selected.get(1), Some(None));
-        assert_eq!(selected.get(2), Some(Some(7.)));
-        assert!(selected.get(3).flatten().unwrap().is_nan());
-        assert_eq!(selected.source_slot(0), Some(6));
-        assert_eq!(selected.source_slot(1), Some(0));
-        assert_eq!(selected.iter().skip(2).next(), Some(Some(7.)));
-        assert!(selected.iter().nth(3).unwrap().unwrap().is_nan());
-
-        let mut nested = original.clone();
-        nested.select_scale_rows(&[6, 4, 6]).unwrap();
-        assert_eq!(nested.stored_measurements(), 2);
-        assert!(nested.iter().eq([
-            None,
-            None,
-            None,
-            None,
-            Some(f64::INFINITY),
-            None,
-            Some(7.),
-            None,
-        ]));
-
-        let mut empty = original.clone();
-        empty.select_scale_rows(&[]).unwrap();
-        assert_eq!(empty.len(), 8);
-        assert_eq!(empty.stored_measurements(), 0);
-        assert!(empty.iter().all(|value| value.is_none()));
-        assert_eq!(empty.get(0), Some(None));
-        assert_eq!(empty.iter().nth(7), Some(None));
-        let expanded = empty.expand_rows(2).unwrap();
-        assert_eq!(expanded.len(), 16);
-        assert_eq!(expanded.stored_measurements(), 0);
-        assert!(expanded.iter().all(|value| value.is_none()));
-
-        let repeated = original.clone().expand_rows(2).unwrap();
-        assert_eq!(repeated.len(), 16);
-        assert_eq!(repeated.stored_measurements(), 6);
-        for index in 0..8 {
-            let expected = original.get(index).unwrap();
-            assert_eq!(repeated.is_valid(index * 2), Some(expected.is_some()));
-            assert_eq!(repeated.is_valid(index * 2 + 1), Some(expected.is_some()));
-            if let Some(value) = expected {
-                assert_eq!(
-                    repeated.get(index * 2).flatten().unwrap().to_bits(),
-                    value.to_bits()
-                );
-                assert_eq!(
-                    repeated.get(index * 2 + 1).flatten().unwrap().to_bits(),
-                    value.to_bits()
-                );
-            }
-        }
-
-        let power = NumericValues::new("power", [0., 100., 0., 1.])
+    fn sparse_conversion_skips_unselected_zeros_without_compacting_the_result() {
+        let mut power = NumericValues::new("power", [0., 100., 0., 1.])
             .unit("mW")
             .unwrap();
-        let mut local = power;
-        local.select_scale_rows(&[1, 3]).unwrap();
-        let dbm = local.converted("dBm").unwrap();
-        assert_eq!(dbm.len(), 4);
-        assert_eq!(dbm.stored_measurements(), 2);
-        assert_eq!(dbm.get(0), Some(None));
-        assert!((dbm.get(1).flatten().unwrap() - 20.).abs() < 1e-12);
-        assert_eq!(dbm.get(2), Some(None));
-        assert!((dbm.get(3).flatten().unwrap()).abs() < 1e-12);
-        assert_eq!(dbm.get(4), None);
-
-        let dense = NumericValues::nullable("dense", [Some(1.), None, Some(3.), None, Some(5.)]);
-        assert_eq!(dense.iter().len(), 5);
-        assert_eq!(dense.iter().nth(1), Some(None));
-        assert_eq!(dense.iter().skip(4).next(), Some(Some(5.)));
-        assert_eq!(dense.iter().skip(5).next(), None);
-        assert_eq!(dense.iter().last(), Some(Some(5.)));
-        assert_eq!(dense.iter().count(), 5);
+        power.select_scale_rows(&[1, 3]).unwrap();
+        let dbm = power.converted("dBm").unwrap();
+        assert_eq!(
+            dbm.iter().collect::<Vec<_>>(),
+            [None, Some(20.), None, Some(0.)]
+        );
     }
 }

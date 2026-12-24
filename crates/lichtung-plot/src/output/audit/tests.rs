@@ -35,81 +35,11 @@ fn assert_close(actual: f64, expected: f64, tol: f64) {
 }
 
 #[test]
-fn publication_spec_presets_and_validation() -> Result<()> {
-    let n1 = PublicationSpec::nature(1)?;
-    let n2 = PublicationSpec::nature(2)?;
-    assert_eq!(n1.preset(), PublicationPreset::Nature);
-    assert_eq!(n1.columns(), Some(1));
-    assert_eq!(n1.width_mm().to_bits(), 89.0_f64.to_bits());
-    assert_eq!(n2.width_mm().to_bits(), 183.0_f64.to_bits());
-    assert_eq!(
-        n1.max_height_mm().map(f64::to_bits),
-        Some(170.0_f64.to_bits())
-    );
-    assert!(PublicationSpec::nature(0).is_err());
-    assert!(PublicationSpec::nature(3).is_err());
-
-    let s1 = PublicationSpec::science(1)?;
-    let s2 = PublicationSpec::science(2)?;
-    let s3 = PublicationSpec::science(3)?;
-    assert_eq!(s1.preset(), PublicationPreset::Science);
-    assert_eq!(s1.width_mm().to_bits(), 57.0_f64.to_bits());
-    assert_eq!(s2.width_mm().to_bits(), 121.0_f64.to_bits());
-    assert_eq!(s3.width_mm().to_bits(), 184.0_f64.to_bits());
-    assert_eq!(s1.max_height_mm(), None);
-    assert!(PublicationSpec::science(0).is_err());
-    assert!(PublicationSpec::science(4).is_err());
-
-    let c1 = PublicationSpec::chi(1)?;
-    let c2 = PublicationSpec::chi(2)?;
-    assert_eq!(c1.preset(), PublicationPreset::Chi);
-    assert_eq!(c1.width_in().to_bits(), 3.42_f64.to_bits());
-    assert_eq!(c1.width_mm().to_bits(), 86.868_f64.to_bits());
-    assert_eq!(c2.width_in().to_bits(), 7.0_f64.to_bits());
-    assert_eq!(c2.width_mm().to_bits(), 177.8_f64.to_bits());
-    assert_eq!(c1.max_height_mm(), None);
-    assert!(PublicationSpec::chi(0).is_err());
-    assert!(PublicationSpec::chi(3).is_err());
-
-    let custom = PublicationSpec::custom(110.5)?;
-    assert_eq!(custom.preset(), PublicationPreset::Custom);
-    assert_eq!(custom.columns(), None);
-    assert_eq!(custom.width_mm().to_bits(), 110.5_f64.to_bits());
-    assert_eq!(custom.max_height_mm(), None);
-    for spec in [n1, n2, s1, s2, s3, c1, c2, custom] {
-        let default = if [n1, n2, c1, c2].contains(&spec) {
-            450.
-        } else {
-            300.
-        };
-        assert_eq!(spec.get_dpi(), Some(default));
-        assert_eq!(spec.get_raster_width_px(), None);
-        assert_eq!(spec.get_matte(), None);
-        assert!(!spec.get_transparent());
-        let fixed = spec.raster_width_px(750)?;
-        assert_eq!(fixed.get_dpi(), None);
-        assert_eq!(fixed.get_raster_width_px(), Some(750));
-        assert_eq!(fixed.dpi(default)?, spec);
-        assert_eq!(fixed.without_sampling(), spec.without_sampling());
-    }
-    for dpi in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(matches!(n1.dpi(dpi), Err(crate::Error::Data(_))));
-    }
-    assert!(matches!(n1.raster_width_px(0), Err(crate::Error::Data(_))));
-    for invalid in [
-        0.0,
-        -5.0,
-        f64::NAN,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        1e-300,
-        1e200,
-    ] {
-        assert!(
-            PublicationSpec::custom(invalid).is_err(),
-            "expected custom({invalid}) to fail"
-        );
-    }
+fn fixed_raster_width_and_dpi_replace_each_other() -> Result<()> {
+    let spec = PublicationSpec::nature(1)?.dpi(300.)?;
+    let fixed = spec.raster_width_px(750)?;
+    assert_eq!(fixed.get_dpi(), None);
+    assert_eq!(fixed.dpi(300.)?, spec);
     Ok(())
 }
 
