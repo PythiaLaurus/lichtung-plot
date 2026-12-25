@@ -206,6 +206,7 @@ families!(
     Histogram,
     Density,
     Ecdf,
+    Rugplot,
     Stackplot,
     Qq,
     PointInterval,
