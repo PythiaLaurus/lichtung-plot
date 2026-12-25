@@ -1065,11 +1065,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn x_col(&self) -> Option<&'static str> {
-        self.payload.input.x_name().map(|_| X)
+        (!self.is_function_curve() && self.payload.input.x_name().is_some()).then_some(X)
     }
 
     pub(crate) fn y_col(&self) -> Option<&'static str> {
-        self.payload.input.y_name().map(|_| Y)
+        (!self.is_function_curve() && self.payload.input.y_name().is_some()).then_some(Y)
     }
 
     pub(crate) fn hue_col(&self) -> Option<&'static str> {
