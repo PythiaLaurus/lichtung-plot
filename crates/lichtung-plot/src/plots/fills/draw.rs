@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use num_traits::Zero;
+
 use super::{AxisCurve, FillSpan, PreparedFill};
 use crate::alpha::marks::fill_style;
 use crate::alpha::AlphaUnitKind;
@@ -161,6 +163,28 @@ impl FillPayload {
     }
 }
 
+/// Exact shoelace twice-area check in `BinarySum` (`2^-2148` units).
+///
+/// Rejects polygons that collapse to line or point contact along a window or
+/// axis-break boundary while remaining exact under huge coordinate translations
+/// and extreme magnitudes (`1e-300`, `1e300`).
+fn has_positive_area(face: &[[f64; 2]]) -> bool {
+    if face.len() < 3 {
+        return false;
+    }
+    let mut twice_area = crate::numeric::binary::BinarySum::new();
+    for i in 0..face.len() {
+        let a = face[i];
+        let b = face[(i + 1) % face.len()];
+        if !a[0].is_finite() || !a[1].is_finite() || !b[0].is_finite() || !b[1].is_finite() {
+            return false;
+        }
+        twice_area.add_product(a[0], b[1]);
+        twice_area.add_product(-b[0], a[1]);
+    }
+    !twice_area.finish().is_zero()
+}
+
 fn clip_axis_bounds(
     face: &[[f64; 2]],
     axis: usize,
@@ -267,18 +291,28 @@ fn collect_role_values(
     let originals = source.primary_layer_data(&layer.declaration());
     let mut roles = Vec::new();
     let wanted: &[DataRole] = match source.kind() {
-        PlotKind::Area => &[DataRole::X, DataRole::Value, DataRole::Baseline],
+        PlotKind::Area => &[
+            DataRole::X,
+            DataRole::Value,
+            DataRole::Baseline,
+            DataRole::Group,
+            DataRole::Hue,
+        ],
         PlotKind::Ribbon => &[
             DataRole::X,
             DataRole::Lower,
             DataRole::Upper,
             DataRole::Where,
+            DataRole::Group,
+            DataRole::Hue,
         ],
         PlotKind::FillBetween => &[
             DataRole::X,
             DataRole::First,
             DataRole::Second,
             DataRole::Where,
+            DataRole::Group,
+            DataRole::Hue,
         ],
         _ => &[DataRole::X],
     };
@@ -357,6 +391,7 @@ pub(crate) fn measure_marks(
         phys_breaks[resp_side],
     );
     let role = marks.element_role();
+    let source_rows = chart.source_row_map();
 
     for group in &marks.groups {
         let color = if let (Some(colors), Some(hue)) = (&cat_colors, &group.hue_key) {
@@ -368,8 +403,25 @@ pub(crate) fn measure_marks(
 
         for span in &group.spans {
             crate::operation::check()?;
-            let mut segment =
-                crate::elements::MemberKey::segment(span.row_ids[0], span.row_ids[1])?;
+            let explicit_ids = source_rows
+                .map(|ids| -> Result<[usize; 2]> {
+                    Ok([
+                        ids.get(span.parent_slots[0]).ok_or_else(|| {
+                            Error::Render("fill span endpoint outside source rows".into())
+                        })?,
+                        ids.get(span.parent_slots[1]).ok_or_else(|| {
+                            Error::Render("fill span endpoint outside source rows".into())
+                        })?,
+                    ])
+                })
+                .transpose()?;
+            let seg_keys = explicit_ids.unwrap_or_else(|| {
+                [
+                    chart.observation_slot(span.parent_slots[0]),
+                    chart.observation_slot(span.parent_slots[1]),
+                ]
+            });
+            let mut segment = crate::elements::MemberKey::segment(seg_keys[0], seg_keys[1])?;
             if let Some(group_key) = &group.key {
                 segment = segment.group(group_key.clone());
             }
@@ -379,7 +431,9 @@ pub(crate) fn measure_marks(
             if let Some(members) = span_source_members(&role_values, span)? {
                 tag.source_members = Some(Arc::new(members));
             }
-            tag.member_rows = Some(Arc::new(SourceRows::new(span.row_ids)?));
+            if let Some(ids) = explicit_ids {
+                tag.member_rows = Some(Arc::new(SourceRows::new(ids)?));
+            }
 
             let (base_face, in_source) = match &span.source_face {
                 Some(src) => (src.as_slice(), true),
@@ -394,7 +448,7 @@ pub(crate) fn measure_marks(
                     p_max,
                     in_source.then_some(marks.pred_curve.as_ref()).flatten(),
                 )?;
-                if p_clipped.len() < 3 {
+                if !has_positive_area(&p_clipped) {
                     continue;
                 }
                 for &(r_min, r_max) in &resp_segs {
@@ -405,7 +459,7 @@ pub(crate) fn measure_marks(
                         r_max,
                         in_source.then_some(marks.resp_curve.as_ref()).flatten(),
                     )?;
-                    if face.len() < 3 {
+                    if !has_positive_area(&face) {
                         continue;
                     }
                     let points = project_face(&face, projection, chart, marks, in_source)?;

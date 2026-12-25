@@ -6,8 +6,6 @@ mod draw;
 mod geometry;
 mod prepare;
 
-use std::sync::Arc;
-
 use crate::alpha::ResolvedAlpha;
 use crate::builder::AxisOrder;
 use crate::coordinates::Orientation;
@@ -124,8 +122,6 @@ pub(crate) struct FillSpan {
     pub(crate) source_face: Option<Vec<[f64; 2]>>,
     /// Parent table row slots `[start, end]` of the two source endpoints.
     pub(crate) parent_slots: [usize; 2],
-    /// Source row identities `[start, end]` (explicit `SourceRows` or original slot).
-    pub(crate) row_ids: [usize; 2],
 }
 
 #[derive(Debug)]
@@ -195,6 +191,5 @@ pub(crate) fn prepare(
     facet_conditions: Option<&[String]>,
     collectives: Option<&[CollectivePair]>,
 ) -> crate::Result<PreparedFillResult> {
-    let _ = Arc::new(());
     prepare::prepare_fills(chart, data, facet_conditions, collectives)
 }

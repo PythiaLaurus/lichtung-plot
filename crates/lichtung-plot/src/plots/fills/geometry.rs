@@ -1,13 +1,12 @@
 //! Exact source-space span construction, curve crossings, and step boundaries.
 //!
-//! All curve intersections and step midpoints are computed in exact original
-//! source coordinates (`BigInt` binary64 units or `i128` temporal ticks) before
-//! display unit conversion or axis projection.
+//! Curve intersections and step midpoints are evaluated in original source
+//! coordinates (`BigInt` binary64 units or exact `i128` temporal offsets from
+//! the temporal axis origin) before display unit conversion or axis projection.
 
 use std::cmp::Ordering;
 
-use num_bigint::BigInt;
-use num_traits::Zero;
+use num_bigint::{BigInt, BigUint};
 
 use super::FillInterpolate;
 use crate::numeric::binary::{signed_ratio, units, SegmentParameter};
@@ -20,6 +19,7 @@ pub(crate) enum SourceCoord {
     Temporal {
         display: f64,
         exact: i128,
+        origin: i128,
         divisor: u128,
     },
     Categorical(f64),
@@ -34,29 +34,36 @@ impl SourceCoord {
     }
 
     /// Exact midpoint between two adjacent source coordinates without overflow.
+    ///
+    /// For temporal axes, subtracts `origin` in `BigInt` before averaging and
+    /// dividing by `2 * divisor`, rounding only once to binary64.
     pub(crate) fn midpoint(self, other: Self) -> Result<f64> {
         match (self, other) {
             (Self::Numeric(a), Self::Numeric(b)) => Ok(a.midpoint(b)),
             (
                 Self::Temporal {
                     exact: a,
+                    origin: oa,
                     divisor: da,
                     ..
                 },
                 Self::Temporal {
                     exact: b,
+                    origin: ob,
                     divisor: db,
                     ..
                 },
             ) => {
-                if da != db {
+                if oa != ob || da != db {
                     return Err(Error::Render(
-                        "fills: incompatible temporal divisors during midpoint evaluation".into(),
+                        "fills: incompatible temporal origin or divisor during midpoint evaluation"
+                            .into(),
                     ));
                 }
-                let sum = BigInt::from(a) + BigInt::from(b);
-                let denom = num_bigint::BigUint::from(da) * 2_u8;
-                signed_ratio(sum, denom)
+                let origin = BigInt::from(oa);
+                let rel_sum = (BigInt::from(a) - &origin) + (BigInt::from(b) - &origin);
+                let denom = BigUint::from(da) * 2_u8;
+                signed_ratio(rel_sum, denom)
             }
             (Self::Categorical(_), _) | (_, Self::Categorical(_)) => Err(Error::Data(
                 "fills: interpolate=\"step_mid\" requires a numeric or temporal predictor axis"
@@ -69,6 +76,9 @@ impl SourceCoord {
     }
 
     /// Exact interpolation `self + param * (other - self)` using `SegmentParameter`.
+    ///
+    /// For temporal axes, computes `((a - origin) * denom + (b - a) * numer) / (denom * divisor)`
+    /// in exact `BigInt` arithmetic and rounds once to binary64.
     pub(crate) fn interpolate(self, other: Self, param: &SegmentParameter) -> Result<f64> {
         match (self, other) {
             (Self::Numeric(a), Self::Numeric(b)) | (Self::Categorical(a), Self::Categorical(b)) => {
@@ -79,52 +89,32 @@ impl SourceCoord {
             (
                 Self::Temporal {
                     exact: a,
+                    origin: oa,
                     divisor: da,
                     ..
                 },
                 Self::Temporal {
                     exact: b,
+                    origin: ob,
                     divisor: db,
                     ..
                 },
             ) => {
-                if da != db {
+                if oa != ob || da != db {
                     return Err(Error::Render(
-                        "fills: incompatible temporal divisors during crossing interpolation"
+                        "fills: incompatible temporal origin or divisor during crossing interpolation"
                             .into(),
                     ));
                 }
-                // Compute (a * denom + (b - a) * numer) / (denom * divisor) exactly.
-                // Extract exact rational via SegmentParameter's public interpolate?
-                // Wait: SegmentParameter fields are private to binary.rs, so use
-                // exact BigInt computation from (d0, d0 - d1) directly in `interpolate_temporal`!
-                let _ = (a, b, da, param);
-                unreachable!("temporal interpolation uses exact_crossing_temporal")
+                let first = BigInt::from(a) - BigInt::from(oa);
+                let delta = BigInt::from(b) - BigInt::from(a);
+                param.interpolate_scaled(&first, &delta, &BigUint::from(da))
             }
             _ => Err(Error::Render(
                 "fills: mixed predictor coordinate types".into(),
             )),
         }
     }
-}
-
-/// Exact temporal interpolation `(a * denom + (b - a) * numer) / (denom * divisor)`.
-fn interpolate_temporal_ratio(
-    a: i128,
-    b: i128,
-    divisor: u128,
-    numer: &BigInt,
-    denom: &BigInt,
-) -> Result<f64> {
-    let (numer, denom) = if denom < &BigInt::ZERO {
-        (-numer, -denom)
-    } else {
-        (numer.clone(), denom.clone())
-    };
-    let delta = BigInt::from(b) - BigInt::from(a);
-    let top = BigInt::from(a) * &denom + delta * numer;
-    let bot = denom.magnitude() * num_bigint::BigUint::from(divisor);
-    signed_ratio(top, bot)
 }
 
 /// Filter rule for which sign side(s) of `first - second` are retained.
@@ -160,7 +150,6 @@ pub(crate) struct SourcePoint {
     /// Whether this observation satisfies an explicit boolean `where` mask (true when no mask).
     pub(crate) mask_true: bool,
     pub(crate) parent_slot: usize,
-    pub(crate) row_id: usize,
 }
 
 /// A simple (non-self-intersecting) polygon in source `(predictor, response)` coordinates.
@@ -168,7 +157,6 @@ pub(crate) struct SourcePoint {
 pub(crate) struct SourceFace {
     pub(crate) vertices: Vec<[f64; 2]>,
     pub(crate) parent_slots: [usize; 2],
-    pub(crate) row_ids: [usize; 2],
 }
 
 #[expect(
@@ -186,7 +174,6 @@ fn push_quad(
     let [y1_0, y1_1] = y1;
     let [y2_0, y2_1] = y2;
     let [a, b] = pair;
-    // Skip zero-width or zero-thickness degenerate spans.
     if x0 == x1 || (y1_0 == y2_0 && y1_1 == y2_1) {
         return Ok(());
     }
@@ -205,11 +192,14 @@ fn push_quad(
             SourceFace {
                 vertices,
                 parent_slots: [a.parent_slot, b.parent_slot],
-                row_ids: [a.row_id, b.row_id],
             },
         )?;
     }
     Ok(())
+}
+
+fn compare_finite(a: f64, b: f64) -> Ordering {
+    a.partial_cmp(&b).expect("finite response operand")
 }
 
 /// Build all simple source-space faces for one adjacent pair `(a, b)` inside a
@@ -230,7 +220,7 @@ pub(crate) fn build_pair_faces(
     match interpolate {
         FillInterpolate::Linear => build_linear_pair(a, b, filter, out),
         FillInterpolate::StepPre => {
-            let sign = b.y1.total_cmp(&b.y2);
+            let sign = compare_finite(b.y1, b.y2);
             if filter.accepts(sign) {
                 push_quad(
                     out,
@@ -243,7 +233,7 @@ pub(crate) fn build_pair_faces(
             Ok(())
         }
         FillInterpolate::StepPost => {
-            let sign = a.y1.total_cmp(&a.y2);
+            let sign = compare_finite(a.y1, a.y2);
             if filter.accepts(sign) {
                 push_quad(
                     out,
@@ -257,7 +247,7 @@ pub(crate) fn build_pair_faces(
         }
         FillInterpolate::StepMid => {
             let x_mid = a.x.midpoint(b.x)?;
-            let sign_a = a.y1.total_cmp(&a.y2);
+            let sign_a = compare_finite(a.y1, a.y2);
             if filter.accepts(sign_a) {
                 push_quad(
                     out,
@@ -267,7 +257,7 @@ pub(crate) fn build_pair_faces(
                     [a, b],
                 )?;
             }
-            let sign_b = b.y1.total_cmp(&b.y2);
+            let sign_b = compare_finite(b.y1, b.y2);
             if filter.accepts(sign_b) {
                 push_quad(
                     out,
@@ -288,50 +278,28 @@ fn build_linear_pair(
     filter: SignFilter,
     out: &mut Vec<SourceFace>,
 ) -> Result<()> {
-    let ua1 = units(a.y1)?;
-    let ua2 = units(a.y2)?;
-    let ub1 = units(b.y1)?;
-    let ub2 = units(b.y2)?;
-
-    let d0 = &ua1 - &ua2;
-    let d1 = &ub1 - &ub2;
-    let s0 = d0.cmp(&BigInt::ZERO);
-    let s1 = d1.cmp(&BigInt::ZERO);
+    let s0 = compare_finite(a.y1, a.y2);
+    let s1 = compare_finite(b.y1, b.y2);
 
     if s0 == Ordering::Equal && s1 == Ordering::Equal {
         return Ok(());
     }
 
-    // Strict crossing in the open interval (a.x, b.x): split at exact crossing (x*, y*)
-    // so both Area/FillBetween(All) and Above/Below emit simple non-self-intersecting faces.
+    // Strict crossing in the open interval (a.x, b.x): construct exact BigInt
+    // ratios only on crossing segments so both Area/FillBetween(All) and
+    // Above/Below emit simple non-self-intersecting faces.
     if (s0 == Ordering::Greater && s1 == Ordering::Less)
         || (s0 == Ordering::Less && s1 == Ordering::Greater)
     {
+        let ua1 = units(a.y1)?;
+        let ua2 = units(a.y2)?;
+        let ub1 = units(b.y1)?;
+        let ub2 = units(b.y2)?;
+        let d0 = &ua1 - &ua2;
+        let d1 = &ub1 - &ub2;
         let denom = &d0 - &d1;
-        let param = SegmentParameter::new(d0.clone(), denom.clone());
-        let x_cross = match (a.x, b.x) {
-            (
-                SourceCoord::Temporal {
-                    exact: ea,
-                    divisor: da,
-                    ..
-                },
-                SourceCoord::Temporal {
-                    exact: eb,
-                    divisor: db,
-                    ..
-                },
-            ) => {
-                if da != db {
-                    return Err(Error::Render(
-                        "fills: incompatible temporal divisors during crossing interpolation"
-                            .into(),
-                    ));
-                }
-                interpolate_temporal_ratio(ea, eb, da, &d0, &denom)?
-            }
-            _ => a.x.interpolate(b.x, &param)?,
-        };
+        let param = SegmentParameter::new(d0, denom);
+        let x_cross = a.x.interpolate(b.x, &param)?;
         let y_cross = param.interpolate(&ua1, &(&ub1 - &ua1))?;
         if filter.accepts(s0) {
             push_quad(
@@ -355,7 +323,7 @@ fn build_linear_pair(
     }
 
     // Non-crossing interval: open interval sign is whichever endpoint difference is nonzero.
-    let sign = if d0.is_zero() { s1 } else { s0 };
+    let sign = if s0 == Ordering::Equal { s1 } else { s0 };
     if filter.accepts(sign) {
         push_quad(
             out,

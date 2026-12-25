@@ -52,6 +52,16 @@ impl SegmentParameter {
         let numerator = first * &self.denominator + delta * &self.numerator;
         signed_ratio(numerator, self.denominator.magnitude() << 1074_usize)
     }
+
+    pub(crate) fn interpolate_scaled(
+        &self,
+        first: &BigInt,
+        delta: &BigInt,
+        divisor: &BigUint,
+    ) -> Result<f64> {
+        let numerator = first * &self.denominator + delta * &self.numerator;
+        signed_ratio(numerator, self.denominator.magnitude() * divisor)
+    }
 }
 
 /// Interpolate finite endpoints at a binary64 fraction in [0, 1], rounding once.

@@ -472,6 +472,7 @@ pub(super) fn prepare_fills(
                 pred_coords.push(SourceCoord::Temporal {
                     display,
                     exact,
+                    origin: temporal.origin,
                     divisor: temporal.divisor,
                 });
             }
@@ -746,6 +747,46 @@ pub(super) fn prepare_fills(
         data.facet_selector()?,
     )?;
 
+    let mut buckets: Vec<Vec<usize>> = Vec::new();
+    crate::data::source::reserve_source(&mut buckets, group_count)?;
+    for _ in 0..group_count {
+        buckets.push(Vec::new());
+    }
+    if !collective && chart.group_col().is_none() {
+        if let Some(bucket) = buckets.first_mut() {
+            crate::data::source::reserve_source(bucket, height)?;
+            for row in 0..height {
+                crate::operation::check()?;
+                bucket.push(row);
+            }
+        }
+    } else {
+        let mut bucket_index: HashMap<(Option<&str>, Option<&str>), usize> =
+            HashMap::with_capacity(group_count);
+        for index in 0..group_count {
+            crate::operation::check()?;
+            let key = if collective {
+                let identity = identities.get(index).expect("collective fill group");
+                (identity.group.as_deref(), identity.hue.as_deref())
+            } else {
+                (group_levels.get(index).map(String::as_str), None)
+            };
+            bucket_index.insert(key, index);
+        }
+        for row in 0..height {
+            crate::operation::check()?;
+            let key = (
+                channels.rows[row].group.as_deref(),
+                collective
+                    .then(|| channels.rows[row].hue.as_deref())
+                    .flatten(),
+            );
+            if let Some(&index) = bucket_index.get(&key) {
+                crate::data::source::push_source(&mut buckets[index], row)?;
+            }
+        }
+    }
+
     let mut groups = Vec::new();
     crate::data::source::reserve_source(&mut groups, group_count)?;
     let mut pred_min = f64::INFINITY;
@@ -754,21 +795,17 @@ pub(super) fn prepare_fills(
     let mut resp_max = f64::NEG_INFINITY;
     let mut complete_count = 0_usize;
 
-    for index in 0..group_count {
+    for (index, mut rows) in buckets.into_iter().enumerate() {
+        crate::operation::check()?;
+        if rows.is_empty() {
+            continue;
+        }
         let (group_label, hue_label) = if collective {
             let identity = identities.get(index).expect("collective fill group");
             (identity.group.as_deref(), identity.hue.as_deref())
         } else {
             (group_levels.get(index).map(String::as_str), None)
         };
-        let belongs = |row: usize| {
-            channels.rows[row].group.as_deref() == group_label
-                && (!collective || channels.rows[row].hue.as_deref() == hue_label)
-        };
-        let mut rows: Vec<usize> = (0..height).filter(|&row| belongs(row)).collect();
-        if rows.is_empty() {
-            continue;
-        }
         crate::data::source::sort_source_by(&mut rows, |a, b| compare_pred(*a, *b))?;
 
         let identity = CollectivePair {
@@ -779,14 +816,16 @@ pub(super) fn prepare_fills(
                 .map(crate::data::source::copy_source_string)
                 .transpose()?,
         };
-        if rows
+        if let Some(pair) = rows
             .windows(2)
-            .any(|pair| compare_pred(pair[0], pair[1]).is_eq())
+            .find(|pair| compare_pred(pair[0], pair[1]).is_eq())
         {
             return Err(Error::Data(
                 format!(
-                    "{family}: duplicate x value within series {}",
-                    identity.description(channels.collapsed)
+                    "{family}: duplicate x value within series {} at source rows {} and {}",
+                    identity.description(channels.collapsed),
+                    data.source_row(pair[0]),
+                    data.source_row(pair[1]),
                 )
                 .into(),
             ));
@@ -834,7 +873,6 @@ pub(super) fn prepare_fills(
                 y2,
                 mask_true,
                 parent_slot,
-                row_id: data.source_row(row),
             });
         }
         if !current_run.is_empty() {
@@ -885,7 +923,6 @@ pub(super) fn prepare_fills(
                 display_face,
                 source_face: curve_face,
                 parent_slots: face.parent_slots,
-                row_ids: face.row_ids,
             });
         }
 
