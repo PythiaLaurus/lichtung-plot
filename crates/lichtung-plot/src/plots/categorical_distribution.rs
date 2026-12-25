@@ -539,27 +539,6 @@ impl DistributionPayload {
         Ok(())
     }
 
-    pub(crate) fn supplied_profile_aggregate(
-        &mut self,
-        chart: &crate::builder::PlotDescription,
-        slots: &[usize],
-        domain: Option<&crate::data::DataDomainInfo>,
-    ) -> crate::Result<()> {
-        let first = *slots
-            .first()
-            .ok_or_else(|| Error::Render("missing supplied profile node".into()))?;
-        self.aggregate_key(chart, first)?;
-        self.aggregate = domain
-            .map(|d| {
-                crate::data::source::source_arc(crate::data::SourceMembers::from_domains(
-                    &[d],
-                    slots.iter().copied(),
-                )?)
-            })
-            .transpose()?;
-        Ok(())
-    }
-
     pub(crate) fn outlier_domain(
         &mut self,
         domain: &crate::data::DataDomainInfo,

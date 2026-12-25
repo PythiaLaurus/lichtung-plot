@@ -27,6 +27,7 @@
 pub(crate) mod curves;
 pub(crate) mod geometry;
 mod measure;
+pub(crate) mod picking;
 pub(crate) mod precomputed;
 
 use crate::Error;
@@ -80,7 +81,7 @@ pub(crate) struct PreparedViolinProfile {
     pub(crate) line_alpha: Option<crate::alpha::ResolvedAlpha>,
     pub(crate) fill_alpha: Option<crate::alpha::ResolvedAlpha>,
     pub(crate) partition_row: Vec<crate::data::RawKey>,
-    pub(crate) source_rows: Vec<usize>,
+    slots: picking::ProfileSlots,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -886,7 +887,7 @@ pub(crate) fn prepare(
             line_alpha: group.line_alpha,
             fill_alpha: group.fill_alpha,
             partition_row: partition_rows[i].clone(),
-            source_rows: Vec::new(),
+            slots: picking::ProfileSlots::default(),
         });
     }
     if let Some(pop_keys) = &pop_keys {
@@ -1413,6 +1414,7 @@ fn measure_violin_marks(
     request: &crate::text::TextRequestContext<'_, '_>,
     layout: &crate::layout::Layout,
 ) -> Result<MeasuredCoordinateMarks, crate::layout::fit::PlanError> {
+    use crate::data::DomainSlot;
     use crate::elements::{primary_emit::resolve_body_width_override, ElementRole, ElementSide};
     use crate::plots::ViolinInner;
     use geometry::{compute_slot_geometry, interpolate_width, resolve_placement, ResolvedSideMode};
@@ -1524,15 +1526,12 @@ fn measure_violin_marks(
     };
 
     let proj = &layout.projection;
-    let sources = crate::input::samples::SampleSources::for_picking(context)?;
+    let sources = picking::ProfileSources::new(chart, context)?;
     let mut payload = DistributionPayload::new(layout.projection.panel_box());
 
     for profile in &prepared.profiles {
-        if prepared.supplied.is_none() {
-            if let Some(obs) = &profile.observations {
-                payload.aggregate(chart, sources.as_ref(), obs)?;
-            }
-        }
+        let (body, aggregate) = sources.body(profile, ElementRole::ViolinBody)?;
+        let gk = body.group_key.clone();
         let proj = proj.for_mark_slot(profile.x_index);
         let slot = compute_slot_geometry(
             chart,
@@ -1565,17 +1564,6 @@ fn measure_violin_marks(
                 .get_violin_body()
                 .backend_style(color),
         );
-        let gk = if prepared.supplied.is_some()
-            || !matches!(color_raw_key, crate::data::RawKey::String(_))
-        {
-            Some(crate::data::GroupKey::single(color_raw_key.clone()))
-        } else {
-            chart.resolve_mark_group_key(
-                profile.hue_label.as_deref(),
-                None,
-                Some(&profile.category_label),
-            )
-        };
         let p_lo = profile.grid[0];
         let p_hi = profile.grid[profile.grid.len() - 1];
 
@@ -1603,12 +1591,7 @@ fn measure_violin_marks(
                 if profile.close_ends && !proj.has_custom_coordinates() {
                     close_mirrored_profile(&mut pts);
                 }
-                payload.polygon_tagged(
-                    pts,
-                    fill,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::ViolinBody)
-                        .with_group(gk.clone()),
-                )?;
+                payload.polygon_tagged(pts, fill, body.clone())?;
             }
             ResolvedSideMode::Half { spine, dir, .. } => {
                 let n = profile.grid.len();
@@ -1640,12 +1623,7 @@ fn measure_violin_marks(
                     pts.push(spine_high);
                     pts.push(spine_low);
                 }
-                payload.polygon_tagged(
-                    pts,
-                    fill,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::ViolinBody)
-                        .with_group(gk.clone()),
-                )?;
+                payload.polygon_tagged(pts, fill, body.clone())?;
             }
         }
 
@@ -1668,6 +1646,20 @@ fn measure_violin_marks(
                 .backend_style(),
         );
 
+        let quantile_key = |p: f64| -> crate::Result<_> {
+            Ok(
+                crate::elements::MemberKey::level(crate::data::RawKey::Float(p))?
+                    .group(aggregate.clone()),
+            )
+        };
+        let summary_tag = |role| {
+            sources.cue(
+                &body,
+                role,
+                DomainSlot::ProfileSummaries,
+                profile.slots.summary,
+            )
+        };
         // 2. Inner representation
         let effective_inner = match spec.inner {
             ViolinInner::Auto => {
@@ -1721,26 +1713,17 @@ fn measure_violin_marks(
                     payload.line_tagged(
                         &[w_lo, w_hi],
                         &summary_line,
-                        crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Whisker)
-                            .with_group(gk.clone()),
+                        summary_tag(ElementRole::Whisker)?,
                     )?;
                     payload.line_tagged(
                         &[cap_lo_a, cap_lo_b],
                         &summary_line,
-                        crate::elements::primary_emit::PrimaryMarkTag::role(
-                            ElementRole::WhiskerCap,
-                        )
-                        .with_side(ElementSide::Lower)
-                        .with_group(gk.clone()),
+                        summary_tag(ElementRole::WhiskerCap)?.with_side(ElementSide::Lower),
                     )?;
                     payload.line_tagged(
                         &[cap_hi_a, cap_hi_b],
                         &summary_line,
-                        crate::elements::primary_emit::PrimaryMarkTag::role(
-                            ElementRole::WhiskerCap,
-                        )
-                        .with_side(ElementSide::Upper)
-                        .with_group(gk.clone()),
+                        summary_tag(ElementRole::WhiskerCap)?.with_side(ElementSide::Upper),
                     )?;
                     let box_fill = theme
                         .marks
@@ -1751,40 +1734,37 @@ fn measure_violin_marks(
                     payload.polygon_tagged(
                         vec![b_q1_lo, b_q1_hi, b_q3_hi, b_q3_lo],
                         box_fill,
-                        crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::BoxBody)
-                            .with_group(gk.clone()),
+                        summary_tag(ElementRole::BoxBody)?,
                     )?;
                     payload.line_tagged(
                         &[med_a, med_b],
                         &median_line,
-                        crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Median)
-                            .with_group(gk.clone()),
+                        summary_tag(ElementRole::Median)?,
                     )?;
                     drew_median = true;
                 }
             }
             ViolinInner::Quartiles => {
                 if let Some(summary) = &profile.summary {
-                    for (val, is_median) in [
-                        (summary.q1, false),
-                        (summary.median, true),
-                        (summary.q3, false),
+                    for (val, probability) in [
+                        (summary.q1, Some(0.25)),
+                        (summary.median, None),
+                        (summary.q3, Some(0.75)),
                     ] {
                         let q = interpolate_width(&profile.grid, &profile.display_widths, val);
                         let (lo, hi) = slot.bounds_at(q);
                         let p0 = project_pair(&proj, horizontal, lo, val);
                         let p1 = project_pair(&proj, horizontal, hi, val);
-                        let (style, role) = if is_median {
-                            (&median_line, ElementRole::Median)
+                        let (style, tag) = if let Some(probability) = probability {
+                            (
+                                &summary_line,
+                                summary_tag(ElementRole::Quantile)?
+                                    .with_member(quantile_key(probability)?),
+                            )
                         } else {
-                            (&summary_line, ElementRole::Whisker)
+                            (&median_line, summary_tag(ElementRole::Median)?)
                         };
-                        payload.line_tagged(
-                            &[p0, p1],
-                            style,
-                            crate::elements::primary_emit::PrimaryMarkTag::role(role)
-                                .with_group(gk.clone()),
-                        )?;
+                        payload.line_tagged(&[p0, p1], style, tag)?;
                     }
                     drew_median = true;
                 }
@@ -1798,7 +1778,7 @@ fn measure_violin_marks(
                         .collect();
                     let per_pt = crate::elements::ops::has_primary_child_overrides(
                         chart,
-                        ElementRole::RawPoint,
+                        ElementRole::InnerPoint,
                         None,
                     ) || context.operation.pick_collector.is_some();
                     payload.scatter_tagged(
@@ -1809,9 +1789,8 @@ fn measure_violin_marks(
                             color,
                         ),
                         obs_list.iter().map(|o| o.alpha),
-                        crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::RawPoint)
-                            .with_group(gk.clone()),
-                        chart.source_row_map(),
+                        sources.observation(ElementRole::InnerPoint, gk.clone()),
+                        sources.observation_rows(),
                         per_pt,
                     )?;
                 }
@@ -1827,16 +1806,14 @@ fn measure_violin_marks(
                         payload.line_tagged(
                             &[p0, p1],
                             &summary_line,
-                            crate::elements::primary_emit::PrimaryMarkTag::role(
-                                ElementRole::Whisker,
-                            )
-                            .with_row(
-                                obs.alpha.slot,
-                                chart
-                                    .source_row_map()
-                                    .and_then(|rows| rows.get(obs.alpha.slot)),
-                            )
-                            .with_group(gk.clone()),
+                            sources
+                                .observation(ElementRole::InnerStick, gk.clone())
+                                .with_row(
+                                    obs.alpha.slot,
+                                    sources
+                                        .observation_rows()
+                                        .and_then(|rows| rows.get(obs.alpha.slot)),
+                                ),
                         )?;
                     }
                 }
@@ -1851,34 +1828,28 @@ fn measure_violin_marks(
                 let (lo, hi) = slot.bounds_at(q);
                 let p0 = project_pair(&proj, horizontal, lo, summary.median);
                 let p1 = project_pair(&proj, horizontal, hi, summary.median);
-                payload.line_tagged(
-                    &[p0, p1],
-                    &median_line,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Median)
-                        .with_group(gk.clone()),
-                )?;
+                payload.line_tagged(&[p0, p1], &median_line, summary_tag(ElementRole::Median)?)?;
             }
         }
         if spec.show_extrema {
             if let Some((lo_v, hi_v)) = profile.extrema {
+                let extrema = sources.cue(
+                    &body,
+                    ElementRole::Extrema,
+                    DomainSlot::ProfileExtrema,
+                    profile.slots.extrema,
+                )?;
                 let (box_lo, box_hi, wc) = slot.box_bounds(box_half_width);
                 let p_lo = project_pair(&proj, horizontal, wc, lo_v);
                 let p_hi = project_pair(&proj, horizontal, wc, hi_v);
-                payload.line_tagged(
-                    &[p_lo, p_hi],
-                    &summary_line,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Whisker)
-                        .with_group(gk.clone()),
-                )?;
+                payload.line_tagged(&[p_lo, p_hi], &summary_line, extrema.clone())?;
                 payload.line_tagged(
                     &[
                         project_pair(&proj, horizontal, box_lo, lo_v),
                         project_pair(&proj, horizontal, box_hi, lo_v),
                     ],
                     &summary_line,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::WhiskerCap)
-                        .with_side(ElementSide::Lower)
-                        .with_group(gk.clone()),
+                    extrema.clone().with_side(ElementSide::Lower),
                 )?;
                 payload.line_tagged(
                     &[
@@ -1886,9 +1857,7 @@ fn measure_violin_marks(
                         project_pair(&proj, horizontal, box_hi, hi_v),
                     ],
                     &summary_line,
-                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::WhiskerCap)
-                        .with_side(ElementSide::Upper)
-                        .with_group(gk.clone()),
+                    extrema.with_side(ElementSide::Upper),
                 )?;
             }
         }
@@ -1896,27 +1865,27 @@ fn measure_violin_marks(
             if let Some(mean_v) = profile.mean {
                 let pos = slot.inner_point_pos();
                 let pt = project_pair(&proj, horizontal, pos, mean_v);
-                let mean_alpha = crate::alpha::marks::ObservationAlpha {
-                    slot: 0,
-                    source_row: 0,
-                    value: profile.line_alpha,
-                };
-                payload.scatter_tagged(
-                    vec![pt],
-                    &chart.distribution_point_style(
-                        theme,
-                        theme.marks.get_points().get_raw_overlay(),
-                        color,
-                    ),
-                    std::iter::once(mean_alpha),
-                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Endpoint)
-                        .with_group(gk.clone()),
-                    None,
-                    false,
+                let mut style = chart.distribution_point_style(
+                    theme,
+                    theme.marks.get_points().get_raw_overlay(),
+                    color,
+                );
+                if let Some(alpha) = profile.line_alpha {
+                    style.color = style.color.with_alpha(alpha.alpha);
+                }
+                payload.aggregate_point(
+                    pt,
+                    style,
+                    sources.cue(
+                        &body,
+                        ElementRole::Mean,
+                        DomainSlot::ProfileMeans,
+                        profile.slots.mean,
+                    )?,
                 )?;
             }
         }
-        for &(_prob, val) in &profile.quantiles {
+        for (i, &(prob, val)) in profile.quantiles.iter().enumerate() {
             let q = interpolate_width(&profile.grid, &profile.display_widths, val);
             let (lo, hi) = slot.bounds_at(q);
             let p0 = project_pair(&proj, horizontal, lo, val);
@@ -1924,8 +1893,14 @@ fn measure_violin_marks(
             payload.line_tagged(
                 &[p0, p1],
                 &summary_line,
-                crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::Whisker)
-                    .with_group(gk.clone()),
+                sources
+                    .cue(
+                        &body,
+                        ElementRole::Quantile,
+                        DomainSlot::ProfileQuantiles,
+                        profile.slots.quantiles.get(i).copied(),
+                    )?
+                    .with_member(quantile_key(prob)?),
             )?;
         }
 
@@ -1957,9 +1932,8 @@ fn measure_violin_marks(
                         color,
                     ),
                     obs_list.iter().map(|o| o.alpha),
-                    crate::elements::primary_emit::PrimaryMarkTag::role(ElementRole::RawPoint)
-                        .with_group(gk),
-                    chart.source_row_map(),
+                    sources.observation(ElementRole::RawPoint, gk),
+                    sources.observation_rows(),
                     per_pt,
                 )?;
             }

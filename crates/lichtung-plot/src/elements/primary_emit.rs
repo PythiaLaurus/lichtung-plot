@@ -125,7 +125,18 @@ fn positioned_observation(source: &PlotDescription, tag: &PrimaryMarkTag) -> Opt
         )
         | (PlotInput::Boxplot { value, .. }, ElementRole::RawPoint | ElementRole::Outlier)
         | (PlotInput::Boxenplot { value, .. }, ElementRole::Outlier)
-        | (PlotInput::Violin { value, .. }, ElementRole::RawPoint) => value,
+        | (
+            PlotInput::Violin { value, .. },
+            ElementRole::RawPoint | ElementRole::InnerPoint | ElementRole::InnerStick,
+        ) => value,
+        (
+            PlotInput::ViolinCurves { profiles, .. },
+            ElementRole::InnerPoint | ElementRole::InnerStick | ElementRole::RawPoint,
+        ) => {
+            let observations = profiles.get_observations()?;
+            positions = &observations.groups().columns()[0];
+            observations.values()
+        }
         (PlotInput::BoxplotSummary { summary, .. }, ElementRole::Outlier) => {
             let outliers = summary.get_outliers()?;
             positions = &outliers.groups().columns()[0];
@@ -1209,6 +1220,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 tag.role,
                 ElementRole::Point
                     | ElementRole::RawPoint
+                    | ElementRole::InnerPoint
                     | ElementRole::StripPoint
                     | ElementRole::Outlier
                     | ElementRole::Endpoint
@@ -1571,6 +1583,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             (ElementRole::Rug, PlotInput::Rugplot { .. }) => &[DataRole::Value],
             (
                 ElementRole::RawPoint
+                | ElementRole::InnerPoint
+                | ElementRole::InnerStick
                 | ElementRole::Outlier
                 | ElementRole::Whisker
                 | ElementRole::Rug,
@@ -1578,7 +1592,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             ) if input.sample_sets().is_some()
                 || matches!(
                     input,
-                    PlotInput::Boxplot { .. } | PlotInput::Boxenplot { .. }
+                    PlotInput::Boxplot { .. }
+                        | PlotInput::Boxenplot { .. }
+                        | PlotInput::Violin { .. }
                 ) =>
             {
                 &[DataRole::Value, DataRole::Samples, DataRole::Weights]
@@ -2439,6 +2455,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 ElementRole::Point
                 | ElementRole::Outlier
                 | ElementRole::RawPoint
+                | ElementRole::InnerPoint
                 | ElementRole::StripPoint
                 | ElementRole::Endpoint
                 | ElementRole::StemHead,

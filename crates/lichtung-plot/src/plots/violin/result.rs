@@ -1035,8 +1035,8 @@ impl super::PreparedViolin {
         let mut selected_rows = Vec::new();
         for p in &self.profiles {
             crate::operation::check()?;
-            crate::data::source::reserve_source(&mut selected_rows, p.source_rows.len())?;
-            selected_rows.extend_from_slice(&p.source_rows);
+            crate::data::source::reserve_source(&mut selected_rows, p.slots.nodes.len())?;
+            selected_rows.extend_from_slice(&p.slots.nodes);
         }
         let full_len = supplied.0.groups.len();
         let is_identity = selected_rows.len() == full_len

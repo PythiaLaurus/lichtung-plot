@@ -82,6 +82,14 @@ pub enum ElementRole {
     Outlier,
     /// Violin or raincloud kernel body.
     ViolinBody,
+    /// A real observation shown inside a violin.
+    InnerPoint,
+    /// A cross-section at a real violin observation.
+    InnerStick,
+    /// A requested quantile or inner quartile mark.
+    Quantile,
+    /// The minimum and maximum extent of a distribution.
+    Extrema,
     /// Raw observation overlay points on distributions or estimates.
     RawPoint,
     /// Mandatory observation or supplied strip points on raincloud plots.
@@ -157,6 +165,10 @@ impl ElementRole {
             Self::Mean => "mean",
             Self::Outlier => "outlier",
             Self::ViolinBody => "violin_body",
+            Self::InnerPoint => "inner_point",
+            Self::InnerStick => "inner_stick",
+            Self::Quantile => "quantile",
+            Self::Extrema => "extrema",
             Self::RawPoint => "raw_point",
             Self::StripPoint => "strip_point",
             Self::Bar => "bar",
@@ -214,6 +226,10 @@ impl ElementRole {
             "mean" => Self::Mean,
             "outlier" => Self::Outlier,
             "violin_body" => Self::ViolinBody,
+            "inner_point" => Self::InnerPoint,
+            "inner_stick" => Self::InnerStick,
+            "quantile" => Self::Quantile,
+            "extrema" => Self::Extrema,
             "raw_point" => Self::RawPoint,
             "strip_point" => Self::StripPoint,
             "bar" => Self::Bar,
@@ -2319,6 +2335,13 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Significance, None, 0),
         ],
         K::Violin => &[
+            (R::Mean, None, 0),
+            (R::InnerPoint, None, 0),
+            (R::InnerStick, None, 0),
+            (R::Quantile, None, 0),
+            (R::Extrema, None, 0),
+            (R::Extrema, Some(S::Lower), 0),
+            (R::Extrema, Some(S::Upper), 0),
             (R::ViolinBody, None, 0),
             (R::Whisker, None, 0),
             (R::WhiskerCap, Some(S::Lower), 0),

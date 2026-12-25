@@ -379,12 +379,46 @@ pub(crate) fn active_primary_children_in(
             out.push((R::DensityFill, None, 0));
         }
         PlotKind::Violin => {
+            use crate::plots::ViolinInner;
             out.push((R::ViolinBody, None, 0));
-            out.push((R::Whisker, None, 0));
-            out.push((R::WhiskerCap, Some(S::Lower), 0));
-            out.push((R::WhiskerCap, Some(S::Upper), 0));
-            out.push((R::BoxBody, None, 0));
-            out.push((R::Median, None, 0));
+            let spec = desc.violin_spec();
+            let inner = match spec.inner {
+                ViolinInner::Auto
+                    if desc
+                        .supplied_profiles_input()
+                        .is_some_and(|p| p.get_summaries().is_none()) =>
+                {
+                    ViolinInner::None
+                }
+                ViolinInner::Auto => ViolinInner::Box,
+                other => other,
+            };
+            if inner == ViolinInner::Box {
+                out.push((R::Whisker, None, 0));
+                out.push((R::WhiskerCap, Some(S::Lower), 0));
+                out.push((R::WhiskerCap, Some(S::Upper), 0));
+                out.push((R::BoxBody, None, 0));
+            }
+            if matches!(inner, ViolinInner::Box | ViolinInner::Quartiles) || spec.show_medians {
+                out.push((R::Median, None, 0));
+            }
+            if inner == ViolinInner::Quartiles || !spec.quantiles.is_empty() {
+                out.push((R::Quantile, None, 0));
+            }
+            if spec.show_means {
+                out.push((R::Mean, None, 0));
+            }
+            if spec.show_extrema {
+                out.push((R::Extrema, None, 0));
+                out.push((R::Extrema, Some(S::Lower), 0));
+                out.push((R::Extrema, Some(S::Upper), 0));
+            }
+            if inner == ViolinInner::Points {
+                out.push((R::InnerPoint, None, 0));
+            }
+            if inner == ViolinInner::Stick {
+                out.push((R::InnerStick, None, 0));
+            }
             if desc.raw_overlay != RawOverlay::Hidden {
                 out.push((R::RawPoint, None, 0));
             }
@@ -468,6 +502,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
     let mut fields = match role {
         R::Point
         | R::RawPoint
+        | R::InnerPoint
         | R::StripPoint
         | R::Outlier
         | R::Endpoint
@@ -545,6 +580,9 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         R::Line
         | R::FitLine
         | R::DensityCurve
+        | R::InnerStick
+        | R::Quantile
+        | R::Extrema
         | R::Whisker
         | R::WhiskerCap
         | R::Median
@@ -802,6 +840,7 @@ pub(crate) fn editable_fields_for_primary_role(
         role,
         ElementRole::Point
             | ElementRole::RawPoint
+            | ElementRole::InnerPoint
             | ElementRole::StripPoint
             | ElementRole::Outlier
             | ElementRole::Endpoint
@@ -864,6 +903,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
     match role {
         R::Point
         | R::RawPoint
+        | R::InnerPoint
         | R::StripPoint
         | R::Outlier
         | R::Endpoint
@@ -873,6 +913,9 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         }
         R::Line | R::FitLine | R::DensityCurve => vec![G::Line],
         R::Segment
+        | R::InnerStick
+        | R::Quantile
+        | R::Extrema
         | R::Whisker
         | R::WhiskerCap
         | R::Median
@@ -904,8 +947,9 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         (PlotKind::Stackplot, R::Area) => vec![M::Segment],
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
-        (PlotKind::Boxenplot, R::BoxBody) => vec![M::Level],
+        (PlotKind::Boxenplot, R::BoxBody) | (PlotKind::Violin, R::Quantile) => vec![M::Level],
         (PlotKind::Boxplot, R::Mean)
+        | (PlotKind::Violin, R::Mean | R::Extrema)
         | (PlotKind::Boxenplot, R::Median)
         | (PlotKind::Ridgeline, R::DensityFill) => vec![M::Aggregate],
         (
@@ -1093,11 +1137,12 @@ pub(crate) fn primary_group_keys(
     if let Some(groups) = sample_groups(desc) {
         return observed_group_keys(&groups.columns());
     }
-    if let PlotInput::RidgelineCurves { profiles, .. } = desc.payload.input.as_ref() {
+    if let Some(profiles) = desc.supplied_profiles_input() {
         let dims = profiles.groups().dimensions().to_vec();
         let mut keys = Vec::new();
+        let mut seen = HashSet::new();
         for key in profiles.groups().keys() {
-            if !keys.contains(key) {
+            if seen.insert(key) {
                 keys.push(key.clone());
             }
         }
@@ -1114,24 +1159,11 @@ pub(crate) fn primary_group_keys(
         if series.is_some() {
             dims.push(crate::data::GroupDimension::Series.into());
         }
-        let mut keys = Vec::new();
-        for row in 0..cat_values.len() {
-            let Some(ck) = cat_values.position_key(row) else {
-                continue;
-            };
-            let gk = match series {
-                Some(sv) => {
-                    let Some(sk) = sv.key_at(row) else {
-                        continue;
-                    };
-                    GroupKey::tuple([ck, sk])
-                }
-                None => GroupKey::single(ck),
-            };
-            if !keys.contains(&gk) {
-                keys.push(gk);
-            }
-        }
+        let mut seen = HashSet::new();
+        let keys = (0..cat_values.len())
+            .filter_map(|row| desc.distribution_aggregate_key(row))
+            .filter(|key| seen.insert(key.clone()))
+            .collect();
         return (dims, keys);
     }
     let [hue, group, series] = group_key_columns(desc);
@@ -1203,9 +1235,10 @@ fn validate_member_key_payload(
             .map(|s| &s.source),
         _ => None,
     };
-    let is_boxen_level = matches!(mk.value(), V::Level(_))
-        && src_desc_for_member().is_some_and(|s| s.kind() == PlotKind::Boxenplot);
-    if !is_boxen_level {
+    let is_distribution_level = matches!(mk.value(), V::Level(_))
+        && src_desc_for_member()
+            .is_some_and(|s| matches!(s.kind(), PlotKind::Boxenplot | PlotKind::Violin));
+    if !is_distribution_level {
         if let Some(gk) = mk.group_key() {
             if !group_keys.is_empty() && !group_keys.contains(gk) {
                 return Err(unknown_key_error(format!(
@@ -1387,7 +1420,22 @@ fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
-            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Boxenplot) {
+            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Violin) {
+                let spec = src.violin_spec();
+                let Some(gk) = mk.group_key() else {
+                    return Err(unknown_key_error(
+                        "qualify the violin quantile with the actual group key",
+                    ));
+                };
+                if !matches!(lv,RawKey::Float(p) if spec.quantiles.contains(p) || (spec.inner==crate::plots::ViolinInner::Quartiles && [0.25,0.75].contains(p)))
+                    || !(0..src.row_count())
+                        .any(|row| src.distribution_aggregate_key(row).as_ref() == Some(gk))
+                {
+                    return Err(unknown_key_error(
+                        "select an actual violin group and requested quantile",
+                    ));
+                }
+            } else if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Boxenplot) {
                 let Some(gk) = mk.group_key() else {
                     return Err(unknown_key_error(
                         "qualify the boxenplot layer level with the actual group key",
@@ -3567,7 +3615,7 @@ pub(crate) fn validate_selection(
         }
     };
 
-    let (source_rows, row_count) = independent_outliers(desc, target)
+    let (source_rows, row_count) = independent_observations(desc, target)
         .map_or((source_rows, row_count), |points| {
             (points.source_rows(), points.values().len())
         });
@@ -5230,6 +5278,9 @@ pub(crate) fn read_element(
                             ElementRole::Segment
                             | ElementRole::Connector
                             | ElementRole::Stem
+                            | ElementRole::InnerStick
+                            | ElementRole::Quantile
+                            | ElementRole::Extrema
                             | ElementRole::Whisker
                             | ElementRole::WhiskerCap
                             | ElementRole::Median
@@ -5338,6 +5389,9 @@ pub(crate) fn read_element(
                             ElementRole::Segment
                             | ElementRole::Connector
                             | ElementRole::Stem
+                            | ElementRole::InnerStick
+                            | ElementRole::Quantile
+                            | ElementRole::Extrema
                             | ElementRole::Whisker
                             | ElementRole::WhiskerCap
                             | ElementRole::Median
@@ -7481,31 +7535,32 @@ fn install_edits(
     Ok(())
 }
 
-/// Outliers supplied with a summary have their own rows, including when
-/// several records refer to the same summary or are in a different order.
-fn independent_outliers<'a>(
+/// Auxiliary observations have their own order and IDs.
+fn independent_observations<'a>(
     desc: &'a PlotDescription,
     target: &ResolvedTarget,
 ) -> Option<&'a crate::data::GroupedObservations> {
-    let source = match target {
-        ResolvedTarget::PrimaryChild {
-            role: ElementRole::Outlier,
-            ..
-        } => desc,
+    let (source, role) = match target {
+        ResolvedTarget::PrimaryChild { role, .. } => (desc, *role),
         ResolvedTarget::ScientificChild {
-            role: ElementRole::Outlier,
-            vec_index,
-            ..
-        } => {
+            role, vec_index, ..
+        } => (
             &desc.payload.added_layers[*vec_index]
                 .as_scientific()?
-                .source
-        }
+                .source,
+            *role,
+        ),
         _ => return None,
     };
-    match source.input_ref() {
-        PlotInput::BoxplotSummary { summary, .. } => summary.get_outliers(),
-        PlotInput::BoxenplotSummary { summary, .. } => summary.get_outliers(),
+    match (source.input_ref(), role) {
+        (PlotInput::BoxplotSummary { summary, .. }, ElementRole::Outlier) => summary.get_outliers(),
+        (PlotInput::BoxenplotSummary { summary, .. }, ElementRole::Outlier) => {
+            summary.get_outliers()
+        }
+        (
+            PlotInput::ViolinCurves { profiles, .. },
+            ElementRole::InnerPoint | ElementRole::InnerStick | ElementRole::RawPoint,
+        ) => profiles.get_observations(),
         _ => None,
     }
 }
@@ -7515,7 +7570,7 @@ fn selection_row_slot(
     target: &ResolvedTarget,
     sel: &ElementSelection,
 ) -> Option<usize> {
-    if let Some(points) = independent_outliers(desc, target) {
+    if let Some(points) = independent_observations(desc, target) {
         return match sel {
             ElementSelection::RowSlot(s) => (*s < points.values().len()).then_some(*s),
             ElementSelection::RowId(id) => points.source_rows()?.slot(*id),
@@ -7643,8 +7698,20 @@ fn selection_row_group(
     target: &ResolvedTarget,
     row_slot: usize,
 ) -> Option<GroupKey> {
-    if let Some(points) = independent_outliers(desc, target) {
+    if let Some(points) = independent_observations(desc, target) {
         let groups = points.groups();
+        if !matches!(
+            target,
+            ResolvedTarget::PrimaryChild {
+                role: ElementRole::Outlier,
+                ..
+            } | ResolvedTarget::ScientificChild {
+                role: ElementRole::Outlier,
+                ..
+            }
+        ) {
+            return groups.keys().get(row_slot).cloned();
+        }
         let column =
             crate::plots::violin::curves::series_dim_index(groups.dimensions()).unwrap_or(0);
         return Some(GroupKey::single(
@@ -8861,6 +8928,9 @@ pub(crate) fn has_any_primary_overrides(desc: &PlotDescription) -> bool {
 pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> Option<GroupKey> {
     if let Some(groups) = sample_groups(desc) {
         return groups.key_at(row_slot);
+    }
+    if desc.supplied_profiles_input().is_some() || desc.kind() == PlotKind::Ridgeline {
+        return desc.distribution_aggregate_key(row_slot);
     }
     let mut keys: Vec<RawKey> = Vec::new();
     let (hue, group, series) = primary_group_columns(desc);

@@ -339,7 +339,7 @@ pub(crate) fn prepare_curves(
         geometry::validate_series_declarations(chart, &full_series_levels)?;
     }
 
-    let mut summaries_by_key: HashMap<GroupKey, ViolinSummary> = HashMap::new();
+    let mut summaries_by_key: HashMap<GroupKey, (usize, ViolinSummary)> = HashMap::new();
     if let Some(summaries) = profiles.get_summaries() {
         for row in 0..summaries.groups().len() {
             let key = summaries.groups().keys()[row].clone();
@@ -359,15 +359,18 @@ pub(crate) fn prepare_curves(
                     });
             summaries_by_key.insert(
                 key,
-                ViolinSummary {
-                    q1,
-                    median,
-                    q3,
-                    lo_whisker,
-                    hi_whisker,
-                    lo_fence,
-                    hi_fence,
-                },
+                (
+                    row,
+                    ViolinSummary {
+                        q1,
+                        median,
+                        q3,
+                        lo_whisker,
+                        hi_whisker,
+                        lo_fence,
+                        hi_fence,
+                    },
+                ),
             );
         }
     }
@@ -413,18 +416,18 @@ pub(crate) fn prepare_curves(
         }
     }
 
-    let mut means_by_key: HashMap<GroupKey, f64> = HashMap::new();
+    let mut means_by_key: HashMap<GroupKey, (usize, f64)> = HashMap::new();
     if let Some(means) = profiles.get_means() {
         for row in 0..means.groups().len() {
             let key = means.groups().keys()[row].clone();
             let val = means.means().get(row).flatten().ok_or_else(|| {
                 Error::Data(format!("violin curves: missing mean at row {row}").into())
             })?;
-            means_by_key.insert(key, val);
+            means_by_key.insert(key, (row, val));
         }
     }
 
-    let mut extrema_by_key: HashMap<GroupKey, (f64, f64)> = HashMap::new();
+    let mut extrema_by_key: HashMap<GroupKey, (usize, (f64, f64))> = HashMap::new();
     if let Some(extrema) = profiles.get_extrema() {
         for row in 0..extrema.groups().len() {
             let key = extrema.groups().keys()[row].clone();
@@ -434,11 +437,11 @@ pub(crate) fn prepare_curves(
             let hi = extrema.high().get(row).flatten().ok_or_else(|| {
                 Error::Data(format!("violin curves: missing extrema high at row {row}").into())
             })?;
-            extrema_by_key.insert(key, (lo, hi));
+            extrema_by_key.insert(key, (row, (lo, hi)));
         }
     }
 
-    let mut quantiles_by_key: HashMap<GroupKey, Vec<(f64, f64)>> = HashMap::new();
+    let mut quantiles_by_key: HashMap<GroupKey, Vec<(usize, f64, f64)>> = HashMap::new();
     if let Some(quantiles) = profiles.get_quantiles() {
         for row in 0..quantiles.groups().len() {
             let key = quantiles.groups().keys()[row].clone();
@@ -454,7 +457,7 @@ pub(crate) fn prepare_curves(
             let v = quantiles.values().get(row).flatten().ok_or_else(|| {
                 Error::Data(format!("violin curves: missing quantile value at row {row}").into())
             })?;
-            quantiles_by_key.entry(key).or_default().push((p, v));
+            quantiles_by_key.entry(key).or_default().push((row, p, v));
         }
     }
 
@@ -544,7 +547,12 @@ pub(crate) fn prepare_curves(
             max_y = max_y.max(g);
         }
 
-        let summary = summaries_by_key.remove(&acc.key);
+        let mut slots = super::picking::ProfileSlots {
+            nodes: acc.source_rows,
+            ..Default::default()
+        };
+        let (summary_row, summary) = summaries_by_key.remove(&acc.key).unzip();
+        slots.summary = summary_row;
         if let Some(s) = &summary {
             min_y = min_y.min(s.lo_whisker);
             max_y = max_y.max(s.hi_whisker);
@@ -557,12 +565,14 @@ pub(crate) fn prepare_curves(
             }
         }
         let count = counts_by_key.remove(&acc.key);
-        let mean = means_by_key.remove(&acc.key);
+        let (mean_row, mean) = means_by_key.remove(&acc.key).unzip();
+        slots.mean = mean_row;
         if let Some(m) = mean {
             min_y = min_y.min(m);
             max_y = max_y.max(m);
         }
-        let extrema = extrema_by_key.remove(&acc.key);
+        let (extrema_row, extrema) = extrema_by_key.remove(&acc.key).unzip();
+        slots.extrema = extrema_row;
         if let Some((lo, hi)) = extrema {
             min_y = min_y.min(lo);
             max_y = max_y.max(hi);
@@ -571,7 +581,11 @@ pub(crate) fn prepare_curves(
         let available_q = quantiles_by_key.remove(&acc.key).unwrap_or_default();
         let mut resolved_q = Vec::with_capacity(requested_quantiles.len());
         for &p in requested_quantiles {
-            if let Some(&(_, v)) = available_q.iter().find(|&&(qp, _)| (qp - p).abs() <= 1e-12) {
+            if let Some(&(row, _, v)) = available_q
+                .iter()
+                .find(|&&(_, qp, _)| qp.to_bits() == p.to_bits())
+            {
+                slots.quantiles.push(row);
                 min_y = min_y.min(v);
                 max_y = max_y.max(v);
                 resolved_q.push((p, v));
@@ -621,7 +635,7 @@ pub(crate) fn prepare_curves(
             slot_series_index,
             slot_series_count,
             partition_row,
-            source_rows: acc.source_rows,
+            slots,
             grid: acc.grid,
             densities: acc.densities,
             display_widths,

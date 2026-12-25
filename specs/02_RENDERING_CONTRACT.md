@@ -4291,6 +4291,24 @@ one prepared slot, side, spine, orientation and inner-mark geometry:
   or `count` normalization without the corresponding real domain fails with a
   role-specific error. Picking a `ViolinBody` reports group/curve identity;
   picking an individual observation point reports its observation row.
+  `ViolinBody` and `DensityFill` identify the full supplied curve group
+  and the original node slots in that group. Only explicit row IDs appear
+  as `source_rows`. A node never stands in for an observation.
+  `InnerPoint`, `InnerStick` and the independent `RawPoint` overlay select
+  real observations, using the observation table's IDs or local slots.
+  `Mean`, `Extrema`, `Median` and inner boxes retain the source of the
+  corresponding measurement. `Quantile` identifies a requested probability
+  by `MemberKey::level(p).group(key)`; distinct probabilities must not be
+  joined by a tolerance. An inner quartile uses the supplied summary or the
+  original sample. The median uses `Median`.
+- **Ridgeline baselines**: each series in a category shares that category's
+  measured baseline. Project the density on X and the category or physical
+  position on Y. The peak height in slots is `1 / (1 - overlap)`, with
+  `0 <= overlap < 1` and default `0.5`. Order overlapping fills by their
+  on-screen baselines. Clip the resulting physical polygon to both windows
+  and breaks on either axis. Visible pieces identify one source group;
+  the gap has no pick geometry. A large common offset must not change
+  whether a representable polygon has nonzero area.
 Group counts,
 summaries and observations retain their own member domains and complete original
 category, series and applicable facet keys.

@@ -8,14 +8,12 @@
 //! painter's order, and `ElementRole::DensityFill` emission.
 
 use std::cmp::Reverse;
-use std::sync::Arc;
 
 use num_bigint::BigInt;
 
 use crate::builder::PlotDescription;
 use crate::coordinates::scale::{clip_polygon_axis, split_polygon_by_breaks};
-use crate::data::{GroupKey, SourceRows};
-use crate::elements::{primary_emit::PrimaryMarkTag, ElementRole};
+use crate::elements::ElementRole;
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::layout::Layout;
 use crate::numeric::binary::BinarySum;
@@ -72,32 +70,6 @@ fn has_positive_area(points: &[[f64; 2]]) -> crate::Result<bool> {
     Ok(twice_area.finish() != BigInt::ZERO)
 }
 
-fn profile_member_rows(
-    chart: &PlotDescription,
-    profile: &crate::plots::violin::PreparedViolinProfile,
-    is_supplied: bool,
-) -> crate::Result<Option<Arc<SourceRows>>> {
-    if !is_supplied {
-        let Some(obs) = &profile.observations else {
-            return Ok(None);
-        };
-        if obs.is_empty() {
-            return Ok(None);
-        }
-        let rows = SourceRows::new(obs.iter().map(|o| o.alpha.source_row))?;
-        return Ok(Some(crate::data::source::source_arc(rows)?));
-    }
-    if profile.source_rows.is_empty() {
-        return Ok(None);
-    }
-    let mapped = if let Some(map) = chart.source_row_map() {
-        map.select(&profile.source_rows)?
-    } else {
-        SourceRows::new(profile.source_rows.iter().copied())?
-    };
-    Ok(Some(crate::data::source::source_arc(mapped)?))
-}
-
 /// Measure and project ridgeline polygons using the shared `PreparedViolin` profiles.
 #[expect(
     clippy::too_many_lines,
@@ -131,20 +103,7 @@ pub(crate) fn measure_marks(
     )?;
 
     let proj = &layout.projection;
-    let sources = crate::input::samples::SampleSources::for_picking(context)?;
-    let supplied_curves = if prepared.supplied.is_some() {
-        crate::plots::categorical_distribution::picked_role(context, crate::data::DataRole::Curves)?
-    } else {
-        None
-    };
-    let supplied_domain = supplied_curves
-        .as_ref()
-        .map(|value| {
-            value
-                .info()
-                .bound_domain(crate::data::DomainSlot::ProfileCurves)
-        })
-        .transpose()?;
+    let sources = crate::plots::violin::picking::ProfileSources::new(chart, context)?;
     let (x_lo, x_hi) = (
         proj.x_range().0.min(proj.x_range().1),
         proj.x_range().0.max(proj.x_range().1),
@@ -188,12 +147,6 @@ pub(crate) fn measure_marks(
 
     for (idx, y_base_phys) in order {
         let profile = &prepared.profiles[idx];
-        let is_supplied = prepared.supplied.is_some();
-        if is_supplied {
-            payload.supplied_profile_aggregate(chart, &profile.source_rows, supplied_domain)?;
-        } else if let Some(obs) = &profile.observations {
-            payload.aggregate(chart, sources.as_ref(), obs)?;
-        }
         if profile.grid.len() < 2 {
             continue;
         }
@@ -224,15 +177,7 @@ pub(crate) fn measure_marks(
                 .get_density_area()
                 .backend_style(color),
         );
-        let gk = Some(if let Some(profiles) = &prepared.supplied {
-            profiles.groups().keys()[profile.source_rows[0]].clone()
-        } else if let Some(sk) = &profile.series_key {
-            GroupKey::tuple([profile.category_key.clone(), sk.clone()])
-        } else {
-            GroupKey::single(profile.category_key.clone())
-        });
-        let member_rows = profile_member_rows(chart, profile, is_supplied)?;
-
+        let (tag, _) = sources.body(profile, ElementRole::DensityFill)?;
         let mut face = Vec::new();
         crate::data::source::reserve_source(&mut face, profile.grid.len() + 2)?;
         for (&gx, &q) in profile.grid.iter().zip(&profile.display_widths) {
@@ -281,9 +226,7 @@ pub(crate) fn measure_marks(
                 "ridgeline polygon support",
             )?;
 
-            let mut tag = PrimaryMarkTag::role(ElementRole::DensityFill).with_group(gk.clone());
-            tag.member_rows.clone_from(&member_rows);
-            payload.polygon_tagged(pts, fill.clone(), tag)?;
+            payload.polygon_tagged(pts, fill.clone(), tag.clone())?;
         }
     }
 
