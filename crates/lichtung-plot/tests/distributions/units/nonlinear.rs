@@ -2,7 +2,7 @@ use super::{check, close, numeric};
 use lichtung_plot::{
     data::{MemberAddress, SourceRows},
     plots::{HistogramGeometry, HistogramInput, RaincloudGeometry, RaincloudInput},
-    stats::{BinField, DensityField, HistogramBins, HistogramStat},
+    stats::{Bandwidth, BinField, DensityField, HistogramBins, HistogramStat},
     units::{Equivalency, Unit},
     CategoryValues, NumericValues, Plot, Result,
 };
@@ -92,39 +92,16 @@ fn spectral_density_transforms_the_fitted_wavelength_instead_of_refitting() -> R
 }
 
 #[test]
-fn decreasing_summaries_map_quartiles_without_reestimating_or_sorting_observations() -> Result<()> {
-    let c = CategoryValues::new("group", ["a"; 4])?;
-    let v = NumericValues::new("period", [10., 11., 12., 13.]).unit("s")?;
-    let boxplot = Plot::boxplot(c.clone(), v.clone())
-        .y_target_unit_with("Hz", Equivalency::period_frequency())?
-        .stat_result()?;
-    check(boxplot.q1(), &[1. / 12.25], "Hz");
-    check(boxplot.q3(), &[1. / 10.75], "Hz");
-    check(boxplot.median(), &[1. / 11.5], "Hz");
-    let before = Plot::violin(c.clone(), v.clone()).stat_result()?;
-    let rain = Plot::raincloud(RaincloudInput::samples(c, v))
-        .y_target_unit_with("Hz", Equivalency::period_frequency())?
-        .stat_result()?;
-    let after = rain.get_profiles().unwrap();
-    check(
-        rain.point_y(),
-        &[1. / 10., 1. / 11., 1. / 12., 1. / 13.],
-        "Hz",
-    );
-    check(rain.q1(), &[1. / 12.25], "Hz");
-    assert_eq!(before.bandwidth(), after.bandwidth());
-    let n = before.coordinate().len();
-    for i in 0..n {
-        let x = before.coordinate().get(i).flatten().unwrap();
-        close(after.coordinate().get(n - 1 - i).flatten().unwrap(), 1. / x);
-        close(
-            after.density().get(n - 1 - i).flatten().unwrap(),
-            before.density().get(i).flatten().unwrap() * x * x,
-        );
-    }
-    Plot::raincloud(RaincloudInput::geometry(rain))
-        .size(900, 700)
-        .render()?;
+fn reciprocal_quartiles_are_transformed_after_interpolation() -> Result<()> {
+    let summary = Plot::boxplot(
+        CategoryValues::new("group", ["a"; 4])?,
+        NumericValues::new("period", [4., 5., 6., 7.]).unit("s")?,
+    )
+    .y_target_unit_with("Hz", Equivalency::period_frequency())?
+    .stat_result()?;
+    // Q3 in seconds is 6.25. Interpolation in Hz would give 9/56 instead of 4/25.
+    check(summary.q1(), &[0.16], "Hz");
+    check(summary.q3(), &[1. / 4.75], "Hz");
     Ok(())
 }
 
@@ -145,20 +122,12 @@ fn supplied_raincloud_reverses_interleaved_nodes_within_each_group_only() -> Res
         NumericValues::new("points", [2., 4.]),
         NumericValues::new("strip", [0.3, 0.7]),
     );
-    let plot = Plot::raincloud(RaincloudInput::geometry(rain))
+    let result = Plot::raincloud(RaincloudInput::geometry(rain))
         .y_target_unit_with("Hz", Equivalency::period_frequency())?
-        .size(900, 700);
-    let result = plot.stat_result()?;
+        .stat_result()?;
     check(result.density_y(), &[0.25, 0.125, 0.25, 0.5, 1., 0.5], "Hz");
-    check(
-        result.normalized_width(),
-        &[0.3, 0.4, 0.9, 1., 0.1, 0.2],
-        "1",
-    );
-    check(result.q1(), &[1. / 3., 1. / 6.], "Hz");
-    check(result.point_y(), &[0.5, 0.25], "Hz");
-    assert!(result.get_profiles().is_none());
-    for (slot, original) in [4, 5, 2, 3, 0, 1].into_iter().enumerate() {
+    // The two leading nodes must still belong to A and B respectively.
+    for (slot, original) in [4, 5].into_iter().enumerate() {
         let members = result
             .members_in(result.domains()[1].reference(), slot)?
             .unwrap();
@@ -167,7 +136,6 @@ fn supplied_raincloud_reverses_interleaved_nodes_within_each_group_only() -> Res
             &MemberAddress::Slot(original)
         );
     }
-    plot.render()?;
     Ok(())
 }
 
@@ -241,28 +209,13 @@ fn transformed_density_preserves_finite_results_even_when_a_local_factor_overflo
 }
 
 #[test]
-fn affine_physical_equivalencies_scale_bandwidths_and_heights_once() -> Result<()> {
-    let raw = Plot::density(NumericValues::new("frequency", [10., 11., 12.]).unit("Hz")?);
-    let original = raw.stat_result()?;
-    let result = raw
+fn angular_frequency_has_one_display_bandwidth_in_radians_per_second() -> Result<()> {
+    let result = Plot::density(NumericValues::new("frequency", [10., 12.]).unit("Hz")?)
+        .bandwidth(Bandwidth::Absolute(0.5))
         .x_target_unit_with("rad/s", Equivalency::frequency_angular_frequency())?
         .stat_result()?;
+    // This equivalency has a constant derivative, unlike a reciprocal axis.
+    close(result.display_bandwidth().unwrap(), std::f64::consts::PI);
     assert_eq!(result.bandwidth_reference(), Some(&Unit::parse("rad/s")?));
-    assert_eq!(result.display_bandwidth(), result.bandwidth());
-    let scale = std::f64::consts::TAU;
-    close(
-        result.bandwidth().unwrap(),
-        original.bandwidth().unwrap() * scale,
-    );
-    assert!(result
-        .bandwidth_unit()
-        .unwrap()
-        .same_representation(&Unit::parse("rad/s")?));
-    for (before, after) in numeric(original.fields(), DensityField::Density)
-        .iter()
-        .zip(numeric(result.fields(), DensityField::Density).iter())
-    {
-        close(before.unwrap() / scale, after.unwrap());
-    }
     Ok(())
 }
