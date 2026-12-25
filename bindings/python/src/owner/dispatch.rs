@@ -77,14 +77,14 @@ macro_rules! numeric_kinds {
         $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, Line, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Bar, StackedBar, Boxplot, Boxenplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Drawing, HorizontalBar, StackedHorizontalBar,
-            PointInterval, Dumbbell, Beeswarm], $($args)*)
+            PointInterval, Dumbbell, Beeswarm, Ridgeline], $($args)*)
     };
 }
 
 macro_rules! position_kinds {
     ($consumer:ident, $native:expr, $($args:tt)*) => {
         $consumer!($native, [Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
-            Boxplot, Boxenplot, Violin, Raincloud, Beeswarm, Strip, PointInterval, Dumbbell], $($args)*)
+            Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Beeswarm, Strip, PointInterval, Dumbbell], $($args)*)
     };
 }
 

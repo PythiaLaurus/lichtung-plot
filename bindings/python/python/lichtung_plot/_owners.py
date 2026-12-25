@@ -4955,7 +4955,7 @@ class Violin(
 
 
 class Ridgeline(
-    _KernelDensity, _NumericX, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
+    _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -7153,6 +7153,7 @@ def ridgeline(
     series: _CategoryInput | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
     overlap: float = 0.5,
     normalization: Literal["width", "area", "count"] = "area",
 ) -> Ridgeline: ...
@@ -7161,6 +7162,7 @@ def ridgeline(
 @overload
 def ridgeline(
     *, curves: DensityProfiles,
+    native_scale: bool = False,
     overlap: float = 0.5,
     normalization: Literal["width", "area", "count"] = "area",
 ) -> Ridgeline: ...
@@ -7171,6 +7173,7 @@ def ridgeline(
     data: _DataSource | None = None, *, category: _PositionColumn,
     coordinate: _NumericInput, density: _NumericInput,
     series: _CategoryInput | None = None,
+    native_scale: bool = False,
     overlap: float = 0.5,
     normalization: Literal["width", "area", "count"] = "area",
 ) -> Ridgeline: ...
@@ -7186,6 +7189,7 @@ def ridgeline(
     density: _NumericInput = _NO_BAR_VALUE,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
+    native_scale: bool = False,
     overlap: float = 0.5,
     normalization: Literal["width", "area", "count"] = "area",
 ) -> Ridgeline:
@@ -7212,6 +7216,8 @@ def ridgeline(
         plot = Ridgeline._from_owner(_native._PlotOwner.ridgeline(
             data, category=category, value=value, series=series,
         )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    if native_scale:
+        plot.native_scale(True)
     if overlap != 0.5:
         plot.overlap(overlap)
     if normalization != "area":

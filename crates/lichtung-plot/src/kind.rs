@@ -198,7 +198,7 @@ capabilities! {
     NumericY, "Plots that can expose a numeric vertical axis." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Bar, StackedBar,
         Boxplot, Boxenplot, Violin, Raincloud, Regression, Marginal, Drawing,
-        HorizontalBar, StackedHorizontalBar, PointInterval, Dumbbell, Beeswarm,
+        HorizontalBar, StackedHorizontalBar, PointInterval, Dumbbell, Beeswarm, Ridgeline,
     ];
     CategoricalX, "Plots that can select horizontal categorical labels; Trajectory, Step and SummaryLine check their actual axis." => [
         Rugplot, Step, SummaryLine, Trajectory, Stem, Strip, Interaction, Heatmap, Bar, StackedBar, Boxplot, Boxenplot, Violin, Raincloud, Drawing,
@@ -216,7 +216,7 @@ capabilities! {
     ];
     HeatmapOptions, "Heatmap-specific configuration." => [Heatmap];
     NativeScale, "Plots that can position groups at original measured or temporal coordinates." => [
-        Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin,
+        Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
         Raincloud, Beeswarm, Strip, PointInterval, Dumbbell,
     ];
     CategoryOrder, "Plots that consume one primary categorical order." => [

@@ -72478,7 +72478,6 @@
                         "interaction_connectors",
                         "point_outline_visible",
                         "heatmap_layout",
-                        "native_scale",
                         "category_order",
                         "x_order",
                         "y_order",
@@ -73031,8 +73030,495 @@
                         "analysis_unit": {
                           "$ref": "#/$defs/ScientificUnit"
                         },
+                        "breaks": {
+                          "items": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
                         "category_labels": {
                           "$ref": "#/$defs/CategoryLabelSelection"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
+                        "format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "minor_ticks": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count": {
+                              "maximum": 20,
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "enum": [
+                                "none",
+                                "automatic",
+                                "subdivisions",
+                                "log_subdivisions",
+                                "positions"
+                              ],
+                              "type": "string"
+                            },
+                            "positions": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "type": "array"
+                            },
+                            "show_labels": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
+                        },
+                        "reversed": {
+                          "$ref": "#/$defs/bool"
+                        },
+                        "scale": {
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "linear",
+                                "log10",
+                                "logit"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "log"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "base"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "symlog"
+                                },
+                                "linscale": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "linthresh": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linthresh"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "asinh"
+                                },
+                                "linear_width": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linear_width"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
+                        },
+                        "ticks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "label": {
+                                "$ref": "#/$defs/TextContent"
+                              },
+                              "position": {
+                                "oneOf": [
+                                  {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "date": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "date"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "fold": {
+                                        "$ref": "#/$defs/Option_u32"
+                                      },
+                                      "offset_seconds": {
+                                        "$ref": "#/$defs/Option_i32"
+                                      },
+                                      "timestamp": {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      "timezone": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/String"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "offset_seconds": {
+                                                "$ref": "#/$defs/i32"
+                                              }
+                                            },
+                                            "required": [
+                                              "offset_seconds"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "timestamp"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "duration_ns": {
+                                        "pattern": "^-?[0-9]+$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "duration_ns"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "position",
+                              "label"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "time_generation": {
+                          "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
+                          "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
+                            "elapsed_ns": {
+                              "pattern": "^[1-9][0-9]*$",
+                              "type": "string"
+                            },
+                            "format": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "context_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 0,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "kind": {
+                                      "const": "concise"
+                                    },
+                                    "locale": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "show_context": {
+                                      "type": "boolean"
+                                    },
+                                    "zero_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "enum": [
+                                "automatic",
+                                "calendar",
+                                "elapsed"
+                              ],
+                              "type": "string"
+                            },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
+                            "step": {
+                              "maximum": 4294967295,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "enum": [
+                                "year",
+                                "quarter",
+                                "month",
+                                "week",
+                                "day",
+                                "hour",
+                                "minute",
+                                "second"
+                              ],
+                              "type": "string"
+                            },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
+                            "zone": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "maximum": 86399,
+                                  "minimum": -86399,
+                                  "type": "integer"
+                                }
+                              ]
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
+                          },
+                          "type": "object"
+                        },
+                        "window": {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "date": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "date"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fold": {
+                                    "$ref": "#/$defs/Option_u32"
+                                  },
+                                  "offset_seconds": {
+                                    "$ref": "#/$defs/Option_i32"
+                                  },
+                                  "timestamp": {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  "timezone": {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "offset_seconds": {
+                                            "$ref": "#/$defs/i32"
+                                          }
+                                        },
+                                        "required": [
+                                          "offset_seconds"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "timestamp"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "duration_ns": {
+                                    "pattern": "^-?[0-9]+$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "duration_ns"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
                         }
                       },
                       "required": [],
@@ -94824,6 +95310,40 @@
                         },
                         {
                           "$ref": "#/$defs/ExactTickStyle"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "time_generation": {
+                              "$ref": "#/$defs/TimeTickStyle"
+                            }
+                          },
+                          "required": [
+                            "time_generation"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "y": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "time_generation": {
+                              "$ref": "#/$defs/TimeTickStyle"
+                            }
+                          },
+                          "required": [
+                            "time_generation"
+                          ],
+                          "type": "object"
                         }
                       ]
                     }
@@ -101763,6 +102283,40 @@
                         },
                         {
                           "$ref": "#/$defs/ExactTickStyle"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "time_generation": {
+                              "$ref": "#/$defs/TimeTickStyle"
+                            }
+                          },
+                          "required": [
+                            "time_generation"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "y": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "time_generation": {
+                              "$ref": "#/$defs/TimeTickStyle"
+                            }
+                          },
+                          "required": [
+                            "time_generation"
+                          ],
+                          "type": "object"
                         }
                       ]
                     }

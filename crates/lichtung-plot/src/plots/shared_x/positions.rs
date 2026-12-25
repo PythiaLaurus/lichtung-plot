@@ -290,8 +290,13 @@ impl NativePositions {
                 }
             }
         }
+        let upper_pad = if chart.kind() == crate::plots::PlotKind::Ridgeline {
+            (chart.ridgeline_spec().peak_height() * 1.05 * slots.step).max(half)
+        } else {
+            half
+        };
         let mut lower = slots.scale.inverse(lo - half)?;
-        let mut upper = slots.scale.inverse(hi + half)?;
+        let mut upper = slots.scale.inverse(hi + upper_pad)?;
         if let Some(frame) = frame {
             let (min, max) = frame.display_extent()?;
             lower = lower.min(min);
