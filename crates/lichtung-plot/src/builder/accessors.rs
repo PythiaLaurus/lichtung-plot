@@ -2958,9 +2958,15 @@ impl PlotDescription {
 
     /// Neutral LinePath and Trajectory use hue only for point paint.
     pub(crate) fn line_uses_hue_partition(&self) -> bool {
-        matches!(self.kind(), PlotKind::Line | PlotKind::Step)
-            || (self.kind() == PlotKind::LinePath
-                && self.line_path_style_spec() == LinePathStyle::Hue)
+        matches!(
+            self.kind(),
+            PlotKind::Line
+                | PlotKind::Step
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
+        ) || (self.kind() == PlotKind::LinePath
+            && self.line_path_style_spec() == LinePathStyle::Hue)
     }
 
     /// Actual connection dimensions, in ElementInfo order. A constructor
@@ -2981,7 +2987,12 @@ impl PlotDescription {
     pub(crate) fn line_group_domain(&self) -> Option<Arc<crate::data::group_key::LineGroupDomain>> {
         if !matches!(
             self.kind(),
-            PlotKind::Line | PlotKind::Step | PlotKind::LinePath
+            PlotKind::Line
+                | PlotKind::Step
+                | PlotKind::LinePath
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
         ) {
             return None;
         }

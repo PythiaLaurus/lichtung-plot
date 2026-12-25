@@ -1027,7 +1027,12 @@ fn primary_group_columns(
 ) {
     if matches!(
         desc.kind(),
-        PlotKind::Line | PlotKind::Step | PlotKind::LinePath
+        PlotKind::Line
+            | PlotKind::Step
+            | PlotKind::LinePath
+            | PlotKind::Area
+            | PlotKind::Ribbon
+            | PlotKind::FillBetween
     ) {
         let (hue, group) = desc.line_group_columns();
         return (hue, group, None);
