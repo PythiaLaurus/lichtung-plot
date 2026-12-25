@@ -643,6 +643,15 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a standalone one-dimensional rugplot with one marginal tick per observation.
+    #[must_use]
+    pub fn rugplot(value: impl Into<AxisValues>) -> Plot<crate::kind::Rugplot> {
+        Self::new(PlotInput::Rugplot {
+            values: value.into(),
+            side: crate::coordinates::AxisSide::Bottom,
+        })
+    }
+
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {

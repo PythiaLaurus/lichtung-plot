@@ -73,6 +73,9 @@ const FIELDS: &[&str] = &[
     "stairs_orientation",
     "stairs_fill",
     "stairs_close_chord",
+    "rug_side",
+    "rug_length",
+    "rug_baseline",
     "interaction_connectors",
     "waterfall_connectors",
     "waterfall_terminal_total",
@@ -186,6 +189,23 @@ fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
         &payload.stairs_close_chord,
         &false,
     );
+    if description.kind() == PlotKind::Rugplot {
+        authored(
+            fields,
+            "rug_side",
+            &description.rug_side_spec(),
+            &crate::coordinates::AxisSide::Bottom,
+        );
+        if let Some(length) = &payload.rug_length {
+            fields.insert("rug_length", length.encode());
+        }
+        authored(
+            fields,
+            "rug_baseline",
+            &payload.rug_baseline,
+            &crate::plots::RugBaseline::default(),
+        );
+    }
 }
 
 fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
@@ -199,6 +219,18 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
     )?;
     let stairs_fill = field(fields, "stairs_fill", Some(false))?;
     let stairs_close_chord = field(fields, "stairs_close_chord", Some(false))?;
+    let rug_side = field(
+        fields,
+        "rug_side",
+        Some(crate::coordinates::AxisSide::Bottom),
+    )?;
+    let rug_length: Option<crate::theme::RelativeSpacing> =
+        field(fields, "rug_length", Some(None))?;
+    let rug_baseline = field(
+        fields,
+        "rug_baseline",
+        Some(crate::plots::RugBaseline::default()),
+    )?;
     Ok(Box::new(move |description| {
         description.line_path_style = line_path_style;
         description.line_connection = connection.map(Box::new);
@@ -207,6 +239,13 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
         payload.stairs_orientation = stairs_orientation;
         payload.stairs_fill = stairs_fill;
         payload.stairs_close_chord = stairs_close_chord;
+        if let PlotInput::Rugplot { side, .. } = Arc::make_mut(&mut payload.input) {
+            crate::plots::rugplot::validate_rug_length(rug_length.as_ref())?;
+            rug_baseline.validate()?;
+            *side = rug_side;
+            payload.rug_length = rug_length;
+            payload.rug_baseline = rug_baseline;
+        }
         Ok(())
     }))
 }
@@ -1108,6 +1147,9 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "stairs_orientation",
             "stairs_fill",
             "stairs_close_chord",
+            "rug_side",
+            "rug_length",
+            "rug_baseline",
             "interaction_connectors",
             "waterfall_connectors",
             "waterfall_terminal_total",

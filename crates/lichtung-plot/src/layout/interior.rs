@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
+    StandardCoordinate { Scatter, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -188,6 +188,7 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Histogram => crate::plots::histogram::measure_marks(context, request, layout),
         PlotKind::Density => crate::plots::density::measure_marks(context, request, layout),
         PlotKind::Ecdf => crate::plots::ecdf::measure_marks(context, request, layout),
+        PlotKind::Rugplot => crate::plots::rugplot::measure_marks(plot, context, request, layout),
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
         }
@@ -358,6 +359,9 @@ impl PlotDescription {
                 registered, theme,
             )?),
             PlotKind::Ecdf => Some(crate::plots::ecdf::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Rugplot => Some(crate::plots::rugplot::intrinsic_body_minimum(
                 registered, theme,
             )?),
             PlotKind::Stairs => Some(crate::plots::stairs::intrinsic_body_minimum(
@@ -716,6 +720,7 @@ pub(crate) enum MarkPayload {
     Histogram(crate::plots::histogram::HistogramPayload),
     Density(crate::plots::density::DensityPayload),
     Ecdf(crate::plots::ecdf::EcdfPayload),
+    Rugplot(crate::plots::rugplot::RugplotPayload),
     Stackplot(crate::plots::stackplot::StackPayload),
     Stairs(crate::plots::stairs::StairsPayload),
     Qq(crate::plots::qq::QqPayload),
@@ -780,6 +785,7 @@ impl SelectedMarkPlan {
             MarkPayload::Histogram(payload) => payload.draw(backend),
             MarkPayload::Density(payload) => payload.draw(backend),
             MarkPayload::Ecdf(payload) => payload.draw(backend),
+            MarkPayload::Rugplot(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
             MarkPayload::Stairs(payload) => payload.draw(backend),
             MarkPayload::SummaryLine(payload) => payload.draw(backend),

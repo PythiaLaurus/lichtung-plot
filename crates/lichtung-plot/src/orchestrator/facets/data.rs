@@ -228,6 +228,7 @@ pub(super) fn parent_orders(
         PlotKind::Histogram
             | PlotKind::Density
             | PlotKind::Ecdf
+            | PlotKind::Rugplot
             | PlotKind::Line
             | PlotKind::Stem
             | PlotKind::SummaryLine

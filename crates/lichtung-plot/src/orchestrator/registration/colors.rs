@@ -109,6 +109,7 @@ impl CategoricalBinding {
                 | PlotKind::Histogram
                 | PlotKind::Density
                 | PlotKind::Ecdf
+                | PlotKind::Rugplot
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud

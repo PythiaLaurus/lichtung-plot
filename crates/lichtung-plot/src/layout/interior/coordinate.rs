@@ -390,6 +390,10 @@ pub(crate) fn projection_for_panel(
 }
 
 impl InteriorRoute {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates coordinate orientation and measures panel layout together"
+    )]
     pub(crate) fn measure(
         self,
         plot: &PlotDescription,
@@ -406,6 +410,10 @@ impl InteriorRoute {
                     plot.stem_orientation_spec() == crate::coordinates::Orientation::Vertical,
                 );
                 inputs.categories(value_side).is_none()
+            }
+            Self::StandardCoordinate(StandardCoordinate::Rugplot) => {
+                let perp_side = 1 - crate::plots::rugplot::value_axis_index(plot.rug_side_spec());
+                inputs.categories(perp_side).is_none()
             }
             Self::StandardCoordinate(family) => {
                 !inputs.logarithmic()

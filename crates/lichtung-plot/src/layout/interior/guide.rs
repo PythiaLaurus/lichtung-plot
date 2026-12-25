@@ -153,6 +153,10 @@ fn family_marks<'a, T>(
 
 /// Scientific color membership is independent of guide visibility, display
 /// aliases and eventual section projection. No body probe participates.
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects observed categorical color keys across all native plot families"
+)]
 pub(crate) fn observed_color_levels(
     chart: &crate::builder::PlotDescription,
     panels: &[PlotRegistrationBuild<'_>],
@@ -229,6 +233,11 @@ pub(crate) fn observed_color_levels(
                 }
             }
             F::Stem(marks) => {
+                for value in marks.color_keys() {
+                    include(value)?;
+                }
+            }
+            F::Rugplot(marks) => {
                 for value in marks.color_keys() {
                     include(value)?;
                 }
@@ -311,6 +320,15 @@ pub(crate) fn guide_sources(
         PlotKind::Stem => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Stem(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            let order = marks.group_order(binding)?;
+            marks.guide_entries_in_order(chart, binding, theme, operation, &order)
+        }
+        PlotKind::Rugplot => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Rugplot(marks) => Some(marks),
                 _ => None,
             })?;
             let binding = categorical.expect("prepared color binding");
@@ -795,6 +813,7 @@ fn append_added_layer_guide_keys(
                     | PlotKind::Histogram
                     | PlotKind::Density
                     | PlotKind::Ecdf
+                    | PlotKind::Rugplot
             ),
             AddedLayerContent::Authored(layer) => layer.elements.iter().any(|el| {
                 matches!(
@@ -1099,6 +1118,7 @@ pub(crate) fn alpha_sources(
         PlotKind::SummaryLine => standard!(F::SummaryLine(marks) => marks),
         PlotKind::Density => standard!(F::Density(marks) => marks),
         PlotKind::Ecdf => standard!(F::Ecdf(marks) => marks),
+        PlotKind::Rugplot => standard!(F::Rugplot(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),
         PlotKind::Dumbbell => standard!(F::Dumbbell(marks) => marks),

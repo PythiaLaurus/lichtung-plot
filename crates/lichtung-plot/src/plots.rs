@@ -44,6 +44,7 @@ pub use position::{
 pub(crate) mod qq;
 pub use qq::ProbabilityPlotResult;
 pub(crate) mod regression;
+pub(crate) mod rugplot;
 pub(crate) mod scatter;
 pub(crate) mod shared_x;
 pub(crate) mod stack;
@@ -69,7 +70,7 @@ pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, CoefficientInput, DumbbellEndpoints,
     EcdfStat, EcdfTail, GapPolicy, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation,
     HistogramComposite, HistogramElement, HistogramKde, InteractionStyle, KdeOverlay,
-    LabelEndpoints, LinePathStyle, MarkWidth, PlotKind, QqLine, RawOverlay, Side, StemHead,
-    StepWhere, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels,
-    WaterfallMeasure, WidthUnit,
+    LabelEndpoints, LinePathStyle, MarkWidth, PlotKind, QqLine, RawOverlay, RugBaseline, Side,
+    StemHead, StepWhere, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine,
+    WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

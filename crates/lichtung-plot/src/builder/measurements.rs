@@ -146,6 +146,14 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => [position.as_numeric(), Some(value)],
                 crate::coordinates::Orientation::Horizontal => [Some(value), position.as_numeric()],
             },
+            P::Rugplot { values, side } => match side {
+                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => {
+                    [values.as_numeric(), None]
+                }
+                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => {
+                    [None, values.as_numeric()]
+                }
+            },
             P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],

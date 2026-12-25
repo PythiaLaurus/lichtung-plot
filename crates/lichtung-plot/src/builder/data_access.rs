@@ -1224,6 +1224,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::StackedHorizontalBar
                 | crate::plots::PlotKind::Stairs
                 | crate::plots::PlotKind::Stem
+                | crate::plots::PlotKind::Rugplot
         ) {
             return;
         }
@@ -1394,6 +1395,7 @@ impl<'a> RoleInventory<'a> {
                     self.numeric(Role::Weights, weights);
                 }
             }
+            PlotInput::Rugplot { values, .. } => self.axis(Role::Value, values),
             PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {
                 estimate,

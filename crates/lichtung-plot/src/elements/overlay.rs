@@ -839,6 +839,10 @@ impl AxisDomainKind {
 }
 
 /// Determine `[x_domain, y_domain]` for any [`PlotDescription`] across all `PlotKind`s.
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive plot-input axis domain kind dispatch"
+)]
 pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind; 2] {
     if let Some((values, side)) = desc.native_positions() {
         let mut domains = [AxisDomainKind::Numeric, AxisDomainKind::Numeric];
@@ -877,6 +881,17 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             match orientation {
                 crate::coordinates::Orientation::Vertical => [pos, AxisDomainKind::Numeric],
                 crate::coordinates::Orientation::Horizontal => [AxisDomainKind::Numeric, pos],
+            }
+        }
+        PlotInput::Rugplot { values, side } => {
+            let val = AxisDomainKind::from_axis_values(values);
+            match side {
+                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => {
+                    [val, AxisDomainKind::Numeric]
+                }
+                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => {
+                    [AxisDomainKind::Numeric, val]
+                }
             }
         }
         PlotInput::SummaryLine { x, .. } => {

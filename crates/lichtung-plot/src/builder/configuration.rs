@@ -4036,6 +4036,68 @@ impl Plot<crate::kind::Stem> {
     }
 }
 
+impl Plot<crate::kind::Rugplot> {
+    /// Select which panel edge hosts the rug ticks (`Bottom` by default).
+    #[must_use]
+    pub fn side(mut self, side: crate::coordinates::AxisSide) -> Self {
+        if let PlotInput::Rugplot { side: current, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = side;
+        }
+        self
+    }
+
+    /// Read the authored rug edge without preparing the plot.
+    #[must_use]
+    pub fn get_side(&self) -> crate::coordinates::AxisSide {
+        self.description.rug_side_spec()
+    }
+
+    /// Set the tick length as a fraction of the perpendicular panel extent.
+    ///
+    /// Pass `None` (or call [`Self::clear_length`]) to use the active theme's
+    /// `marks.extents.sampled_rug_height` fraction.
+    #[must_use]
+    pub fn length(mut self, length: impl Into<Option<crate::theme::RelativeSpacing>>) -> Self {
+        self.description.payload_mut().rug_length = length.into();
+        self
+    }
+
+    /// Read the explicit tick length fraction, or `None` when using the theme default.
+    #[must_use]
+    pub fn get_length(&self) -> Option<&crate::theme::RelativeSpacing> {
+        self.description.rug_length_spec()
+    }
+
+    /// Restore the theme default tick length (`marks.extents.sampled_rug_height`).
+    #[must_use]
+    pub fn clear_length(mut self) -> Self {
+        self.description.payload_mut().rug_length = None;
+        self
+    }
+
+    /// Set the perpendicular baseline anchor (`RugBaseline::Edge` by default).
+    #[must_use]
+    pub fn baseline(mut self, baseline: crate::plots::RugBaseline) -> Self {
+        self.description.payload_mut().rug_baseline = baseline;
+        self
+    }
+
+    /// Read the authored rug baseline without preparing the plot.
+    #[must_use]
+    pub fn get_baseline(&self) -> crate::plots::RugBaseline {
+        self.description.rug_baseline_spec()
+    }
+
+    /// Restore the default panel-edge baseline (`RugBaseline::Edge`).
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.description.payload_mut().rug_baseline = crate::plots::RugBaseline::Edge;
+        self
+    }
+}
+
 impl Plot<crate::kind::Coefficient> {
     /// Set the scientific reference/null line.
     #[must_use]

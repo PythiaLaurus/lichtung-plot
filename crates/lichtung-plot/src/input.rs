@@ -548,6 +548,10 @@ pub(crate) enum PlotInput {
         values: NumericValues,
         weights: Option<NumericValues>,
     },
+    Rugplot {
+        values: AxisValues,
+        side: crate::coordinates::AxisSide,
+    },
     Qq {
         values: NumericValues,
     },
@@ -778,6 +782,7 @@ impl PlotInput {
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => x.len(),
             Self::Stem { position, .. } => position.len(),
+            Self::Rugplot { values, .. } => values.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -833,6 +838,12 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => position.raw_name(),
                 crate::coordinates::Orientation::Horizontal => value.raw_name(),
             }),
+            Self::Rugplot { values, side } => match side {
+                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => {
+                    Some(values.raw_name())
+                }
+                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => None,
+            },
             Self::Dumbbell {
                 category: condition,
                 ..
@@ -891,6 +902,12 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => value.raw_name(),
                 crate::coordinates::Orientation::Horizontal => position.raw_name(),
             }),
+            Self::Rugplot { values, side } => match side {
+                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => {
+                    Some(values.raw_name())
+                }
+                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => None,
+            },
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::Stairs { values, .. } => Some(values.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {
