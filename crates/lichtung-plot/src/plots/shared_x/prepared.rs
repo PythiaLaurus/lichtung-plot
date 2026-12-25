@@ -378,6 +378,11 @@ fn install_distribution_colors_and_axes(
         {
             Some(boxplot.category_keys.as_slice())
         }
+        crate::plots::categorical_distribution::PreparedDistribution::Boxenplot(boxen)
+            if !boxen.category_keys.is_empty() && boxen.category_keys.len() == categories.len() =>
+        {
+            Some(boxen.category_keys.as_slice())
+        }
         _ => None,
     };
     if let Some(cat_keys) = supplied_cat_keys {

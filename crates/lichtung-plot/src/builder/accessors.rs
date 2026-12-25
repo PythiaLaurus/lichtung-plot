@@ -3331,6 +3331,7 @@ impl PlotDescription {
                         | crate::plots::PlotKind::StackedBar
                         | crate::plots::PlotKind::StackedHorizontalBar
                         | crate::plots::PlotKind::Boxplot
+                        | crate::plots::PlotKind::Boxenplot
                         | crate::plots::PlotKind::Violin
                         | crate::plots::PlotKind::Raincloud
                 ) {

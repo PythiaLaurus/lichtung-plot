@@ -4668,6 +4668,7 @@ impl Plot<crate::kind::Boxenplot> {
             crate::input::Positions::new(summary.get_centers().groups().columns()[0].clone());
         self.description.payload_mut().input =
             std::sync::Arc::new(crate::input::PlotInput::BoxenplotSummary { summary, category });
+        self.description.renew_role(crate::data::DataRole::Summary);
         self.description
             .renew_domain(crate::data::DomainSlot::LetterValueCenters);
         self.description
