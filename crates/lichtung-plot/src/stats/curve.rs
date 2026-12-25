@@ -6,8 +6,8 @@ mod sampler;
 use std::sync::Arc;
 
 use crate::data::{
-    DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, MemberAddress, RawKey,
-    SourceMembers,
+    DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, ExactInteger, MemberAddress,
+    RawKey, SourceMembers,
 };
 use crate::elements::{ElementRef, Geometry2D};
 use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
@@ -629,9 +629,9 @@ fn eval_bspline(knots: &[f64], coefficients: &[f64], degree: usize, coord: f64) 
     }
     // Locate knot span `span` such that knots[span] <= coord < knots[span + 1],
     // clamping the right endpoint coord == t_max to the last non-empty span.
-    let span = if coord.total_cmp(&t_max) == std::cmp::Ordering::Equal {
+    let span = if coord.partial_cmp(&t_max) == Some(std::cmp::Ordering::Equal) {
         let mut idx = count - 1;
-        while idx > degree && knots[idx].total_cmp(&t_max) == std::cmp::Ordering::Equal {
+        while idx > degree && knots[idx].partial_cmp(&t_max) == Some(std::cmp::Ordering::Equal) {
             idx -= 1;
         }
         idx
@@ -920,7 +920,7 @@ impl CurveDomain {
     pub fn interval(start: f64, end: f64) -> Result<Self> {
         let start = check_finite(start, "curve domain start")?;
         let end = check_finite(end, "curve domain end")?;
-        if start.total_cmp(&end) == std::cmp::Ordering::Equal {
+        if start.partial_cmp(&end) == Some(std::cmp::Ordering::Equal) {
             return Err(Error::Data(
                 format!("curve domain interval must be non-degenerate; got ({start}, {end})")
                     .into(),
@@ -1060,6 +1060,8 @@ impl From<NumericValues> for CurveDomain {
 
 /// Default fixed sample count for one-dimensional curves (`§19`).
 pub const DEFAULT_CURVE_SAMPLES: usize = 101;
+/// Maximum allowed fixed sample count or adaptive initial segment count.
+pub(crate) const MAX_CURVE_SAMPLES: usize = 1_000_000;
 /// Default initial segments for adaptive curve sampling.
 pub const DEFAULT_ADAPTIVE_INITIAL_SEGMENTS: usize = 16;
 /// Default maximum bisection depth for adaptive curve sampling.
@@ -1167,16 +1169,18 @@ fn check_non_negative(value: f64, role: &str) -> Result<f64> {
 }
 
 impl CurveSampling {
-    /// Uniformly sample `samples` points across the interval (`samples >= 2`).
+    /// Uniformly sample `samples` points across the interval (`2 <= samples <= 1_000_000`).
     pub fn fixed(samples: usize) -> Result<Self> {
-        if samples < 2 {
+        if !(2..=MAX_CURVE_SAMPLES).contains(&samples) {
             return Err(Error::Data(
                 Diagnostic::new(
                     DiagnosticKind::InvalidValue {
-                        value: Some(RawKey::from(i64::try_from(samples).unwrap_or(i64::MAX))),
-                        constraint: "at least 2 fixed curve samples".to_owned(),
+                        value: Some(RawKey::from(ExactInteger::from(samples))),
+                        constraint: format!("fixed curve samples in 2..={MAX_CURVE_SAMPLES}"),
                     },
-                    format!("CurveSampling::fixed requires at least 2 samples; got {samples}"),
+                    format!(
+                        "CurveSampling::fixed requires between 2 and {MAX_CURVE_SAMPLES} samples; got {samples}"
+                    ),
                 )
                 .with_context(ErrorContext::new().with_operation(OperationPhase::Bind)),
             ));
@@ -1222,16 +1226,18 @@ impl CurveSampling {
         }
     }
 
-    /// Set the initial uniform segment count before adaptive refinement (`>= 1`).
+    /// Set the initial uniform segment count before adaptive refinement (`1 <= segments <= 1_000_000`).
     pub fn initial_segments(mut self, segments: usize) -> Result<Self> {
-        if segments == 0 {
+        if !(1..=MAX_CURVE_SAMPLES).contains(&segments) {
             return Err(Error::Data(
                 Diagnostic::new(
                     DiagnosticKind::InvalidValue {
-                        value: Some(RawKey::from(0_i64)),
-                        constraint: "at least 1 initial segment".to_owned(),
+                        value: Some(RawKey::from(ExactInteger::from(segments))),
+                        constraint: format!("initial_segments in 1..={MAX_CURVE_SAMPLES}"),
                     },
-                    "CurveSampling::initial_segments requires at least 1 segment",
+                    format!(
+                        "CurveSampling::initial_segments requires between 1 and {MAX_CURVE_SAMPLES} segments; got {segments}"
+                    ),
                 )
                 .with_context(ErrorContext::new().with_operation(OperationPhase::Bind)),
             ));

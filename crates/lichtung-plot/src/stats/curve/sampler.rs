@@ -1,6 +1,11 @@
 //! Deterministic fixed, explicit-node, and adaptive 1/4–1/2–3/4 shared-node
 //! curve sampling engine for univariate lines and 2D parametric curves (`§19`).
 
+use std::cmp::Ordering;
+
+use num_rational::BigRational;
+use num_traits::{Signed, Zero};
+
 use crate::data::RawKey;
 use crate::elements::{ElementRef, Geometry2D, Path2D};
 use crate::errors::{
@@ -11,13 +16,37 @@ use crate::{BooleanValues, Error, NumericValues, Result};
 
 use super::{
     CurveDomain, CurveSampling, CurveSamplingRepr, Function, ParametricFunction, SampleResult,
-    SampleSegment,
+    SampleSegment, MAX_CURVE_SAMPLES,
 };
 
 #[derive(Debug, Clone, Copy)]
 struct EvaluatedPoint {
     t: f64,
     value: Option<[f64; 2]>,
+}
+
+#[derive(Clone, Copy)]
+struct SampleUnits<'a> {
+    param: Option<&'a Unit>,
+    x: Option<&'a Unit>,
+    y: Option<&'a Unit>,
+}
+
+#[derive(Clone, Copy)]
+struct AdaptiveConfig {
+    atol: [f64; 2],
+    rtol: f64,
+    initial_segments: usize,
+    max_depth: usize,
+    second_derivative_bound: Option<[f64; 2]>,
+}
+
+#[derive(Clone, Copy)]
+struct AdaptiveFrame {
+    left: EvaluatedPoint,
+    right: EvaluatedPoint,
+    known_mid: Option<EvaluatedPoint>,
+    depth: usize,
 }
 
 struct Evaluator<'a, F> {
@@ -38,6 +67,15 @@ where
         }
     }
 
+    fn check_minimum_budget(&self, required: u128) -> Result<()> {
+        if let Some(limit) = self.limit {
+            if required > limit as u128 {
+                return Err(budget_exceeded(required, limit as u128));
+            }
+        }
+        Ok(())
+    }
+
     fn call(&mut self, t: f64) -> Result<Option<[f64; 2]>> {
         crate::operation::checkpoint()?;
         let next = self
@@ -46,19 +84,7 @@ where
             .ok_or_else(|| Error::Render("function evaluation counter overflowed".into()))?;
         if let Some(limit) = self.limit {
             if next > limit {
-                return Err(Error::Data(
-                    Diagnostic::new(
-                        DiagnosticKind::BudgetExceeded {
-                            resource: BudgetResource::FunctionEvaluations,
-                            required: next as u128,
-                            limit: limit as u128,
-                        },
-                        format!(
-                            "curve sampling exceeded function evaluation budget ({limit}); required at least {next} evaluations"
-                        ),
-                    )
-                    .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
-                ));
+                return Err(budget_exceeded(next as u128, limit as u128));
             }
         }
         self.count = next;
@@ -66,6 +92,36 @@ where
         crate::operation::checkpoint()?;
         Ok(value)
     }
+}
+
+fn budget_exceeded(required: u128, limit: u128) -> Error {
+    Error::Data(
+        Diagnostic::new(
+            DiagnosticKind::BudgetExceeded {
+                resource: BudgetResource::FunctionEvaluations,
+                required,
+                limit,
+            },
+            format!(
+                "curve sampling exceeded function evaluation budget ({limit}); required at least {required} evaluations"
+            ),
+        )
+        .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+    )
+}
+
+fn non_convergence(depth: usize, message: String) -> Error {
+    Error::Data(
+        Diagnostic::new(
+            DiagnosticKind::NonConvergence {
+                algorithm: "adaptive_curve_sampling",
+                iterations: depth,
+                reason: NonConvergenceReason::IterationLimit,
+            },
+            message,
+        )
+        .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -90,6 +146,34 @@ impl Mode {
     }
 }
 
+fn finite_cmp(a: f64, b: f64) -> Option<Ordering> {
+    a.partial_cmp(&b)
+}
+
+fn floats_equal(a: f64, b: f64) -> bool {
+    finite_cmp(a, b) == Some(Ordering::Equal)
+}
+
+fn strictly_between(left: f64, mid: f64, right: f64) -> bool {
+    if !mid.is_finite() {
+        return false;
+    }
+    let dir = finite_cmp(left, right);
+    matches!(dir, Some(Ordering::Less | Ordering::Greater))
+        && finite_cmp(left, mid) == dir
+        && finite_cmp(mid, right) == dir
+}
+
+fn can_represent_probes(left: f64, right: f64) -> bool {
+    let mid = left.midpoint(right);
+    if !strictly_between(left, mid, right) {
+        return false;
+    }
+    let q1 = left.midpoint(mid);
+    let q3 = mid.midpoint(right);
+    strictly_between(left, q1, mid) && strictly_between(mid, q3, right)
+}
+
 /// Sample a univariate function `y = f(x)` in source quantity space.
 pub(crate) fn sample_univariate(
     function: &Function,
@@ -107,15 +191,18 @@ pub(crate) fn sample_univariate(
         ));
     }
     let eval = |x: f64| -> Result<Option<[f64; 2]>> { Ok(function.eval(x)?.map(|y| [x, y])) };
+    let units = SampleUnits {
+        param: x_unit,
+        x: x_unit,
+        y: y_unit,
+    };
     sample_curve(
         Mode::Univariate,
         &eval,
         domain,
         sampling,
         resolved_interval,
-        x_unit,
-        x_unit,
-        y_unit,
+        units,
         owner,
     )
 }
@@ -137,52 +224,43 @@ pub(crate) fn sample_parametric(
         ));
     }
     let eval = |t: f64| function.eval(t);
+    let units = SampleUnits {
+        param: parameter_unit,
+        x: x_unit,
+        y: y_unit,
+    };
     sample_curve(
         Mode::Parametric,
         &eval,
         domain,
         sampling,
         None,
-        parameter_unit,
-        x_unit,
-        y_unit,
+        units,
         owner,
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "unified sampling dispatch for explicit nodes, fixed intervals, and adaptive 1/4-1/2-3/4 refinement"
-)]
 fn sample_curve<F>(
     mode: Mode,
     eval: &F,
     domain: &CurveDomain,
     sampling: &CurveSampling,
     resolved_interval: Option<(f64, f64)>,
-    param_unit: Option<&Unit>,
-    x_unit: Option<&Unit>,
-    y_unit: Option<&Unit>,
+    units: SampleUnits<'_>,
     owner: Option<&ElementRef>,
 ) -> Result<SampleResult>
 where
     F: Fn(f64) -> Result<Option<[f64; 2]>>,
 {
     let periodic = domain.is_periodic();
-    let max_evals = sampling.get_max_evals();
-    let mut evaluator = Evaluator::new(eval, max_evals);
+    let mut evaluator = Evaluator::new(eval, sampling.get_max_evals());
     let mut max_depth_reached = 0_usize;
 
     let points: Vec<EvaluatedPoint> = match domain {
         CurveDomain::Nodes { values, .. } => {
             let nodes = validate_nodes(mode, values)?;
-            let mut out = Vec::new();
-            crate::data::source::reserve_source(&mut out, nodes.len())?;
-            for t in nodes {
-                let value = evaluator.call(t)?;
-                out.push(EvaluatedPoint { t, value });
-            }
-            out
+            evaluator.check_minimum_budget(nodes.len() as u128)?;
+            evaluate_grid(&nodes, &mut evaluator)?
         }
         CurveDomain::Interval { start, end, .. } => {
             let (start, end) = validate_interval(mode, *start, *end)?;
@@ -222,9 +300,7 @@ where
         periodic,
         evaluator.count,
         max_depth_reached,
-        param_unit,
-        x_unit,
-        y_unit,
+        units,
         owner,
     )
 }
@@ -261,7 +337,7 @@ fn validate_interval(mode: Mode, start: f64, end: f64) -> Result<(f64, f64)> {
             }
         }
         Mode::Parametric => {
-            if start.total_cmp(&end) == std::cmp::Ordering::Equal {
+            if floats_equal(start, end) {
                 return Err(Error::Data(
                     Diagnostic::new(
                         DiagnosticKind::InvalidValue {
@@ -310,10 +386,10 @@ fn validate_nodes(mode: Mode, values: &NumericValues) -> Result<Vec<f64>> {
         nodes.push(v);
     }
     if matches!(mode, Mode::Univariate) && nodes.len() >= 2 {
-        let mut dir: Option<std::cmp::Ordering> = None;
+        let mut dir: Option<Ordering> = None;
         for pair in nodes.windows(2) {
-            let ord = pair[0].total_cmp(&pair[1]);
-            if ord == std::cmp::Ordering::Equal {
+            let ord = finite_cmp(pair[0], pair[1]).expect("validated finite nodes");
+            if ord == Ordering::Equal {
                 return Err(Error::Data(
                     format!(
                         "line function evaluation nodes must not contain duplicate x coordinate {}",
@@ -337,26 +413,139 @@ fn validate_nodes(mode: Mode, values: &NumericValues) -> Result<Vec<f64>> {
     Ok(nodes)
 }
 
-#[derive(Clone, Copy)]
-struct AdaptiveFrame {
-    left: EvaluatedPoint,
-    right: EvaluatedPoint,
-    known_mid: Option<EvaluatedPoint>,
-    depth: usize,
-}
-
 #[expect(
     clippy::cast_precision_loss,
-    reason = "curve sample index counts stay well below 2^52 and interpolate parameter ratios"
+    reason = "bounded grid counts <= MAX_CURVE_SAMPLES stay exact in f64 mantissa"
 )]
 fn index_ratio(index: usize, denom: usize) -> f64 {
     (index as f64) / (denom as f64)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "fixed and adaptive interval sampling share exact node reuse and budget accounting"
-)]
+/// Overflow-safe, endpoint-exact linear interpolation at `index / denom` on `[start, end]`.
+fn interpolate_grid_point(start: f64, end: f64, index: usize, denom: usize) -> f64 {
+    if index == 0 {
+        return start;
+    }
+    if index == denom {
+        return end;
+    }
+    let complement = denom - index;
+    if index == complement {
+        return start.midpoint(end);
+    }
+    let (anchor, target, step_index) = if index < complement {
+        (start, end, index)
+    } else {
+        (end, start, complement)
+    };
+    let ratio = index_ratio(step_index, denom);
+    let diff = target - anchor;
+    if diff.is_finite() {
+        anchor + diff * ratio
+    } else {
+        // Opposite-sign extreme endpoints: halving is exact (exponent - 1) and
+        // `half_diff` is guaranteed finite; doubling back stays finite.
+        let half_anchor = 0.5 * anchor;
+        let half_diff = 0.5 * target - half_anchor;
+        2.0 * (half_anchor + half_diff * ratio)
+    }
+}
+
+/// Build a strictly ordered, collision-free uniform parameter grid for fixed or
+/// adaptive initial intervals before invoking any user callback.
+fn generate_uniform_grid(
+    start: f64,
+    end: f64,
+    count: usize,
+    denom: usize,
+    periodic: bool,
+) -> Result<Vec<f64>> {
+    if count > MAX_CURVE_SAMPLES + 1 {
+        return Err(Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::InvalidValue {
+                    value: Some(RawKey::from(crate::data::ExactInteger::from(count))),
+                    constraint: format!("at most {} initial curve points", MAX_CURVE_SAMPLES + 1),
+                },
+                format!("curve grid requires {count} initial points, exceeding safe limit"),
+            )
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+        ));
+    }
+    let direction = finite_cmp(start, end).ok_or_else(|| {
+        Error::Data("curve interval endpoints must be finite and distinct".into())
+    })?;
+    let mut grid = Vec::new();
+    crate::data::source::reserve_source(&mut grid, count)?;
+    for i in 0..count {
+        crate::operation::check()?;
+        let t = interpolate_grid_point(start, end, i, denom);
+        if !t.is_finite() {
+            return Err(Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::InvalidValue {
+                        value: Some(RawKey::Float(t)),
+                        constraint: "finite generated curve grid coordinate".to_owned(),
+                    },
+                    format!(
+                        "generated curve grid point {i}/{count} on [{start}, {end}] is not finite"
+                    ),
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+            ));
+        }
+        if let Some(&prev) = grid.last() {
+            if finite_cmp(prev, t) != Some(direction) {
+                return Err(Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::InvalidValue {
+                            value: Some(RawKey::Float(t)),
+                            constraint: "strictly distinct f64 sample grid points".to_owned(),
+                        },
+                        format!(
+                            "cannot place {count} distinct floating-point sample nodes on [{start}, {end}]; nodes {prev} and {t} collide in f64 precision"
+                        ),
+                    )
+                    .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+                ));
+            }
+        }
+        grid.push(t);
+    }
+    if periodic {
+        if let Some(&last) = grid.last() {
+            if finite_cmp(last, end) != Some(direction) {
+                return Err(Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::InvalidValue {
+                            value: Some(RawKey::Float(last)),
+                            constraint: "distinct periodic wrap span in f64 precision".to_owned(),
+                        },
+                        format!(
+                            "cannot place {count} distinct periodic sample nodes on [{start}, {end}) in f64 precision"
+                        ),
+                    )
+                    .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+                ));
+            }
+        }
+    }
+    Ok(grid)
+}
+
+fn evaluate_grid<F>(grid: &[f64], evaluator: &mut Evaluator<'_, F>) -> Result<Vec<EvaluatedPoint>>
+where
+    F: Fn(f64) -> Result<Option<[f64; 2]>>,
+{
+    let mut out = Vec::new();
+    crate::data::source::reserve_source(&mut out, grid.len())?;
+    for &t in grid {
+        let value = evaluator.call(t)?;
+        out.push(EvaluatedPoint { t, value });
+    }
+    Ok(out)
+}
+
 fn sample_interval<F>(
     mode: Mode,
     start: f64,
@@ -371,35 +560,7 @@ where
 {
     match &sampling.0 {
         CurveSamplingRepr::Fixed { samples, .. } => {
-            let n = *samples;
-            let mut out = Vec::new();
-            crate::data::source::reserve_source(&mut out, n)?;
-            let span = end - start;
-            if periodic {
-                for i in 0..n {
-                    let t = if i == 0 {
-                        start
-                    } else {
-                        start + span * index_ratio(i, n)
-                    };
-                    let value = evaluator.call(t)?;
-                    out.push(EvaluatedPoint { t, value });
-                }
-            } else {
-                let denom = n - 1;
-                for i in 0..n {
-                    let t = if i == 0 {
-                        start
-                    } else if i + 1 == n {
-                        end
-                    } else {
-                        start + span * index_ratio(i, denom)
-                    };
-                    let value = evaluator.call(t)?;
-                    out.push(EvaluatedPoint { t, value });
-                }
-            }
-            Ok(out)
+            sample_fixed(start, end, *samples, periodic, evaluator)
         }
         CurveSamplingRepr::Adaptive {
             atol,
@@ -409,202 +570,280 @@ where
             second_derivative_bound,
             ..
         } => {
-            let m = *initial_segments;
-            let span = end - start;
-
-            // Evaluate the initial grid nodes once; each shared interior node
-            // (and periodic wrap endpoint) is reused across adjacent segments.
-            let initial_count = if periodic { m } else { m + 1 };
-            let mut initial_nodes = Vec::new();
-            crate::data::source::reserve_source(&mut initial_nodes, initial_count)?;
-            for i in 0..initial_count {
-                let t = if i == 0 {
-                    start
-                } else if !periodic && i == m {
-                    end
-                } else {
-                    start + span * index_ratio(i, m)
-                };
-                let value = evaluator.call(t)?;
-                initial_nodes.push(EvaluatedPoint { t, value });
-            }
-
-            let mut out = Vec::new();
-            crate::data::source::reserve_source(&mut out, initial_count)?;
-            out.push(initial_nodes[0]);
-
-            // Process each initial segment left-to-right using an explicit stack
-            // so left subsegments always emit before right subsegments.
-            let mut stack: Vec<AdaptiveFrame> = Vec::new();
-            for seg in 0..m {
-                let left = initial_nodes[seg];
-                let right = if periodic && seg + 1 == m {
-                    // Periodic wrap shares f(start) without re-evaluating at `end`.
-                    EvaluatedPoint {
-                        t: end,
-                        value: initial_nodes[0].value,
-                    }
-                } else {
-                    initial_nodes[seg + 1]
-                };
-                stack.push(AdaptiveFrame {
-                    left,
-                    right,
-                    known_mid: None,
-                    depth: 0,
-                });
-
-                while let Some(frame) = stack.pop() {
-                    crate::operation::checkpoint()?;
-                    if frame.depth > *max_depth_reached {
-                        *max_depth_reached = frame.depth;
-                    }
-                    let mid = if let Some(m_pt) = frame.known_mid {
-                        m_pt
-                    } else {
-                        let t_mid = 0.5 * (frame.left.t + frame.right.t);
-                        EvaluatedPoint {
-                            t: t_mid,
-                            value: evaluator.call(t_mid)?,
-                        }
-                    };
-                    let t_q1 = 0.5 * (frame.left.t + mid.t);
-                    let q1 = EvaluatedPoint {
-                        t: t_q1,
-                        value: evaluator.call(t_q1)?,
-                    };
-                    let t_q3 = 0.5 * (mid.t + frame.right.t);
-                    let q3 = EvaluatedPoint {
-                        t: t_q3,
-                        value: evaluator.call(t_q3)?,
-                    };
-
-                    let is_wrap_end = periodic
-                        && seg + 1 == m
-                        && frame.right.t.total_cmp(&end) == std::cmp::Ordering::Equal;
-
-                    let all_none = frame.left.value.is_none()
-                        && q1.value.is_none()
-                        && mid.value.is_none()
-                        && q3.value.is_none()
-                        && frame.right.value.is_none();
-                    if all_none {
-                        if !is_wrap_end {
-                            crate::data::source::reserve_source(&mut out, 1)?;
-                            out.push(frame.right);
-                        }
-                        continue;
-                    }
-
-                    let all_some = match (
-                        frame.left.value,
-                        q1.value,
-                        mid.value,
-                        q3.value,
-                        frame.right.value,
-                    ) {
-                        (Some(v0), Some(vq1), Some(vmid), Some(vq3), Some(v1)) => {
-                            Some((v0, vq1, vmid, vq3, v1))
-                        }
-                        _ => None,
-                    };
-
-                    let can_split = frame.depth < *max_depth
-                        && mid.t.total_cmp(&frame.left.t) != std::cmp::Ordering::Equal
-                        && mid.t.total_cmp(&frame.right.t) != std::cmp::Ordering::Equal;
-
-                    if let Some((v0, vq1, vmid, vq3, v1)) = all_some {
-                        let probes_ok = segment_within_tolerance(
-                            mode,
-                            frame.left.t,
-                            frame.right.t,
-                            v0,
-                            v1,
-                            [(0.25, vq1), (0.5, vmid), (0.75, vq3)],
-                            *atol,
-                            *rtol,
-                            *second_derivative_bound,
-                        );
-                        if probes_ok {
-                            // Emit the accepted right endpoint (skip the duplicate
-                            // periodic wrap endpoint `t == end`).
-                            if !is_wrap_end {
-                                crate::data::source::reserve_source(&mut out, 1)?;
-                                out.push(frame.right);
-                            }
-                        } else if can_split {
-                            // Push right first so left is popped and emitted first.
-                            // q1 and q3 become the reused midpoints of left and right!
-                            crate::data::source::reserve_source(&mut stack, 2)?;
-                            stack.push(AdaptiveFrame {
-                                left: mid,
-                                right: frame.right,
-                                known_mid: Some(q3),
-                                depth: frame.depth + 1,
-                            });
-                            stack.push(AdaptiveFrame {
-                                left: frame.left,
-                                right: mid,
-                                known_mid: Some(q1),
-                                depth: frame.depth + 1,
-                            });
-                        } else {
-                            return Err(Error::Data(
-                                Diagnostic::new(
-                                    DiagnosticKind::NonConvergence {
-                                        algorithm: "adaptive_curve_sampling",
-                                        iterations: frame.depth,
-                                        reason: NonConvergenceReason::IterationLimit,
-                                    },
-                                    format!(
-                                        "adaptive curve sampling did not meet tolerance on [{}, {}] within max_depth={max_depth}",
-                                        frame.left.t, frame.right.t
-                                    ),
-                                )
-                                .with_context(
-                                    ErrorContext::new().with_operation(OperationPhase::Prepare),
-                                ),
-                            ));
-                        }
-                    } else if can_split {
-                        // Segment straddles an explicit `None` discontinuity boundary:
-                        // refine up to max_depth, reusing q1 and q3 as child midpoints.
-                        crate::data::source::reserve_source(&mut stack, 2)?;
-                        stack.push(AdaptiveFrame {
-                            left: mid,
-                            right: frame.right,
-                            known_mid: Some(q3),
-                            depth: frame.depth + 1,
-                        });
-                        stack.push(AdaptiveFrame {
-                            left: frame.left,
-                            right: mid,
-                            known_mid: Some(q1),
-                            depth: frame.depth + 1,
-                        });
-                    } else {
-                        // At max_depth across an explicit `None` boundary, emit the
-                        // already-evaluated probe points in order so the gap breaks
-                        // cleanly without ever drawing a chord across `None`.
-                        crate::data::source::reserve_source(&mut out, 4)?;
-                        out.push(q1);
-                        out.push(mid);
-                        out.push(q3);
-                        if !is_wrap_end {
-                            out.push(frame.right);
-                        }
-                    }
-                }
-            }
-            Ok(out)
+            let config = AdaptiveConfig {
+                atol: *atol,
+                rtol: *rtol,
+                initial_segments: *initial_segments,
+                max_depth: *max_depth,
+                second_derivative_bound: *second_derivative_bound,
+            };
+            sample_adaptive(
+                mode,
+                start,
+                end,
+                periodic,
+                config,
+                evaluator,
+                max_depth_reached,
+            )
         }
     }
 }
 
+fn sample_fixed<F>(
+    start: f64,
+    end: f64,
+    samples: usize,
+    periodic: bool,
+    evaluator: &mut Evaluator<'_, F>,
+) -> Result<Vec<EvaluatedPoint>>
+where
+    F: Fn(f64) -> Result<Option<[f64; 2]>>,
+{
+    evaluator.check_minimum_budget(samples as u128)?;
+    let denom = if periodic { samples } else { samples - 1 };
+    let grid = generate_uniform_grid(start, end, samples, denom, periodic)?;
+    evaluate_grid(&grid, evaluator)
+}
+
+fn sample_adaptive<F>(
+    mode: Mode,
+    start: f64,
+    end: f64,
+    periodic: bool,
+    config: AdaptiveConfig,
+    evaluator: &mut Evaluator<'_, F>,
+    max_depth_reached: &mut usize,
+) -> Result<Vec<EvaluatedPoint>>
+where
+    F: Fn(f64) -> Result<Option<[f64; 2]>>,
+{
+    let segments = config.initial_segments;
+    let required_initial = if periodic {
+        segments as u128
+    } else {
+        (segments as u128) + 1
+    };
+    evaluator.check_minimum_budget(required_initial)?;
+    let initial_count = usize::try_from(required_initial).map_err(|_| {
+        Error::Data("adaptive initial_segments count overflows platform size".into())
+    })?;
+    let initial_grid = generate_uniform_grid(start, end, initial_count, segments, periodic)?;
+    let initial_nodes = evaluate_grid(&initial_grid, evaluator)?;
+
+    let mut out = Vec::new();
+    crate::data::source::reserve_source(&mut out, initial_count)?;
+    out.push(initial_nodes[0]);
+
+    let mut stack: Vec<AdaptiveFrame> = Vec::new();
+    for seg in 0..segments {
+        let left = initial_nodes[seg];
+        let is_last_periodic = periodic && seg + 1 == segments;
+        let right = if is_last_periodic {
+            // Periodic wrap shares f(start) without re-evaluating at `end`.
+            EvaluatedPoint {
+                t: end,
+                value: initial_nodes[0].value,
+            }
+        } else {
+            initial_nodes[seg + 1]
+        };
+        refine_adaptive_segment(
+            mode,
+            left,
+            right,
+            is_last_periodic.then_some(end),
+            config,
+            evaluator,
+            &mut stack,
+            &mut out,
+            max_depth_reached,
+        )?;
+    }
+    Ok(out)
+}
+
+fn evaluate_probes<F>(
+    frame: AdaptiveFrame,
+    evaluator: &mut Evaluator<'_, F>,
+) -> Result<(EvaluatedPoint, EvaluatedPoint, EvaluatedPoint)>
+where
+    F: Fn(f64) -> Result<Option<[f64; 2]>>,
+{
+    let t_mid = frame
+        .known_mid
+        .map_or_else(|| frame.left.t.midpoint(frame.right.t), |m| m.t);
+    let t_q1 = frame.left.t.midpoint(t_mid);
+    let t_q3 = t_mid.midpoint(frame.right.t);
+    if !strictly_between(frame.left.t, t_mid, frame.right.t)
+        || !strictly_between(frame.left.t, t_q1, t_mid)
+        || !strictly_between(t_mid, t_q3, frame.right.t)
+    {
+        return Err(non_convergence(
+            frame.depth,
+            format!(
+                "adaptive curve sampling cannot represent distinct 1/4, 1/2, 3/4 probes in f64 precision on [{}, {}]",
+                frame.left.t, frame.right.t
+            ),
+        ));
+    }
+    let mid = if let Some(m_pt) = frame.known_mid {
+        m_pt
+    } else {
+        EvaluatedPoint {
+            t: t_mid,
+            value: evaluator.call(t_mid)?,
+        }
+    };
+    let q1 = EvaluatedPoint {
+        t: t_q1,
+        value: evaluator.call(t_q1)?,
+    };
+    let q3 = EvaluatedPoint {
+        t: t_q3,
+        value: evaluator.call(t_q3)?,
+    };
+    Ok((q1, mid, q3))
+}
+
+fn push_split_children(
+    stack: &mut Vec<AdaptiveFrame>,
+    frame: AdaptiveFrame,
+    mid: EvaluatedPoint,
+    q1: EvaluatedPoint,
+    q3: EvaluatedPoint,
+) -> Result<()> {
+    let next_depth = frame
+        .depth
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("adaptive curve depth overflowed".into()))?;
+    // Push right first so left is popped and emitted first.
+    // `q1` and `q3` become the reused midpoints of left and right!
+    crate::data::source::reserve_source(stack, 2)?;
+    stack.push(AdaptiveFrame {
+        left: mid,
+        right: frame.right,
+        known_mid: Some(q3),
+        depth: next_depth,
+    });
+    stack.push(AdaptiveFrame {
+        left: frame.left,
+        right: mid,
+        known_mid: Some(q1),
+        depth: next_depth,
+    });
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "pure local tolerance check over endpoints, three probes, and optional second-derivative bound"
+    reason = "adaptive segment refinement threads shared stack, output buffer, and evaluator state"
 )]
+fn refine_adaptive_segment<F>(
+    mode: Mode,
+    left: EvaluatedPoint,
+    right: EvaluatedPoint,
+    periodic_wrap_end: Option<f64>,
+    config: AdaptiveConfig,
+    evaluator: &mut Evaluator<'_, F>,
+    stack: &mut Vec<AdaptiveFrame>,
+    out: &mut Vec<EvaluatedPoint>,
+    max_depth_reached: &mut usize,
+) -> Result<()>
+where
+    F: Fn(f64) -> Result<Option<[f64; 2]>>,
+{
+    stack.clear();
+    crate::data::source::reserve_source(stack, 1)?;
+    stack.push(AdaptiveFrame {
+        left,
+        right,
+        known_mid: None,
+        depth: 0,
+    });
+
+    while let Some(frame) = stack.pop() {
+        crate::operation::checkpoint()?;
+        if frame.depth > *max_depth_reached {
+            *max_depth_reached = frame.depth;
+        }
+        let (q1, mid, q3) = evaluate_probes(frame, evaluator)?;
+        let is_wrap_end = periodic_wrap_end.is_some_and(|end| floats_equal(frame.right.t, end));
+
+        if frame.left.value.is_none()
+            && q1.value.is_none()
+            && mid.value.is_none()
+            && q3.value.is_none()
+            && frame.right.value.is_none()
+        {
+            if !is_wrap_end {
+                crate::data::source::reserve_source(out, 1)?;
+                out.push(frame.right);
+            }
+            continue;
+        }
+
+        let children_representable =
+            can_represent_probes(frame.left.t, mid.t) && can_represent_probes(mid.t, frame.right.t);
+        let can_split = frame.depth < config.max_depth && children_representable;
+
+        if let (Some(v0), Some(vq1), Some(vmid), Some(vq3), Some(v1)) = (
+            frame.left.value,
+            q1.value,
+            mid.value,
+            q3.value,
+            frame.right.value,
+        ) {
+            let probes = [(q1.t, vq1), (mid.t, vmid), (q3.t, vq3)];
+            if segment_within_tolerance(mode, frame.left.t, frame.right.t, v0, v1, probes, config) {
+                if !is_wrap_end {
+                    crate::data::source::reserve_source(out, 1)?;
+                    out.push(frame.right);
+                }
+            } else if can_split {
+                push_split_children(stack, frame, mid, q1, q3)?;
+            } else {
+                let reason = if !children_representable && frame.depth < config.max_depth {
+                    format!(
+                        "adaptive curve sampling exhausted f64 precision before meeting tolerance on [{}, {}]",
+                        frame.left.t, frame.right.t
+                    )
+                } else {
+                    format!(
+                        "adaptive curve sampling did not meet tolerance on [{}, {}] within max_depth={}",
+                        frame.left.t, frame.right.t, config.max_depth
+                    )
+                };
+                return Err(non_convergence(frame.depth, reason));
+            }
+        } else if can_split {
+            // Segment straddles an explicit `None` discontinuity boundary:
+            // refine up to max_depth (or f64 probe resolution), reusing q1 and q3.
+            push_split_children(stack, frame, mid, q1, q3)?;
+        } else {
+            // Emit the already-verified distinct probe points in order so the
+            // gap breaks cleanly without ever drawing a chord across `None`.
+            crate::data::source::reserve_source(out, 4)?;
+            out.push(q1);
+            out.push(mid);
+            out.push(q3);
+            if !is_wrap_end {
+                out.push(frame.right);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Exact rational conversion of a finite binary64 value (lossless, zero overflow/underflow).
+fn exact_q(value: f64) -> Option<BigRational> {
+    BigRational::from_float(value)
+}
+
+/// Exact rational tolerance check over the three interior probes and optional
+/// `M * dt^2 / 8` second-derivative bound. Uses `BigRational` so extreme spans,
+/// tiny/huge slopes, and extreme `M * dt^2 / 8` products never overflow, underflow,
+/// or misjudge near tolerance boundaries.
 fn segment_within_tolerance(
     mode: Mode,
     t0: f64,
@@ -612,31 +851,71 @@ fn segment_within_tolerance(
     v0: [f64; 2],
     v1: [f64; 2],
     probes: [(f64, [f64; 2]); 3],
-    atol: [f64; 2],
-    rtol: f64,
-    second_derivative_bound: Option<[f64; 2]>,
+    config: AdaptiveConfig,
 ) -> bool {
-    for (frac, actual) in probes {
+    let (Some(qt0), Some(qt1), Some(rel_tol), Some(abs_x), Some(abs_y)) = (
+        exact_q(t0),
+        exact_q(t1),
+        exact_q(config.rtol),
+        exact_q(config.atol[0]),
+        exact_q(config.atol[1]),
+    ) else {
+        return false;
+    };
+    let dt_signed = &qt1 - &qt0;
+    if dt_signed.is_zero() {
+        return false;
+    }
+
+    let abs_tol = [abs_x, abs_y];
+
+    let mut qv0: [Option<BigRational>; 2] = [None, None];
+    let mut qv1: [Option<BigRational>; 2] = [None, None];
+    for &comp in mode.active_components() {
+        qv0[comp] = exact_q(v0[comp]);
+        qv1[comp] = exact_q(v1[comp]);
+        if qv0[comp].is_none() || qv1[comp].is_none() {
+            return false;
+        }
+    }
+
+    for (t_probe, actual) in probes {
+        let Some(qtp) = exact_q(t_probe) else {
+            return false;
+        };
+        let lambda = (&qtp - &qt0) / &dt_signed;
         for &comp in mode.active_components() {
-            let interp = v0[comp] + frac * (v1[comp] - v0[comp]);
-            let err = (actual[comp] - interp).abs();
-            let scale = actual[comp].abs().max(interp.abs());
-            let tol = atol[mode.tol_slot(comp)] + rtol * scale;
-            if err > tol || !err.is_finite() {
+            let Some(qact) = exact_q(actual[comp]) else {
+                return false;
+            };
+            let v0_q = qv0[comp].as_ref().expect("validated component v0");
+            let v1_q = qv1[comp].as_ref().expect("validated component v1");
+            let interp = v0_q + &lambda * (v1_q - v0_q);
+            let err = (&qact - &interp).abs();
+            let scale = qact.abs().max(interp.abs());
+            let tol = &abs_tol[mode.tol_slot(comp)] + &rel_tol * scale;
+            if err > tol {
                 return false;
             }
         }
     }
-    if let Some(m_bound) = second_derivative_bound {
-        let dt = (t1 - t0).abs();
-        let dt2_over_8 = dt * dt / 8.0;
+
+    if let Some(m_bound) = config.second_derivative_bound {
+        let dt_abs = dt_signed.abs();
+        let eight = BigRational::from_integer(8.into());
+        let dt2_over_8 = (&dt_abs * &dt_abs) / eight;
         let v_mid = probes[1].1;
         for &comp in mode.active_components() {
             let slot = mode.tol_slot(comp);
-            let strict_err = m_bound[slot] * dt2_over_8;
-            let scale = v0[comp].abs().max(v1[comp].abs()).max(v_mid[comp].abs());
-            let tol = atol[slot] + rtol * scale;
-            if strict_err > tol || !strict_err.is_finite() {
+            let (Some(qm), Some(qmid)) = (exact_q(m_bound[slot]), exact_q(v_mid[comp])) else {
+                return false;
+            };
+            let v0_q = qv0[comp].as_ref().expect("validated component v0");
+            let v1_q = qv1[comp].as_ref().expect("validated component v1");
+            let strict_err = qm * &dt2_over_8;
+            let scale = v0_q.abs().max(v1_q.abs()).max(qmid.abs());
+            let tol = &abs_tol[slot] + &rel_tol * scale;
+            if strict_err > tol {
                 return false;
             }
         }
@@ -644,22 +923,16 @@ fn segment_within_tolerance(
     true
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "packs finalized sample columns, runs, and Path2D geometry into one owning SampleResult"
-)]
-fn finalize_result(
-    mode: Mode,
-    points: &[EvaluatedPoint],
-    periodic: bool,
-    evaluations: usize,
-    max_depth_reached: usize,
-    param_unit: Option<&Unit>,
-    x_unit: Option<&Unit>,
-    y_unit: Option<&Unit>,
-    owner: Option<&ElementRef>,
-) -> Result<SampleResult> {
+struct SampleColumns {
+    params: Vec<f64>,
+    xs: Vec<Option<f64>>,
+    ys: Vec<Option<f64>>,
+    mask: Vec<bool>,
+    segments: Vec<SampleSegment>,
+    defined_count: usize,
+}
+
+fn build_sample_columns(mode: Mode, points: &[EvaluatedPoint]) -> Result<SampleColumns> {
     let n = points.len();
     let defined_count = points.iter().filter(|p| p.value.is_some()).count();
     if defined_count == 0 {
@@ -706,11 +979,21 @@ fn finalize_result(
         segments.push(SampleSegment::new(start, n - start));
     }
 
-    let closed = periodic
-        && defined_count >= 2
-        && points.first().is_some_and(|p| p.value.is_some())
-        && points.last().is_some_and(|p| p.value.is_some());
+    Ok(SampleColumns {
+        params,
+        xs,
+        ys,
+        mask,
+        segments,
+        defined_count,
+    })
+}
 
+fn build_sample_path(
+    points: &[EvaluatedPoint],
+    segments: &[SampleSegment],
+    closed: bool,
+) -> Result<Path2D> {
     let mut path = Path2D::new();
     if closed && segments.len() == 1 {
         let seg = segments[0];
@@ -742,28 +1025,46 @@ fn finalize_result(
             }
         }
     } else {
-        for seg in &segments {
+        for seg in segments {
             path = append_open_run(path, &points[seg.start()..seg.end()])?;
         }
     }
+    Ok(path)
+}
+
+fn finalize_result(
+    mode: Mode,
+    points: &[EvaluatedPoint],
+    periodic: bool,
+    evaluations: usize,
+    max_depth_reached: usize,
+    units: SampleUnits<'_>,
+    owner: Option<&ElementRef>,
+) -> Result<SampleResult> {
+    let cols = build_sample_columns(mode, points)?;
+    let closed = periodic
+        && cols.defined_count >= 2
+        && points.first().is_some_and(|p| p.value.is_some())
+        && points.last().is_some_and(|p| p.value.is_some());
+    let path = build_sample_path(points, &cols.segments, closed)?;
 
     let param_name = match mode {
         Mode::Univariate => "x",
         Mode::Parametric => "t",
     };
-    let mut parameters = NumericValues::new(param_name, params);
-    if let Some(u) = param_unit {
+    let mut parameters = NumericValues::new(param_name, cols.params);
+    if let Some(u) = units.param {
         parameters = parameters.unit(u.clone())?;
     }
-    let mut x_col = NumericValues::nullable("x", xs);
-    if let Some(u) = x_unit {
+    let mut x_col = NumericValues::nullable("x", cols.xs);
+    if let Some(u) = units.x {
         x_col = x_col.unit(u.clone())?;
     }
-    let mut y_col = NumericValues::nullable("y", ys);
-    if let Some(u) = y_unit {
+    let mut y_col = NumericValues::nullable("y", cols.ys);
+    if let Some(u) = units.y {
         y_col = y_col.unit(u.clone())?;
     }
-    let defined = BooleanValues::new("defined", mask);
+    let defined = BooleanValues::new("defined", cols.mask);
 
     SampleResult::new(
         owner,
@@ -772,7 +1073,7 @@ fn finalize_result(
         y_col,
         defined,
         Geometry2D::Path(path),
-        segments,
+        cols.segments,
         periodic,
         closed,
         evaluations,
