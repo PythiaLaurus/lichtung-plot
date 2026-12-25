@@ -2403,6 +2403,10 @@ impl Backend for PrimaryOverrideBackend<'_> {
         self.inner.begin_path_clip(contour, fill_rule)
     }
 
+    fn canvas_height(&self) -> Option<f64> {
+        self.inner.canvas_height().or(Some(self.ctx.root_size.1))
+    }
+
     fn draw_vector_path(&mut self, path: &CanonicalVectorPath) -> Result<()> {
         if self.is_suppressed_by_visibility() {
             self.record_hidden_tag();

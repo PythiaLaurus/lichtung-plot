@@ -109,11 +109,14 @@ enum PreparedMode {
     Quantiles(Vec<QuantileGroup>),
 }
 
+/// Minimum distinct dot radius (CSS px) before reporting a specialized geometry fit failure.
+const MIN_DOT_RADIUS_PX: f64 = 0.5;
+
 #[derive(Debug)]
 pub(crate) struct PreparedDotplot {
     orientation: Orientation,
     mode: PreparedMode,
-    pub(crate) ranges: [(f64, f64); 2],
+    pub(crate) ranges: [Option<(f64, f64)>; 2],
     max_stack: usize,
     stack_direction: StackDirection,
     dot_size: f64,
@@ -242,13 +245,15 @@ fn build_group_order(
     Ok((groups, hues))
 }
 
-fn stack_axis_range(max_stack: usize, direction: StackDirection) -> (f64, f64) {
-    let h = (max_stack.max(1)) as f64;
-    match direction {
-        StackDirection::Up => (0.0, h),
-        StackDirection::Down => (-h, 0.0),
-        StackDirection::Center | StackDirection::CenterWhole => (-0.5 * h, 0.5 * h),
+fn max_quantile_tie_count(dots: &[PreparedQuantileDot]) -> usize {
+    let mut counts: HashMap<u64, usize> = HashMap::new();
+    let mut best = 1usize;
+    for dot in dots {
+        let entry = counts.entry(dot.display_value.to_bits()).or_insert(0);
+        *entry += 1;
+        best = best.max(*entry);
     }
+    best
 }
 
 fn single_obs_alpha(chart: &PlotDescription) -> Result<ObservationAlpha> {
@@ -360,7 +365,7 @@ impl PreparedDotplot {
                             alpha: alpha_single,
                         });
                     }
-                    max_stack = max_stack.max(dots.len().clamp(1, 16));
+                    max_stack = max_stack.max(max_quantile_tie_count(&dots));
                     q_groups.push(QuantileGroup {
                         group_key,
                         hue_label,
@@ -441,7 +446,7 @@ impl PreparedDotplot {
                             alpha: alpha_single,
                         });
                     }
-                    max_stack = max_stack.max(dots.len().clamp(1, 16));
+                    max_stack = max_stack.max(max_quantile_tie_count(&dots));
                     q_groups.push(QuantileGroup {
                         group_key,
                         hue_label,
@@ -794,9 +799,11 @@ impl PreparedDotplot {
             val_min -= pad;
             val_max += pad;
         }
-        let mut ranges = [(0.0, 1.0); 2];
-        ranges[value_side] = (val_min, val_max);
-        ranges[stack_side] = stack_axis_range(max_stack, spec.stack_direction);
+        let mut ranges = [None, None];
+        ranges[value_side] = Some((val_min, val_max));
+        // The stacking axis is virtual/unmeasured so it never pollutes independent
+        // overlay host ranges or pretends to be a physical measurement.
+        let _ = stack_side;
 
         Ok((
             Self {
@@ -1113,16 +1120,25 @@ pub(crate) fn intrinsic_body_minimum(
         ));
     };
     let base_r = f64::from(theme.marks.get_points().get_radii().get_scatter()) * prepared.dot_size;
-    let diameter = 2.0 * base_r;
-    let step = diameter * prepared.stack_ratio;
+    let min_r = base_r.min(MIN_DOT_RADIUS_PX);
+    let min_diameter = 2.0 * min_r;
+    let min_step = min_diameter * prepared.stack_ratio;
     let (lo, hi) = binning::stack_extent_px(
         prepared.max_stack.max(1),
-        diameter,
-        step,
+        min_diameter,
+        min_step,
         prepared.stack_direction,
     );
-    let stack_min = (hi - lo).max(diameter) + 4.0;
-    let value_min = diameter + 4.0;
+    let band_multiplier = match &prepared.mode {
+        PreparedMode::Quantiles(groups)
+            if groups.len() > 1 && matches!(prepared.position, Some(PositionKind::Dodge)) =>
+        {
+            groups.len() as f64
+        }
+        _ => 1.0,
+    };
+    let stack_min = (hi - lo).max(min_diameter) * band_multiplier + 4.0;
+    let value_min = min_diameter + 4.0;
     let raw_windows = reg.raw_windows();
     let (w_min, h_min) = match prepared.orientation {
         Orientation::Horizontal => (value_min, stack_min),
@@ -1158,15 +1174,30 @@ struct ResolvedDotMark {
 #[derive(Debug)]
 pub(crate) struct DotplotPayload {
     clip: crate::layout::PixelRect,
+    measured_height: f64,
     dots: Vec<ResolvedDotMark>,
 }
 
 impl DotplotPayload {
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<()> {
+        let dy = backend
+            .canvas_height()
+            .filter(|h| h.is_finite())
+            .map_or(0.0, |h| h - self.measured_height);
         with_clip(backend, self.clip, |b| {
             for dot in &self.dots {
                 crate::operation::check()?;
-                with_mark_tag(b, &dot.tag, |b| b.draw_vector_path(&dot.vec_path))?;
+                if dy == 0.0 {
+                    with_mark_tag(b, &dot.tag, |b| b.draw_vector_path(&dot.vec_path))?;
+                } else {
+                    let shifted =
+                        crate::orchestrator::elements_draw::translate_canonical_vector_path(
+                            &dot.vec_path,
+                            0.0,
+                            dy,
+                        );
+                    with_mark_tag(b, &dot.tag, |b| b.draw_vector_path(&shifted))?;
+                }
             }
             Ok(())
         })
@@ -1342,6 +1373,264 @@ fn resolve_dot_mark(
     }))
 }
 
+fn dot_outline_outset(
+    chart: &PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    radius: f64,
+) -> f64 {
+    match chart.point_outline_stroke_spec() {
+        StyleOverride::Disabled => 0.0,
+        StyleOverride::Set(s) => {
+            if s.is_invisible() {
+                0.0
+            } else {
+                0.5 * s.get_width()
+            }
+        }
+        StyleOverride::Inherited => theme
+            .marks
+            .get_points()
+            .get_primary()
+            .backend_style(
+                (0, 0, 0),
+                radius.round().max(1.0) as u32,
+                chart.payload.point_outline_visible,
+                None,
+            )
+            .outline
+            .filter(|o| o.color.get_alpha() > 0.0)
+            .map_or(0.0, |o| 0.5 * radius * o.width_ratio.as_f64()),
+    }
+}
+
+fn stack_fit_error(
+    context: &PlotMeasureContext<'_, '_>,
+    orientation: Orientation,
+    required_px: f64,
+    available_px: f64,
+) -> crate::layout::fit::PlanError {
+    let axis = match orientation {
+        Orientation::Horizontal => "y",
+        Orientation::Vertical => "x",
+    };
+    context
+        .fit_scope()
+        .failure(
+            crate::layout::fit::FitKind::SpecializedGeometry,
+            format!(
+                "Dotplot stack along {axis} requires {required_px:.2} CSS px in panel {:?}, but the panel provides {available_px:.2} CSS px; increase the plot size, reduce dot_size/stack_ratio, or adjust binning/quantiles",
+                context.registered.scope.panel_path()
+            ),
+        )
+        .into()
+}
+
+fn place_in_band(
+    band_v0: f64,
+    band_v1: f64,
+    direction: StackDirection,
+    outset: f64,
+    stack_offset: f64,
+) -> f64 {
+    let sign = if band_v1 >= band_v0 { 1.0 } else { -1.0 };
+    let inner_v0 = band_v0 + sign * outset;
+    let inner_v1 = band_v1 - sign * outset;
+    match direction {
+        StackDirection::Up => inner_v0 + sign * stack_offset,
+        StackDirection::Down => inner_v1 + sign * stack_offset,
+        StackDirection::Center | StackDirection::CenterWhole => {
+            0.5 * (inner_v0 + inner_v1) + sign * stack_offset
+        }
+    }
+}
+
+fn binned_stack_required_px(
+    max_stack: usize,
+    radius: f64,
+    stack_ratio: f64,
+    direction: StackDirection,
+    outset: f64,
+) -> f64 {
+    if max_stack == 0 {
+        return 0.0;
+    }
+    let d = 2.0 * radius;
+    let step = d * stack_ratio;
+    let (lo, hi) = binning::stack_extent_px(max_stack, d, step, direction);
+    match direction {
+        StackDirection::Center | StackDirection::CenterWhole => {
+            2.0 * (lo.abs().max(hi.abs()) + outset)
+        }
+        StackDirection::Up | StackDirection::Down => (hi - lo).max(d) + 2.0 * outset,
+    }
+}
+
+fn quantile_placed_required_px(
+    placed: &[(f64, f64)],
+    radius: f64,
+    direction: StackDirection,
+    value_clip: Option<(f64, f64)>,
+) -> f64 {
+    let mut worst = 0.0_f64;
+    for &(val_px, stack_off) in placed {
+        if let Some((vlo, vhi)) = value_clip {
+            if val_px < vlo || val_px > vhi {
+                continue;
+            }
+        }
+        let req = match direction {
+            StackDirection::Up => (stack_off + radius).max((-stack_off + radius).max(0.0)),
+            StackDirection::Down => (-stack_off + radius).max((stack_off + radius).max(0.0)),
+            StackDirection::Center | StackDirection::CenterWhole => {
+                2.0 * (stack_off.abs() + radius)
+            }
+        };
+        worst = worst.max(req);
+    }
+    worst
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fit_binned_radius(
+    context: &PlotMeasureContext<'_, '_>,
+    chart: &PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    prepared: &PreparedDotplot,
+    max_stack: usize,
+    base_radius: f64,
+    band_span: f64,
+    dodge_clearance: Option<(usize, f64)>,
+    has_explicit_stack_window: bool,
+) -> std::result::Result<f64, crate::layout::fit::PlanError> {
+    if max_stack == 0 {
+        return Ok(base_radius);
+    }
+    let mut eff = base_radius;
+    for _ in 0..4 {
+        let outset = dot_outline_outset(chart, theme, eff);
+        let req = binned_stack_required_px(
+            max_stack,
+            eff,
+            prepared.stack_ratio,
+            prepared.stack_direction,
+            outset,
+        );
+        let mut scale = if req > band_span && band_span > 0.0 {
+            (band_span / req) * 0.995
+        } else {
+            1.0
+        };
+        if let Some((group_count, clearance)) = dodge_clearance {
+            let dodge_req = (group_count as f64) * eff + outset;
+            if dodge_req > clearance && clearance > 0.0 {
+                scale = scale.min((clearance / dodge_req) * 0.995);
+            }
+        }
+        if scale >= 1.0 - 1e-6 {
+            return Ok(eff);
+        }
+        if has_explicit_stack_window && dodge_clearance.is_none() {
+            return Ok(eff);
+        }
+        let next = eff * scale;
+        if next < MIN_DOT_RADIUS_PX {
+            eff = MIN_DOT_RADIUS_PX;
+            break;
+        }
+        eff = next;
+    }
+    if !has_explicit_stack_window {
+        let outset = dot_outline_outset(chart, theme, eff);
+        let req = binned_stack_required_px(
+            max_stack,
+            eff,
+            prepared.stack_ratio,
+            prepared.stack_direction,
+            outset,
+        );
+        if req > band_span + 1e-3 {
+            return Err(stack_fit_error(
+                context,
+                prepared.orientation,
+                req,
+                band_span,
+            ));
+        }
+    }
+    Ok(eff)
+}
+
+type QuantilePlacements = Vec<Vec<(f64, f64)>>;
+
+#[allow(clippy::too_many_arguments)]
+fn fit_quantile_groups(
+    context: &PlotMeasureContext<'_, '_>,
+    chart: &PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    prepared: &PreparedDotplot,
+    group_val_pxs: &[Vec<f64>],
+    base_radius: f64,
+    sub_span: f64,
+    value_clip: Option<(f64, f64)>,
+    has_explicit_stack_window: bool,
+) -> std::result::Result<(f64, QuantilePlacements), crate::layout::fit::PlanError> {
+    let mut eff = base_radius;
+    let mut placed_all: Vec<Vec<(f64, f64)>> = Vec::new();
+    for _ in 0..8 {
+        let outset = dot_outline_outset(chart, theme, eff);
+        let inner_span = (sub_span - 2.0 * outset).max(0.0);
+        let eff_diameter = 2.0 * eff;
+        let eff_step = eff_diameter * prepared.stack_ratio;
+        placed_all.clear();
+        let mut worst_req = 0.0_f64;
+        for val_pxs in group_val_pxs {
+            let placed = quantiles::place_quantile_group(
+                val_pxs,
+                eff_diameter,
+                eff_step,
+                prepared.layout,
+                prepared.stack_direction,
+            )?;
+            let req =
+                quantile_placed_required_px(&placed, eff, prepared.stack_direction, value_clip);
+            worst_req = worst_req.max(req);
+            placed_all.push(placed);
+        }
+        if worst_req <= inner_span + 1e-4 || has_explicit_stack_window {
+            return Ok((eff, placed_all));
+        }
+        if eff <= MIN_DOT_RADIUS_PX + 1e-9 {
+            return Err(stack_fit_error(
+                context,
+                prepared.orientation,
+                worst_req + 2.0 * outset,
+                sub_span,
+            ));
+        }
+        let target = if worst_req > 0.0 {
+            eff * (inner_span / worst_req) * 0.99
+        } else {
+            MIN_DOT_RADIUS_PX
+        };
+        eff = target.max(MIN_DOT_RADIUS_PX).min(eff * 0.95);
+    }
+    let outset = dot_outline_outset(chart, theme, eff);
+    let inner_span = (sub_span - 2.0 * outset).max(0.0);
+    let worst_req = placed_all
+        .iter()
+        .map(|p| quantile_placed_required_px(p, eff, prepared.stack_direction, value_clip))
+        .fold(0.0_f64, f64::max);
+    if !has_explicit_stack_window && worst_req > inner_span + 1e-3 {
+        return Err(stack_fit_error(
+            context,
+            prepared.orientation,
+            worst_req + 2.0 * outset,
+            sub_span,
+        ));
+    }
+    Ok((eff, placed_all))
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "computes exact dot positions for binned and quantile dotplot layouts and builds the dotplot mark payload"
@@ -1377,40 +1666,52 @@ pub(crate) fn measure_marks(
         .transpose()?;
     let base_radius =
         f64::from(theme.marks.get_points().get_radii().get_scatter()) * prepared.dot_size;
-    let diameter_px = 2.0 * base_radius;
-    let step_px = diameter_px * prepared.stack_ratio;
 
-    let (value_breaks, avail_stack_px, base_stack_px) = match prepared.orientation {
-        Orientation::Horizontal => (
-            projection.x_breaks(),
-            panel.height(),
-            projection.try_project_axis(AxisSide::Left, 0.0)?,
-        ),
-        Orientation::Vertical => (
-            projection.y_breaks(),
-            panel.width(),
-            projection.try_project_axis(AxisSide::Bottom, 0.0)?,
-        ),
-    };
-    let stack_origin = match prepared.orientation {
-        Orientation::Horizontal => [0.0, base_stack_px],
-        Orientation::Vertical => [base_stack_px, 0.0],
-    };
-    let (low_px, high_px) = binning::stack_extent_px(
-        prepared.max_stack.max(1),
-        diameter_px,
-        step_px,
-        prepared.stack_direction,
-    );
-    let required_stack_px = (high_px - low_px).max(diameter_px);
-    let stack_scale = if required_stack_px > avail_stack_px && avail_stack_px > 0.0 {
-        avail_stack_px / required_stack_px
+    let value_side = value_axis_index(prepared.orientation);
+    let stack_side = 1 - value_side;
+    let (value_breaks, stack_axis_side, panel_stack_lo, panel_stack_hi, panel_val_lo, panel_val_hi) =
+        match prepared.orientation {
+            Orientation::Horizontal => (
+                projection.x_breaks(),
+                AxisSide::Left,
+                panel.y0,
+                panel.y1,
+                panel.x0,
+                panel.x1,
+            ),
+            Orientation::Vertical => (
+                projection.y_breaks(),
+                AxisSide::Bottom,
+                panel.x0,
+                panel.x1,
+                panel.y0,
+                panel.y1,
+            ),
+        };
+    let stack_reversed = projection.frozen_axis_input(stack_axis_side).reversed;
+    let raw_windows = registered.raw_windows();
+    let has_explicit_stack_window = raw_windows[stack_side].is_some();
+    let has_explicit_value_window = raw_windows[value_side].is_some();
+
+    let default_band = if stack_reversed {
+        (panel_stack_hi, panel_stack_lo)
     } else {
-        1.0
+        (panel_stack_lo, panel_stack_hi)
     };
-    let eff_radius = (base_radius * stack_scale).max(0.5);
-    let eff_diameter = 2.0 * eff_radius;
-    let eff_step = step_px * stack_scale;
+    let (band_v0, band_v1) = if has_explicit_stack_window {
+        match (
+            projection.try_project_axis(stack_axis_side, 0.0),
+            projection.try_project_axis(stack_axis_side, 1.0),
+        ) {
+            (Ok(p0), Ok(p1)) if p0.is_finite() && p1.is_finite() && (p1 - p0).abs() > 0.0 => {
+                (p0, p1)
+            }
+            _ => default_band,
+        }
+    } else {
+        default_band
+    };
+    let full_band_span = (band_v1 - band_v0).abs();
 
     let pick_owner_inputs = if context.operation.pick_collector.is_some() {
         let owner =
@@ -1482,15 +1783,55 @@ pub(crate) fn measure_marks(
 
             let mut combined_totals: HashMap<u64, usize> = HashMap::new();
             let mut combined_cursors: HashMap<u64, usize> = HashMap::new();
-            if stack_across_groups {
-                for g in groups {
-                    for b in &g.bins {
-                        *combined_totals
+            let mut active_max_stack = 0usize;
+            let mut min_val_clearance = f64::INFINITY;
+            for g in groups {
+                for b in &g.bins {
+                    let Some(vpx) = project_value_px(b.center_display)? else {
+                        continue;
+                    };
+                    if b.dots.is_empty() {
+                        continue;
+                    }
+                    if vpx >= panel_val_lo && vpx <= panel_val_hi {
+                        min_val_clearance =
+                            min_val_clearance.min((vpx - panel_val_lo).min(panel_val_hi - vpx));
+                    }
+                    if stack_across_groups {
+                        let entry = combined_totals
                             .entry(b.center_display.to_bits())
-                            .or_insert(0) += b.dots.len();
+                            .or_insert(0);
+                        *entry += b.dots.len();
+                        active_max_stack = active_max_stack.max(*entry);
+                    } else {
+                        active_max_stack = active_max_stack.max(b.dots.len());
                     }
                 }
             }
+
+            let dodge_clearance = if dodge_groups
+                && !has_explicit_value_window
+                && min_val_clearance.is_finite()
+                && min_val_clearance > 0.0
+            {
+                Some((groups.len(), min_val_clearance))
+            } else {
+                None
+            };
+            let eff_radius = fit_binned_radius(
+                context,
+                chart,
+                theme,
+                prepared,
+                active_max_stack,
+                base_radius,
+                full_band_span,
+                dodge_clearance,
+                has_explicit_stack_window,
+            )?;
+            let eff_diameter = 2.0 * eff_radius;
+            let eff_step = eff_diameter * prepared.stack_ratio;
+            let eff_outset = dot_outline_outset(chart, theme, eff_radius);
 
             let group_count = groups.len();
             for (group_idx, group) in groups.iter().enumerate() {
@@ -1531,17 +1872,16 @@ pub(crate) fn measure_marks(
                             eff_step,
                             prepared.stack_direction,
                         );
+                        let stack_px = place_in_band(
+                            band_v0,
+                            band_v1,
+                            prepared.stack_direction,
+                            eff_outset,
+                            stack_offset,
+                        );
                         let (x_px, y_px, data_pos) = match prepared.orientation {
-                            Orientation::Horizontal => (
-                                val_px,
-                                stack_origin[1] + stack_offset,
-                                [dot.display_value, 0.0],
-                            ),
-                            Orientation::Vertical => (
-                                stack_origin[0] + stack_offset,
-                                val_px,
-                                [0.0, dot.display_value],
-                            ),
+                            Orientation::Horizontal => (val_px, stack_px, [dot.display_value, 0.0]),
+                            Orientation::Vertical => (stack_px, val_px, [0.0, dot.display_value]),
                         };
                         let source_members =
                             if let (Some(ref src), Some(slot)) = (&sample_sources, dot.row_slot) {
@@ -1595,14 +1935,12 @@ pub(crate) fn measure_marks(
 
             let dodge_groups =
                 groups.len() > 1 && matches!(prepared.position, Some(PositionKind::Dodge));
-            let group_band_px = if dodge_groups {
-                avail_stack_px / (groups.len().max(1) as f64)
-            } else {
-                0.0
-            };
+            let band_count = if dodge_groups { groups.len().max(1) } else { 1 };
+            let sub_span = full_band_span / (band_count as f64);
 
-            for (group_idx, group) in groups.iter().enumerate() {
-                let color = color_for_group(group.hue_label.as_deref())?;
+            let mut group_visible: Vec<Vec<usize>> = Vec::new();
+            let mut group_val_pxs: Vec<Vec<f64>> = Vec::new();
+            for group in groups {
                 let mut visible_indices = Vec::new();
                 let mut val_pxs = Vec::new();
                 for (i, dot) in group.dots.iter().enumerate() {
@@ -1611,21 +1949,41 @@ pub(crate) fn measure_marks(
                         val_pxs.push(px);
                     }
                 }
+                group_visible.push(visible_indices);
+                group_val_pxs.push(val_pxs);
+            }
+
+            let value_clip = has_explicit_value_window.then_some((panel_val_lo, panel_val_hi));
+            let (eff_radius, placed_all) = fit_quantile_groups(
+                context,
+                chart,
+                theme,
+                prepared,
+                &group_val_pxs,
+                base_radius,
+                sub_span,
+                value_clip,
+                has_explicit_stack_window,
+            )?;
+            let eff_outset = dot_outline_outset(chart, theme, eff_radius);
+
+            for (group_idx, group) in groups.iter().enumerate() {
+                let visible_indices = &group_visible[group_idx];
                 if visible_indices.is_empty() {
                     continue;
                 }
-                let placed = quantiles::place_quantile_group(
-                    &val_pxs,
-                    eff_diameter,
-                    eff_step,
-                    prepared.layout,
-                    prepared.stack_direction,
-                )?;
-                let group_base_shift = if dodge_groups {
-                    (group_idx as f64) * group_band_px
+                let color = color_for_group(group.hue_label.as_deref())?;
+                let (sub_v0, sub_v1) = if dodge_groups {
+                    let g0 = (group_idx as f64) / (band_count as f64);
+                    let g1 = ((group_idx + 1) as f64) / (band_count as f64);
+                    (
+                        band_v0 + g0 * (band_v1 - band_v0),
+                        band_v0 + g1 * (band_v1 - band_v0),
+                    )
                 } else {
-                    0.0
+                    (band_v0, band_v1)
                 };
+                let placed = &placed_all[group_idx];
                 let shared_sample = if let Some(ref src) = sample_sources {
                     if group.sample_slots.is_empty() {
                         None
@@ -1638,15 +1996,21 @@ pub(crate) fn measure_marks(
                 for (vis_idx, &dot_idx) in visible_indices.iter().enumerate() {
                     let dot = &group.dots[dot_idx];
                     let (placed_val_px, stack_off) = placed[vis_idx];
-                    let total_stack_off = stack_off + group_base_shift;
+                    let stack_px = place_in_band(
+                        sub_v0,
+                        sub_v1,
+                        prepared.stack_direction,
+                        eff_outset,
+                        stack_off,
+                    );
                     let (x_px, y_px, data_pos) = match prepared.orientation {
                         Orientation::Horizontal => (
                             placed_val_px,
-                            stack_origin[1] + total_stack_off,
+                            stack_px,
                             [dot.display_value, dot.probability],
                         ),
                         Orientation::Vertical => (
-                            stack_origin[0] + total_stack_off,
+                            stack_px,
                             placed_val_px,
                             [dot.probability, dot.display_value],
                         ),
@@ -1698,6 +2062,7 @@ pub(crate) fn measure_marks(
     }
     let payload = DotplotPayload {
         clip: panel,
+        measured_height: root_size.1,
         dots: resolved,
     };
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();

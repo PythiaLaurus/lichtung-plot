@@ -10692,6 +10692,10 @@ impl Backend for FreePanelBackend<'_> {
         self.inner.draw_vector_path(path)
     }
 
+    fn canvas_height(&self) -> Option<f64> {
+        self.inner.canvas_height()
+    }
+
     fn draw_inline_image(
         &mut self,
         image: &crate::render::vector::CanonicalInlineImage,

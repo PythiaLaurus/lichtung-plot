@@ -722,11 +722,7 @@ pub(crate) fn prepare_plot_registration(
                 .as_mut()
                 .expect("prepared color binding")
                 .set_local_keys(hues)?;
-            panel.axes = Some(prepare_pair_axes(
-                panel,
-                marks.ranges.map(Some),
-                [None, None],
-            )?);
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
             Ok(PreparedFamily::Dotplot(marks))
         }
         PlotKind::Histogram => {
@@ -1398,11 +1394,7 @@ pub(crate) fn prepare_registered(
                         .as_mut()
                         .expect("prepared color binding")
                         .set_local_keys(hues)?;
-                    panel.axes = Some(prepare_pair_axes(
-                        panel,
-                        marks.ranges.map(Some),
-                        [None, None],
-                    )?);
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
                     PreparedFamily::Dotplot(marks)
                 }
                 PlotKind::SummaryLine => prepare_summary_line(panel, resources)?,

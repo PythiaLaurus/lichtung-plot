@@ -1797,7 +1797,7 @@ impl PreparedFamily {
             Self::SummaryLine(marks) => Some(marks.mark_ranges()[side]),
             Self::Density(marks) => Some(marks.mark_ranges()[side]),
             Self::Ecdf(marks) => Some(marks.mark_ranges()[side]),
-            Self::Dotplot(marks) => Some(marks.ranges[side]),
+            Self::Dotplot(marks) => marks.ranges[side],
             Self::Stackplot(marks) => Some(marks.ranges[side]),
             Self::Stairs(marks) => Some(marks.mark_ranges()[side]),
             Self::Qq(marks) => Some(marks.mark_ranges()[side]),

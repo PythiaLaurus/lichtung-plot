@@ -226,12 +226,13 @@ fn place_swarm(
         .map(|p| p.offset as f64 / 1024.0)
         .fold(f64::NEG_INFINITY, f64::max);
     let half_d = 0.5 * diameter_px;
+    let center_offset = 0.5 * (min_off + max_off);
     for (rank, &orig_idx) in order.iter().enumerate() {
         let raw = placements[rank].offset as f64 / 1024.0;
         let offset = match direction {
             StackDirection::Up => (raw - min_off) + half_d,
             StackDirection::Down => -((max_off - raw) + half_d),
-            StackDirection::Center | StackDirection::CenterWhole => raw,
+            StackDirection::Center | StackDirection::CenterWhole => raw - center_offset,
         };
         placed[orig_idx] = (value_px[orig_idx], offset);
     }
