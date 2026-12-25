@@ -21,13 +21,16 @@ from . import style as style
 from . import text as text
 from . import theme as theme
 from ._native import (
+    BooleanBinding,
     Color,
     DataError,
     Element,
+    ErrorArms,
     IntervalBands,
     Layer,
     NumericFormat,
     Output,
+    RangeErrors,
     RenderError,
     Text,
     Theme,
@@ -48,6 +51,7 @@ from ._owners import (
     density_curve,
     dumbbell,
     ecdf,
+    errorbar,
     facet_map,
     facet_series,
     forest,
@@ -82,17 +86,20 @@ from ._owners import (
 )
 
 __all__ = [
+    "BooleanBinding",
     "Canvas",
     "Color",
     "DataError",
     "Drawing",
     "Element",
+    "ErrorArms",
     "Faceted",
     "IntervalBands",
     "Layer",
     "NumericFormat",
     "Output",
     "Plot",
+    "RangeErrors",
     "RenderError",
     "Text",
     "Theme",
@@ -113,6 +120,7 @@ __all__ = [
     "dumbbell",
     "ecdf",
     "elements",
+    "errorbar",
     "errors",
     "facet_map",
     "facet_series",

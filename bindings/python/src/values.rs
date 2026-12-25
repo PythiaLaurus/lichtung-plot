@@ -12,6 +12,7 @@ pub(crate) mod cvd;
 pub(crate) mod data;
 pub(crate) mod distribution;
 pub(crate) mod elements;
+pub(crate) mod error_arms;
 mod font;
 mod guides;
 mod histogram;
@@ -127,6 +128,7 @@ pub(crate) fn is_omitted(value: &Bound<'_, PyAny>) -> bool {
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     OMITTED.get_or_try_init(m.py(), || Py::new(m.py(), Omitted))?;
     bar::register(m)?;
+    error_arms::register(m)?;
     m.add_class::<PyTheme>()?;
     m.add_class::<PyLabels>()?;
     m.add_class::<PyTextTheme>()?;

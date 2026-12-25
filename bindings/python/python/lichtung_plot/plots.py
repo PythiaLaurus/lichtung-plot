@@ -2,7 +2,7 @@
 
 from enum import Enum as _Enum
 
-from .data import IntervalBands, WaterfallMeasure
+from .data import BooleanBinding, ErrorArms, IntervalBands, RangeErrors, WaterfallMeasure
 from ._native import (
     BarSpacing,
     Baseline,
@@ -51,6 +51,7 @@ from ._owners import (
     Density,
     Dumbbell,
     Ecdf,
+    Errorbar,
     Eventplot,
     Forest,
     Heatmap,
@@ -118,6 +119,7 @@ class PlotKind(_Enum):
     EVENTPLOT = "eventplot"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
+    ERRORBAR = "errorbar"
     LINE = "line"
     STEP = "step"
     STAIRS = "stairs"
@@ -153,8 +155,12 @@ class PlotKind(_Enum):
 __all__ = [
     "BarSpacing",
     "Baseline",
+    "BooleanBinding",
+    "ErrorArms",
+    "Errorbar",
     "GapUnit",
     "MarkWidth",
+    "RangeErrors",
     "WidthUnit",
     "Cell",
     "CellSide",

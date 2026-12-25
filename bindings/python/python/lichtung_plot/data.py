@@ -30,7 +30,10 @@ from ._native import (
     SourceMembersEntry,
     SourceMember,
     AxisValues,
+    BooleanBinding,
+    ErrorArms,
     IntervalBands,
+    RangeErrors,
     VariableValues,
     NamedNumericValues,
 
@@ -327,6 +330,7 @@ class DataValueType(_Enum):
     BASELINE = "baseline"
     BAR_SPACING = "bar_spacing"
     INTERVAL_BANDS = "interval_bands"
+    ERROR_ARMS = "error_arms"
 
 
 class AxisValueType(_Enum):
@@ -416,7 +420,7 @@ NativeDataValue: _TypeAlias = _Union[
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "BoxSummary", "LetterValues", "DensityProfiles", "Alpha",
-    "MarkWidth", "Baseline", "BarSpacing",
+    "MarkWidth", "Baseline", "BarSpacing", IntervalBands, ErrorArms,
 ]
 
 _UNSET: object = object()
@@ -554,7 +558,10 @@ __all__ = [
     "ArrayElementType",
     "ArrayValueType",
     "Bounds",
+    "BooleanBinding",
+    "ErrorArms",
     "IntervalBands",
+    "RangeErrors",
     "NamedKeyValues",
     "KeyColumns",
     "Duration",

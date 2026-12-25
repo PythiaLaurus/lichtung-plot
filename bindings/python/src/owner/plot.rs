@@ -195,7 +195,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     }
     selected!(
         [
-            Scatter, Strip, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+            Scatter, Strip, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
@@ -356,17 +356,17 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Errorbar, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Errorbar, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip], $config => $body)
     };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
+        prepare_kinds!($native, [PointInterval, Errorbar, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
     };
     (DistributionSamples, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Ecdf], $config => $body)
@@ -378,7 +378,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Errorbar,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -394,12 +394,12 @@ macro_rules! prepare_capability {
             Boxplot, Boxenplot, Violin, Raincloud], $config => $body)
     };
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Strip, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Boxenplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
@@ -1769,6 +1769,10 @@ owner_api! {
 
         fn interval_selection(rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): IntervalArms =>
             input::panel::interval_selection(config, roots, rule, value, by_series, drawn);
+        fn interval_selection_on(axis: &Bound<'_, PyAny>, rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): Errorbar => {
+            let axis = crate::values::error_arms::extract_axis_xy(axis)?;
+            input::panel::interval_selection_on(config, roots, axis, rule, value, by_series, drawn)
+        };
         fn histogram_set_weights(values: &Bound<'_, PyAny>): Histogram =>
             input::set_weights(config,roots,values);
         fn distribution_weights(values: &Bound<'_, PyAny>): DistributionSamples =>
@@ -3779,6 +3783,25 @@ owner_api! {
             config.native.get_interval_selection().cloned().map(|native| values::intervals::PyIntervalSelection { native })))
     }
 
+    fn get_interval_selection_on(
+        &self,
+        axis: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<values::intervals::PyIntervalSelection>> {
+        let axis = crate::values::error_arms::extract_axis_xy(axis)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Errorbar(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "per-axis interval_selection requires an Errorbar",
+            ));
+        };
+        Ok(config
+            .native
+            .get_interval_selection_on(axis)
+            .map_err(crate::native_error)?
+            .cloned()
+            .map(|native| values::intervals::PyIntervalSelection { native }))
+    }
+
     fn get_estimate_status(&self) -> PyResult<Option<values::data::PyEstimateStatusBinding>> {
         let native = native_snapshot(self.native.as_ref())?;
         Ok(all_families!(call_configs, native.as_ref(), config =>
@@ -5642,6 +5665,71 @@ owner_api! {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (
+        data=None, *, x, y,
+        arms=None,
+        xerr=None, x_minus=None, x_plus=None, x_lower=None, x_upper=None,
+        x_lower_only=None, x_upper_only=None, x_error_unit=None,
+        yerr=None, y_minus=None, y_plus=None, y_lower=None, y_upper=None,
+        y_lower_only=None, y_upper_only=None, y_error_unit=None,
+        hue=None, group=None
+    ))]
+    #[allow(clippy::too_many_arguments, reason = "full 2D errorbar constructor kwargs")]
+    fn errorbar(
+        data: Option<&Bound<'_, PyAny>>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        arms: Option<&Bound<'_, PyAny>>,
+        xerr: Option<&Bound<'_, PyAny>>,
+        x_minus: Option<&Bound<'_, PyAny>>,
+        x_plus: Option<&Bound<'_, PyAny>>,
+        x_lower: Option<&Bound<'_, PyAny>>,
+        x_upper: Option<&Bound<'_, PyAny>>,
+        x_lower_only: Option<&Bound<'_, PyAny>>,
+        x_upper_only: Option<&Bound<'_, PyAny>>,
+        x_error_unit: Option<&Bound<'_, PyAny>>,
+        yerr: Option<&Bound<'_, PyAny>>,
+        y_minus: Option<&Bound<'_, PyAny>>,
+        y_plus: Option<&Bound<'_, PyAny>>,
+        y_lower: Option<&Bound<'_, PyAny>>,
+        y_upper: Option<&Bound<'_, PyAny>>,
+        y_lower_only: Option<&Bound<'_, PyAny>>,
+        y_upper_only: Option<&Bound<'_, PyAny>>,
+        y_error_unit: Option<&Bound<'_, PyAny>>,
+        hue: Option<&Bound<'_, PyAny>>,
+        group: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(x.py())?;
+        let prepared = input::errorbar(
+            data,
+            input::ErrorbarArgs {
+                x,
+                y,
+                arms,
+                xerr,
+                x_minus,
+                x_plus,
+                x_lower,
+                x_upper,
+                x_lower_only,
+                x_upper_only,
+                x_error_unit,
+                yerr,
+                y_minus,
+                y_plus,
+                y_lower,
+                y_upper,
+                y_lower_only,
+                y_upper_only,
+                y_error_unit,
+                hue,
+                group,
+            },
+        )?;
+        Ok(Self::from_initial(prepared, NativePlot::Errorbar, default_theme))
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (data=None, *, category, estimate, intervals))]
     fn point_interval_levels(
         data: Option<&Bound<'_, PyAny>>,
@@ -5712,7 +5800,7 @@ owner_api! {
             None => Vec::new(),
         };
         Self::update_callback(slf, |native| {
-            let edited = map_kinds!(native.clone(), [Scatter, Strip, Histogram, Density, Bar, HorizontalBar, Violin], plot => plot.position(declaration))?;
+            let edited = map_kinds!(native.clone(), [Scatter, Strip, Errorbar, Histogram, Density, Bar, HorizontalBar, Violin], plot => plot.position(declaration))?;
             Ok((CallbackSlot::Position, roots, edited))
         })
     }
@@ -5722,6 +5810,7 @@ owner_api! {
         let declared = match native.as_ref() {
             NativePlot::Scatter(config) => config.native.get_position(),
             NativePlot::Strip(config) => config.native.get_position(),
+            NativePlot::Errorbar(config) => config.native.get_position(),
             NativePlot::Histogram(config) => config.native.get_position(),
             NativePlot::Density(config) => config.native.get_position(),
             NativePlot::Bar(config) => config.native.get_position(),
@@ -6596,7 +6685,7 @@ owner_api! {
     fn gaps(slf: &Bound<'_, Self>, policy: &str) -> PyResult<()> {
         let parsed = policy::gaps(policy)?;
         Self::update(slf, |native| {
-            map_kinds!(native, [Line, Trajectory, LinePath], plot => plot.gaps(parsed))
+            map_kinds!(native, [Line, Trajectory, LinePath, Errorbar], plot => plot.gaps(parsed))
         })
     }
 
@@ -6606,7 +6695,8 @@ owner_api! {
             NativePlot::Line(config) => config.native.get_gaps(),
             NativePlot::Trajectory(config) => config.native.get_gaps(),
             NativePlot::LinePath(config) => config.native.get_gaps(),
-            _ => return Err(PyTypeError::new_err("gaps requires Line, Trajectory or LinePath")),
+            NativePlot::Errorbar(config) => config.native.get_gaps(),
+            _ => return Err(PyTypeError::new_err("gaps requires Line, Trajectory, LinePath or Errorbar")),
         }.name())
     }
 
@@ -8806,6 +8896,205 @@ owner_api! {
             return Err(PyTypeError::new_err("orientation requires a Stem"));
         };
         Ok(config.native.get_orientation().name())
+    }
+
+    fn errorbar_center(slf: &Bound<'_, Self>, center: &str) -> PyResult<()> {
+        let parsed = core::plots::ErrorbarCenter::from_name(center).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "errorbar center must be 'point', 'line', 'line_points', or 'none', got {center:?}"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Errorbar(mut config) = native else {
+                return Err(PyTypeError::new_err("center requires an Errorbar"));
+            };
+            config.native = config.native.center(parsed);
+            Ok(NativePlot::Errorbar(config))
+        })
+    }
+
+    fn get_errorbar_center(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Errorbar(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("center requires an Errorbar"));
+        };
+        Ok(config.native.get_center().name())
+    }
+
+    fn errorbar_caps(slf: &Bound<'_, Self>, caps: &Bound<'_, PyAny>) -> PyResult<()> {
+        use pyo3::types::PyBool;
+        let parsed = if let Ok(s) = caps.extract::<String>() {
+            match s.as_str() {
+                "theme" => core::plots::ErrorbarCaps::Theme,
+                "none" => core::plots::ErrorbarCaps::None,
+                _ => {
+                    return Err(PyValueError::new_err(format!(
+                        "errorbar caps must be 'theme', 'none', or a finite CSS pixel width, got {s:?}"
+                    )));
+                }
+            }
+        } else if caps.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "errorbar caps must be 'theme', 'none', or a numeric width in CSS px",
+            ));
+        } else {
+            let px: f64 = caps.extract()?;
+            core::plots::ErrorbarCaps::Px(px)
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Errorbar(mut config) = native else {
+                return Err(PyTypeError::new_err("caps requires an Errorbar"));
+            };
+            config.native = config.native.caps(parsed).map_err(crate::native_error)?;
+            Ok(NativePlot::Errorbar(config))
+        })
+    }
+
+    fn get_errorbar_caps(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Errorbar(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("caps requires an Errorbar"));
+        };
+        match config.native.get_caps() {
+            core::plots::ErrorbarCaps::Theme => Ok("theme".into_pyobject(py)?.into_any().unbind()),
+            core::plots::ErrorbarCaps::None => Ok("none".into_pyobject(py)?.into_any().unbind()),
+            core::plots::ErrorbarCaps::Px(px) => Ok(px.into_pyobject(py)?.into_any().unbind()),
+        }
+    }
+
+    fn errorbar_arm_order(slf: &Bound<'_, Self>, order: &str) -> PyResult<()> {
+        let parsed = core::plots::ErrorbarArmOrder::from_name(order).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "errorbar arm_order must be 'below_center' or 'above_center', got {order:?}"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Errorbar(mut config) = native else {
+                return Err(PyTypeError::new_err("arm_order requires an Errorbar"));
+            };
+            config.native = config.native.arm_order(parsed);
+            Ok(NativePlot::Errorbar(config))
+        })
+    }
+
+    fn get_errorbar_arm_order(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Errorbar(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("arm_order requires an Errorbar"));
+        };
+        Ok(config.native.get_arm_order().name())
+    }
+
+    fn errorbar_arm_color(
+        slf: &Bound<'_, Self>,
+        color: Option<PyRef<'_, crate::values::PyColor>>,
+    ) -> PyResult<()> {
+        let color = color.map(|c| c.native);
+        Self::update(slf, |native| {
+            let NativePlot::Errorbar(mut config) = native else {
+                return Err(PyTypeError::new_err("arm_color requires an Errorbar"));
+            };
+            config.native = match color {
+                Some(c) => config.native.arm_color(c),
+                None => config.native.clear_arm_color(),
+            };
+            Ok(NativePlot::Errorbar(config))
+        })
+    }
+
+    fn get_errorbar_arm_color(&self) -> PyResult<Option<crate::values::PyColor>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Errorbar(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("arm_color requires an Errorbar"));
+        };
+        Ok(config
+            .native
+            .get_arm_color()
+            .map(|native| crate::values::PyColor { native }))
+    }
+
+    fn errorbar_arm_width(slf: &Bound<'_, Self>, width_px: Option<f64>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Errorbar(mut config) = native else {
+                return Err(PyTypeError::new_err("arm_width requires an Errorbar"));
+            };
+            config.native = match width_px {
+                Some(w) => config.native.arm_width(w).map_err(crate::native_error)?,
+                None => config.native.clear_arm_width(),
+            };
+            Ok(NativePlot::Errorbar(config))
+        })
+    }
+
+    fn get_errorbar_arm_width(&self) -> PyResult<Option<f64>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Errorbar(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("arm_width requires an Errorbar"));
+        };
+        Ok(config.native.get_arm_width())
+    }
+
+    fn errorbar_arm_pattern(
+        slf: &Bound<'_, Self>,
+        pattern: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let pattern = pattern
+            .filter(|v| !v.is_none())
+            .map(crate::values::elements::extract_line_pattern)
+            .transpose()?;
+        Self::update(slf, |native| {
+            let NativePlot::Errorbar(mut config) = native else {
+                return Err(PyTypeError::new_err("arm_pattern requires an Errorbar"));
+            };
+            config.native = match pattern.clone() {
+                Some(p) => config.native.arm_pattern(p),
+                None => config.native.clear_arm_pattern(),
+            };
+            Ok(NativePlot::Errorbar(config))
+        })
+    }
+
+    fn get_errorbar_arm_pattern(&self) -> PyResult<Option<crate::values::elements::PyLinePattern>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Errorbar(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("arm_pattern requires an Errorbar"));
+        };
+        Ok(config
+            .native
+            .get_arm_pattern()
+            .cloned()
+            .map(|native| crate::values::elements::PyLinePattern { native }))
+    }
+
+    fn errorbar_cap_width(slf: &Bound<'_, Self>, width_px: Option<f64>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Errorbar(mut config) = native else {
+                return Err(PyTypeError::new_err("cap_width requires an Errorbar"));
+            };
+            config.native = match width_px {
+                Some(w) => config.native.cap_width(w).map_err(crate::native_error)?,
+                None => config.native.clear_cap_width(),
+            };
+            Ok(NativePlot::Errorbar(config))
+        })
+    }
+
+    fn get_errorbar_cap_width(&self) -> PyResult<Option<f64>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Errorbar(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("cap_width requires an Errorbar"));
+        };
+        Ok(config.native.get_cap_width())
+    }
+
+    fn get_errorbar_arms(&self) -> PyResult<crate::values::error_arms::PyErrorArms> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Errorbar(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("get_arms requires an Errorbar"));
+        };
+        Ok(crate::values::error_arms::PyErrorArms {
+            native: config.native.get_arms().clone(),
+        })
     }
 
     fn rug_side(slf: &Bound<'_, Self>, side: &str) -> PyResult<()> {

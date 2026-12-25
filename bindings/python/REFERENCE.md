@@ -582,6 +582,30 @@ configure and inspect these settings; full recipes store `input.records`
 (`position`, `value`, optional `position_type`), optional `baseline`,
 `stem_head`, and `orientation`.
 
+`errorbar(data=None, *, x=..., y=..., xerr=None, x_minus=None, x_plus=None, x_lower=None, x_upper=None, x_lower_only=None, x_upper_only=None, x_error_unit=None, yerr=None, y_minus=None, y_plus=None, y_lower=None, y_upper=None, y_lower_only=None, y_upper_only=None, y_error_unit=None, arms=None, hue=None, group=None, center="point", caps="theme", arm_order="below_center", arm_color=None, arm_width=None, arm_pattern=None, cap_width=None)`
+constructs a two-dimensional Cartesian `Errorbar` plot with `DataRole.X`,
+`DataRole.Y`, and one composite `DataRole.ERROR_ARMS` (`ErrorArms` /
+`RangeErrors` / `BooleanBinding`). Each error axis selects exactly one of
+symmetric (`*err`), asymmetric offsets (`*_minus` + `*_plus`), or explicit
+endpoints (`*_lower` + `*_upper`), and at least one axis is required. Only
+explicit scalar magnitudes broadcast; length-1 sequences must match the
+observation count. Temporal offsets use real `Duration` values and endpoints use
+real dates/timestamps/durations; numeric offsets compute endpoints in source
+units before unit conversion (separating absolute and temperature-difference
+units) and nonlinear transforms. `center` selects `"point"` (default),
+`"line"`, `"line_points"`, or `"none"`; `caps` selects `"theme"`, `"none"`, or
+a CSS pixel width; `arm_order` selects `"below_center"` or `"above_center"`.
+`.interval_selection(..., axis=None | "x" | "y")` supports independent per-axis
+selection and `domain="full" | "drawn"`, validating all parent rows before
+selection. Window and axis-break clipping emits only visible interval segments
+with no fabricated centers, caps, or limit arrows. Element inspection, editing,
+and picking distinguish `ElementRole.POINT`, `ElementRole.LINE`,
+`ElementRole.ERROR_BAR`, `ElementRole.ERROR_CAP`, and
+`ElementRole.LIMIT_MARKER` by both `axis` (`AxisRef.x()` / `AxisRef.y()`) and
+`side` (`ElementSide.LOWER` / `ElementSide.UPPER`). Full recipes store
+`input.records` (`x`, `y`, `x_error`, `y_error`), optional `errorbar_*` style
+fields, and shared or per-axis `interval_selection` / `interval_selections`.
+
 `strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
 constructs a `Strip` plot with `DataRole.CATEGORY` and `DataRole.VALUE`,
 retaining every observation's original identity and row ID (`source_rows`).

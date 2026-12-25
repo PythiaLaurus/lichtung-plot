@@ -90,6 +90,30 @@ arguments!(StemArgs {
     position: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
 });
+#[derive(Clone, Copy)]
+pub(crate) struct ErrorbarArgs<'a, 'py> {
+    pub(crate) x: &'a Bound<'py, PyAny>,
+    pub(crate) y: &'a Bound<'py, PyAny>,
+    pub(crate) arms: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) xerr: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_minus: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_plus: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_lower: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_upper: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_lower_only: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_upper_only: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_error_unit: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) yerr: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_minus: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_plus: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_lower: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_upper: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_lower_only: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_upper_only: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_error_unit: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(StripArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
@@ -651,6 +675,316 @@ pub(crate) fn point_interval_levels(
     } else {
         from_nd(nd::PointInterval::levels(category, estimate, bands).map_err(super::nd_error)?)
     };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+fn capture_errorbar_quantity(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::data::QuantityValues> {
+    use pyo3::types::{PyBool, PyFloat, PyInt, PyString};
+    if value.is_instance_of::<PyBool>() || crate::input::instance(value, "numpy", "bool_")? {
+        return Err(PyTypeError::new_err(format!(
+            "{role} does not accept a Boolean value"
+        )));
+    }
+    if super::selectors::description(value)?.is_some() || value.is_instance_of::<PyString>() {
+        if source.is_none() {
+            return Err(crate::data_error(format!(
+                "{role} column selector requires a data source"
+            )));
+        }
+        let axis = columns::axis(source, value, role, roots, aliases)?;
+        return Ok(core::data::QuantityValues::Vector(axis));
+    }
+    let is_scalar = !binding::direct_container(value)?
+        && (value.is_instance_of::<PyFloat>()
+            || value.is_instance_of::<PyInt>()
+            || crate::input::instance(value, "numpy", "integer")?
+            || crate::input::instance(value, "numpy", "floating")?
+            || crate::values::data::is_temporal_like(value)?);
+    if is_scalar {
+        let scalar = crate::values::data::capture_axis_value(value)?;
+        return Ok(core::data::QuantityValues::Scalar(scalar));
+    }
+    let axis = columns::axis(source, value, role, roots, aliases)?;
+    Ok(core::data::QuantityValues::Vector(axis))
+}
+
+fn capture_errorbar_boolean(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::data::BooleanBinding> {
+    use pyo3::types::PyBool;
+    if let Ok(existing) = value.extract::<PyRef<'_, crate::values::error_arms::PyBooleanBinding>>()
+    {
+        return Ok(existing.native.clone());
+    }
+    if value.is_instance_of::<PyBool>() || crate::input::instance(value, "numpy", "bool_")? {
+        return Ok(core::data::BooleanBinding::Fixed(value.extract::<bool>()?));
+    }
+    let values = super::panel::capture_boolean(source, value, role, role, roots, aliases)?;
+    Ok(core::data::BooleanBinding::Values(values))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "validates mutually exclusive symmetric/offsets/endpoints and optional limit flags for one errorbar axis"
+)]
+fn build_errorbar_range(
+    axis_name: &'static str,
+    source: Option<&Source<'_>>,
+    sym: Option<&Bound<'_, PyAny>>,
+    minus: Option<&Bound<'_, PyAny>>,
+    plus: Option<&Bound<'_, PyAny>>,
+    lower: Option<&Bound<'_, PyAny>>,
+    upper: Option<&Bound<'_, PyAny>>,
+    lower_only: Option<&Bound<'_, PyAny>>,
+    upper_only: Option<&Bound<'_, PyAny>>,
+    unit: Option<&Bound<'_, PyAny>>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Option<core::data::RangeErrors>> {
+    let sym = sym.filter(|v| !v.is_none());
+    let minus = minus.filter(|v| !v.is_none());
+    let plus = plus.filter(|v| !v.is_none());
+    let lower = lower.filter(|v| !v.is_none());
+    let upper = upper.filter(|v| !v.is_none());
+    let lower_only = lower_only.filter(|v| !v.is_none());
+    let upper_only = upper_only.filter(|v| !v.is_none());
+    let unit = unit.filter(|v| !v.is_none());
+
+    let has_sym = sym.is_some();
+    let has_off = minus.is_some() || plus.is_some();
+    let has_end = lower.is_some() || upper.is_some();
+    let branches = usize::from(has_sym) + usize::from(has_off) + usize::from(has_end);
+    if branches > 1 {
+        return Err(PyTypeError::new_err(format!(
+            "errorbar {axis_name}-axis accepts only one of {axis_name}err, {axis_name}_minus+{axis_name}_plus, or {axis_name}_lower+{axis_name}_upper"
+        )));
+    }
+    if branches == 0 {
+        if lower_only.is_some() || upper_only.is_some() || unit.is_some() {
+            return Err(PyTypeError::new_err(format!(
+                "errorbar {axis_name}_lower_only, {axis_name}_upper_only, and {axis_name}_error_unit require a {axis_name}-axis error specification"
+            )));
+        }
+        return Ok(None);
+    }
+    if has_off && (minus.is_none() || plus.is_none()) {
+        return Err(PyTypeError::new_err(format!(
+            "errorbar requires both {axis_name}_minus and {axis_name}_plus"
+        )));
+    }
+    if has_end && (lower.is_none() || upper.is_none()) {
+        return Err(PyTypeError::new_err(format!(
+            "errorbar requires both {axis_name}_lower and {axis_name}_upper"
+        )));
+    }
+
+    let mut range = if let Some(v) = sym {
+        if let Ok(existing) = v.extract::<PyRef<'_, crate::values::error_arms::PyRangeErrors>>() {
+            existing.native.clone()
+        } else {
+            let role = if axis_name == "x" { "xerr" } else { "yerr" };
+            core::data::RangeErrors::symmetric(capture_errorbar_quantity(
+                source, v, role, roots, aliases,
+            )?)
+        }
+    } else if let (Some(m), Some(p)) = (minus, plus) {
+        let m_role = if axis_name == "x" {
+            "x_minus"
+        } else {
+            "y_minus"
+        };
+        let p_role = if axis_name == "x" { "x_plus" } else { "y_plus" };
+        core::data::RangeErrors::offsets(
+            capture_errorbar_quantity(source, m, m_role, roots, aliases)?,
+            capture_errorbar_quantity(source, p, p_role, roots, aliases)?,
+        )
+    } else if let (Some(lo), Some(hi)) = (lower, upper) {
+        let lo_role = if axis_name == "x" {
+            "x_lower"
+        } else {
+            "y_lower"
+        };
+        let hi_role = if axis_name == "x" {
+            "x_upper"
+        } else {
+            "y_upper"
+        };
+        core::data::RangeErrors::endpoints(
+            capture_errorbar_quantity(source, lo, lo_role, roots, aliases)?,
+            capture_errorbar_quantity(source, hi, hi_role, roots, aliases)?,
+        )
+    } else {
+        unreachable!("validated single errorbar branch")
+    };
+
+    if let Some(lo_flag) = lower_only {
+        let role = if axis_name == "x" {
+            "x_lower_only"
+        } else {
+            "y_lower_only"
+        };
+        range = range.lower_only(capture_errorbar_boolean(
+            source, lo_flag, role, roots, aliases,
+        )?);
+    }
+    if let Some(hi_flag) = upper_only {
+        let role = if axis_name == "x" {
+            "x_upper_only"
+        } else {
+            "y_upper_only"
+        };
+        range = range.upper_only(capture_errorbar_boolean(
+            source, hi_flag, role, roots, aliases,
+        )?);
+    }
+    if let Some(u) = unit {
+        let parsed = if let Ok(py_unit) = u.extract::<PyRef<'_, crate::values::units::PyUnit>>() {
+            py_unit.0.clone()
+        } else if let Ok(s) = u.extract::<String>() {
+            core::units::Unit::parse(&s).map_err(crate::native_error)?
+        } else {
+            return Err(PyTypeError::new_err(format!(
+                "{axis_name}_error_unit must be a Unit or unit expression string"
+            )));
+        };
+        range = range.unit(parsed).map_err(crate::native_error)?;
+    }
+    Ok(Some(range))
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "binds 2D errorbar centers, per-axis ErrorArms/RangeErrors, hue, and group"
+)]
+pub(crate) fn errorbar(
+    data: Option<&Bound<'_, PyAny>>,
+    args: ErrorbarArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Errorbar>> {
+    required(&[("x", args.x), ("y", args.y)])?;
+    let mut inputs = vec![args.x, args.y];
+    for opt in [
+        args.xerr,
+        args.x_minus,
+        args.x_plus,
+        args.x_lower,
+        args.x_upper,
+        args.x_lower_only,
+        args.x_upper_only,
+        args.yerr,
+        args.y_minus,
+        args.y_plus,
+        args.y_lower,
+        args.y_upper,
+        args.y_lower_only,
+        args.y_upper_only,
+        args.hue,
+        args.group,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|v| !v.is_none())
+    {
+        inputs.push(opt);
+    }
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+    let y = bind_role!(source.as_ref(), args.y, &mut roots, &mut aliases, y, axis)?;
+
+    let arms_arg = args.arms.filter(|v| !v.is_none());
+    let x_range = build_errorbar_range(
+        "x",
+        source.as_ref(),
+        args.xerr,
+        args.x_minus,
+        args.x_plus,
+        args.x_lower,
+        args.x_upper,
+        args.x_lower_only,
+        args.x_upper_only,
+        args.x_error_unit,
+        &mut roots,
+        &mut aliases,
+    )?;
+    let y_range = build_errorbar_range(
+        "y",
+        source.as_ref(),
+        args.yerr,
+        args.y_minus,
+        args.y_plus,
+        args.y_lower,
+        args.y_upper,
+        args.y_lower_only,
+        args.y_upper_only,
+        args.y_error_unit,
+        &mut roots,
+        &mut aliases,
+    )?;
+    let arms = if let Some(py_arms) = arms_arg {
+        if x_range.is_some() || y_range.is_some() {
+            return Err(PyTypeError::new_err(
+                "errorbar arms cannot be combined with xerr/yerr keyword arguments",
+            ));
+        }
+        py_arms
+            .extract::<PyRef<'_, crate::values::error_arms::PyErrorArms>>()
+            .map_err(|_| PyTypeError::new_err("errorbar arms must be an ErrorArms instance"))?
+            .native
+            .clone()
+    } else {
+        match (x_range, y_range) {
+            (Some(xr), Some(yr)) => core::data::ErrorArms::both(xr, yr),
+            (Some(xr), None) => core::data::ErrorArms::horizontal(xr),
+            (None, Some(yr)) => core::data::ErrorArms::vertical(yr),
+            (None, None) => {
+                return Err(PyTypeError::new_err(
+                    "errorbar requires at least one error axis (xerr/x_minus+x_plus/x_lower+x_upper or yerr/y_minus+y_plus/y_lower+y_upper)",
+                ));
+            }
+        }
+    };
+
+    let config = if native {
+        let expected = x.len();
+        if y.len() != expected {
+            return Err(crate::data_error(format!(
+                "errorbar y has length {}, expected {expected}",
+                y.len()
+            )));
+        }
+        Config {
+            native: Plot::errorbar(x, y, arms),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::Errorbar::new(x, y, arms).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::Errorbar::new(x, y, arms).map_err(super::nd_error)?)
+    };
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
     if let Some(source) = &source {
         source.verify()?;
     }

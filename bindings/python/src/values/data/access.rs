@@ -835,6 +835,13 @@ impl PyElementRef {
         crate::values::object_model::side_enum_object(py, self.native.side())
     }
     #[getter]
+    fn axis(&self) -> Option<crate::values::numeric::coords::PyAxisRef> {
+        self.native
+            .axis()
+            .cloned()
+            .map(|native| crate::values::numeric::coords::PyAxisRef { native })
+    }
+    #[getter]
     fn selection(&self) -> Option<crate::values::object_model::PyElementSelection> {
         self.native
             .selection()
@@ -2340,6 +2347,13 @@ pub(in crate::values) fn payload_object(
         DataPayload::Baseline(native) => wrap!(PyBaseline, native),
         DataPayload::BarSpacing(native) => wrap!(PyBarSpacing, native),
         DataPayload::IntervalBands(native) => wrap!(PyIntervalBands, native),
+        DataPayload::ErrorArms(native) => Ok(Py::new(
+            py,
+            crate::values::error_arms::PyErrorArms {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
         _ => Err(PyTypeError::new_err("unsupported native data payload")),
     }
 }
@@ -2428,6 +2442,16 @@ impl PyDataValue {
         Ok(PyAxisValues {
             native: self.native.axis().map_err(crate::native_error)?,
         })
+    }
+    fn error_arms(&self) -> PyResult<crate::values::error_arms::PyErrorArms> {
+        match self.native.value() {
+            DataPayload::ErrorArms(arms) => Ok(crate::values::error_arms::PyErrorArms {
+                native: arms.clone(),
+            }),
+            _ => Err(PyTypeError::new_err(
+                "this data role does not hold an ErrorArms value",
+            )),
+        }
     }
     fn measures(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let values = self.native.measures().map_err(crate::native_error)?;
