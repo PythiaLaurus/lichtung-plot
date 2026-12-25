@@ -1049,6 +1049,7 @@ impl PlotDescription {
                 | PlotKind::Rugplot
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
+                | PlotKind::Timeline
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::SummaryLine
@@ -1100,6 +1101,7 @@ impl PlotDescription {
                 | PlotKind::Rugplot
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
+                | PlotKind::Timeline
                 | PlotKind::Marginal
                 | PlotKind::Matrix
                 | PlotKind::Bar

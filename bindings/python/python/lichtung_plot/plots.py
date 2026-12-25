@@ -83,6 +83,7 @@ from ._owners import (
     Strip,
     SummaryLine,
     Table,
+    Timeline,
     Trajectory,
     Violin,
     Waterfall,
@@ -123,6 +124,7 @@ class PlotKind(_Enum):
     RUGPLOT = "rugplot"
     EVENTPLOT = "eventplot"
     DOTPLOT = "dotplot"
+    TIMELINE = "timeline"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
     LINE = "line"
@@ -244,6 +246,7 @@ __all__ = [
     "Strip",
     "SummaryLine",
     "Table",
+    "Timeline",
     "Trajectory",
     "Violin",
     "Waterfall",

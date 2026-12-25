@@ -231,6 +231,7 @@ pub(super) fn parent_orders(
             | PlotKind::Rugplot
             | PlotKind::Eventplot
             | PlotKind::Dotplot
+            | PlotKind::Timeline
             | PlotKind::Line
             | PlotKind::Area
             | PlotKind::Ribbon

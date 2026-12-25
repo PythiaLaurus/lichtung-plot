@@ -746,6 +746,16 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
             Ok(PreparedFamily::Eventplot(marks))
         }
+        PlotKind::Timeline => {
+            let (marks, cats, hues) = crate::plots::timeline::PreparedTimeline::new(source, data)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+            Ok(PreparedFamily::Timeline(marks))
+        }
         PlotKind::Dotplot => {
             let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(source, data, None)?;
             panel
@@ -1004,6 +1014,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Rugplot
             | PlotKind::Eventplot
             | PlotKind::Dotplot
+            | PlotKind::Timeline
             | PlotKind::Stackplot
             | PlotKind::Area
             | PlotKind::Ribbon
@@ -1502,6 +1513,17 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
                     PreparedFamily::Eventplot(marks)
+                }
+                PlotKind::Timeline => {
+                    let (marks, cats, hues) =
+                        crate::plots::timeline::PreparedTimeline::new(source, data)?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+                    PreparedFamily::Timeline(marks)
                 }
                 PlotKind::Dotplot => {
                     let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(
@@ -2134,7 +2156,7 @@ fn prepare(
         PlotKind::Stem
         | PlotKind::Rugplot
         | PlotKind::Strip
-        | PlotKind::Eventplot | PlotKind::Dotplot
+        | PlotKind::Eventplot | PlotKind::Dotplot | PlotKind::Timeline
         | PlotKind::Area
         | PlotKind::Ribbon
         | PlotKind::FillBetween => {
@@ -2156,6 +2178,9 @@ fn prepare(
                 }
                 PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
                     marks!(family, PreparedFamily::Fills { marks, .. } => marks, "Fills axes require prepared semantics");
+                }
+                PlotKind::Timeline => {
+                    marks!(family, PreparedFamily::Timeline(marks) => marks, "Timeline axes require prepared semantics");
                 }
                 _ => unreachable!(),
             }
@@ -2457,6 +2482,7 @@ fn prepare(
             PlotKind::Rugplot
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
+                | PlotKind::Timeline
                 | PlotKind::Stem
                 | PlotKind::Stackplot
                 | PlotKind::Area

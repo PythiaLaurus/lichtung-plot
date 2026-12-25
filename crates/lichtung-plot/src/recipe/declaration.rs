@@ -684,6 +684,7 @@ impl<'a, 'r> Group<'a, 'r> {
             (false, "height") => "height_cf_time",
             (false, "time") => "time_cf_time",
             (false, "line_offsets") => "line_offsets_cf_time",
+            (false, "lane_lower") => "lane_lower_cf_time",
             (false, "start") => "start_cf_time",
             (false, "end") => "end_cf_time",
             (false, "series_keys") => "series_keys_cf_time",

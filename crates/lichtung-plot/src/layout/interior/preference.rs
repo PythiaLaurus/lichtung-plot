@@ -433,6 +433,13 @@ pub(crate) fn mark_preference(
                 * plot.payload.dotplot.dot_size;
             (marks.primary_mark_count() as u128, 2.0 * r)
         }
+        PlotKind::Timeline => {
+            let marks = standard!("Timeline", F::Timeline(marks) => marks);
+            let stroke = crate::render::geometry::line_ink_width(
+                &crate::plots::ticks::base_line_style(theme, None),
+            )?;
+            (marks.primary_mark_count(), stroke)
+        }
         PlotKind::Stairs => {
             let marks = standard!("Stairs", F::Stairs(marks) => marks);
             let line = crate::render::geometry::line_ink_width(

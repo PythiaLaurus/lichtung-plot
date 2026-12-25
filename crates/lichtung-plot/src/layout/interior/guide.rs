@@ -247,6 +247,11 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::Timeline(marks) => {
+                for value in marks.color_keys() {
+                    include(value)?;
+                }
+            }
             F::Marginal(marks) => {
                 for value in marks.hue_levels() {
                     include(value)?;
@@ -360,6 +365,15 @@ pub(crate) fn guide_sources(
             })?;
             let binding = categorical.expect("prepared color binding");
             marks.guide_entries(chart, binding, theme, operation)
+        }
+        PlotKind::Timeline => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Timeline(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            let order = marks.group_order(binding)?;
+            marks.guide_entries_in_order(chart, binding, theme, operation, &order)
         }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let marks = family_marks(family, scope, kind, |family| match family {
@@ -1164,6 +1178,7 @@ pub(crate) fn alpha_sources(
             .alpha_guide(chart, theme, &mut guide)?;
         }
         PlotKind::Dotplot => standard!(F::Dotplot(marks) => marks),
+        PlotKind::Timeline => standard!(F::Timeline(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
         PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             standard!(F::Fills { marks, .. } => marks);

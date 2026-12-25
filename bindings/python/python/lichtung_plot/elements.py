@@ -122,6 +122,7 @@ class ElementRole(_Enum):
     DENSITY_FILL = "density_fill"
     RUG = "rug"
     EVENT = "event"
+    TIMELINE_SPAN = "timeline_span"
     BOX_BODY = "box_body"
     WHISKER = "whisker"
     WHISKER_CAP = "whisker_cap"

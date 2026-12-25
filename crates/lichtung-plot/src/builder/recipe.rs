@@ -23,7 +23,7 @@ use crate::{
     spec::{
         AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
         HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
-        QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead, ValueSort,
+        QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead, TimelineOverlap, ValueSort,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -131,6 +131,7 @@ choice!(crate::plots::StackBaseline {Zero=>"zero",Sym=>"sym",Wiggle=>"wiggle",We
 choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
 choice!(StemHead {Circle=>"circle",None=>"none"});
+choice!(TimelineOverlap {Overlay=>"overlay",Pack=>"pack"});
 choice!(crate::coordinates::AxisSide {Bottom=>"bottom",Top=>"top",Left=>"left",Right=>"right"});
 impl Encode for RugBaseline {
     fn encode(&self) -> Value {
@@ -814,6 +815,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::plots::StackDirection>("stack_direction"),
     grammar::optional::<f64>("dot_size"),
     grammar::optional::<f64>("stack_ratio"),
+    grammar::optional::<TimelineOverlap>("overlap"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
@@ -1206,6 +1208,7 @@ impl Blueprint {
         )?;
         let dotplot_size: f64 = field(fields, "dot_size", Some(1.0))?;
         let dotplot_stack_ratio: f64 = field(fields, "stack_ratio", Some(1.0))?;
+        let timeline_overlap = field(fields, "overlap", Some(TimelineOverlap::default()))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
@@ -1769,6 +1772,25 @@ impl Blueprint {
                     payload
                         .dotplot
                         .validate(input, payload.source_rows.as_ref())?;
+                }
+                if kind == PlotKind::Timeline {
+                    let crate::input::PlotInput::Timeline {
+                        start,
+                        lanes,
+                        lane_extent,
+                        overlap,
+                        ..
+                    } = std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected a timeline input"));
+                    };
+                    crate::input::timeline::validate_lane_placement(
+                        start.len(),
+                        lanes.as_ref(),
+                        lane_extent.as_ref(),
+                        timeline_overlap,
+                    )?;
+                    *overlap = timeline_overlap;
                 }
                 payload.position = position;
                 payload.caption = caption;
@@ -3048,6 +3070,14 @@ impl PlotDescription {
             if dp.stack_ratio.to_bits() != 1.0_f64.to_bits() {
                 fields.insert("stack_ratio", dp.stack_ratio.encode());
             }
+        }
+        if self.kind() == PlotKind::Timeline {
+            authored(
+                &mut fields,
+                "overlap",
+                &self.timeline_overlap_spec(),
+                &TimelineOverlap::default(),
+            );
         }
         if !self.payload.position.steps().is_empty() {
             fields.insert(

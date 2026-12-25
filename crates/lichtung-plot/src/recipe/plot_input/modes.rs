@@ -160,6 +160,73 @@ const EVENTPLOT_EVENTS: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const TIMELINE_ENDPOINTS: &[Field] = &[
+    scoped_role("start", true).example(Example::Column("interval start coordinate")),
+    custom("start_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("start_cf_time"),
+    custom("start_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("end", true).example(Example::Column("interval end coordinate")),
+    custom("end_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("end_cf_time"),
+    custom("end_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    category("lane", false),
+    scoped_role("lane_lower", false).example(Example::Column("per-span vertical lower bound")),
+    custom("lane_lower_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("lane_lower_cf_time"),
+    custom("lane_lower_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("lane_height", false).example(Example::Column("per-span positive full height")),
+    custom("lane_height_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("lane_height_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const TIMELINE_DURATIONS: &[Field] = &[
+    scoped_role("start", true).example(Example::Column("interval start coordinate")),
+    custom("start_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("start_cf_time"),
+    custom("start_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("duration", true).example(Example::Column("nonnegative interval duration")),
+    custom("duration_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("duration_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    category("lane", false),
+    scoped_role("lane_lower", false).example(Example::Column("per-span vertical lower bound")),
+    custom("lane_lower_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("lane_lower_cf_time"),
+    custom("lane_lower_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("lane_height", false).example(Example::Column("per-span positive full height")),
+    custom("lane_height_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("lane_height_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 pub(super) const EVENTPLOT_LANE: &[Field] = &[
     SET_KEY,
     scoped_role("time", true).example(Example::Column("event times in this lane")),
@@ -1110,6 +1177,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("bins", DOTPLOT_BINS),
             group("bin_edges", DOTPLOT_BIN_EDGES),
             group("quantiles", DOTPLOT_QUANTILES),
+        ],
+        K::Timeline => vec![
+            group("endpoints", TIMELINE_ENDPOINTS),
+            group("durations", TIMELINE_DURATIONS),
         ],
         K::Strip => vec![group("records", STRIP_RECORDS)],
         K::PointInterval => vec![

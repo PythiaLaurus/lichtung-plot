@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [40 families](#families), add labels and export it. The same plot can serve
+the [41 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -434,6 +434,19 @@ quantiles and `layout="stack" | "weave" | "swarm"` with `MemberKey.level(p)`),
 or supplied equal-probability quantile dots (`quantile_values=...,
 quantile_probabilities=...`). `render_with_results()` returns `DotplotResult`
 or `QuantileDotResult`.
+
+`timeline(data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None)`
+draws horizontal interval spans (`ElementRole.TIMELINE_SPAN`) from mutually
+exclusive `end` (`DataRole.END`) or nonnegative `duration`
+(`DataRole.DURATION`, never fabricating `End`). Zero-duration intervals stay
+visible and pickable as instantaneous ticks, while reversed intervals or
+negative durations report their source row. Omitting `lane` places all spans on
+one implicit lane; `overlap="pack"` assigns deterministic non-overlapping
+sub-rows independently within each categorical lane without altering times.
+Use `lane_lower` and a positive `lane_height` together to set each span’s
+vertical extent to `[lower, lower + height]` (`DataRole.LANE_LOWER`,
+`DataRole.LANE_HEIGHT`). These columns determine the Y-axis units and
+exclude `lane` and `overlap="pack"`.
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,

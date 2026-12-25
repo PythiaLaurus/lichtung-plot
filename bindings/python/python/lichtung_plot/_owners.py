@@ -4071,6 +4071,52 @@ class Eventplot(
         return self
 
 
+class Timeline(
+    _NumericX, _NumericY, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _LineAlpha, _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def lane(self, lane: _CategoryInput) -> Timeline:
+        """Bind categorical lane identities (`DataRole.LANE`), mutually exclusive with `lane_extent`."""
+        self._owner.timeline_lane(lane)
+        return self
+
+    def clear_lane(self) -> Timeline:
+        """Clear the optional categorical lane column, returning to a single implicit lane."""
+        self._owner.timeline_lane(None)
+        return self
+
+    def lane_extent(
+        self,
+        lane_lower: _NumericInput,
+        lane_height: _NumericInput,
+    ) -> Timeline:
+        """Bind paired per-entity vertical lower bounds and positive full heights."""
+        self._owner.timeline_lane_extent(lane_lower, lane_height)
+        return self
+
+    def clear_lane_extent(self) -> Timeline:
+        """Clear per-entity `lane_lower`/`lane_height`, restoring categorical lane placement."""
+        self._owner.timeline_lane_extent(None, None)
+        return self
+
+    def overlap(self, overlap: Literal["overlay", "pack"]) -> Timeline:
+        """Select categorical overlap placement (`'overlay'` by default, or `'pack'`)."""
+        self._owner.timeline_overlap(overlap)
+        return self
+
+    def get_overlap(self) -> Literal["overlay", "pack"]:
+        """Read the authored timeline overlap placement without preparing the plot."""
+        return self._owner.get_timeline_overlap()
+
+    def clear_overlap(self) -> Timeline:
+        """Restore the default `'overlay'` overlap placement."""
+        self._owner.timeline_overlap("overlay")
+        return self
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -6278,6 +6324,82 @@ def eventplot(
     )
     plot.orientation(orientation).length(length)
     return plot
+
+
+@overload
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    end: _NumericInput,
+    lane: _CategoryInput | None = None,
+    overlap: Literal["overlay", "pack"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline: ...
+@overload
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    end: _NumericInput,
+    lane_lower: _NumericInput,
+    lane_height: _NumericInput,
+    overlap: Literal["overlay"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline: ...
+@overload
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    duration: _NumericInput,
+    lane: _CategoryInput | None = None,
+    overlap: Literal["overlay", "pack"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline: ...
+@overload
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    duration: _NumericInput,
+    lane_lower: _NumericInput,
+    lane_height: _NumericInput,
+    overlap: Literal["overlay"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline: ...
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    end: _NumericInput | None = None,
+    duration: _NumericInput | None = None,
+    lane: _CategoryInput | None = None,
+    lane_lower: _NumericInput | None = None,
+    lane_height: _NumericInput | None = None,
+    overlap: Literal["overlay", "pack"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline:
+    """Construct a timeline plot from `start` + `end` or `start` + `duration`."""
+    return Timeline._from_owner(
+        _native._PlotOwner.timeline(
+            data,
+            start=start,
+            end=end,
+            duration=duration,
+            lane=lane,
+            lane_lower=lane_lower,
+            lane_height=lane_height,
+            overlap=overlap,
+            hue=hue,
+            group=group,
+        )
+    )
 
 
 @overload

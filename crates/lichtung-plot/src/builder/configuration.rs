@@ -4664,6 +4664,113 @@ impl Plot<crate::kind::Dotplot> {
     }
 }
 
+impl Plot<crate::kind::Timeline> {
+    /// Bind categorical lane identities (`DataRole::Lane`), mutually exclusive with `lane_extent`.
+    pub fn lane(mut self, lanes: CategoryValues) -> crate::Result<Self> {
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Timeline {
+            start,
+            lanes: slot,
+            lane_extent,
+            overlap,
+            ..
+        } = input
+        else {
+            unreachable!("Timeline marker guarantees Timeline input");
+        };
+        crate::input::timeline::validate_lane_placement(
+            start.len(),
+            Some(&lanes),
+            lane_extent.as_ref(),
+            *overlap,
+        )?;
+        *slot = Some(lanes);
+        Ok(self)
+    }
+
+    /// Clear the optional categorical lane column, returning to a single implicit lane.
+    #[must_use]
+    pub fn clear_lane(mut self) -> Self {
+        if let PlotInput::Timeline { lanes, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *lanes = None;
+        }
+        self
+    }
+
+    /// Bind paired per-entity vertical lower bounds and positive full heights
+    /// (`DataRole::LaneLower` and `DataRole::LaneHeight`), mutually exclusive with
+    /// categorical `.lane(...)` and `TimelineOverlap::Pack`.
+    pub fn lane_extent(
+        mut self,
+        lane_lower: impl Into<crate::input::AxisValues>,
+        lane_height: impl Into<crate::input::AxisValues>,
+    ) -> crate::Result<Self> {
+        let extent = crate::input::timeline::TimelineLaneExtent {
+            lower: lane_lower.into(),
+            height: lane_height.into(),
+        };
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Timeline {
+            start,
+            lanes,
+            lane_extent,
+            overlap,
+            ..
+        } = input
+        else {
+            unreachable!("Timeline marker guarantees Timeline input");
+        };
+        crate::input::timeline::validate_lane_placement(
+            start.len(),
+            lanes.as_ref(),
+            Some(&extent),
+            *overlap,
+        )?;
+        *lane_extent = Some(extent);
+        Ok(self)
+    }
+
+    /// Clear per-entity `lane_lower`/`lane_height`, returning to categorical lane placement.
+    #[must_use]
+    pub fn clear_lane_extent(mut self) -> Self {
+        if let PlotInput::Timeline { lane_extent, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *lane_extent = None;
+        }
+        self
+    }
+
+    /// Select categorical overlap placement (`TimelineOverlap::Overlay` by default, or `Pack`).
+    ///
+    /// Packing applies only to categorical lanes and is rejected during preflight if paired with
+    /// per-entity `lane_extent`.
+    #[must_use]
+    pub fn overlap(mut self, overlap: crate::plots::TimelineOverlap) -> Self {
+        if let PlotInput::Timeline {
+            overlap: current, ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = overlap;
+        }
+        self
+    }
+
+    /// Read the authored timeline overlap policy without preparing the plot.
+    #[must_use]
+    pub fn get_overlap(&self) -> crate::plots::TimelineOverlap {
+        self.description.timeline_overlap_spec()
+    }
+
+    /// Restore the default `TimelineOverlap::Overlay` placement policy.
+    #[must_use]
+    pub fn clear_overlap(self) -> Self {
+        self.overlap(crate::plots::TimelineOverlap::Overlay)
+    }
+}
+
 impl Plot<crate::kind::Coefficient> {
     /// Set the scientific reference/null line.
     #[must_use]

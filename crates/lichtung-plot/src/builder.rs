@@ -719,6 +719,36 @@ impl Plot<crate::kind::Any> {
         )))
     }
 
+    /// Construct a timeline plot from aligned start and end coordinates.
+    #[must_use]
+    pub fn timeline(
+        start: impl Into<AxisValues>,
+        end: impl Into<AxisValues>,
+    ) -> Plot<crate::kind::Timeline> {
+        Self::new(PlotInput::Timeline {
+            start: start.into(),
+            span: crate::input::timeline::TimelineSpanInput::End(end.into()),
+            lanes: None,
+            lane_extent: None,
+            overlap: crate::plots::TimelineOverlap::Overlay,
+        })
+    }
+
+    /// Construct a timeline plot from aligned start coordinates and nonnegative durations.
+    #[must_use]
+    pub fn timeline_durations(
+        start: impl Into<AxisValues>,
+        duration: impl Into<AxisValues>,
+    ) -> Plot<crate::kind::Timeline> {
+        Self::new(PlotInput::Timeline {
+            start: start.into(),
+            span: crate::input::timeline::TimelineSpanInput::Duration(duration.into()),
+            lanes: None,
+            lane_extent: None,
+            overlap: crate::plots::TimelineOverlap::Overlay,
+        })
+    }
+
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {

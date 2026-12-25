@@ -2001,6 +2001,72 @@ impl PlotAdapter<'_, kind::Dotplot> {
     }
 }
 
+impl PlotAdapter<'_, kind::Timeline> {
+    /// Bind categorical lane identities (`DataRole::Lane`), mutually exclusive with `lane_extent`.
+    pub fn lane(mut self, lanes: impl CategoryInput) -> BindingResult<Self> {
+        let capture = self.capture();
+        let lanes = capture.bind(lanes, 1, |input, source| {
+            input.bind_category(source, "lane")
+        })?;
+        self.bindings.source_ref = capture.reference();
+        self.plot = self.plot.lane(lanes)?;
+        Ok(self)
+    }
+
+    /// Clear the optional categorical lane column.
+    #[must_use]
+    pub fn clear_lane(mut self) -> Self {
+        self.plot = self.plot.clear_lane();
+        self
+    }
+
+    /// Bind paired per-entity vertical lower bounds and positive full heights
+    /// (`DataRole::LaneLower` and `DataRole::LaneHeight`).
+    pub fn lane_extent(
+        mut self,
+        lane_lower: impl crate::input::AxisInput,
+        lane_height: impl crate::input::AxisInput,
+    ) -> BindingResult<Self> {
+        let capture = self.capture();
+        let lower = capture.bind(lane_lower, 1, |input, source| {
+            input.bind_axis(source, "lane_lower")
+        })?;
+        let height = capture.bind(lane_height, 1, |input, source| {
+            input.bind_axis(source, "lane_height")
+        })?;
+        self.bindings.source_ref = capture.reference();
+        self.plot = self.plot.lane_extent(lower, height)?;
+        Ok(self)
+    }
+
+    /// Clear per-entity `lane_lower`/`lane_height`.
+    #[must_use]
+    pub fn clear_lane_extent(mut self) -> Self {
+        self.plot = self.plot.clear_lane_extent();
+        self
+    }
+
+    /// Select categorical overlap placement (`Overlay` by default, or `Pack`).
+    #[must_use]
+    pub fn overlap(mut self, overlap: lichtung_plot::plots::TimelineOverlap) -> Self {
+        self.plot = self.plot.overlap(overlap);
+        self
+    }
+
+    /// Read the authored timeline overlap placement.
+    #[must_use]
+    pub fn get_overlap(&self) -> lichtung_plot::plots::TimelineOverlap {
+        self.plot.get_overlap()
+    }
+
+    /// Restore the default `Overlay` overlap placement.
+    #[must_use]
+    pub fn clear_overlap(mut self) -> Self {
+        self.plot = self.plot.clear_overlap();
+        self
+    }
+}
+
 impl PlotAdapter<'_, kind::Strip> {
     /// Select the strip orientation (`Vertical` or `Horizontal`).
     #[must_use]

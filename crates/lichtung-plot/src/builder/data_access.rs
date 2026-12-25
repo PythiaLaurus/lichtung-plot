@@ -1767,6 +1767,30 @@ impl<'a> RoleInventory<'a> {
                     self.numeric(Role::QuantileValues, values);
                 }
             },
+            PlotInput::Timeline {
+                start,
+                span,
+                lanes,
+                lane_extent,
+                ..
+            } => {
+                self.axis(Role::Start, start);
+                match span {
+                    crate::input::timeline::TimelineSpanInput::End(end) => {
+                        self.axis(Role::End, end);
+                    }
+                    crate::input::timeline::TimelineSpanInput::Duration(duration) => {
+                        self.axis(Role::Duration, duration);
+                    }
+                }
+                if let Some(lanes) = lanes {
+                    self.category(Role::Lane, lanes);
+                }
+                if let Some(extent) = lane_extent {
+                    self.axis(Role::LaneLower, &extent.lower);
+                    self.axis(Role::LaneHeight, &extent.height);
+                }
+            }
             PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {
                 estimate,

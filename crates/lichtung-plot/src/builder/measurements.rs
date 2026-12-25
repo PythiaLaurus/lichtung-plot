@@ -168,39 +168,37 @@ impl PlotInput {
     /// Primary measured column in producer order. Derived axes (e.g. density)
     /// have no observed column and obtain their units from the producer.
     fn measurements(&self) -> [Option<&NumericValues>; 2] {
+        use crate::coordinates::Orientation::{Horizontal, Vertical};
         use PlotInput as P;
         match self {
             P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
-            P::Area { x, value } | P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
+            P::Area { x, value } | P::SummaryLine { x, value, .. } | P::Step { x, y: value } => {
+                [x.as_numeric(), Some(value)]
+            }
             P::Ribbon {
-                x,
-                lower: first,
-                upper: second,
-                ..
+                x, lower, upper, ..
             }
             | P::FillBetween {
-                x, first, second, ..
-            } => [
-                x.as_numeric(),
-                Some(if first.get_unit().is_some() {
-                    first
-                } else {
-                    second
-                }),
-            ],
+                x,
+                first: lower,
+                second: upper,
+                ..
+            } => {
+                let response = lower.get_unit().map_or(upper, |_| lower);
+                [x.as_numeric(), Some(response)]
+            }
             P::Scatter { x, y, .. }
             | P::Line { x, y }
             | P::LinePath { x, y, .. }
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
-            P::Step { x, y } => [x.as_numeric(), Some(y)],
             P::Stairs { edges, values, .. } => [edges.as_numeric(), Some(values)],
             P::Stem {
                 position,
                 value,
                 orientation,
             } => match orientation {
-                crate::coordinates::Orientation::Vertical => [position.as_numeric(), Some(value)],
-                crate::coordinates::Orientation::Horizontal => [Some(value), position.as_numeric()],
+                Vertical => [position.as_numeric(), Some(value)],
+                Horizontal => [Some(value), position.as_numeric()],
             },
             P::Rugplot { values, side } => {
                 let mut axes = [None, None];
@@ -210,8 +208,8 @@ impl PlotInput {
             P::Strip {
                 value, orientation, ..
             } => match orientation {
-                crate::coordinates::Orientation::Vertical => [None, Some(value)],
-                crate::coordinates::Orientation::Horizontal => [Some(value), None],
+                Vertical => [None, Some(value)],
+                Horizontal => [Some(value), None],
             },
             P::Eventplot {
                 times,
@@ -223,11 +221,12 @@ impl PlotInput {
                     .as_ref()
                     .and_then(crate::input::AxisValues::as_numeric);
                 match orientation {
-                    crate::coordinates::Orientation::Horizontal => [times.as_numeric(), off],
-                    crate::coordinates::Orientation::Vertical => [off, times.as_numeric()],
+                    Horizontal => [times.as_numeric(), off],
+                    Vertical => [off, times.as_numeric()],
                 }
             }
             P::Dotplot(input) => [Some(input.measurement()), None],
+            P::Timeline { .. } => [0, 1].map(|side| self.timeline_axis(side)?.as_numeric()),
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }

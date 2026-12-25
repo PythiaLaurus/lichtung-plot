@@ -571,6 +571,7 @@ impl PlotDescription {
                 false,
             ) => values,
             (input @ PlotInput::Eventplot { .. }, x) => input.event_axis(usize::from(!x))?,
+            (input @ PlotInput::Timeline { .. }, x) => input.timeline_axis(usize::from(!x))?,
             _ => return None,
         };
         axis.temporal_kind().map(|_| axis)
@@ -581,6 +582,9 @@ impl PlotDescription {
         x: bool,
     ) -> Option<crate::coordinates::time::TemporalKind> {
         if let Some(kind) = self.bar_temporal_kind(x) {
+            return Some(kind);
+        }
+        if let Some(kind) = self.payload.input.timeline_temporal_kind(x) {
             return Some(kind);
         }
         if let Some(kind) = self
@@ -653,6 +657,142 @@ impl PlotDescription {
             }
         }
         None
+    }
+
+    /// Observe both `start` and `end` (or exact `start + duration`), and on Y both
+    /// `lane_lower` and exact `lane_lower + lane_height`, into `TemporalDomainCollector`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "temporal timeline domain discovery handles endpoints and duration offsets for both axes in one pass"
+    )]
+    pub(crate) fn observe_timeline_temporal_domain(
+        &self,
+        side: usize,
+        selected: Option<&[usize]>,
+        include_bounds: bool,
+        collector: &mut crate::coordinates::time::TemporalDomainCollector,
+        axis_name: &str,
+    ) -> crate::Result<bool> {
+        use crate::coordinates::time::TemporalKind;
+        use crate::input::timeline::TimelineSpanInput;
+
+        let PlotInput::Timeline {
+            start,
+            span,
+            lane_extent,
+            ..
+        } = self.payload.input.as_ref()
+        else {
+            return Ok(false);
+        };
+
+        let day_ns: i128 = 86_400_000_000_000;
+        let observe_start_plus_duration =
+            |base: &AxisValues,
+             durations: &AxisValues,
+             role_label: &str,
+             collector: &mut crate::coordinates::time::TemporalDomainCollector|
+             -> crate::Result<bool> {
+                let Some(kind) = base.temporal_kind() else {
+                    return Ok(false);
+                };
+                let AxisValues::Duration(durs) = durations else {
+                    return Err(Error::Data(
+                    format!("timeline {role_label} on a temporal axis requires exact duration values")
+                        .into(),
+                ));
+                };
+                let observed = collector.observe_axis_values(
+                    base,
+                    selected,
+                    None,
+                    include_bounds,
+                    axis_name,
+                )?;
+                if kind == TemporalKind::Duration {
+                    collector.duration_unit.get_or_insert(durs.unit());
+                }
+                if !include_bounds {
+                    return Ok(observed);
+                }
+                if base.len() != durs.len() {
+                    return Err(Error::Data(
+                        format!("timeline {role_label} length mismatch").into(),
+                    ));
+                }
+                let iter_len = selected.map_or(base.len(), <[usize]>::len);
+                for pos in 0..iter_len {
+                    crate::operation::check()?;
+                    let slot = selected.map_or(pos, |slots| slots[pos]);
+                    if slot >= base.len() {
+                        continue;
+                    }
+                    let Some((_, base_raw, _)) = temporal_axis_value_at(base, slot) else {
+                        continue;
+                    };
+                    let Some(dur) = durs.get(slot).flatten() else {
+                        continue;
+                    };
+                    let d_ns = dur.nanoseconds();
+                    if d_ns < 0 {
+                        // Preserve source-row diagnostic in PreparedTimeline::new without overflowing here.
+                        continue;
+                    }
+                    match kind {
+                        TemporalKind::Instant | TemporalKind::Duration => {
+                            if let Some(end) = base_raw.checked_add(d_ns) {
+                                collector.observe_exact(kind, end, None, axis_name)?;
+                            }
+                        }
+                        TemporalKind::Date => {
+                            if d_ns % day_ns == 0 {
+                                if let Some(end) = base_raw.checked_add(d_ns / day_ns) {
+                                    collector.observe_exact(kind, end, None, axis_name)?;
+                                }
+                            } else {
+                                let floor = d_ns.div_euclid(day_ns);
+                                let ceil = floor + i128::from(d_ns.rem_euclid(day_ns) != 0);
+                                if let Some(lo) = base_raw.checked_add(floor) {
+                                    collector.observe_exact(kind, lo, None, axis_name)?;
+                                }
+                                if let Some(hi) = base_raw.checked_add(ceil) {
+                                    collector.observe_exact(kind, hi, None, axis_name)?;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(true)
+            };
+
+        if side == 0 {
+            match span {
+                TimelineSpanInput::End(end) => {
+                    let a = collector.observe_axis_values(
+                        start,
+                        selected,
+                        None,
+                        include_bounds,
+                        axis_name,
+                    )?;
+                    let b = collector.observe_axis_values(
+                        end,
+                        selected,
+                        None,
+                        include_bounds,
+                        axis_name,
+                    )?;
+                    Ok(a || b)
+                }
+                TimelineSpanInput::Duration(duration) => {
+                    observe_start_plus_duration(start, duration, "duration", collector)
+                }
+            }
+        } else if let Some(extent) = lane_extent {
+            observe_start_plus_duration(&extent.lower, &extent.height, "lane_height", collector)
+        } else {
+            Ok(false)
+        }
     }
 
     fn bar_value_side(&self) -> Option<usize> {
@@ -1291,6 +1431,10 @@ impl PlotDescription {
 
     // Resolve the renderer's private input slot through its actual family
     // declaration. These are the original scientific roles, not axis aliases.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive column-role lookup across all closed plot families"
+    )]
     pub(crate) fn column_role(&self, key: &str) -> Option<crate::data::DataRole> {
         use crate::data::DataRole as Role;
         use crate::plots::PlotKind;
@@ -1311,6 +1455,7 @@ impl PlotDescription {
                 }
                 PlotKind::Eventplot => self.event_axis_role(0),
                 PlotKind::Dotplot => self.dotplot_axis_role(0)?,
+                PlotKind::Timeline => Role::Start,
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
                 }
@@ -1351,6 +1496,13 @@ impl PlotDescription {
                 }
                 PlotKind::Eventplot => self.event_axis_role(1),
                 PlotKind::Dotplot => self.dotplot_axis_role(1)?,
+                PlotKind::Timeline => {
+                    if self.payload.input.timeline_axis(1).is_some() {
+                        Role::LaneLower
+                    } else {
+                        Role::Lane
+                    }
+                }
                 PlotKind::Rugplot
                 | PlotKind::Stackplot
                 | PlotKind::Area
@@ -1454,15 +1606,11 @@ impl PlotDescription {
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
             PlotInput::Stackplot(input) => Self::axis_column(&input.x),
-            PlotInput::Area { x, value } => match self.payload.fill_orientation {
-                crate::coordinates::Orientation::Vertical => Self::axis_column(x),
-                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(value)),
-            },
-            PlotInput::Ribbon { x, upper, .. } => match self.payload.fill_orientation {
-                crate::coordinates::Orientation::Vertical => Self::axis_column(x),
-                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(upper)),
-            },
-            PlotInput::FillBetween { x, first, .. } => match self.payload.fill_orientation {
+            PlotInput::Area { x, value: first }
+            | PlotInput::Ribbon {
+                x, upper: first, ..
+            }
+            | PlotInput::FillBetween { x, first, .. } => match self.payload.fill_orientation {
                 crate::coordinates::Orientation::Vertical => Self::axis_column(x),
                 crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(first)),
             },
@@ -1482,6 +1630,7 @@ impl PlotDescription {
             input @ PlotInput::Strip { .. } => Some(self.strip_columns(input).ok()?[0]),
             PlotInput::Eventplot { .. } => self.event_time_column(0),
             PlotInput::Dotplot(input) => self.dotplot_axis_column(input, 0),
+            PlotInput::Timeline { start, .. } => Self::axis_column(start),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
@@ -1566,15 +1715,11 @@ impl PlotDescription {
     pub(crate) fn y_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Stackplot(input) => Some(DataColumn::Numeric(&input.value)),
-            PlotInput::Area { x, value } => match self.payload.fill_orientation {
-                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(value)),
-                crate::coordinates::Orientation::Horizontal => Self::axis_column(x),
-            },
-            PlotInput::Ribbon { x, upper, .. } => match self.payload.fill_orientation {
-                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(upper)),
-                crate::coordinates::Orientation::Horizontal => Self::axis_column(x),
-            },
-            PlotInput::FillBetween { x, first, .. } => match self.payload.fill_orientation {
+            PlotInput::Area { x, value: first }
+            | PlotInput::Ribbon {
+                x, upper: first, ..
+            }
+            | PlotInput::FillBetween { x, first, .. } => match self.payload.fill_orientation {
                 crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(first)),
                 crate::coordinates::Orientation::Horizontal => Self::axis_column(x),
             },
@@ -1601,6 +1746,11 @@ impl PlotDescription {
             input @ PlotInput::Strip { .. } => Some(self.strip_columns(input).ok()?[1]),
             PlotInput::Eventplot { .. } => self.event_time_column(1),
             PlotInput::Dotplot(input) => self.dotplot_axis_column(input, 1),
+            PlotInput::Timeline {
+                lane_extent: Some(extent),
+                ..
+            } => Self::axis_column(&extent.lower),
+            PlotInput::Timeline { lanes, .. } => lanes.as_ref().map(DataColumn::Category),
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
@@ -1752,7 +1902,8 @@ impl PlotDescription {
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
                 | PlotKind::Rugplot
-                | PlotKind::Strip => self.y_data_column(),
+                | PlotKind::Strip
+                | PlotKind::Timeline => self.y_data_column(),
                 PlotKind::Eventplot => self.eventplot_axis_column(1),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
@@ -1838,6 +1989,22 @@ impl PlotDescription {
                     DataColumn::Numeric(values),
                 ],
             },
+            PlotInput::Timeline {
+                start,
+                span,
+                lanes,
+                lane_extent,
+                ..
+            } => Self::axis_column(start)
+                .into_iter()
+                .chain(Self::axis_column(span.values()))
+                .chain(lanes.as_ref().map(DataColumn::Category))
+                .chain(lane_extent.as_ref().into_iter().flat_map(|extent| {
+                    Self::axis_column(&extent.lower)
+                        .into_iter()
+                        .chain(Self::axis_column(&extent.height))
+                }))
+                .collect(),
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
@@ -3735,6 +3902,13 @@ impl PlotDescription {
     ) -> Option<DataColumn<'a>> {
         (side == crate::plots::dotplot::value_axis_index(self.payload.dotplot.orientation))
             .then(|| DataColumn::Numeric(input.measurement()))
+    }
+
+    pub(crate) fn timeline_overlap_spec(&self) -> crate::plots::TimelineOverlap {
+        match self.payload.input.as_ref() {
+            PlotInput::Timeline { overlap, .. } => *overlap,
+            _ => crate::plots::TimelineOverlap::Overlay,
+        }
     }
 
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {

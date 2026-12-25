@@ -82,6 +82,7 @@ const FIELDS: &[&str] = &[
     "dot_size",
     "stack_ratio",
     "layout",
+    "overlap",
     "interaction_connectors",
     "waterfall_connectors",
     "waterfall_terminal_total",
@@ -240,29 +241,14 @@ fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
             fields.insert("event_length", length.encode());
         }
     }
-    if description.kind() == PlotKind::Dotplot {
-        let dp = &payload.dotplot;
+    capture_dotplot(description, fields);
+    if description.kind() == PlotKind::Timeline {
         authored(
             fields,
-            "orientation",
-            &dp.orientation,
-            &crate::coordinates::Orientation::Horizontal,
+            "overlap",
+            &description.timeline_overlap_spec(),
+            &crate::plots::TimelineOverlap::default(),
         );
-        authored(
-            fields,
-            "stack_direction",
-            &dp.stack_direction,
-            &crate::plots::StackDirection::Up,
-        );
-        if dp.explicit_layout || dp.layout != crate::plots::QuantileDotLayout::Stack {
-            fields.insert("layout", dp.layout.encode());
-        }
-        if dp.dot_size.to_bits() != 1.0_f64.to_bits() {
-            fields.insert("dot_size", dp.dot_size.encode());
-        }
-        if dp.stack_ratio.to_bits() != 1.0_f64.to_bits() {
-            fields.insert("stack_ratio", dp.stack_ratio.encode());
-        }
     }
 }
 
@@ -298,12 +284,9 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
         field(fields, "orientation", Some(None))?;
     let event_length: Option<crate::theme::RelativeSpacing> =
         field(fields, "event_length", Some(None))?;
-    let dotplot_stack_direction: Option<crate::plots::StackDirection> =
-        field(fields, "stack_direction", Some(None))?;
-    let dotplot_layout: Option<crate::plots::QuantileDotLayout> =
-        field(fields, "layout", Some(None))?;
-    let dotplot_size: Option<f64> = field(fields, "dot_size", Some(None))?;
-    let dotplot_stack_ratio: Option<f64> = field(fields, "stack_ratio", Some(None))?;
+    let dots = read_dotplot(fields, event_orientation)?;
+    let timeline_overlap: Option<crate::plots::TimelineOverlap> =
+        field(fields, "overlap", Some(None))?;
     Ok(Box::new(move |description| {
         description.line_path_style = line_path_style;
         description.line_connection = connection.map(Box::new);
@@ -336,8 +319,69 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
             }
             payload.event_length = event_length;
         }
-        if matches!(payload.input.as_ref(), PlotInput::Dotplot(_)) {
-            if let Some(orient) = event_orientation {
+        if let PlotInput::Timeline {
+            start,
+            lanes,
+            lane_extent,
+            overlap,
+            ..
+        } = Arc::make_mut(&mut payload.input)
+        {
+            if let Some(next_overlap) = timeline_overlap {
+                crate::input::timeline::validate_lane_placement(
+                    start.len(),
+                    lanes.as_ref(),
+                    lane_extent.as_ref(),
+                    next_overlap,
+                )?;
+                *overlap = next_overlap;
+            }
+        }
+        dots(description)
+    }))
+}
+
+fn capture_dotplot(description: &PlotDescription, fields: &mut InlineTable) {
+    if description.kind() == PlotKind::Dotplot {
+        let dp = &description.payload.dotplot;
+        authored(
+            fields,
+            "orientation",
+            &dp.orientation,
+            &crate::coordinates::Orientation::Horizontal,
+        );
+        authored(
+            fields,
+            "stack_direction",
+            &dp.stack_direction,
+            &crate::plots::StackDirection::Up,
+        );
+        if dp.explicit_layout || dp.layout != crate::plots::QuantileDotLayout::Stack {
+            fields.insert("layout", dp.layout.encode());
+        }
+        if dp.dot_size.to_bits() != 1.0_f64.to_bits() {
+            fields.insert("dot_size", dp.dot_size.encode());
+        }
+        if dp.stack_ratio.to_bits() != 1.0_f64.to_bits() {
+            fields.insert("stack_ratio", dp.stack_ratio.encode());
+        }
+    }
+}
+
+fn read_dotplot(
+    fields: &dyn TableLike,
+    orientation: Option<crate::coordinates::Orientation>,
+) -> Result<StyleEdit> {
+    let dotplot_stack_direction: Option<crate::plots::StackDirection> =
+        field(fields, "stack_direction", Some(None))?;
+    let dotplot_layout: Option<crate::plots::QuantileDotLayout> =
+        field(fields, "layout", Some(None))?;
+    let dotplot_size: Option<f64> = field(fields, "dot_size", Some(None))?;
+    let dotplot_stack_ratio: Option<f64> = field(fields, "stack_ratio", Some(None))?;
+    Ok(Box::new(move |description| {
+        let payload = description.payload_mut();
+        if let PlotInput::Dotplot(input) = payload.input.as_ref() {
+            if let Some(orient) = orientation {
                 payload.dotplot.orientation = orient;
             }
             if let Some(dir) = dotplot_stack_direction {
@@ -355,11 +399,9 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
                 crate::input::dotplot::validate_positive_finite(ratio, "dotplot stack_ratio")?;
                 payload.dotplot.stack_ratio = ratio;
             }
-            if let PlotInput::Dotplot(ref input) = *payload.input {
-                payload
-                    .dotplot
-                    .validate(input, payload.source_rows.as_ref())?;
-            }
+            payload
+                .dotplot
+                .validate(input, payload.source_rows.as_ref())?;
         }
         Ok(())
     }))

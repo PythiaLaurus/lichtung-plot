@@ -422,6 +422,7 @@ impl InteriorRoute {
             Self::StandardCoordinate(StandardCoordinate::Dotplot) => {
                 !has_categories[0] && !has_categories[1]
             }
+            Self::StandardCoordinate(StandardCoordinate::Timeline) => !has_categories[0],
             Self::StandardCoordinate(family) => {
                 !logarithmic
                     && !has_categories[1]

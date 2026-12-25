@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -195,6 +195,7 @@ pub(crate) fn measure_selected_interior(
             crate::plots::eventplot::measure_marks(plot, context, request, layout)
         }
         PlotKind::Dotplot => crate::plots::dotplot::measure_marks(context, request, layout),
+        PlotKind::Timeline => crate::plots::timeline::measure_marks(plot, context, request, layout),
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
         }
@@ -383,6 +384,9 @@ impl PlotDescription {
                 registered, theme,
             )?),
             PlotKind::Dotplot => Some(crate::plots::dotplot::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Timeline => Some(crate::plots::timeline::intrinsic_body_minimum(
                 registered, theme,
             )?),
             PlotKind::Stairs => Some(crate::plots::stairs::intrinsic_body_minimum(
@@ -732,6 +736,7 @@ pub(crate) enum MarkPayload {
     Ecdf(crate::plots::ecdf::EcdfPayload),
     Dotplot(crate::plots::dotplot::DotplotPayload),
     Ticks(crate::plots::ticks::TickPayload),
+    Timeline(crate::plots::timeline::TimelinePayload),
     Stackplot(crate::plots::stackplot::StackPayload),
     Fills(crate::plots::fills::FillPayload),
     Stairs(crate::plots::stairs::StairsPayload),
@@ -799,6 +804,7 @@ impl SelectedMarkPlan {
             MarkPayload::Ecdf(payload) => payload.draw(backend),
             MarkPayload::Dotplot(payload) => payload.draw(backend),
             MarkPayload::Ticks(payload) => payload.draw(backend),
+            MarkPayload::Timeline(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
             MarkPayload::Fills(payload) => payload.draw(backend),
             MarkPayload::Stairs(payload) => payload.draw(backend),

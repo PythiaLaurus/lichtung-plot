@@ -281,6 +281,7 @@ impl PlotDescription {
                 | K::Ecdf
                 | K::Rugplot
                 | K::Eventplot
+                | K::Timeline
                 | K::Stairs
                 | K::Heatmap
                 | K::Bar
@@ -311,6 +312,7 @@ impl PlotDescription {
                 K::Stem => AlphaRoleOwnership::SingleRole(R::Stem),
                 K::Rugplot => AlphaRoleOwnership::SingleRole(R::Rug),
                 K::Eventplot => AlphaRoleOwnership::SingleRole(R::Event),
+                K::Timeline => AlphaRoleOwnership::SingleRole(R::TimelineSpan),
                 K::Regression => AlphaRoleOwnership::SingleRole(R::FitLine),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::Median),
                 K::PointInterval
@@ -358,6 +360,7 @@ impl PlotDescription {
             K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
                 AlphaRoleOwnership::SingleRole(R::Bar)
             }
+            K::Timeline => AlphaRoleOwnership::SingleRole(R::TimelineSpan),
             K::Boxplot | K::Boxenplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
             K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
             K::Scatter
@@ -439,7 +442,8 @@ impl PlotDescription {
                 | K::Dumbbell
                 | K::Stem
                 | K::Rugplot
-                | K::Eventplot => Some((AlphaUnitKind::Observation, Vec::new())),
+                | K::Eventplot
+                | K::Timeline => Some((AlphaUnitKind::Observation, Vec::new())),
                 K::Density | K::Ecdf | K::Line | K::SummaryLine | K::Step | K::Interaction => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
@@ -475,7 +479,9 @@ impl PlotDescription {
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
                 K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
-                K::Heatmap | K::Waterfall => Some((AlphaUnitKind::Observation, Vec::new())),
+                K::Heatmap | K::Waterfall | K::Timeline => {
+                    Some((AlphaUnitKind::Observation, Vec::new()))
+                }
                 K::Density
                 | K::Area
                 | K::Ribbon
@@ -760,6 +766,18 @@ impl PlotDescription {
             PlotInput::Rugplot { values, .. } => axis_ok(values),
             PlotInput::Eventplot { times, .. } => axis_ok(times),
             PlotInput::Dotplot(input) => dotplot_row_present(input, row),
+            PlotInput::Timeline {
+                start,
+                span,
+                lane_extent,
+                ..
+            } => {
+                axis_ok(start)
+                    && axis_ok(span.values())
+                    && lane_extent
+                        .as_ref()
+                        .is_none_or(|extent| axis_ok(&extent.lower) && axis_ok(&extent.height))
+            }
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
             PlotInput::Ribbon {

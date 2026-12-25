@@ -413,6 +413,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (kind == PlotKind::Eventplot, &["event_length"]),
         (kind == PlotKind::Dotplot, DOTPLOT_FIELDS),
+        (kind == PlotKind::Timeline, &["overlap"]),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],

@@ -116,6 +116,7 @@ impl CategoricalBinding {
                 | PlotKind::Rugplot
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
+                | PlotKind::Timeline
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin

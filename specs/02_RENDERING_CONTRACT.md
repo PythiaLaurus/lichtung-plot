@@ -4025,6 +4025,46 @@ panel.
   all output devices, and Full/Style recipe capture and source rebinding
   (including rebinding `baseline` columns and `where` masks).
 
+### Timeline (`Plot::timeline`, `Plot::timeline_durations`)
+
+`Plot::timeline(start, end)` (`DataRole::Start`, `DataRole::End`) and
+`Plot::timeline_durations(start, duration)` (`DataRole::Start`,
+`DataRole::Duration`) construct horizontal interval spans
+(`ElementRole::TimelineSpan`) on a numeric or exact temporal X axis (`Date`,
+`Timestamp` including CF time, or `Duration`). `End` and `Duration` are
+mutually exclusive; duration mode preserves `DataRole::Duration` without
+synthesizing a raw `End` column. Reversed intervals (`end < start`), negative
+durations, overflows, and non-zero spans that collapse under floating-point or
+display conversion are rejected with the original source row. Zero-duration
+intervals (`start == end` or `duration == 0`) remain visible and pickable as
+vertical instantaneous strokes.
+
+- **Categorical Lanes & Isolated Packing.** Without `.lane(...)` or
+  `.lane_extent(...)`, all spans share one implicit categorical lane without
+  fabricating `DataRole::Lane`. With `.lane(lanes)`, categorical lanes follow
+  first-seen order (shared across facets when Y is shared, or panel-local when
+  Y is free) while preserving exact `RawKey` identities. `TimelineOverlap::Overlay`
+  (default) draws spans in source order on the lane band. `TimelineOverlap::Pack`
+  assigns deterministic non-overlapping sub-rows independently within each lane
+  (stable by `(start, end, row_index)` in raw coordinates), leaving times
+  unchanged and preventing one lane's overlaps from altering any other lane's
+  placement.
+- **Per-Entity Horizontal Bar Extents.** `.lane_extent(lower, height)?` binds
+  paired per-entity `DataRole::LaneLower` (numeric or exact temporal position)
+  and positive `DataRole::LaneHeight` (numeric delta or positive `DurationValues`),
+  placing each span across `[lower_i, lower_i + height_i]` on the Y axis.
+  `lane_extent` is mutually exclusive with categorical `.lane(...)` and with
+  `TimelineOverlap::Pack`.
+- **Identity, Clipping, Composition & Recipes.** Each span retains its exact
+  `(row_slot, row_id)` (never fabricating `source_rows` when no explicit row IDs
+  were bound), optional `hue`/`group` keys, and aligned `SourceMembers` covering
+  its active observation roles. Spans clip in data space against explicit X/Y
+  windows, reversed axes, and open X/Y axis breaks before projection, with all
+  surviving pieces keeping the same span identity. `ElementRole::TimelineSpan`
+  supports fill, stroke, alpha, and visibility edits and participates in facets,
+  scientific overlays, Canvas/freezing, all output devices, and recipe
+  capture/rebind (`endpoints` and `durations` input modes, `overlap`).
+
 ### Density results and group selection
 
 Density results retain each actual group's evaluation grid, values, bandwidth,

@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[40 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[41 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -359,6 +359,15 @@ output = profiles.render()
 支持 `layout="stack" | "weave" | "swarm"` 与 `MemberKey.level(p)`），以及给定等概率
 中点集（`quantile_values=..., quantile_probabilities=...`）。`render_with_results()`
 返回 `DotplotResult` 或 `QuantileDotResult`。
+
+`timeline(data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None)`
+按互斥的 `end`（`DataRole.END`）或非负 `duration`（`DataRole.DURATION`，不捏造
+`End`）绘制水平区间（`ElementRole.TIMELINE_SPAN`）。零时长保留为可见可拾取的瞬时
+刻线，负值或反向区间报原始行号。省略 `lane` 时所有区间位于单轨；`overlap="pack"`
+只在各自类别轨内按稳定顺序无重叠分配子行，不修改时间也不影响其他轨。成对逐段的
+`lane_lower` 与正值 `lane_height`（`DataRole.LANE_LOWER`、`DataRole.LANE_HEIGHT`）
+按实际纵域 `[lo, lo + ht]` 绘制横道，与分类 `lane` 及 `pack` 互斥，其纵轴单位来自
+纵向定位而非时间轴。
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及

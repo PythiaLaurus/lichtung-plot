@@ -68,6 +68,8 @@ pub enum ElementRole {
     Rug,
     /// Event raster tick marks (`eventplot`).
     Event,
+    /// Timeline interval span bar or instantaneous tick (`timeline`).
+    TimelineSpan,
     /// Boxplot interquartile box body.
     BoxBody,
     /// Boxplot whisker stem.
@@ -158,6 +160,7 @@ impl ElementRole {
             Self::DensityFill => "density_fill",
             Self::Rug => "rug",
             Self::Event => "event",
+            Self::TimelineSpan => "timeline_span",
             Self::BoxBody => "box_body",
             Self::Whisker => "whisker",
             Self::WhiskerCap => "whisker_cap",
@@ -219,6 +222,7 @@ impl ElementRole {
             "density_fill" => Self::DensityFill,
             "rug" => Self::Rug,
             "event" => Self::Event,
+            "timeline_span" => Self::TimelineSpan,
             "box_body" => Self::BoxBody,
             "whisker" => Self::Whisker,
             "whisker_cap" => Self::WhiskerCap,
@@ -2288,6 +2292,7 @@ pub(crate) fn primary_role_slots_for_kind(
         K::Rugplot => &[(R::Rug, None, 0)],
         K::Eventplot => &[(R::Event, None, 0)],
         K::Dotplot => &[(R::Point, None, 0)],
+        K::Timeline => &[(R::TimelineSpan, None, 0)],
         K::PointInterval => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),

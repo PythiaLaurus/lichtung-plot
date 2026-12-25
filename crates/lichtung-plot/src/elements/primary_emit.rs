@@ -1513,7 +1513,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .or_else(|| tag.row_id.and_then(|id| SourceRows::new([id]).ok()));
         let prepared_bar_position = matches!(
             self.source.kind(),
-            crate::plots::PlotKind::Bar | crate::plots::PlotKind::HorizontalBar
+            crate::plots::PlotKind::Bar
+                | crate::plots::PlotKind::HorizontalBar
+                | crate::plots::PlotKind::Timeline
         ) && tag.auxiliary_layer.is_none()
             && tag.data_pos.is_some();
         let data_position = if prepared_bar_position {
@@ -1586,6 +1588,14 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 &[DataRole::Category, DataRole::Value]
             }
             (ElementRole::Event, PlotInput::Eventplot { .. }) => &[DataRole::Time, DataRole::Lane],
+            (ElementRole::TimelineSpan, PlotInput::Timeline { .. }) => &[
+                DataRole::Start,
+                DataRole::End,
+                DataRole::Duration,
+                DataRole::Lane,
+                DataRole::LaneLower,
+                DataRole::LaneHeight,
+            ],
             (ElementRole::Rug, PlotInput::Rugplot { .. }) => &[DataRole::Value],
             (
                 ElementRole::RawPoint

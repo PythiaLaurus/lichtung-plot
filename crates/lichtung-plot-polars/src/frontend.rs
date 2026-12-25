@@ -164,6 +164,7 @@ families!(
     Rugplot,
     Eventplot,
     Dotplot,
+    Timeline,
     Stackplot,
     Area,
     Ribbon,
