@@ -53,6 +53,7 @@
 | 一维 `Line::indexed(v.view())` 或 `Line::indexed_from_data(a.view(), 1)` | 每个值配原行位置。若改选 `[1]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed(view2)` 及 Scatter 对应方法 | 显式使用从零开始的行位置作 x；源绑定形式可选择索引或 `..`。 |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | 绑定 `n + 1` 条单调边界与 `n` 个高度（或显式生成 `0..=n` 边）；`from_data`／`indexed_from_data` 保留源表以支持 `.baseline(...)`。 |
+| `Area::new(x, v)` / `Ribbon::new(x, lo, hi)` / `FillBetween::new(x, a, b)` | 直接或通过 `from_data` 绑定同源填面图族，转发 `.baseline(...)`、`.where_true(...)`、`.condition(...)`、`.interpolate(...)` 与 `.orientation(...)`（含 `get_*`／`clear_*` 读写）。 |
 | `Rugplot::new(values.view())` / `Rugplot::from_data(view, 0usize)` | 每个原始观测对应一条边缘短线，支持数值、时间与分类轴及 `.side(...)`、`.length(...)`、`.baseline(...)` 读写。 |
 | `Eventplot::new(times.view())` / `Eventplot::from_data(view, 0usize)?.lane(1usize)?` / `Eventplot::sets(sets)?.line_offsets(o.view())?.line_lengths(l.view())?` | 绑定平表或异长原键事件轨（保留空轨与原键），支持独立逐轨中心 `line_offsets`、全长 `line_lengths`、`orientation` 与样式 `length`。 |
 | `Boxplot::columns(view2)` 及 Violin、Raincloud 对应方法 | 列名是类别，单元格是样本；普通的类别／多 y 构造器则把各列当作定位系列。 |

@@ -358,6 +358,19 @@ output = profiles.render()
 而不生成 `ElementRole.STEM_HEAD`；`orientation="horizontal"` 交换显示轴方向。
 可通过 `.get_baseline()`、`.get_head()` 与 `.get_orientation()` 读回配置。
 
+`area(data=None, *, x=..., value=..., baseline=None, interpolate="linear", orientation="vertical", hue=None, group=None)`、
+`ribbon(data=None, *, x=..., lower=..., upper=..., where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+与 `fill_between(data=None, *, x=..., first=..., second=..., condition=None, where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+共享同一套原生填面准备与几何引擎，支持数值、时间与分类／原键 `x`。`area`
+在 `value` 与常量或逐行 `baseline` 之间填面（默认常量 `0.0`，对数等非线性值轴须
+显式指定域内基线），产出 `ElementRole.AREA`；`ribbon` 绘制无中心线的有序区间带
+（原单位下强制 `lower <= upper`，产出 `ElementRole.BAND`），可选布尔掩码 `where`
+决定相邻两端有效；`fill_between` 在两条可交叉曲线间填面（产出 `ElementRole.AREA`），
+默认全部填面，也可选互斥的 `condition="above"`／`"below"` 或 `where=...` 掩码。
+线性交点与 `step_mid` 中点均先在原量空间精确求值后再转换到显示单位与投影；
+`step_mid` 在分类轴报错，拒收 `±inf`，缺值分段不插值，提供 `.get_baseline()`、
+`.get_where()`、`.get_condition()`、`.get_interpolate()` 与 `.get_orientation()` 读回。
+
 `summary_line(data, x=..., value=...)` 复用 `Stat.summary` 的归约与区间引擎，
 在每个实际 `(group, hue, x)` 单元处汇总重复观测，不改变普通 `line` 的唯一 x
 契约。默认计算均值且不绘制区间带；传入

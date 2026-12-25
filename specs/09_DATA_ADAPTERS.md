@@ -128,6 +128,9 @@ from lengths or a similar upstream plotting signature.
 | Qq | value | Native sample/reference policies. |
 | PointInterval | category, estimate, lower, upper (or `levels` / `levels_columns` / `levels_long_from_data`) | Required supplied single bounds (`Bounds`) or multi-level `IntervalBands`; explicit status is separate. |
 | Line | x, y-or-ys | Native sorted numeric lines; `band(lower, upper)`, multi-level `band_levels` / `band_levels_columns` / `band_levels_from_data` / `band_levels_long` / ndarray `band_levels_arrays`, independent PointLayer, and optional shared connection template between adjacent retained endpoints. |
+| Area | x, value | Filled curve-to-baseline region (`ElementRole::Area`) with shared `Baseline` (default constant `0.0` or bound values column), `FillInterpolate` (`Linear`, `StepPre`, `StepPost`, `StepMid`), and `Orientation`. |
+| Ribbon | x, lower, upper | Ordered filled envelope (`lower <= upper`, no center, `ElementRole::Band`) with optional aligned boolean `where_true(mask)`, `FillInterpolate`, and `Orientation`. |
+| FillBetween | x, first, second | Filled region between two crossing curves (`ElementRole::Area`) with optional `FillCondition::{Above, Below, Mask}`, `FillInterpolate`, and `Orientation`. |
 | Step | x, y | Ordered observation step series (`StepWhere::{Pre, Post, Mid}`, default `Post`) over numeric, temporal, or categorical x (`Mid` requires an interpolable x axis); markers default hidden. |
 | SummaryLine | x, value | Native grouped repeated-observation summary series reusing `Stat::summary` with `statistic`, single- or multi-level `interval`, case or exact frequency `weights`, `sampling_units`, `omit_null`, `output_unit`, and `stat_result`/`stat_result_group` readback. |
 | Trajectory | x, y, group | Constructor-owned group; explicit numeric-x/categorical-x constructors resolve ambiguous inputs. |

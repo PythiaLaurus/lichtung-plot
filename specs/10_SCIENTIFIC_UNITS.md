@@ -483,3 +483,19 @@ curve's source unit before evaluation. For `LinePath`, `parameter_unit` stays
 independent of the spatial `x` and `y` display axes.
 When rebinding a measured evaluation grid, convert compatible replacement
 nodes to the captured parameter unit before applying native coefficients.
+
+## Area, Ribbon, and FillBetween source-quantity evaluation and display units
+
+`Plot::area`, `Plot::ribbon`, and `Plot::fill_between` keep their logical
+predictor (`x`) and paired response columns (`value`/`baseline`, `lower`/`upper`,
+or `first`/`second`) in their original source units throughout scientific
+preparation. Paired response columns with distinct compatible units (for
+example, `m` and `cm`) convert to their common source unit before checking
+`Ribbon`'s `lower <= upper` ordering, sorting by original `x`, computing exact
+linear curve crossings `(x*, y*)`, or evaluating `FillInterpolate::StepMid`
+midpoints. Only after source-space geometry is constructed do vertices convert
+to the effective display target units (respecting `Orientation::Horizontal`
+when resolving physical `X` vs `Y` display axes). Consequently, decreasing or
+nonlinear unit conversions (such as wavelength `nm` to frequency `THz` under
+`Equivalency::spectral()`) preserve source ordering, original-quantity crossing
+coordinates, and curved display edges through adaptive subdivision.

@@ -22,6 +22,9 @@ The table lists all 35 families with links to examples and usage notes:
 | `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
+| `area` | Filled region between a series and a constant or per-row baseline (`linear`, `step_pre`, `step_post`, `step_mid`) | [Python](#python) |
+| `ribbon` | Ordered filled envelope (`lower <= upper`) with no center and optional boolean `where` mask | [Python](#python) |
+| `fill_between` | Filled region between two potentially crossing curves with optional `above`, `below`, or `where` mask condition | [Python](#python) |
 | `step` | Ordered observation step series (`pre`, `post`, or `mid`) | [Response over time](#time-response) |
 | `stairs` | Constant-height intervals over `n + 1` monotonic edges with optional baseline and fill | [Response over time](#time-response) |
 | `summary_line` | Repeated-observation summary series with optional single- or multi-level intervals | [Python](#python) |

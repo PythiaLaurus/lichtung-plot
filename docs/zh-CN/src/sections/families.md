@@ -21,6 +21,9 @@
 | `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |
+| `area` | 序列与常量或逐行真实基线之间的填面区域（`linear`、`step_pre`、`step_post`、`step_mid`） | [Python](#python) |
+| `ribbon` | 有序填面区间带（`lower <= upper`，无中心线），支持可选布尔 `where` 掩码与方向 | [Python](#python) |
+| `fill_between` | 两条可交叉曲线之间的填面区域，支持全填、`above`、`below` 或 `where` 掩码 | [Python](#python) |
 | `step` | 有序观测阶跃系列（`pre`、`post` 或 `mid`） | [时间响应](#time-response) |
 | `stairs` | `n + 1` 单调边界上的分段常量阶梯，可选基线与填充 | [时间响应](#time-response) |
 | `summary_line` | 重复观测的分组汇总折线，支持单级与多级样本区间 | [Python](#python) |

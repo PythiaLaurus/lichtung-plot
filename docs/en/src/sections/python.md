@@ -444,6 +444,23 @@ changing data meaning, with default jitter and dodge displacing along the
 category axis. Use `.get_position()`, `.get_orientation()`, and
 `.get_native_scale()` for readback.
 
+`area(data=None, *, x=..., value=..., baseline=None, interpolate="linear", orientation="vertical", hue=None, group=None)`,
+`ribbon(data=None, *, x=..., lower=..., upper=..., where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`,
+and `fill_between(data=None, *, x=..., first=..., second=..., condition=None, where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+share one native filled-region engine across numeric, temporal, and categorical
+`x` axes. `area` fills between `value` and a constant or per-row `baseline`
+(default constant `0.0`; nonlinear value axes require an explicit in-domain
+baseline) and emits `ElementRole.AREA`. `ribbon` draws an ordered envelope
+(`lower <= upper` in original source units, no center line, `ElementRole.BAND`)
+with optional adjacent-endpoint boolean mask `where`. `fill_between` fills
+between two potentially crossing curves (`ElementRole.AREA`), defaulting to
+all spans or accepting mutually exclusive `condition="above"`/`"below"` or
+`where=...` mask. Linear crossings and `step_mid` midpoints evaluate in
+original source units before display conversion or axis projection; `step_mid`
+rejects categorical `x`, nonfinite `±inf` is rejected, missing values break
+runs, and `.get_baseline()`, `.get_where()`, `.get_condition()`,
+`.get_interpolate()`, and `.get_orientation()` provide configuration readback.
+
 `summary_line(data, x=..., value=...)` summarizes repeated observations per
 actual `(group, hue, x)` cell using the same engine as `Stat.summary`, without
 changing ordinary `line`'s unique-x contract. It defaults to `statistic="mean"`
