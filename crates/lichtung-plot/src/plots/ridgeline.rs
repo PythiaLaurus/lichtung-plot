@@ -10,12 +10,15 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
+use num_bigint::BigInt;
+
 use crate::builder::PlotDescription;
 use crate::coordinates::scale::{clip_polygon_axis, split_polygon_by_breaks};
 use crate::data::{GroupKey, SourceRows};
 use crate::elements::{primary_emit::PrimaryMarkTag, ElementRole};
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::layout::Layout;
+use crate::numeric::binary::BinarySum;
 use crate::plots::categorical_distribution::{DistributionPayload, PreparedDistribution};
 use crate::plots::violin::PreparedViolin;
 use crate::render::backend::Point2D;
@@ -40,17 +43,33 @@ pub(crate) fn y_slot_range(category_count: usize, spec: &RidgelineSpec) -> (f64,
     (0.0, top)
 }
 
-fn has_positive_area(points: &[[f64; 2]]) -> bool {
-    if points.len() < 3 {
-        return false;
+fn ensure_finite_polygon(points: &[[f64; 2]]) -> crate::Result<()> {
+    for &[x, y] in points {
+        if !x.is_finite() || !y.is_finite() {
+            return Err(crate::Error::Data(
+                "ridgeline polygon clip produced non-finite coordinates".into(),
+            ));
+        }
     }
-    let mut twice_area = 0.0;
+    Ok(())
+}
+
+/// Exact non-zero area check in physical coordinates using `BinarySum::add_product`,
+/// avoiding catastrophic cancellation or overflow under large origin shifts.
+fn has_positive_area(points: &[[f64; 2]]) -> crate::Result<bool> {
+    ensure_finite_polygon(points)?;
+    if points.len() < 3 {
+        return Ok(false);
+    }
+    let mut twice_area = BinarySum::new();
     let mut a = points[points.len() - 1];
     for &b in points {
-        twice_area += a[0] * b[1] - b[0] * a[1];
+        crate::operation::check()?;
+        twice_area.add_product(a[0], b[1]);
+        twice_area.add_product(-b[0], a[1]);
         a = b;
     }
-    twice_area.is_finite() && twice_area.abs() > 0.0
+    Ok(twice_area.finish() != BigInt::ZERO)
 }
 
 fn profile_member_rows(
@@ -219,12 +238,13 @@ pub(crate) fn measure_marks(
         let face = clip_polygon_axis(&face, 0, x_hi, false);
         let face = clip_polygon_axis(&face, 1, y_lo, true);
         let face = clip_polygon_axis(&face, 1, y_hi, false);
-        if !has_positive_area(&face) {
+        ensure_finite_polygon(&face)?;
+        if face.len() < 3 {
             continue;
         }
 
         for piece in split_polygon_by_breaks(face, proj.x_breaks(), proj.y_breaks())? {
-            if !has_positive_area(&piece) {
+            if !has_positive_area(&piece)? {
                 continue;
             }
             let mut pts = Vec::new();
