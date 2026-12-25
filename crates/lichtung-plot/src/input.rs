@@ -5,6 +5,7 @@ pub(crate) mod paired;
 mod position;
 pub(crate) mod samples;
 pub(crate) mod series;
+pub(crate) mod timeline;
 pub(crate) use position::PositionLookup;
 pub(crate) use position::Positions;
 
@@ -649,6 +650,13 @@ pub(crate) enum PlotInput {
         line_lengths: Option<AxisValues>,
         orientation: crate::coordinates::Orientation,
     },
+    Timeline {
+        start: AxisValues,
+        span: timeline::TimelineSpanInput,
+        lanes: Option<CategoryValues>,
+        lane_extent: Option<timeline::TimelineLaneExtent>,
+        overlap: crate::plots::TimelineOverlap,
+    },
     Interaction {
         condition: CategoryValues,
         estimate: NumericValues,
@@ -929,6 +937,7 @@ impl PlotInput {
             Self::Rugplot { values, .. } => values.len(),
             Self::Strip { category, .. } => category.values().len(),
             Self::Eventplot { times, .. } => times.len(),
+            Self::Timeline { start, .. } => start.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -1011,6 +1020,7 @@ impl PlotInput {
                 crate::coordinates::Orientation::Horizontal => value.raw_name(),
             }),
             Self::Eventplot { .. } => self.event_axis_name(0),
+            Self::Timeline { .. } => self.timeline_axis_name(0),
             Self::Dumbbell {
                 category: condition,
                 ..
@@ -1105,6 +1115,7 @@ impl PlotInput {
                 crate::coordinates::Orientation::Horizontal => category.values().raw_name(),
             }),
             Self::Eventplot { .. } => self.event_axis_name(1),
+            Self::Timeline { .. } => self.timeline_axis_name(1),
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::Stairs { values, .. } => Some(values.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {

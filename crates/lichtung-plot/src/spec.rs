@@ -47,6 +47,39 @@ pub use violin::{Side, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine
 mod category_labels;
 pub use category_labels::{CategoryLabelSelection, LabelEndpoints};
 
+/// Overlap placement policy for categorical timeline lanes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TimelineOverlap {
+    /// Draw all spans in a lane on the same band in source order (default).
+    #[default]
+    Overlay,
+    /// Assign non-overlapping sub-rows independently within each categorical lane without altering times.
+    Pack,
+}
+
+impl TimelineOverlap {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Overlay => "overlay",
+            Self::Pack => "pack",
+        }
+    }
+
+    /// Parse a canonical overlap placement spelling.
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "overlay" => Ok(Self::Overlay),
+            "pack" => Ok(Self::Pack),
+            _ => Err(crate::Error::Data(
+                format!("unknown timeline overlap mode {name:?}; expected \"overlay\" or \"pack\"")
+                    .into(),
+            )),
+        }
+    }
+}
+
 /// Endpoint marker rendered at each stem value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum StemHead {
@@ -1344,6 +1377,7 @@ define_plot_kinds! {
     Ecdf => "One-dimensional empirical cumulative distribution function.",
     Rugplot => "One-dimensional marginal tick marks placed at each original observation.",
     Eventplot => "Event raster tick marks placed at observed times across one or more lanes.",
+    Timeline => "Interval spans across categorical lanes or per-entity horizontal bar extents.",
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
@@ -1388,6 +1422,7 @@ impl PlotKind {
             Self::Ecdf => "ecdf",
             Self::Rugplot => "rugplot",
             Self::Eventplot => "eventplot",
+            Self::Timeline => "timeline",
             Self::Qq => "qq",
             Self::PointInterval => "point_interval",
             Self::Line => "line",

@@ -61,6 +61,7 @@ pub(crate) mod stairs;
 pub(crate) mod stem;
 pub(crate) mod table;
 pub(crate) mod ticks;
+pub(crate) mod timeline;
 pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,
 };
@@ -78,6 +79,6 @@ pub use crate::spec::{
     GapPolicy, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite,
     HistogramElement, HistogramKde, InteractionStyle, KDepth, KdeOverlay, LabelEndpoints,
     LinePathStyle, MarkWidth, PlotKind, QqLine, QuartileMethod, RawOverlay, RugBaseline, Side,
-    StemHead, StepWhere, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine,
-    WaterfallLabels, WaterfallMeasure, WidthUnit,
+    StemHead, StepWhere, TimelineOverlap, ViolinInner, ViolinNormalization, ViolinSide,
+    ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

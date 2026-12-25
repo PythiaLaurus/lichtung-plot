@@ -733,6 +733,67 @@ pub(crate) fn read(
                 Ok(input)
             }))
         }
+        (PlotKind::Timeline, "endpoints" | "durations") => {
+            let mut rows = group!()?;
+            let (start, start_type, start_dur) = read_axis_role(&mut rows, "start", false)?;
+            let second_name = if mode == "endpoints" {
+                "end"
+            } else {
+                "duration"
+            };
+            let (second, second_type, second_dur) = read_axis_role(&mut rows, second_name, false)?;
+            if mode == "durations" && !matches!(second_type.as_str(), "numeric" | "duration") {
+                return Err(invalid(
+                    "timeline duration requires numeric or duration values",
+                ));
+            }
+            let lane = rows.optional("lane", Category)?;
+            let lane_lower = optional_axis_role(&mut rows, "lane_lower", false)?;
+            let lane_height = optional_axis_role(&mut rows, "lane_height", true)?;
+            if lane_lower.is_some() != lane_height.is_some() {
+                return Err(invalid(
+                    "timeline lane_lower and lane_height must be supplied together as a pair",
+                ));
+            }
+            if lane.is_some() && lane_lower.is_some() {
+                return Err(invalid(
+                    "timeline categorical lane and per-span lane_lower/lane_height are mutually exclusive",
+                ));
+            }
+            let is_endpoints = mode == "endpoints";
+            Ok(Box::new(move |resolver| {
+                let start = resolve_axis(&start, &start_type, start_dur, resolver)?;
+                let second = resolve_axis(&second, &second_type, second_dur, resolver)?;
+                let span = if is_endpoints {
+                    crate::input::timeline::TimelineSpanInput::End(second)
+                } else {
+                    crate::input::timeline::TimelineSpanInput::Duration(second)
+                };
+                crate::input::timeline::validate_span_input(&start, &span)?;
+                let lanes = lane.map(|l| l.category(resolver)).transpose()?;
+                let lane_extent = match (lane_lower, lane_height) {
+                    (Some((lo_req, lo_kind, lo_dur)), Some((ht_req, ht_kind, ht_dur))) => {
+                        let lower = resolve_axis(&lo_req, &lo_kind, lo_dur, resolver)?;
+                        let height = resolve_axis(&ht_req, &ht_kind, ht_dur, resolver)?;
+                        Some(crate::input::timeline::TimelineLaneExtent { lower, height })
+                    }
+                    _ => None,
+                };
+                crate::input::timeline::validate_lane_placement(
+                    start.len(),
+                    lanes.as_ref(),
+                    lane_extent.as_ref(),
+                    crate::plots::TimelineOverlap::Overlay,
+                )?;
+                Ok(PlotInput::Timeline {
+                    start,
+                    span,
+                    lanes,
+                    lane_extent,
+                    overlap: crate::plots::TimelineOverlap::Overlay,
+                })
+            }))
+        }
         (
             PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
@@ -2018,6 +2079,68 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
             Ok(group_record(mode, fields))
         }
+        PlotInput::Timeline {
+            start,
+            span,
+            lanes,
+            lane_extent,
+            ..
+        } => {
+            let mode = match span {
+                crate::input::timeline::TimelineSpanInput::End(_) => "endpoints",
+                crate::input::timeline::TimelineSpanInput::Duration(_) => "durations",
+            };
+            let start_path = format!("{path}.input.{mode}.start");
+            capture_axis_at(
+                start,
+                "start",
+                "start_type",
+                &start_path,
+                &mut fields,
+                context,
+            )?;
+            match span {
+                crate::input::timeline::TimelineSpanInput::End(end) => {
+                    let end_path = format!("{path}.input.{mode}.end");
+                    capture_axis_at(end, "end", "end_type", &end_path, &mut fields, context)?;
+                }
+                crate::input::timeline::TimelineSpanInput::Duration(duration) => {
+                    let dur_path = format!("{path}.input.{mode}.duration");
+                    capture_axis_at(
+                        duration,
+                        "duration",
+                        "duration_type",
+                        &dur_path,
+                        &mut fields,
+                        context,
+                    )?;
+                }
+            }
+            if let Some(lanes) = lanes {
+                put!(mode, "lane", lanes, category);
+            }
+            if let Some(extent) = lane_extent {
+                let lo_path = format!("{path}.input.{mode}.lane_lower");
+                capture_axis_at(
+                    &extent.lower,
+                    "lane_lower",
+                    "lane_lower_type",
+                    &lo_path,
+                    &mut fields,
+                    context,
+                )?;
+                let ht_path = format!("{path}.input.{mode}.lane_height");
+                capture_axis_at(
+                    &extent.height,
+                    "lane_height",
+                    "lane_height_type",
+                    &ht_path,
+                    &mut fields,
+                    context,
+                )?;
+            }
+            Ok(group_record(mode, fields))
+        }
         PlotInput::PointInterval {
             category,
             estimate,
@@ -2575,6 +2698,28 @@ impl EventAxis {
     fn resolve(self, resolver: &mut Resolver<'_>) -> Result<AxisValues> {
         resolver.with_nested_layer(|r| resolve_axis(&self.binding, &self.kind, self.duration, r))
     }
+}
+
+fn optional_axis_role(
+    group: &mut Group<'_, '_>,
+    name: &str,
+    delta_only: bool,
+) -> Result<Option<(BindingRequirement, String, crate::data::DurationUnit)>> {
+    if !group.fields.contains_key(name) {
+        for suffix in ["type", "duration_unit", "cf_time"] {
+            if group.fields.contains_key(&format!("{name}_{suffix}")) {
+                return Err(invalid(format!("{name}_{suffix} requires {name}")));
+            }
+        }
+        return Ok(None);
+    }
+    let (binding, kind, duration) = read_axis_role(group, name, false)?;
+    if delta_only && !matches!(kind.as_str(), "numeric" | "duration") {
+        return Err(invalid(format!(
+            "{name} requires numeric or duration values"
+        )));
+    }
+    Ok(Some((binding, kind, duration)))
 }
 
 fn read_axis_role(

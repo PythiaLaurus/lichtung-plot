@@ -157,6 +157,7 @@ pub(crate) fn active_primary_children_in(
         PlotKind::Ecdf => out.push((R::Line, None, 0)),
         PlotKind::Rugplot => out.push((R::Rug, None, 0)),
         PlotKind::Eventplot => out.push((R::Event, None, 0)),
+        PlotKind::Timeline => out.push((R::TimelineSpan, None, 0)),
         PlotKind::Stackplot => out.push((R::Area, None, 0)),
         PlotKind::Qq => {
             out.push((R::Point, None, 0));
@@ -622,6 +623,32 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
+        R::TimelineSpan => vec![
+            F::Fill,
+            F::FillColor,
+            F::FillPattern,
+            F::FillAlpha,
+            F::Outline,
+            F::EdgeColor,
+            F::EdgeWidth,
+            F::EdgeAlpha,
+            F::HatchSpacing,
+            F::FillRule,
+            F::Stroke,
+            F::LineColor,
+            F::LineWidth,
+            F::LinePattern,
+            F::LineAlpha,
+            F::LineCap,
+            F::LineJoin,
+            F::MiterLimit,
+            F::Visible,
+            F::PathEffects,
+            F::Opacity,
+            F::Blend,
+            F::Transform,
+            F::Clip,
+        ],
         R::Bar => vec![
             F::Fill,
             F::FillColor,
@@ -930,6 +957,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
         }
+        R::TimelineSpan => vec![G::Rectangle, G::Segment],
         R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill => vec![G::Polygon],
         R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
@@ -1106,6 +1134,7 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
             | PlotKind::Ecdf
             | PlotKind::Rugplot
             | PlotKind::Eventplot
+            | PlotKind::Timeline
             | PlotKind::SummaryLine
     )
     .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))

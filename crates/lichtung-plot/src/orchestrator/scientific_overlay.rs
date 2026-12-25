@@ -403,7 +403,12 @@ pub(crate) fn collect_primary_temporal_domain(
     let selected = host_rows.and_then(RowSelection::selected).map(|(s, _)| s);
     let bar_temporal =
         source.observe_bar_temporal_domain(side, selected, &mut collector, axis_name)?;
-    if !bar_temporal {
+    let timeline_temporal = if bar_temporal {
+        false
+    } else {
+        source.observe_timeline_temporal_domain(side, selected, true, &mut collector, axis_name)?
+    };
+    if !bar_temporal && !timeline_temporal {
         if let Some(values) = source.temporal_axis_values(is_x) {
             let _ = collector.observe_axis_values(values, selected, None, true, axis_name)?;
         } else if source.kind() == PlotKind::Drawing {
@@ -474,16 +479,26 @@ pub(crate) fn collect_primary_temporal_domain(
                 } else {
                     entry.content.domain_use().includes_y()
                 };
-                if let Some(values) = sci.source.temporal_axis_values(is_x) {
-                    if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
-                        let selected = ov_rows.selected().map(|(s, _)| s);
-                        let _ = collector.observe_axis_values(
-                            values,
-                            selected,
-                            None,
-                            include_bounds,
-                            axis_name,
-                        )?;
+                let ov_rows = build_row_selection(sci, facet_cell, None)?;
+                if let Some(ov_rows) = ov_rows {
+                    let selected = ov_rows.selected().map(|(s, _)| s);
+                    let timeline_ov = sci.source.observe_timeline_temporal_domain(
+                        side,
+                        selected,
+                        include_bounds,
+                        &mut collector,
+                        axis_name,
+                    )?;
+                    if !timeline_ov {
+                        if let Some(values) = sci.source.temporal_axis_values(is_x) {
+                            let _ = collector.observe_axis_values(
+                                values,
+                                selected,
+                                None,
+                                include_bounds,
+                                axis_name,
+                            )?;
+                        }
                     }
                 }
             }
@@ -525,6 +540,10 @@ type CollectedTemporal = (
     Option<(i128, i128)>,
 );
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects authored and scientific temporal domains for an independent secondary axis in one pass"
+)]
 pub(crate) fn collect_secondary_temporal_domain(
     source: &PlotDescription,
     sec: &crate::coordinates::SecondaryAxis,
@@ -597,16 +616,25 @@ pub(crate) fn collect_secondary_temporal_domain(
                 } else {
                     entry.content.domain_use().includes_y()
                 };
-                if let Some(values) = sci.source.temporal_axis_values(horiz) {
-                    if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
-                        let selected = ov_rows.selected().map(|(s, _)| s);
-                        let _ = collector.observe_axis_values(
-                            values,
-                            selected,
-                            None,
-                            include_bounds,
-                            &axis_name,
-                        )?;
+                if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
+                    let selected = ov_rows.selected().map(|(s, _)| s);
+                    let timeline_ov = sci.source.observe_timeline_temporal_domain(
+                        usize::from(!horiz),
+                        selected,
+                        include_bounds,
+                        &mut collector,
+                        &axis_name,
+                    )?;
+                    if !timeline_ov {
+                        if let Some(values) = sci.source.temporal_axis_values(horiz) {
+                            let _ = collector.observe_axis_values(
+                                values,
+                                selected,
+                                None,
+                                include_bounds,
+                                &axis_name,
+                            )?;
+                        }
                     }
                 }
             }

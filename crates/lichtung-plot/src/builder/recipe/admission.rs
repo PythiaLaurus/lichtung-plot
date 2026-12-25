@@ -393,6 +393,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["rug_side", "rug_length", "rug_baseline"],
         ),
         (kind == PlotKind::Eventplot, &["event_length"]),
+        (kind == PlotKind::Timeline, &["overlap"]),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],

@@ -210,6 +210,14 @@ impl PlotInput {
                     crate::coordinates::Orientation::Vertical => [off, times.as_numeric()],
                 }
             }
+            P::Timeline {
+                start, lane_extent, ..
+            } => [
+                start.as_numeric(),
+                lane_extent
+                    .as_ref()
+                    .and_then(|extent| extent.lower.as_numeric()),
+            ],
             P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],

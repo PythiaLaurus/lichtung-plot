@@ -922,6 +922,22 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
                 crate::coordinates::Orientation::Vertical => [lane_domain, time_domain],
             }
         }
+        PlotInput::Timeline {
+            start,
+            lanes,
+            lane_extent,
+            ..
+        } => {
+            let time_domain = AxisDomainKind::from_axis_values(start);
+            let lane_domain = if let Some(extent) = lane_extent {
+                AxisDomainKind::from_axis_values(&extent.lower)
+            } else if lanes.is_some() {
+                AxisDomainKind::Categorical { reversed: false }
+            } else {
+                AxisDomainKind::Numeric
+            };
+            [time_domain, lane_domain]
+        }
         PlotInput::SummaryLine { x, .. } => {
             [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric]
         }

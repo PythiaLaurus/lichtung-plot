@@ -230,6 +230,7 @@ pub(super) fn parent_orders(
             | PlotKind::Ecdf
             | PlotKind::Rugplot
             | PlotKind::Eventplot
+            | PlotKind::Timeline
             | PlotKind::Line
             | PlotKind::Stem
             | PlotKind::Strip

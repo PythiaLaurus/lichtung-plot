@@ -366,6 +366,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Rugplot
         | PlotKind::Eventplot => ScaleChannel::LineColor,
         PlotKind::Bar
+        | PlotKind::Timeline
         | PlotKind::Stackplot
         | PlotKind::StackedBar
         | PlotKind::HorizontalBar

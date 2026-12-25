@@ -112,6 +112,7 @@ impl CategoricalBinding {
                 | PlotKind::Ecdf
                 | PlotKind::Rugplot
                 | PlotKind::Eventplot
+                | PlotKind::Timeline
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin

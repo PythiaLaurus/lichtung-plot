@@ -1087,6 +1087,7 @@ impl PlotDescription {
                                 | PlotInput::Stem { .. }
                                 | PlotInput::Strip { .. }
                                 | PlotInput::Eventplot { .. }
+                                | PlotInput::Timeline { .. }
                         )
                     {
                         // Position offsets and bar bases belong to the source
@@ -1584,7 +1585,8 @@ impl PlotInput {
                 }
             }
             // The prepared producer maps its finished fields.
-            Self::Stackplot(_)
+            Self::Timeline { .. }
+            | Self::Stackplot(_)
             | Self::Drawing
             | Self::LineFunction(_)
             | Self::LinePathFunction(_)

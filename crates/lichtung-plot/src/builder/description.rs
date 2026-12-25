@@ -3643,6 +3643,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Ecdf
         | PlotKind::Rugplot
         | PlotKind::Eventplot
+        | PlotKind::Timeline
         | PlotKind::Stairs
         | PlotKind::Heatmap
         | PlotKind::Bar

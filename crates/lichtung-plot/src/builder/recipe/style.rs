@@ -77,6 +77,7 @@ const FIELDS: &[&str] = &[
     "rug_length",
     "rug_baseline",
     "event_length",
+    "overlap",
     "interaction_connectors",
     "waterfall_connectors",
     "waterfall_terminal_total",
@@ -218,6 +219,14 @@ fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
             fields.insert("event_length", length.encode());
         }
     }
+    if description.kind() == PlotKind::Timeline {
+        authored(
+            fields,
+            "overlap",
+            &description.timeline_overlap_spec(),
+            &crate::plots::TimelineOverlap::default(),
+        );
+    }
 }
 
 fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
@@ -247,6 +256,8 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
         field(fields, "orientation", Some(None))?;
     let event_length: Option<crate::theme::RelativeSpacing> =
         field(fields, "event_length", Some(None))?;
+    let timeline_overlap: Option<crate::plots::TimelineOverlap> =
+        field(fields, "overlap", Some(None))?;
     Ok(Box::new(move |description| {
         description.line_path_style = line_path_style;
         description.line_connection = connection.map(Box::new);
@@ -268,6 +279,24 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
                 *orientation = orient;
             }
             payload.event_length = event_length;
+        }
+        if let PlotInput::Timeline {
+            start,
+            lanes,
+            lane_extent,
+            overlap,
+            ..
+        } = Arc::make_mut(&mut payload.input)
+        {
+            if let Some(next_overlap) = timeline_overlap {
+                crate::input::timeline::validate_lane_placement(
+                    start.len(),
+                    lanes.as_ref(),
+                    lane_extent.as_ref(),
+                    next_overlap,
+                )?;
+                *overlap = next_overlap;
+            }
         }
         Ok(())
     }))
