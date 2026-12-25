@@ -162,6 +162,7 @@ families!(
     Density,
     Ecdf,
     Rugplot,
+    Eventplot,
     Stackplot,
     Qq,
     PointInterval,

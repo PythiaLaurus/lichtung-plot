@@ -47,10 +47,10 @@ pub use error::AdapterError;
 #[doc(hidden)]
 pub use frontend::PanelIdInput;
 pub use frontend::{
-    Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Ecdf, Forest, Heatmap, Histogram,
-    HorizontalBar, Interaction, Line, LinePath, MappedMarginal, MappedMatrix, Marginal, Matrix,
-    MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression, Rugplot, Scatter,
-    StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step, SummaryLine, Table,
+    Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Ecdf, Eventplot, Forest, Heatmap,
+    Histogram, HorizontalBar, Interaction, Line, LinePath, MappedMarginal, MappedMatrix, Marginal,
+    Matrix, MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression, Rugplot,
+    Scatter, StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step, SummaryLine, Table,
     Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;

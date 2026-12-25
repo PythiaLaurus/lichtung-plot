@@ -1625,6 +1625,88 @@ impl PlotAdapter<'_, kind::Rugplot> {
     }
 }
 
+impl PlotAdapter<'_, kind::Eventplot> {
+    /// Bind categorical lane identities on a flat `Eventplot::new` / `from_data` input.
+    pub fn lane(mut self, lanes: impl CategoryInput) -> BindingResult<Self> {
+        let lanes = self.capture().bind(lanes, 1, |input, source| {
+            input.bind_category(source, "lane")
+        })?;
+        self.plot = self.plot.lane(lanes)?;
+        Ok(self)
+    }
+
+    /// Clear the optional categorical lane column.
+    #[must_use]
+    pub fn clear_lane(mut self) -> Self {
+        self.plot = self.plot.clear_lane();
+        self
+    }
+
+    /// Bind per-lane center coordinates (`DataRole::LineOffsets`) in the lane domain.
+    pub fn line_offsets(mut self, offsets: impl crate::input::AxisInput) -> BindingResult<Self> {
+        let offsets = offsets.bind_axis(None, "line_offsets")?;
+        self.plot = self.plot.line_offsets(offsets)?;
+        Ok(self)
+    }
+
+    /// Clear per-lane center coordinates.
+    #[must_use]
+    pub fn clear_line_offsets(mut self) -> Self {
+        self.plot = self.plot.clear_line_offsets();
+        self
+    }
+
+    /// Bind per-lane full tick lengths (`DataRole::LineLengths`) in the lane domain.
+    pub fn line_lengths(mut self, lengths: impl crate::input::AxisInput) -> BindingResult<Self> {
+        let lengths = lengths.bind_axis(None, "line_lengths")?;
+        self.plot = self.plot.line_lengths(lengths)?;
+        Ok(self)
+    }
+
+    /// Clear per-lane full tick lengths.
+    #[must_use]
+    pub fn clear_line_lengths(mut self) -> Self {
+        self.plot = self.plot.clear_line_lengths();
+        self
+    }
+
+    /// Select the eventplot orientation (`Horizontal` by default).
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored eventplot orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+
+    /// Set the fixed style tick length fraction (`[0, 1]`).
+    #[must_use]
+    pub fn length(
+        mut self,
+        length: impl Into<Option<lichtung_plot::layout::RelativeSpacing>>,
+    ) -> Self {
+        self.plot = self.plot.length(length);
+        self
+    }
+
+    /// Read the explicit fixed style tick length fraction, or `None` for the default.
+    #[must_use]
+    pub fn get_length(&self) -> Option<&lichtung_plot::layout::RelativeSpacing> {
+        self.plot.get_length()
+    }
+
+    /// Restore the default style tick length.
+    #[must_use]
+    pub fn clear_length(mut self) -> Self {
+        self.plot = self.plot.clear_length();
+        self
+    }
+}
+
 impl PlotAdapter<'_, kind::SummaryLine> {
     /// Select the per-position summary statistic.
     pub fn statistic(mut self, statistic: lichtung_plot::stats::Summary) -> BindingResult<Self> {
