@@ -250,6 +250,7 @@ impl PlotDescription {
             AlphaTarget::Point => match self.kind {
                 K::Scatter
                 | K::Strip
+                | K::Errorbar
                 | K::Qq
                 | K::PointInterval
                 | K::Line
@@ -310,6 +311,7 @@ impl PlotDescription {
                 K::Regression => AlphaRoleOwnership::SingleRole(R::FitLine),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::Median),
                 K::PointInterval
+                | K::Errorbar
                 | K::Interaction
                 | K::Bar
                 | K::HorizontalBar
@@ -357,6 +359,7 @@ impl PlotDescription {
             | K::Rugplot
             | K::Eventplot
             | K::PointInterval
+            | K::Errorbar
             | K::Step
             | K::Stem
             | K::Trajectory
@@ -423,6 +426,7 @@ impl PlotDescription {
                     Some((AlphaUnitKind::Single, Vec::new()))
                 }
                 K::PointInterval
+                | K::Errorbar
                 | K::Coefficient
                 | K::Forest
                 | K::Dumbbell
@@ -475,6 +479,7 @@ impl PlotDescription {
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
                 | K::Strip
+                | K::Errorbar
                 | K::Qq
                 | K::Ecdf
                 | K::Rugplot
@@ -719,9 +724,9 @@ impl PlotDescription {
             }
             PlotInput::LineFunction(_) | PlotInput::LinePathFunction(_) => false,
             PlotInput::Step { x, y } => axis_ok(x) && num_ok(y),
-            PlotInput::Trajectory { x, y, .. } | PlotInput::LinePath { x, y, .. } => {
-                axis_ok(x) && axis_ok(y)
-            }
+            PlotInput::Trajectory { x, y, .. }
+            | PlotInput::LinePath { x, y, .. }
+            | PlotInput::Errorbar { x, y, .. } => axis_ok(x) && axis_ok(y),
             PlotInput::Stem {
                 position, value, ..
             } => axis_ok(position) && num_ok(value),

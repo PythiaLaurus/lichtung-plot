@@ -1513,7 +1513,7 @@ fn fraction(value: f64, range: (f64, f64)) -> f64 {
 pub(crate) struct AxisMapping<'a> {
     pub(crate) scale: &'a crate::coordinates::AxisScale,
     pub(crate) scaled_range: (f64, f64),
-    pub(super) reversed: bool,
+    pub(crate) reversed: bool,
     pub(super) breaks: &'a [crate::coordinates::AxisInterval],
     pub(crate) map: Option<&'a crate::coordinates::scale::PiecewiseBreakMap>,
 }

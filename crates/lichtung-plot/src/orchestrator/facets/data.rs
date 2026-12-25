@@ -232,6 +232,7 @@ pub(super) fn parent_orders(
             | PlotKind::Eventplot
             | PlotKind::Line
             | PlotKind::Stem
+            | PlotKind::Errorbar
             | PlotKind::Strip
             | PlotKind::SummaryLine
             | PlotKind::Interaction

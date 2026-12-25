@@ -1085,6 +1085,7 @@ impl PlotDescription {
                                 | PlotInput::Bar { .. }
                                 | PlotInput::HorizontalBar { .. }
                                 | PlotInput::Stem { .. }
+                                | PlotInput::Errorbar { .. }
                                 | PlotInput::Strip { .. }
                                 | PlotInput::Eventplot { .. }
                         )
@@ -1379,7 +1380,10 @@ impl PlotInput {
                     convert(value, source, target, relation)?;
                 }
             }
-            Self::Line { x, y } | Self::LinePath { x, y, .. } | Self::Trajectory { x, y, .. } => {
+            Self::Line { x, y }
+            | Self::LinePath { x, y, .. }
+            | Self::Trajectory { x, y, .. }
+            | Self::Errorbar { x, y, .. } => {
                 // Retain authored units on both logical axes so x-sorting and explicit
                 // connection templates evaluate in original scientific coordinates before
                 // converting to display units.

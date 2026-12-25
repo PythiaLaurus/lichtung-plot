@@ -312,6 +312,8 @@ impl Codec for CategoryOrder {
 choice!(crate::stats::BinMeasure {Data=>"data", Transformed=>"transformed"});
 choice!(crate::plots::KdeOverlay {MatchArea=>"match_area", ExpectedBinMass=>"expected_bin_mass"});
 choice!(crate::plots::HistogramElement {Bars=>"bars", Step=>"step", FrequencyPolygon=>"frequency_polygon"});
+choice!(crate::plots::ErrorbarCenter {Point=>"point", Line=>"line", LinePoints=>"line_points", None=>"none"});
+choice!(crate::plots::ErrorbarArmOrder {BelowCenter=>"below", AboveCenter=>"above"});
 choice!(crate::plots::GapPolicy {FamilyDefault=>"family_default", Break=>"break", Connect=>"connect"});
 choice!(crate::plots::StepWhere {Pre=>"pre", Post=>"post", Mid=>"mid"});
 
@@ -867,6 +869,22 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("bar_point_layers", false, extras::bar_points_schema),
     grammar::custom("estimate_status", false, extras::status_schema),
     grammar::custom("interval_selection", false, intervals::schema),
+    grammar::custom("x_interval_selection", false, intervals::schema),
+    grammar::custom("y_interval_selection", false, intervals::schema),
+    grammar::optional::<crate::plots::ErrorbarCenter>("errorbar_center"),
+    grammar::custom("errorbar_caps", false, |_| {
+        serde_json::json!({
+            "anyOf": [
+                { "enum": ["theme", "none"] },
+                { "type": "number", "exclusiveMinimum": 0.0 }
+            ]
+        })
+    }),
+    grammar::optional::<crate::plots::ErrorbarArmOrder>("errorbar_arm_order"),
+    grammar::optional::<Option<crate::Color>>("errorbar_arm_color"),
+    grammar::optional::<Option<f64>>("errorbar_arm_width"),
+    grammar::optional::<Option<crate::style::LinePattern>>("errorbar_arm_pattern"),
+    grammar::optional::<Option<f64>>("errorbar_cap_width"),
     grammar::custom("point_alpha", false, opacity::schema),
     grammar::custom("line_alpha", false, opacity::schema),
     grammar::custom("fill_alpha", false, opacity::schema),
@@ -1072,6 +1090,8 @@ impl Blueprint {
         let series_key = field(fields, "series_key", Some(LayerKey::Auto))?;
         let mut groups = CategoryRequest::optional(&mut group, "group")?;
         let intervals = intervals::Request::read(&mut group)?;
+        let x_intervals = intervals::Request::read_field(&mut group, "x_interval_selection")?;
+        let y_intervals = intervals::Request::read_field(&mut group, "y_interval_selection")?;
         let highlight = group.optional("highlight_cells", BindingValueType::Boolean)?;
         let display_mask = group.optional("display_mask", BindingValueType::Boolean)?;
         let annotation = group.optional("annotation_values", annotation_type)?;
@@ -1479,6 +1499,43 @@ impl Blueprint {
                 .transpose()?,
             series_order: ridgeline_series_order,
         };
+        let errorbar_caps = match fields.get("errorbar_caps") {
+            None => crate::plots::ErrorbarCaps::Theme,
+            Some(item) => {
+                if let Some(s) = item.as_str() {
+                    match s {
+                        "theme" => crate::plots::ErrorbarCaps::Theme,
+                        "none" => crate::plots::ErrorbarCaps::None,
+                        _ => return Err(invalid("errorbar_caps must be \"theme\", \"none\", or a positive CSS px length")),
+                    }
+                } else {
+                    crate::plots::ErrorbarCaps::px(f64::decode(item, None)?)?
+                }
+            }
+        };
+        let errorbar_arm_width = field::<Option<f64>>(fields, "errorbar_arm_width", Some(None))?
+            .map(|w| crate::spec::ErrorbarSpec::validate_stroke_width("arm_width", w))
+            .transpose()?;
+        let errorbar_cap_width = field::<Option<f64>>(fields, "errorbar_cap_width", Some(None))?
+            .map(|w| crate::spec::ErrorbarSpec::validate_stroke_width("cap_width", w))
+            .transpose()?;
+        let errorbar_spec = crate::spec::ErrorbarSpec {
+            center: field(
+                fields,
+                "errorbar_center",
+                Some(crate::plots::ErrorbarCenter::default()),
+            )?,
+            caps: errorbar_caps,
+            arm_order: field(
+                fields,
+                "errorbar_arm_order",
+                Some(crate::plots::ErrorbarArmOrder::default()),
+            )?,
+            arm_color: field(fields, "errorbar_arm_color", Some(None))?,
+            arm_width: errorbar_arm_width,
+            arm_pattern: field(fields, "errorbar_arm_pattern", Some(None))?,
+            cap_width: errorbar_cap_width,
+        };
         let qq_line = field(fields, "qq_line", Some(QqLine::default()))?;
         let point_outline_visible = field(fields, "point_outline_visible", Some(true))?;
         let legend_content = field(
@@ -1644,6 +1701,9 @@ impl Blueprint {
                 bar_controls.install(description, resolver)?;
                 let payload = description.payload_mut();
                 payload.stem_head = stem_head;
+                if kind == PlotKind::Errorbar {
+                    payload.errorbar = errorbar_spec;
+                }
                 if kind == PlotKind::Stem {
                     let crate::input::PlotInput::Stem { orientation, .. } =
                         std::sync::Arc::make_mut(&mut payload.input)
@@ -1696,6 +1756,10 @@ impl Blueprint {
                 payload.group = groups.map(|value| value.category(resolver)).transpose()?;
                 payload.interval_selection =
                     intervals.map(|rule| rule.build(resolver)).transpose()?;
+                payload.axis_interval_selections = [
+                    x_intervals.map(|rule| rule.build(resolver)).transpose()?,
+                    y_intervals.map(|rule| rule.build(resolver)).transpose()?,
+                ];
                 payload.highlight_cells =
                     highlight.map(|value| value.boolean(resolver)).transpose()?;
                 let mask = if let Some(table) = keyed_mask {
@@ -2757,6 +2821,30 @@ impl PlotDescription {
                 intervals::capture(selection, context, path, self.interval_source_unit())?,
             );
         }
+        if let Some(selection) = &payload.axis_interval_selections[0] {
+            fields.insert(
+                "x_interval_selection",
+                intervals::capture_field(
+                    selection,
+                    context,
+                    path,
+                    "x_interval_selection",
+                    self.errorbar_axis_source_unit(0),
+                )?,
+            );
+        }
+        if let Some(selection) = &payload.axis_interval_selections[1] {
+            fields.insert(
+                "y_interval_selection",
+                intervals::capture_field(
+                    selection,
+                    context,
+                    path,
+                    "y_interval_selection",
+                    self.errorbar_axis_source_unit(1),
+                )?,
+            );
+        }
         if let Some(value) = &payload.display_mask {
             if let Some(table) = &value.source {
                 fields.insert(
@@ -2847,6 +2935,45 @@ impl PlotDescription {
             &self.line_path_style,
             &LinePathStyle::default(),
         );
+        if self.kind() == PlotKind::Errorbar {
+            let eb = &self.payload.errorbar;
+            authored(
+                &mut fields,
+                "errorbar_center",
+                &eb.center,
+                &crate::plots::ErrorbarCenter::default(),
+            );
+            match eb.caps {
+                crate::plots::ErrorbarCaps::Theme => {}
+                crate::plots::ErrorbarCaps::None => {
+                    fields.insert("errorbar_caps", Value::from("none"));
+                }
+                crate::plots::ErrorbarCaps::Px(px) => {
+                    fields.insert("errorbar_caps", px.encode());
+                }
+            }
+            authored(
+                &mut fields,
+                "errorbar_arm_order",
+                &eb.arm_order,
+                &crate::plots::ErrorbarArmOrder::default(),
+            );
+            if let Some(color) = eb.arm_color {
+                fields.insert("errorbar_arm_color", color.encode());
+            }
+            if let Some(width) = eb.arm_width {
+                fields.insert("errorbar_arm_width", width.encode());
+            }
+            if let Some(pattern) = &eb.arm_pattern {
+                fields.insert(
+                    "errorbar_arm_pattern",
+                    pattern.encode_field(writer.as_deref_mut(), "errorbar_arm_pattern")?,
+                );
+            }
+            if let Some(width) = eb.cap_width {
+                fields.insert("errorbar_cap_width", width.encode());
+            }
+        }
         if self.kind() == PlotKind::Stem {
             authored(
                 &mut fields,

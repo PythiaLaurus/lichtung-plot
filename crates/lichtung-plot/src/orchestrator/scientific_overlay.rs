@@ -403,7 +403,15 @@ pub(crate) fn collect_primary_temporal_domain(
     let selected = host_rows.and_then(RowSelection::selected).map(|(s, _)| s);
     let bar_temporal =
         source.observe_bar_temporal_domain(side, selected, &mut collector, axis_name)?;
-    if !bar_temporal {
+    let errorbar_temporal = !bar_temporal
+        && crate::plots::errorbar::observe_errorbar_temporal_domain(
+            source,
+            side,
+            selected,
+            &mut collector,
+            axis_name,
+        )?;
+    if !bar_temporal && !errorbar_temporal {
         if let Some(values) = source.temporal_axis_values(is_x) {
             let _ = collector.observe_axis_values(values, selected, None, true, axis_name)?;
         } else if source.kind() == PlotKind::Drawing {
@@ -1084,6 +1092,18 @@ fn prepare_overlay_registration<'src>(
                 .set_local_keys(hues)?;
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Stem(marks));
+        }
+        PlotKind::Errorbar => {
+            let data = panel.data(operation)?;
+            let (marks, ranges, cats, hues) =
+                crate::plots::errorbar::PreparedErrorbar::new(source, data)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
+            panel.family = Some(PreparedFamily::Errorbar(marks));
         }
         PlotKind::Strip => {
             let data = panel.data(operation)?;

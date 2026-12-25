@@ -6473,6 +6473,7 @@ pub(crate) struct PortableSelector {
     layer: LayerAddress,
     role: Option<ElementRole>,
     side: Option<ElementSide>,
+    axis: Option<AxisRef>,
     element_path: Vec<usize>,
     panel: Option<PanelPath>,
     selection: Option<ElementSelection>,
@@ -6531,20 +6532,22 @@ fn instance_to_portable_target(
     LayerAddress,
     Option<ElementRole>,
     Option<ElementSide>,
+    Option<AxisRef>,
     Vec<usize>,
 )> {
     if instance == &desc.identity {
-        return Some((LayerAddress::Primary, None, None, Vec::new()));
+        return Some((LayerAddress::Primary, None, None, None, Vec::new()));
     }
-    for (role, side, cid) in desc.payload.primary_child_ids.iter_all() {
+    for (role, side, ordinal, cid) in desc.payload.primary_child_ids.iter_all_entries() {
         if cid == instance {
-            return Some((LayerAddress::Primary, Some(role), side, Vec::new()));
+            let axis = crate::elements::model::primary_child_axis(desc.kind(), role, ordinal);
+            return Some((LayerAddress::Primary, Some(role), side, axis, Vec::new()));
         }
     }
     for (i, pl) in desc.payload.point_layers.iter().enumerate() {
         if &pl.identity == instance {
             let slot = desc.payload.point_layer_slots.get(i).copied().unwrap_or(i);
-            return Some((LayerAddress::AddedSlot(slot), None, None, Vec::new()));
+            return Some((LayerAddress::AddedSlot(slot), None, None, None, Vec::new()));
         }
     }
     for (i, bpl) in desc.payload.bar_point_layers.iter().enumerate() {
@@ -6555,7 +6558,7 @@ fn instance_to_portable_target(
                 .get(i)
                 .copied()
                 .unwrap_or(desc.payload.point_layers.len() + i);
-            return Some((LayerAddress::AddedSlot(slot), None, None, Vec::new()));
+            return Some((LayerAddress::AddedSlot(slot), None, None, None, Vec::new()));
         }
     }
     for entry in &desc.payload.added_layers {
@@ -6566,7 +6569,7 @@ fn instance_to_portable_target(
         match &entry.content {
             crate::builder::AddedLayerContent::Authored(layer) => {
                 if &layer.id == instance {
-                    return Some((address(), None, None, Vec::new()));
+                    return Some((address(), None, None, None, Vec::new()));
                 }
                 let mut path = Vec::new();
                 if let Some(role) = find_element_path(&layer.elements, instance, &mut path) {
@@ -6575,12 +6578,12 @@ fn instance_to_portable_target(
                     } else {
                         None
                     };
-                    return Some((address(), guard, None, path));
+                    return Some((address(), guard, None, None, path));
                 }
             }
             crate::builder::AddedLayerContent::Scientific(sci) => {
                 if &sci.source.identity == instance {
-                    return Some((address(), None, None, Vec::new()));
+                    return Some((address(), None, None, None, Vec::new()));
                 }
                 for (role, side, ordinal) in
                     crate::elements::ops::active_primary_children(&sci.source)
@@ -6592,7 +6595,12 @@ fn instance_to_portable_target(
                         .get(role, side, ordinal)
                         == Some(instance)
                     {
-                        return Some((address(), Some(role), side, Vec::new()));
+                        let axis = crate::elements::model::primary_child_axis(
+                            sci.source.kind(),
+                            role,
+                            ordinal,
+                        );
+                        return Some((address(), Some(role), side, axis, Vec::new()));
                     }
                 }
             }
@@ -7530,6 +7538,7 @@ fn decode_selector(sel_item: &Item, require_nonempty_path: bool) -> Result<Porta
             "layer",
             "role",
             "side",
+            "axis",
             "element_path",
             "panel",
             "row_id",
@@ -7569,6 +7578,17 @@ fn decode_selector(sel_item: &Item, require_nonempty_path: bool) -> Result<Porta
                 .ok_or_else(|| invalid("selector 'side' must be a string"))?;
             ElementSide::from_name(nm)
                 .ok_or_else(|| invalid(format!("unknown element side {nm:?}")))
+        })
+        .transpose()?;
+    let axis = st
+        .get("axis")
+        .map(|a| {
+            let parsed = AxisRef::decode(a, None)?;
+            if matches!(parsed, AxisRef::X | AxisRef::Y) {
+                Ok(parsed)
+            } else {
+                Err(invalid("selector 'axis' must be \"x\" or \"y\""))
+            }
         })
         .transpose()?;
     let element_path = st
@@ -7615,6 +7635,7 @@ fn decode_selector(sel_item: &Item, require_nonempty_path: bool) -> Result<Porta
         layer,
         role,
         side,
+        axis,
         element_path,
         panel,
         selection,
@@ -7647,6 +7668,7 @@ fn decode_override(
         layer,
         role,
         side,
+        axis: _,
         element_path,
         panel,
         selection,
@@ -7916,6 +7938,9 @@ impl PortableSelector {
         if let Some(side) = self.side {
             sel.insert("side", side.as_str().into());
         }
+        if let Some(axis) = &self.axis {
+            sel.insert("axis", axis.encode());
+        }
         if !self.element_path.is_empty() {
             sel.insert("element_path", self.element_path.encode());
         }
@@ -7963,6 +7988,7 @@ impl PortableSelector {
             },
             role: Some(reference.role()),
             side: None,
+            axis: None,
             element_path,
             panel: None,
             selection: reference.selection().cloned(),
@@ -7974,6 +8000,7 @@ impl PortableSelector {
         if item.get("layer").is_none()
             || matches!(selector.layer, LayerAddress::AddedName(_))
             || selector.side.is_some()
+            || selector.axis.is_some()
             || selector.panel.is_some()
         {
             return Err(invalid(
@@ -8256,27 +8283,37 @@ impl PortableOverrideEntry {
                 if let Some(role) = sel.role {
                     let rel = sel.panel.as_ref().map_or(&[][..], PanelPath::steps);
                     let active = crate::elements::ops::active_primary_children_in(staged_desc, rel);
-                    if !active.iter().any(|&(r, s, _)| r == role && s == sel.side) {
+                    let Some(&(_, _, ordinal)) = active.iter().find(|&&(r, s, ord)| {
+                        r == role
+                            && s == sel.side
+                            && crate::elements::model::primary_child_axis(
+                                staged_desc.kind(),
+                                r,
+                                ord,
+                            ) == sel.axis
+                    }) else {
                         return Err(Error::Data(
                             format!(
-                                "element_overrides selector role '{}' (side {:?}) is not active on this {} plot",
+                                "element_overrides selector role '{}' (side {:?}, axis {:?}) is not active on this {} plot",
                                 role.as_str(),
                                 sel.side,
+                                sel.axis,
                                 staged_desc.kind().name()
                             )
                             .into(),
                         ));
-                    }
+                    };
                     let cid = staged_desc
                         .payload
                         .primary_child_ids
-                        .get(role, sel.side, 0)
+                        .get(role, sel.side, ordinal)
                         .ok_or_else(|| {
                             Error::Data(
                                 format!(
-                                    "element_overrides selector role '{}' (side {:?}) has no primary slot",
+                                    "element_overrides selector role '{}' (side {:?}, axis {:?}) has no primary slot",
                                     role.as_str(),
-                                    sel.side
+                                    sel.side,
+                                    sel.axis
                                 )
                                 .into(),
                             )
@@ -8303,6 +8340,11 @@ impl PortableOverrideEntry {
                     if sel.side.is_some() {
                         return Err(Error::Data(
                             "element_overrides selector 'side' requires a child 'role'".into(),
+                        ));
+                    }
+                    if sel.axis.is_some() {
+                        return Err(Error::Data(
+                            "element_overrides selector 'axis' requires a child 'role'".into(),
                         ));
                     }
                     let mut allowed = crate::elements::ops::editable_fields_for_primary_role(
@@ -8887,7 +8929,9 @@ fn resolve_scientific_override_target<'a>(
         let id = crate::elements::ops::active_primary_children(src)
             .into_iter()
             .find_map(|(r, s, ord)| {
-                (r == role && s == sel.side)
+                (r == role
+                    && s == sel.side
+                    && crate::elements::model::primary_child_axis(src.kind(), r, ord) == sel.axis)
                     .then(|| src.payload.primary_child_ids.get(r, s, ord).cloned())
                     .flatten()
             })
@@ -8907,6 +8951,11 @@ fn resolve_scientific_override_target<'a>(
         if sel.side.is_some() {
             return Err(Error::Data(
                 "element_overrides selector 'side' requires a child 'role'".into(),
+            ));
+        }
+        if sel.axis.is_some() {
+            return Err(Error::Data(
+                "element_overrides selector 'axis' requires a child 'role'".into(),
             ));
         }
         let allowed = crate::elements::ops::editable_fields_for_primary_role(
@@ -8956,6 +9005,7 @@ fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value
                     },
                     "role": { "type": "string", "minLength": 1 },
                     "side": grammar::choices(&["lower", "upper", "left", "right"]),
+                    "axis": grammar::choices(&["x", "y"]),
                     "element_path": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
                     "panel": {},
                     "row_id": ctx.reference::<usize>(),
@@ -10123,12 +10173,13 @@ pub(super) fn resolve_mount_edits(
 
 impl PortableSelector {
     fn from_key(desc: &PlotDescription, key: &OverrideKey, style_only: bool) -> Option<Self> {
-        let (layer, role, side, element_path) =
+        let (layer, role, side, axis, element_path) =
             instance_to_portable_target(desc, &key.instance, style_only)?;
         Some(Self {
             layer,
             role,
             side,
+            axis,
             element_path,
             panel: key.occurrence.clone(),
             selection: key.selection.clone(),
@@ -10146,9 +10197,14 @@ fn mounted_descendant(
         if let Some(side) = selector.side {
             query = query.side(side);
         }
+        if let Some(axis) = selector.axis.clone() {
+            query = query.axis(axis);
+        }
         target = crate::builder::data_access::unique_element(elements(query)?)?;
     } else if selector.side.is_some() {
         return Err(invalid("mounted edit side requires a role"));
+    } else if selector.axis.is_some() {
+        return Err(invalid("mounted edit axis requires a role"));
     }
     for &index in &selector.element_path {
         target = elements(ElementQuery::children(&target))?

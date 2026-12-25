@@ -62,10 +62,14 @@ pub(super) enum Request {
 
 impl Request {
     pub(super) fn read(parent: &mut Group<'_, '_>) -> Result<Option<Self>> {
-        if !parent.fields.contains_key("interval_selection") {
+        Self::read_field(parent, "interval_selection")
+    }
+
+    pub(super) fn read_field(parent: &mut Group<'_, '_>, field_name: &str) -> Result<Option<Self>> {
+        if !parent.fields.contains_key(field_name) {
             return Ok(None);
         }
-        let mut group = parent.nested("interval_selection", &grammar::names(FIELDS))?;
+        let mut group = parent.nested(field_name, &grammar::names(FIELDS))?;
         let fields = group.fields;
         let mut rules = RULES.iter().copied().filter(|k| fields.contains_key(k));
         let (Some(name), None) = (rules.next(), rules.next()) else {
@@ -160,6 +164,16 @@ pub(super) fn capture(
     path: &str,
     source_unit: Option<&crate::units::Unit>,
 ) -> Result<Value> {
+    capture_field(selection, context, path, "interval_selection", source_unit)
+}
+
+pub(super) fn capture_field(
+    selection: &IntervalSelection,
+    context: &mut Capture,
+    path: &str,
+    field_name: &str,
+    source_unit: Option<&crate::units::Unit>,
+) -> Result<Value> {
     let mut fields = InlineTable::new();
     let (key, value) = match selection.get_rule() {
         IntervalRule::Stride {
@@ -188,11 +202,7 @@ pub(super) fn capture(
         ),
         IntervalRule::Mask(mask) => (
             "mask",
-            context.boolean(
-                mask,
-                "interval_mask",
-                &format!("{path}.interval_selection.mask"),
-            )?,
+            context.boolean(mask, "interval_mask", &format!("{path}.{field_name}.mask"))?,
         ),
         IntervalRule::Center(lo, hi) => ("center", array(&[*lo, *hi])),
         IntervalRule::Intersects(lo, hi) => ("intersects", array(&[*lo, *hi])),

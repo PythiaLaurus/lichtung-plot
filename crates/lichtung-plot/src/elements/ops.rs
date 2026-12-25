@@ -177,6 +177,31 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::StatusLabel, None, 0));
             }
         }
+        PlotKind::Errorbar => {
+            let spec = desc.errorbar_spec();
+            if spec.center.draws_line() {
+                out.push((R::Line, None, 0));
+            }
+            if spec.center.draws_points() {
+                out.push((R::Point, None, 0));
+            }
+            if let Some(arms) = desc.errorbar_arms() {
+                for (ord, range) in [(0_usize, arms.get_x()), (1_usize, arms.get_y())] {
+                    let Some(range) = range else { continue };
+                    out.push((R::ErrorBar, None, ord));
+                    if spec.caps != crate::plots::ErrorbarCaps::None {
+                        out.push((R::ErrorCap, Some(S::Lower), ord));
+                        out.push((R::ErrorCap, Some(S::Upper), ord));
+                    }
+                    if range.get_lower_only().is_some() {
+                        out.push((R::LimitMarker, Some(S::Lower), ord));
+                    }
+                    if range.get_upper_only().is_some() {
+                        out.push((R::LimitMarker, Some(S::Upper), ord));
+                    }
+                }
+            }
+        }
         PlotKind::Line => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
@@ -588,6 +613,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Median
         | R::ErrorBar
         | R::ErrorCap
+        | R::LimitMarker
         | R::Connector
         | R::Stem
         | R::Rug
@@ -926,7 +952,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         | R::Event
         | R::Connector
         | R::Stem => vec![G::Segment],
-        R::Path | R::MissingMark => vec![G::Path],
+        R::Path | R::MissingMark | R::LimitMarker => vec![G::Path],
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
         }
@@ -2092,6 +2118,8 @@ pub(crate) fn resolve_ref(
                         && role == reference.role()
                         && side == reference.side()
                     {
+                        let axis =
+                            crate::elements::model::primary_child_axis(desc.kind, role, ordinal);
                         let canonical = ElementRef::child(
                             root,
                             ancestors,
@@ -2105,6 +2133,7 @@ pub(crate) fn resolve_ref(
                             declaring_panel,
                             obs_rev,
                         )
+                        .with_axis(axis)
                         .with_line_domain(domain);
                         return Ok((
                             ResolvedTarget::PrimaryChild {
@@ -2311,6 +2340,11 @@ pub(crate) fn resolve_ref(
                                     && role == reference.role()
                                     && side == reference.side()
                                 {
+                                    let axis = crate::elements::model::primary_child_axis(
+                                        sci.source.kind,
+                                        role,
+                                        ordinal,
+                                    );
                                     let canonical = ElementRef::child(
                                         root,
                                         ancestors,
@@ -2324,6 +2358,7 @@ pub(crate) fn resolve_ref(
                                         declaring_panel,
                                         obs_rev,
                                     )
+                                    .with_axis(axis)
                                     .with_direct_mount(desc.has_element_root())
                                     .with_line_domain(domain);
                                     return Ok((
@@ -2421,6 +2456,8 @@ pub(crate) fn query_elements(
                     .into_iter()
                     .filter_map(|(role, side, ordinal)| {
                         let id = desc.payload.primary_child_ids.get(role, side, ordinal)?;
+                        let axis =
+                            crate::elements::model::primary_child_axis(desc.kind, role, ordinal);
                         Some((
                             ElementRef::child(
                                 root,
@@ -2435,6 +2472,7 @@ pub(crate) fn query_elements(
                                 declaring_panel,
                                 obs_rev.clone(),
                             )
+                            .with_axis(axis)
                             .with_line_domain(desc.line_group_domain()),
                             None,
                         ))
@@ -2480,6 +2518,11 @@ pub(crate) fn query_elements(
                             .payload
                             .primary_child_ids
                             .get(role, side, ordinal)?;
+                        let axis = crate::elements::model::primary_child_axis(
+                            sci.source.kind,
+                            role,
+                            ordinal,
+                        );
                         Some((
                             ElementRef::child(
                                 root,
@@ -2494,6 +2537,7 @@ pub(crate) fn query_elements(
                                 declaring_panel,
                                 srev.clone(),
                             )
+                            .with_axis(axis)
                             .with_line_domain(sci.source.line_group_domain()),
                             None,
                         ))
@@ -2596,7 +2640,10 @@ impl ElementQuery {
             && self.name.as_deref().is_none_or(|n| name == Some(n))
             && self.role.is_none_or(|role| reference.role() == role)
             && self.side.is_none_or(|side| reference.side() == Some(side))
-            && self.axis.is_none()
+            && self
+                .axis
+                .as_ref()
+                .is_none_or(|axis| reference.axis() == Some(axis))
     }
 }
 
@@ -4104,7 +4151,7 @@ pub(crate) fn element_info(
             .is_occurrence_restricted()
             .then(|| reference.panel().clone()),
         geometry_kinds,
-        axis: None,
+        axis: reference.axis().cloned(),
         side: reference.side(),
         visible,
         selection: reference.selection().cloned(),
@@ -4739,6 +4786,31 @@ fn scope_primary_child_data(
                     | R::FacetRow
                     | R::FacetColumn
             ),
+            (PlotKind::Errorbar, ElementRole::Point | ElementRole::Line) => matches!(
+                r,
+                R::X | R::Y
+                    | R::Group
+                    | R::Hue
+                    | R::PointAlpha
+                    | R::LineAlpha
+                    | R::FacetRow
+                    | R::FacetColumn
+                    | R::FacetWrap
+            ),
+            (
+                PlotKind::Errorbar,
+                ElementRole::ErrorBar | ElementRole::ErrorCap | ElementRole::LimitMarker,
+            ) => matches!(
+                r,
+                R::X | R::Y
+                    | R::ErrorArms
+                    | R::Group
+                    | R::Hue
+                    | R::LineAlpha
+                    | R::FacetRow
+                    | R::FacetColumn
+                    | R::FacetWrap
+            ),
             (
                 PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest,
                 ElementRole::ErrorBar | ElementRole::ErrorCap,
@@ -5070,6 +5142,33 @@ fn build_closed_primary_child(
             l.group.clone_from(&p.group);
             Ok((Element::point(), l))
         }
+        (PlotInput::Errorbar { x, y, .. }, ElementRole::Point) => {
+            let mut l = observation_layer();
+            l.x = Some(x.clone());
+            l.y = Some(y.clone());
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            Ok((Element::point(), l))
+        }
+        (PlotInput::Errorbar { x, y, .. }, ElementRole::Line) => {
+            let mut l = observation_layer();
+            l.x = Some(x.clone());
+            l.y = Some(y.clone());
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            Ok((Element::line(), l))
+        }
+        (
+            PlotInput::Errorbar { x, y, .. },
+            ElementRole::ErrorBar | ElementRole::ErrorCap | ElementRole::LimitMarker,
+        ) => {
+            let mut l = observation_layer();
+            l.x = Some(x.clone());
+            l.y = Some(y.clone());
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            Ok((Element::segment_template(), l))
+        }
         (
             PlotInput::PointInterval {
                 estimate,
@@ -5286,6 +5385,7 @@ pub(crate) fn read_element(
                             | ElementRole::Median
                             | ElementRole::ErrorBar
                             | ElementRole::ErrorCap
+                            | ElementRole::LimitMarker
                             | ElementRole::ReferenceLine
                             | ElementRole::Rug
                             | ElementRole::Event => Element::segment_template(),
@@ -5397,6 +5497,7 @@ pub(crate) fn read_element(
                             | ElementRole::Median
                             | ElementRole::ErrorBar
                             | ElementRole::ErrorCap
+                            | ElementRole::LimitMarker
                             | ElementRole::ReferenceLine
                             | ElementRole::Rug
                             | ElementRole::Event => Element::segment_template(),
@@ -8743,12 +8844,43 @@ pub(crate) fn resolve_primary_mark_override(
     member_key: Option<&crate::elements::MemberKey>,
     facet_panel: Option<&PanelPath>,
 ) -> LocalEditRecord {
+    resolve_primary_mark_override_on(
+        desc,
+        placement,
+        role,
+        side,
+        None,
+        row_slot,
+        row_id,
+        group_key,
+        member_key,
+        facet_panel,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "resolves declaration, axis-qualified child, occurrence, and member overrides in one pass"
+)]
+pub(crate) fn resolve_primary_mark_override_on(
+    desc: &PlotDescription,
+    placement: Option<&InstanceId>,
+    role: ElementRole,
+    side: Option<ElementSide>,
+    axis: Option<&crate::coordinates::AxisRef>,
+    row_slot: Option<usize>,
+    row_id: Option<usize>,
+    group_key: Option<&GroupKey>,
+    member_key: Option<&crate::elements::MemberKey>,
+    facet_panel: Option<&PanelPath>,
+) -> LocalEditRecord {
     let mut merged = LocalEditRecord::default();
     let map = &desc.payload.element_overrides;
     if map.is_empty() {
         return merged;
     }
-    let child_id = desc.payload.primary_child_ids.get(role, side, 0);
+    let ordinal = crate::elements::model::primary_child_ordinal(desc.kind, role, axis);
+    let child_id = desc.payload.primary_child_ids.get(role, side, ordinal);
     let root_id = placement.unwrap_or(&desc.identity);
     let apply_for = |acc: &mut LocalEditRecord,
                      inst: &InstanceId,

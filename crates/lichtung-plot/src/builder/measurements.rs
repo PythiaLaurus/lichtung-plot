@@ -172,6 +172,7 @@ impl PlotInput {
         match self {
             P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
             P::Scatter { x, y, .. }
+            | P::Errorbar { x, y, .. }
             | P::Line { x, y }
             | P::LinePath { x, y, .. }
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
@@ -410,10 +411,21 @@ impl PlotDescription {
     }
 
     pub(super) fn capture_axis_config(&mut self, side: usize) {
-        if self.payload.interval_selection.is_some() {
+        if self.payload.interval_selection.is_some()
+            && self.kind() != crate::plots::PlotKind::Errorbar
+        {
             let unit = self.interval_source_unit().cloned();
             if let Some(selection) = &mut self.payload_mut().interval_selection {
                 selection.bind_range(unit.as_ref());
+            }
+        }
+        if self.kind() == crate::plots::PlotKind::Errorbar {
+            let logical = self.payload.axis_order.pair([0, 1])[side];
+            if self.payload.axis_interval_selections[logical].is_some() {
+                let unit = self.errorbar_axis_source_unit(logical).cloned();
+                if let Some(selection) = &mut self.payload_mut().axis_interval_selections[logical] {
+                    selection.bind_range(unit.as_ref());
+                }
             }
         }
         // The default density reference follows its position target, even

@@ -318,6 +318,23 @@ pub(crate) fn mark_preference(
             };
             (marks.checked_primary_mark_count()?, stem_w.max(head_w))
         }
+        PlotKind::Errorbar => {
+            let marks = standard!("Errorbar", F::Errorbar(marks) => marks);
+            let arm_w = crate::render::geometry::line_ink_width(
+                &theme
+                    .marks
+                    .get_strokes()
+                    .get_summaries()
+                    .get_estimate_interval()
+                    .backend_style(),
+            )?;
+            let head_w = if plot.errorbar_spec().center.draws_points() {
+                point_ink(theme.marks.get_points().get_radii().get_scatter())?
+            } else {
+                0.0
+            };
+            (marks.checked_primary_mark_count()?, arm_w.max(head_w))
+        }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let marks = standard!("Line", F::Line { marks, .. } => marks);
             let stroke = if plot.kind() == PlotKind::Line {

@@ -328,6 +328,7 @@ impl<'a> ElementScope<'a> {
             mount,
             role,
             side,
+            axis: None,
             panel: self.active_panel.clone(),
             declaring_panel: self.declaring_panel.clone(),
             selection: None,
@@ -349,6 +350,7 @@ pub struct ElementRef {
     mount: ElementMount,
     role: ElementRole,
     side: Option<ElementSide>,
+    axis: Option<AxisRef>,
     panel: PanelPath,
     declaring_panel: PanelPath,
     selection: Option<Box<ElementSelection>>,
@@ -383,6 +385,7 @@ impl std::hash::Hash for ElementRef {
         self.mount.hash(state);
         self.role.hash(state);
         self.side.hash(state);
+        self.axis.hash(state);
         self.panel.hash(state);
         self.declaring_panel.hash(state);
         self.selection.hash(state);
@@ -455,6 +458,11 @@ impl ElementRef {
         if direct {
             self.parent = None;
         }
+        self
+    }
+
+    pub(crate) fn with_axis(mut self, axis: Option<AxisRef>) -> Self {
+        self.axis = axis;
         self
     }
 
@@ -613,6 +621,7 @@ impl ElementRef {
             && self.mount == other.mount
             && self.role == other.role
             && self.side == other.side
+            && self.axis == other.axis
             && self.declaring_panel == other.declaring_panel
     }
 
@@ -652,6 +661,12 @@ impl ElementRef {
     #[must_use]
     pub const fn side(&self) -> Option<ElementSide> {
         self.side
+    }
+
+    /// Coordinate axis qualifier, when distinct per-axis child marks exist (e.g. Errorbar X/Y arms).
+    #[must_use]
+    pub const fn axis(&self) -> Option<&AxisRef> {
+        self.axis.as_ref()
     }
 
     /// The selected actual panel.

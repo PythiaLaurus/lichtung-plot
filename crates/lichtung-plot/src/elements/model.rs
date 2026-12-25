@@ -100,6 +100,8 @@ pub enum ElementRole {
     ErrorBar,
     /// Uncertainty error bar cap.
     ErrorCap,
+    /// Directional scientific limit marker (e.g. lower/upper limit arrow).
+    LimitMarker,
     /// Infinite or segment reference guide line.
     ReferenceLine,
     /// Shaded reference band guide.
@@ -174,6 +176,7 @@ impl ElementRole {
             Self::Bar => "bar",
             Self::ErrorBar => "error_bar",
             Self::ErrorCap => "error_cap",
+            Self::LimitMarker => "limit_marker",
             Self::ReferenceLine => "reference_line",
             Self::ReferenceBand => "reference_band",
             Self::ScaleBar => "scale_bar",
@@ -235,6 +238,7 @@ impl ElementRole {
             "bar" => Self::Bar,
             "error_bar" => Self::ErrorBar,
             "error_cap" => Self::ErrorCap,
+            "limit_marker" => Self::LimitMarker,
             "reference_line" => Self::ReferenceLine,
             "reference_band" => Self::ReferenceBand,
             "scale_bar" => Self::ScaleBar,
@@ -2182,6 +2186,14 @@ impl PrimaryChildIds {
             .map(|(&(role, side, _), id)| (role, side, id))
     }
 
+    pub(crate) fn iter_all_entries(
+        &self,
+    ) -> impl Iterator<Item = (ElementRole, Option<ElementSide>, usize, &InstanceId)> {
+        self.ids
+            .iter()
+            .map(|(&(role, side, ord), id)| (role, side, ord, id))
+    }
+
     pub(crate) fn ensure_role(
         &mut self,
         role: ElementRole,
@@ -2229,6 +2241,49 @@ impl PrimaryChildIds {
     }
 }
 
+/// Resolve the logical coordinate axis for an ordinal-disambiguated primary child slot.
+pub(crate) const fn primary_child_axis(
+    kind: crate::spec::PlotKind,
+    role: ElementRole,
+    ordinal: usize,
+) -> Option<AxisRef> {
+    if matches!(kind, crate::spec::PlotKind::Errorbar)
+        && matches!(
+            role,
+            ElementRole::ErrorBar | ElementRole::ErrorCap | ElementRole::LimitMarker
+        )
+    {
+        match ordinal {
+            0 => Some(AxisRef::X),
+            1 => Some(AxisRef::Y),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Map a logical coordinate axis onto its `PrimaryChildIds` ordinal for `kind`.
+pub(crate) const fn primary_child_ordinal(
+    kind: crate::spec::PlotKind,
+    role: ElementRole,
+    axis: Option<&AxisRef>,
+) -> usize {
+    if matches!(kind, crate::spec::PlotKind::Errorbar)
+        && matches!(
+            role,
+            ElementRole::ErrorBar | ElementRole::ErrorCap | ElementRole::LimitMarker
+        )
+    {
+        match axis {
+            Some(AxisRef::Y) => 1,
+            _ => 0,
+        }
+    } else {
+        0
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "maps every active 0.4.0 PlotKind to its seeded declaration child role slots"
@@ -2257,6 +2312,20 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ErrorCap, None, 0),
             (R::ReferenceLine, None, 0),
             (R::StatusLabel, None, 0),
+        ],
+        K::Errorbar => &[
+            (R::Point, None, 0),
+            (R::Line, None, 0),
+            (R::ErrorBar, None, 0),
+            (R::ErrorBar, None, 1),
+            (R::ErrorCap, Some(S::Lower), 0),
+            (R::ErrorCap, Some(S::Upper), 0),
+            (R::ErrorCap, Some(S::Lower), 1),
+            (R::ErrorCap, Some(S::Upper), 1),
+            (R::LimitMarker, Some(S::Lower), 0),
+            (R::LimitMarker, Some(S::Upper), 0),
+            (R::LimitMarker, Some(S::Lower), 1),
+            (R::LimitMarker, Some(S::Upper), 1),
         ],
         K::Stackplot => &[(R::Area, None, 0)],
         K::Line | K::SummaryLine => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],

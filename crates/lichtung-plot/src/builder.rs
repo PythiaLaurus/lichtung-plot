@@ -16,7 +16,7 @@ pub(crate) mod alpha;
 mod configuration;
 mod facets;
 mod inset;
-mod intervals;
+pub(crate) mod intervals;
 mod layout;
 mod local_axis;
 mod marginal;
@@ -942,6 +942,21 @@ impl Plot<crate::kind::Any> {
                 sampling: crate::stats::CurveSampling::default(),
             },
         )))
+    }
+
+    /// Construct a two-dimensional Cartesian errorbar plot with reusable horizontal, vertical, or
+    /// dual-axis error arms.
+    #[must_use]
+    pub fn errorbar(
+        x: impl Into<AxisValues>,
+        y: impl Into<AxisValues>,
+        arms: crate::data::ErrorArms,
+    ) -> Plot<crate::kind::Errorbar> {
+        Self::new(PlotInput::Errorbar {
+            x: x.into(),
+            y: y.into(),
+            arms: Box::new(arms),
+        })
     }
 
     /// Construct a two-dimensional stem (lollipop) plot from positions and values.

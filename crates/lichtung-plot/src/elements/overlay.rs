@@ -855,6 +855,7 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::Numeric,
         ],
         PlotInput::Scatter { x, y, .. }
+        | PlotInput::Errorbar { x, y, .. }
         | PlotInput::Line { x, y }
         | PlotInput::Trajectory { x, y, .. }
         | PlotInput::LinePath { x, y, .. } => [

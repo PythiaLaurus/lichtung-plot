@@ -1055,6 +1055,7 @@ impl PlotDescription {
                 | PlotKind::Stackplot
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Errorbar
                 | PlotKind::Strip
                 | PlotKind::Interaction
                 | PlotKind::Bar
@@ -1085,6 +1086,7 @@ impl PlotDescription {
                 | PlotKind::Stackplot
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Errorbar
                 | PlotKind::Strip
                 | PlotKind::Interaction
                 | PlotKind::Histogram

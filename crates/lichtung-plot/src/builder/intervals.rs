@@ -14,8 +14,12 @@ impl<K: crate::kind::IntervalArms> Plot<K> {
     #[must_use]
     pub fn interval_selection(mut self, selection: impl Into<IntervalSelection>) -> Self {
         let mut selection = selection.into();
-        selection.bind_range(self.description.interval_source_unit());
-        self.description.payload_mut().interval_selection = Some(selection);
+        if self.description.kind() != PlotKind::Errorbar {
+            selection.bind_range(self.description.interval_source_unit());
+        }
+        let payload = self.description.payload_mut();
+        payload.interval_selection = Some(selection);
+        payload.axis_interval_selections = [None, None];
         self
     }
 
@@ -28,8 +32,67 @@ impl<K: crate::kind::IntervalArms> Plot<K> {
     /// Restore all interval strokes and the full automatic domain.
     #[must_use]
     pub fn clear_interval_selection(mut self) -> Self {
-        self.description.payload_mut().interval_selection = None;
+        let payload = self.description.payload_mut();
+        payload.interval_selection = None;
+        payload.axis_interval_selections = [None, None];
         self
+    }
+}
+
+impl Plot<crate::kind::Errorbar> {
+    /// Draw only the selected interval strokes and caps on one explicit axis (`AxisRef::X` or
+    /// `AxisRef::Y`), independently of the other axis.
+    pub fn interval_selection_on(
+        mut self,
+        axis: crate::coordinates::AxisRef,
+        selection: impl Into<IntervalSelection>,
+    ) -> Result<Self> {
+        let side = errorbar_selection_axis(axis)?;
+        let mut selection = selection.into();
+        selection.bind_range(self.description.errorbar_axis_source_unit(side));
+        self.description.payload_mut().axis_interval_selections[side] = Some(selection);
+        Ok(self)
+    }
+
+    /// Bind a checked observation mask for one explicit errorbar axis (`AxisRef::X` or `AxisRef::Y`).
+    pub fn interval_selection_mask_on(
+        self,
+        axis: crate::coordinates::AxisRef,
+        values: crate::BooleanValues,
+    ) -> Result<Self> {
+        let _ = errorbar_selection_axis(axis.clone())?;
+        self.description.check_arm_mask(&values)?;
+        self.interval_selection_on(axis, IntervalSelection::mask(values))
+    }
+
+    /// Restore all interval strokes on one explicit errorbar axis (falling back to any shared
+    /// rule, or full selection if none is set).
+    pub fn clear_interval_selection_on(
+        mut self,
+        axis: crate::coordinates::AxisRef,
+    ) -> Result<Self> {
+        let side = errorbar_selection_axis(axis)?;
+        self.description.payload_mut().axis_interval_selections[side] = None;
+        Ok(self)
+    }
+
+    /// Read the authored interval selection active on one explicit axis (`AxisRef::X` or `AxisRef::Y`).
+    pub fn get_interval_selection_on(
+        &self,
+        axis: crate::coordinates::AxisRef,
+    ) -> Result<Option<&IntervalSelection>> {
+        let side = errorbar_selection_axis(axis)?;
+        Ok(self.description.errorbar_interval_selection(side))
+    }
+}
+
+fn errorbar_selection_axis(axis: crate::coordinates::AxisRef) -> Result<usize> {
+    match axis {
+        crate::coordinates::AxisRef::X => Ok(0),
+        crate::coordinates::AxisRef::Y => Ok(1),
+        other => Err(Error::Data(
+            format!("interval_selection axis must be X or Y; got {other:?}").into(),
+        )),
     }
 }
 
@@ -81,6 +144,87 @@ impl PlotDescription {
 
     pub(super) fn interval_source_unit(&self) -> Option<&crate::units::Unit> {
         self.source_unit(self.payload.axis_order.pair([0, 1])[self.interval_axis()])
+    }
+
+    pub(crate) fn errorbar_axis_source_unit(&self, side: usize) -> Option<&crate::units::Unit> {
+        self.source_unit(self.payload.axis_order.pair([0, 1])[side])
+    }
+
+    pub(crate) fn errorbar_interval_selection(&self, side: usize) -> Option<&IntervalSelection> {
+        self.payload.axis_interval_selections[side]
+            .as_ref()
+            .or(self.payload.interval_selection.as_ref())
+    }
+
+    fn arm_range_on(
+        &self,
+        selection: &IntervalSelection,
+        side: usize,
+        mut range: (f64, f64),
+    ) -> Result<(f64, f64)> {
+        if let Some(reference) = selection.get_reference_unit() {
+            let source = self.errorbar_axis_source_unit(side).ok_or_else(|| {
+                Error::Data("interval_selection: measured range requires an axis unit".into())
+            })?;
+            if !reference.same_representation(source) {
+                range = reference
+                    .converter_in(source, None)?
+                    .convert_interval(range)?;
+            }
+        }
+        if let Some(converter) = self.estimate_converter(side)? {
+            range = converter.convert_interval(range)?;
+        }
+        Ok(range)
+    }
+
+    pub(crate) fn arm_plan_for_axis(&self, side: usize) -> Result<ArmPlan> {
+        let Some(selection) = self.errorbar_interval_selection(side) else {
+            return Ok(ArmPlan::default());
+        };
+        let mut plan = ArmPlan {
+            drawn_domain: selection.get_domain() == IntervalDomain::Drawn,
+            ..ArmPlan::default()
+        };
+        let rule = selection.get_rule();
+        plan.slots = match rule {
+            IntervalRule::Center(lo, hi) | IntervalRule::Intersects(lo, hi) => {
+                let range = self.arm_range_on(selection, side, (*lo, *hi))?;
+                plan.range = Some((range, matches!(rule, IntervalRule::Intersects(..))));
+                None
+            }
+            IntervalRule::Mask(mask) => {
+                self.check_arm_mask(mask)?;
+                Some(collect_source(
+                    (0..mask.len()).map(|i| Ok(mask.get(i).flatten().expect("checked mask"))),
+                )?)
+            }
+            IntervalRule::SourceRows(ids) => {
+                let rows = self.configured_source_rows()?.ok_or_else(|| {
+                    Error::Data(
+                        "interval_selection: source_rows requires explicit record IDs".into(),
+                    )
+                })?;
+                let mut unmatched: HashSet<_> = ids.iter().copied().collect();
+                let flags =
+                    collect_source(rows.as_slice().iter().map(|id| Ok(unmatched.remove(id))))?;
+                let all_ids = self
+                    .payload
+                    .panel_rows
+                    .as_ref()
+                    .map_or(Some(rows), |p| p.original_ids.as_ref());
+                if let Some(all) = all_ids {
+                    if let Some(id) = unmatched.iter().filter(|id| all.slot(**id).is_none()).min() {
+                        return Err(Error::Data(
+                            format!("interval_selection: unknown source row ID {id}").into(),
+                        ));
+                    }
+                }
+                Some(flags)
+            }
+            _ => Some(self.arm_slots(selection)?),
+        };
+        Ok(plan)
     }
 
     fn arm_range(

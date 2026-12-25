@@ -80,5 +80,6 @@ payloads!(
     MarkWidth(MarkWidth) => "mark_width",
     Baseline(Baseline) => "baseline",
     BarSpacing(BarSpacing) => "bar_spacing",
+    ErrorArms(super::ErrorArms) => "error_arms",
     IntervalBands(super::IntervalBands) => "interval_bands",
 );

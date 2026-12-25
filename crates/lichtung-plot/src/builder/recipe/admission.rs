@@ -331,6 +331,10 @@ const HISTOGRAM_FIELDS: &[&str] = &[
     "histogram_element",
 ];
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "declarative per-PlotKind recipe admission permission table"
+)]
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
     let bars = matches!(
@@ -384,6 +388,20 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Stem, &["stem_head"]),
+        (
+            kind == PlotKind::Errorbar,
+            &[
+                "errorbar_center",
+                "errorbar_caps",
+                "errorbar_arm_order",
+                "errorbar_arm_color",
+                "errorbar_arm_width",
+                "errorbar_arm_pattern",
+                "errorbar_cap_width",
+                "x_interval_selection",
+                "y_interval_selection",
+            ],
+        ),
         (
             matches!(kind, PlotKind::Stem | PlotKind::Strip | PlotKind::Eventplot),
             &["orientation"],

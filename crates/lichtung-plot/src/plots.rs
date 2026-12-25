@@ -21,6 +21,7 @@ pub(crate) mod distribution_sample;
 mod distribution_units;
 pub(crate) mod drawing;
 pub(crate) mod dumbbell;
+pub(crate) mod errorbar;
 pub(crate) mod eventplot;
 pub(crate) mod heatmap;
 pub(crate) mod histogram;
@@ -67,7 +68,7 @@ pub use table::{
 pub(crate) mod violin;
 pub(crate) mod waterfall;
 
-pub use crate::data::IntervalBands;
+pub use crate::data::{BooleanBinding, ErrorArms, IntervalBands, IntoBooleanBinding, RangeErrors};
 pub use crate::geometry::{
     HistogramBinsData, HistogramGeometry, HistogramRugData, RaincloudGeometry,
 };
@@ -75,9 +76,9 @@ pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, BoxFliers, BoxMeanStyle, BoxNotch,
     BoxWhiskers, BoxenWidthMethod, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail,
-    GapPolicy, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite,
-    HistogramElement, HistogramKde, InteractionStyle, KDepth, KdeOverlay, LabelEndpoints,
-    LinePathStyle, MarkWidth, PlotKind, QqLine, QuartileMethod, RawOverlay, RugBaseline, Side,
-    StemHead, StepWhere, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine,
-    WaterfallLabels, WaterfallMeasure, WidthUnit,
+    ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter, GapPolicy, GapUnit, HeatmapLayout,
+    HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde, InteractionStyle,
+    KDepth, KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, PlotKind, QqLine, QuartileMethod,
+    RawOverlay, RugBaseline, Side, StemHead, StepWhere, ViolinInner, ViolinNormalization,
+    ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

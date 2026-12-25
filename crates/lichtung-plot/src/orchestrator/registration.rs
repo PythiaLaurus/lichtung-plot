@@ -697,6 +697,7 @@ impl PlotRegistration<'_> {
             | PlotKind::Trajectory
             | PlotKind::LinePath
             | PlotKind::Stem
+            | PlotKind::Errorbar
             | PlotKind::Interaction
             | PlotKind::Ecdf
             | PlotKind::Rugplot
@@ -721,6 +722,7 @@ impl PlotRegistration<'_> {
             | PlotKind::Trajectory
             | PlotKind::LinePath
             | PlotKind::Stem
+            | PlotKind::Errorbar
             | PlotKind::Rugplot
             | PlotKind::Eventplot
             | PlotKind::Interaction => {
@@ -1746,6 +1748,7 @@ pub(crate) enum PreparedFamily {
         marks: crate::plots::line::PreparedLine,
     },
     Stem(crate::plots::stem::PreparedStem),
+    Errorbar(crate::plots::errorbar::PreparedErrorbar),
     Histogram(crate::plots::histogram::HistogramSemantics),
     SummaryLine(crate::plots::summary_line::PreparedSummaryLine),
     Density(crate::plots::density::PreparedDensity),
@@ -1815,6 +1818,7 @@ impl PreparedFamily {
             Self::Strip(marks) => FamilyRef::Strip(marks),
             Self::Line { kind, marks } => FamilyRef::Line { kind: *kind, marks },
             Self::Stem(marks) => FamilyRef::Stem(marks),
+            Self::Errorbar(marks) => FamilyRef::Errorbar(marks),
             Self::Histogram(marks) => FamilyRef::Histogram(marks),
             Self::SummaryLine(marks) => FamilyRef::SummaryLine(marks),
             Self::Density(marks) => FamilyRef::Density(marks),
@@ -1853,6 +1857,7 @@ pub(crate) enum FamilyRef<'v> {
         marks: &'v crate::plots::line::PreparedLine,
     },
     Stem(&'v crate::plots::stem::PreparedStem),
+    Errorbar(&'v crate::plots::errorbar::PreparedErrorbar),
     Histogram(&'v crate::plots::histogram::HistogramSemantics),
     SummaryLine(&'v crate::plots::summary_line::PreparedSummaryLine),
     Density(&'v crate::plots::density::PreparedDensity),
@@ -1914,6 +1919,7 @@ impl<'v> FamilyRef<'v> {
             | Self::Distribution { kind, .. } => kind,
             Self::Dumbbell(_) => crate::plots::PlotKind::Dumbbell,
             Self::Stem(_) => crate::plots::PlotKind::Stem,
+            Self::Errorbar(_) => crate::plots::PlotKind::Errorbar,
             Self::Interaction(_) => crate::plots::PlotKind::Interaction,
             Self::Heatmap(_) => crate::plots::PlotKind::Heatmap,
             Self::Beeswarm(_) => crate::plots::PlotKind::Beeswarm,
