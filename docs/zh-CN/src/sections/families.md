@@ -16,6 +16,7 @@
 | `histogram` | 原始样本或调用者给定的箱高 | [校准残差](#calibration) |
 | `density` | 平滑后的样本分布 | [分布诊断](#distribution-diagnostics) |
 | `ecdf` | 经验累计分布，可带权重与尾部方向 | [分布诊断](#distribution-diagnostics) |
+| `rugplot` | 沿选定边缘在每个原始观测位置绘制短线刻痕的一维分布图 | [分布诊断](#distribution-diagnostics) |
 | `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |

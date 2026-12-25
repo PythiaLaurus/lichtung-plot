@@ -73,6 +73,7 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | `Line::indexed(&series)` 或 `Line::indexed_from_data(&frame, "a")` | 单个响应按从零开始的行位置排列。若改选 `["a"]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed_from_data(&frame, ["a", "b"])` 及 Scatter 对应方法 | 用行位置作 x；`indexed_numeric_from_data` 按模式顺序发现受支持的数值列。 |
 | `Stairs::from_data(&frame, &edges, "h")?.baseline("b")?.fill(true)` / `Stairs::indexed_from_data(&frame, "h")` | 绑定 `n + 1` 条单调边界（或显式生成 `0..=n` 边）与 `n` 个数据框高度，可选共享 `.baseline(...)`。 |
+| `Rugplot::from_data(&frame, "value")?.side(AxisSide::Bottom)` | 从数据框列为每个原始观测绘制边缘短线，支持数值、时间与分类轴以及 `.side(...)`、`.length(...)`、`.baseline(...)`。 |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])` 及 Violin、Raincloud 对应方法 | 列标签是类别，单元格是样本；`numeric_columns_from_data` 显式发现数值列。 |
 | `Bar::heights_from_data(&frame, "x", "h")?.baseline("b")?.bar_width((WidthUnit::Data, "w"))?` | 按数据框字段绑定有符号高度／跨度、基线和宽／间隙控制；`heights_matrix_from_data(&frame, "cat", ["u", "v"])` 与 `estimates_matrix_from_data` 绑定有序矩阵列。 |
 | `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | 矩形数据加上独立的行显示标签；`records_from_data` 则绑定分类坐标的单元格记录。 |

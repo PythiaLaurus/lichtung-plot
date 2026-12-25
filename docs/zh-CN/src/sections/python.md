@@ -331,6 +331,14 @@ output = profiles.render()
 `at_or_above` 左连续，不添加 jitter；`complementary` 与 `tail` 不能同时声明。
 非缺省分母范围会写入自动统计轴标题，显式 `y_label` 优先。
 
+`rugplot(data=None, *, value=..., side="bottom", length=None, baseline="edge", hue=None, group=None)`
+在每个原始观测位置（`DataRole.VALUE`）绘制一条边缘短线（`ElementRole.RUG`），
+不聚合、不抖动并保留重复观测与原行号。`value` 接受数值、时间、分类或原键列；
+`side`（`"bottom"`、`"top"`、`"left"`、`"right"`）决定承载边缘与值轴方向，
+`length` 为主题默认 `sampled_rug_height`（`None`/`"theme"`）或 `[0, 1]` 区间内
+的显式相对长度（独立于线宽 `line_width`），`baseline` 取 `"edge"` 或有限垂直坐标。
+可通过 `.get_side()`、`.get_length()` 与 `.get_baseline()` 读回配置。
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
 逐点 `DataRole.BASELINE` 数据角色。`position` 接受分类、原键、数值、日期、时刻

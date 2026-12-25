@@ -398,6 +398,16 @@ no jitter is added. `complementary` and `tail` cannot both be declared. A
 non-default normalization scope is named on the automatic statistic axis unless
 an explicit `y_label` is supplied.
 
+`rugplot(data=None, *, value=..., side="bottom", length=None, baseline="edge", hue=None, group=None)`
+draws one marginal tick (`ElementRole.RUG`) per observation at its original
+`DataRole.VALUE` without aggregation or jitter. `value` accepts numeric,
+temporal, categorical, or raw-key inputs; `side` (`"bottom"`, `"top"`,
+`"left"`, `"right"`) selects the hosting edge and value axis, `length` selects
+the theme `sampled_rug_height` (`None`/`"theme"`) or an explicit fraction in
+`[0, 1]` (distinct from stroke `line_width`), and `baseline` selects `"edge"`
+or a finite perpendicular coordinate. Use `.get_side()`, `.get_length()`, and
+`.get_baseline()` for readback.
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
 `DataRole.VALUE`, and optional per-observation `DataRole.BASELINE` roles.
