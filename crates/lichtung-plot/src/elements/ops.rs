@@ -1250,26 +1250,71 @@ pub(crate) fn validate_member_key_payload(
                             )));
                         }
                     }
-                    PlotInput::Boxenplot { category, .. } => {
+                    PlotInput::Boxenplot { category, value } => {
                         let cat_values = category.values();
                         let series = src.legend_group_values();
-                        let found = (0..cat_values.len()).any(|row| {
+                        let facet = src.facet_spec();
+                        let facet_row = facet.and_then(|f| f.row_values());
+                        let facet_col =
+                            facet.and_then(|f| f.column_values().or_else(|| f.wrap_values()));
+                        let len = cat_values.len().min(value.len());
+                        let mut panel_counts: HashMap<(Option<RawKey>, Option<RawKey>), usize> =
+                            HashMap::new();
+                        for row in 0..len {
+                            if row % 1024 == 0 {
+                                crate::operation::checkpoint()?;
+                            }
+                            if !value.get(row).flatten().is_some_and(f64::is_finite) {
+                                continue;
+                            }
                             let Some(cat_key) = cat_values.position_key(row) else {
-                                return false;
+                                continue;
                             };
                             let actual = if let Some(series) = series {
                                 let Some(s_key) = series.key_at(row) else {
-                                    return false;
+                                    continue;
                                 };
                                 GroupKey::tuple(vec![cat_key, s_key])
                             } else {
                                 GroupKey::single(cat_key)
                             };
-                            &actual == gk
-                        });
-                        if !found {
+                            if &actual != gk {
+                                continue;
+                            }
+                            let fr = match facet_row {
+                                Some(f) => match f.key_at(row) {
+                                    Some(k) => Some(k),
+                                    None => continue,
+                                },
+                                None => None,
+                            };
+                            let fc = match facet_col {
+                                Some(f) => match f.key_at(row) {
+                                    Some(k) => Some(k),
+                                    None => continue,
+                                },
+                                None => None,
+                            };
+                            *panel_counts.entry((fr, fc)).or_insert(0) += 1;
+                        }
+                        if panel_counts.is_empty() {
                             return Err(unknown_key_error(format!(
                                 "unknown boxenplot group key {gk:?} on target declaration"
+                            )));
+                        }
+                        let k_depth = src.boxenplot_spec().effective_k_depth();
+                        let mut level_found = false;
+                        for &panel_n in panel_counts.values() {
+                            if crate::plots::boxenplot::stats::sample_has_level_key(
+                                panel_n, k_depth, lv,
+                            )? {
+                                level_found = true;
+                                break;
+                            }
+                        }
+                        if !level_found {
+                            return Err(unknown_key_error(format!(
+                                "boxenplot layer ({gk:?}, {lv:?}) is not present in sampled groups"
                             )));
                         }
                     }

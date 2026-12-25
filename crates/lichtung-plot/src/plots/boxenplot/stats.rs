@@ -102,6 +102,45 @@ pub(crate) fn compute_k(n: usize, k_depth: KDepth) -> Result<usize> {
     Ok(k)
 }
 
+/// Paired tail probabilities `(p_lo, p_hi)` for 1-based layer `i` of `k` under `k_depth`.
+pub(crate) fn layer_probabilities(i: usize, k: usize, k_depth: KDepth) -> (f64, f64) {
+    if matches!(k_depth, KDepth::Full) && i == k {
+        (0.0, 1.0)
+    } else {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+        let exp = -((i as i32) + 1);
+        let tail = 2.0_f64.powi(exp);
+        (tail, 1.0 - tail)
+    }
+}
+
+/// Whether a sampled group of `n` valid finite observations under `k_depth`
+/// produces a letter-value layer whose `LetterLevel::key()` equals `level_key`.
+pub(crate) fn sample_has_level_key(
+    n: usize,
+    k_depth: KDepth,
+    level_key: &crate::data::RawKey,
+) -> Result<bool> {
+    if n == 0 {
+        return Ok(false);
+    }
+    let k = compute_k(n, k_depth)?;
+    for i in 1..=k {
+        if i % 16 == 0 {
+            crate::operation::checkpoint()?;
+        }
+        let (p_lo, p_hi) = layer_probabilities(i, k, k_depth);
+        let candidate = crate::data::RawKey::Tuple(vec![
+            crate::data::RawKey::Float(p_lo),
+            crate::data::RawKey::Float(p_hi),
+        ]);
+        if &candidate == level_key {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Compute nested letter-value layers for one nonempty finite sample group.
 pub(crate) fn compute_group_letter_stats(
     values: &mut [f64],
@@ -123,14 +162,7 @@ pub(crate) fn compute_group_letter_stats(
         if i % 16 == 0 {
             crate::operation::checkpoint()?;
         }
-        let (p_lo, p_hi) = if matches!(k_depth, KDepth::Full) && i == k {
-            (0.0, 1.0)
-        } else {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-            let exp = -((i as i32) + 1);
-            let tail = 2.0_f64.powi(exp);
-            (tail, 1.0 - tail)
-        };
+        let (p_lo, p_hi) = layer_probabilities(i, k, k_depth);
         let level = LetterLevel::probabilities(p_lo, p_hi)?;
         let lo = sorted_quantile(values, p_lo);
         let hi = sorted_quantile(values, p_hi);
