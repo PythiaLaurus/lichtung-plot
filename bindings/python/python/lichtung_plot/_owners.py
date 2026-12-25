@@ -3773,6 +3773,155 @@ class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _Ca
         return self._owner.get_stack_baseline()
 
 
+class Area(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _FillAlpha, Plot,
+):
+    """Filled region between `value` and a constant or per-observation baseline."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def baseline(self, baseline: _BarBaselineInput | None) -> Area:
+        """Set a constant or per-observation baseline on the value axis."""
+        if baseline is None:
+            self._owner.clear_baseline()
+        else:
+            self._owner.baseline(baseline)
+        return self
+
+    def clear_baseline(self) -> Area:
+        """Restore the default constant zero baseline."""
+        self._owner.clear_baseline()
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        """Read the authored baseline declaration without preparing the plot."""
+        return self._owner.get_baseline()
+
+    def interpolate(
+        self, interpolate: Literal["linear", "step_pre", "step_post", "step_mid"],
+    ) -> Area:
+        """Select how adjacent observations are joined along the predictor axis."""
+        self._owner.fill_interpolate(interpolate)
+        return self
+
+    def get_interpolate(self) -> Literal["linear", "step_pre", "step_post", "step_mid"]:
+        """Read the authored interpolation rule without preparing the plot."""
+        return self._owner.get_fill_interpolate()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Area:
+        """Select vertical (default) or horizontal display orientation."""
+        self._owner.fill_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored display orientation without preparing the plot."""
+        return self._owner.get_fill_orientation()
+
+
+class Ribbon(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _FillAlpha, Plot,
+):
+    """Ordered filled band (`lower <= upper`) with optional mask and orientation."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def where(self, mask: _BooleanInput | None) -> Ribbon:
+        """Bind an observation-aligned boolean mask selecting active adjacent spans."""
+        self._owner.fill_where(mask)
+        return self
+
+    def clear_where(self) -> Ribbon:
+        """Clear any boolean mask, filling all valid adjacent spans."""
+        self._owner.fill_where(None)
+        return self
+
+    def get_where(self) -> _native.BooleanValues | None:
+        """Read the authored boolean mask without preparing the plot."""
+        return self._owner.get_fill_where()
+
+    def interpolate(
+        self, interpolate: Literal["linear", "step_pre", "step_post", "step_mid"],
+    ) -> Ribbon:
+        """Select how adjacent observations are joined along the predictor axis."""
+        self._owner.fill_interpolate(interpolate)
+        return self
+
+    def get_interpolate(self) -> Literal["linear", "step_pre", "step_post", "step_mid"]:
+        """Read the authored interpolation rule without preparing the plot."""
+        return self._owner.get_fill_interpolate()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Ribbon:
+        """Select vertical (default) or horizontal display orientation."""
+        self._owner.fill_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored display orientation without preparing the plot."""
+        return self._owner.get_fill_orientation()
+
+
+class FillBetween(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _FillAlpha, Plot,
+):
+    """Filled region between two potentially crossing curves with optional condition or mask."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def condition(self, condition: Literal["above", "below"] | None) -> FillBetween:
+        """Select `'above'`, `'below'`, or `None` (fill all valid intervals)."""
+        self._owner.fill_condition(condition)
+        return self
+
+    def clear_condition(self) -> FillBetween:
+        """Clear any fill condition or mask, restoring full fill between curves."""
+        self._owner.fill_condition(None)
+        return self
+
+    def get_condition(self) -> Literal["above", "below", "mask"] | None:
+        """Read the authored fill condition without preparing the plot."""
+        return self._owner.get_fill_condition()
+
+    def where(self, mask: _BooleanInput | None) -> FillBetween:
+        """Bind an observation-aligned boolean mask selecting active adjacent spans."""
+        self._owner.fill_where(mask)
+        return self
+
+    def clear_where(self) -> FillBetween:
+        """Clear any boolean mask or fill condition."""
+        self._owner.fill_where(None)
+        return self
+
+    def get_where(self) -> _native.BooleanValues | None:
+        """Read the bound boolean mask when mask selection is active."""
+        return self._owner.get_fill_where()
+
+    def interpolate(
+        self, interpolate: Literal["linear", "step_pre", "step_post", "step_mid"],
+    ) -> FillBetween:
+        """Select how adjacent observations are joined along the predictor axis."""
+        self._owner.fill_interpolate(interpolate)
+        return self
+
+    def get_interpolate(self) -> Literal["linear", "step_pre", "step_post", "step_mid"]:
+        """Read the authored interpolation rule without preparing the plot."""
+        return self._owner.get_fill_interpolate()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> FillBetween:
+        """Select vertical (default) or horizontal display orientation."""
+        self._owner.fill_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored display orientation without preparing the plot."""
+        return self._owner.get_fill_orientation()
+
+
 class Stem(
     _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet, _SeriesKey,
     _Guides, _Annotations, _Outline, _CategoricalScale, _ZeroLine, _PointAlpha, _LineAlpha, Plot,
@@ -5960,6 +6109,111 @@ def stem(
     if baseline is not None:
         plot.baseline(baseline)
     plot.head(head).orientation(orientation)
+    return plot
+
+
+def area(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    value: _NumericInput,
+    baseline: _BarBaselineInput | None = None,
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Area:
+    """Construct a filled area plot between `value` and a constant or per-observation baseline."""
+    plot = Area._from_owner(
+        _native._PlotOwner.area(data, x=x, value=value, hue=hue, group=group)
+    )
+    if baseline is not None:
+        plot.baseline(baseline)
+    plot.interpolate(interpolate).orientation(orientation)
+    return plot
+
+
+def ribbon(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    lower: _NumericInput,
+    upper: _NumericInput,
+    where: _BooleanInput | None = None,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Ribbon:
+    """Construct an ordered ribbon band (`lower <= upper`) with optional mask and orientation."""
+    plot = Ribbon._from_owner(
+        _native._PlotOwner.ribbon(
+            data, x=x, lower=lower, upper=upper, where=where, hue=hue, group=group,
+        )
+    )
+    plot.orientation(orientation).interpolate(interpolate)
+    return plot
+
+
+@overload
+def fill_between(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    first: _NumericInput,
+    second: _NumericInput,
+    condition: Literal["above", "below"] | None = None,
+    where: None = None,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> FillBetween: ...
+
+
+@overload
+def fill_between(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    first: _NumericInput,
+    second: _NumericInput,
+    condition: None = None,
+    where: _BooleanInput,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> FillBetween: ...
+
+
+def fill_between(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    first: _NumericInput,
+    second: _NumericInput,
+    condition: Literal["above", "below"] | None = None,
+    where: _BooleanInput | None = None,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> FillBetween:
+    """Construct a filled region between two potentially crossing curves `first` and `second`."""
+    plot = FillBetween._from_owner(
+        _native._PlotOwner.fill_between(
+            data,
+            x=x,
+            first=first,
+            second=second,
+            condition=condition,
+            where=where,
+            hue=hue,
+            group=group,
+        )
+    )
+    plot.orientation(orientation).interpolate(interpolate)
     return plot
 
 

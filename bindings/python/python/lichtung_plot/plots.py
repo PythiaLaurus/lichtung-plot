@@ -43,6 +43,7 @@ from ._native import (
     PositionOffset,
 )
 from ._owners import (
+    Area,
     Bar,
     Beeswarm,
     Boxplot,
@@ -52,6 +53,7 @@ from ._owners import (
     Dumbbell,
     Ecdf,
     Eventplot,
+    FillBetween,
     Forest,
     Heatmap,
     Histogram,
@@ -66,6 +68,7 @@ from ._owners import (
     Qq,
     Raincloud,
     Regression,
+    Ribbon,
     Rugplot,
     Scatter,
     StackedBar,
@@ -123,6 +126,9 @@ class PlotKind(_Enum):
     SUMMARY_LINE = "summary_line"
     TRAJECTORY = "trajectory"
     STACKPLOT = "stackplot"
+    AREA = "area"
+    RIBBON = "ribbon"
+    FILL_BETWEEN = "fill_between"
     LINE_PATH = "line_path"
     STEM = "stem"
     STRIP = "strip"
@@ -173,6 +179,7 @@ __all__ = [
     "ProfileMeans",
     "ProfileExtrema",
     "ProfileQuantiles",
+    "Area",
     "Bar",
     "Beeswarm",
     "Boxenplot",
@@ -182,6 +189,7 @@ __all__ = [
     "Dumbbell",
     "Ecdf",
     "Eventplot",
+    "FillBetween",
     "Forest",
     "Heatmap",
     "Histogram",
@@ -215,6 +223,7 @@ __all__ = [
     "Qq",
     "Raincloud",
     "Regression",
+    "Ribbon",
     "Rugplot",
     "Scatter",
     "StackedBar",
