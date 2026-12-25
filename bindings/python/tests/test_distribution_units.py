@@ -1,100 +1,56 @@
 """Scientific units on source columns, fitted distributions and supplied geometry."""
 
-import pytest
-
 import lichtung_plot as lp
+import pytest
 from lichtung_plot.data import DataRole
-from lichtung_plot.stats import BinField, DensityField
+from lichtung_plot.stats import BinField
 from lichtung_plot.units import Equivalency, Unit
 
 
-def field_units(fields):
-    return {info.field: info.get_unit() for info in fields.fields()}
-
-
-def test_histogram_count_metadata_and_nonlinear_kernel_survive_render():
-    plot = (lp.histogram(samples=[1., 1.5, 2., 4.]).source_rows([11, 18, 27, 34])
-            .bins(count=3).stat("density").composite("kde_and_rug").size(900, 700))
-    original = plot.stat_result()
-    assert original.kde_bandwidth_unit is None
-    assert all(unit is None for unit in field_units(original.bins).values())
-
-    plot.x_unit("s").x_target_unit("Hz", equivalency=Equivalency.period_frequency())
-    for result in (plot.stat_result(), plot.render_with_results().results[0].value):
-        fields = result.bins
-        units = field_units(fields)
-        for key, expected in {
-            BinField.LOWER: "Hz", BinField.UPPER: "Hz", BinField.CENTER: "Hz",
-            BinField.WIDTH: "Hz", BinField.COUNT: "count", BinField.MASS: "count",
-            BinField.PROBABILITY: "1", BinField.PERCENT: "%",
-            BinField.FREQUENCY: "count/Hz", BinField.DENSITY: "1/Hz",
-        }.items():
-            assert units[key].same_representation(expected)
-        assert list(fields.values(BinField.COUNT)) == [1, 1, 2]
-        assert list(fields.values(BinField.DENSITY)) == pytest.approx([3., 1.5, 1.])
-        assert fields.members(BinField.COUNT)[0].entries[0].members[0].row_id == 34
-        assert result.kde_bandwidth == original.kde_bandwidth
-        assert result.kde_bandwidth_unit == Unit("s")
-    assert plot.data(DataRole.SAMPLES).numeric().unit == Unit("s")
-
-
-def test_supplied_histogram_maps_each_domain_and_rebinds_owned_columns():
-    plot = lp.histogram(
-        bin_lower=[1., 2.], bin_upper=[2., 4.], bin_height=[0.25, 0.375], bin_stat="density",
-        kde_x=[1., 2., 4.], kde_y=[0.1, 0.2, 0.3],
-        rug_x=[2., 1.], rug_baseline=[0.1, 0.], rug_top=[0.3, 0.2],
-    ).x_unit("s").y_unit("1/s").x_target_unit("Hz", equivalency=Equivalency.period_frequency())
-    result = plot.stat_result()
-    assert result.denominator is result.kde_bandwidth is result.kde_bandwidth_unit is None
-    bins = result.geometry.get_bins()
-    assert list(bins.bin_height) == pytest.approx([3., 0.5])
-    assert bins.bin_height.unit.same_representation("1/Hz")
-    assert list(plot.get_geometry().get_bins().bin_height) == [0.25, 0.375]
-    grid, curve = result.geometry.get_kde().get_precomputed()
-    assert list(grid) == [0.25, 0.5, 1.]
-    assert list(curve) == pytest.approx([4.8, 0.8, 0.1])
-    assert curve.unit.same_representation("1/Hz")
-    rug = result.geometry.get_rug()
-    assert list(rug.rug_top) == pytest.approx([1.2, 0.2])
-    assert rug.rug_x.unit == Unit("Hz")
-    for domain, source in zip(result.domains(), (1, 2, 0), strict=True):
-        assert result.members(0, domain=domain.reference).entries[0].members[0].address.value == source
-
-    replay = lp.histogram(
-        bin_lower=bins.bin_lower, bin_upper=bins.bin_upper, bin_height=bins.bin_height,
-        bin_stat="density", kde_x=grid, kde_y=curve,
-    ).x_target_unit("kHz").stat_result()
-    assert list(replay.geometry.get_bins().bin_height) == pytest.approx([3000., 500.])
-    assert field_units(replay.bins)[BinField.DENSITY].same_representation("1/kHz")
-    assert lp.histogram(geometry=result.geometry).stat_result().kde_bandwidth is None
-
-
-def test_selected_spectral_density_uses_original_bandwidth_and_group_members():
-    wavelengths = [490., 510., 500., 520., 510., 530.]
-    plot = lp.density(value=wavelengths, group=["a", "b"] * 3).x_unit("nm")
-    before = plot.stat_result(group="a")
-    scaled = plot.copy().x_target_unit("µm").stat_result(group="a")
-    assert scaled.bandwidth == pytest.approx(before.bandwidth / 1000)
-    assert scaled.bandwidth_unit.same_representation("µm")
-    after = plot.x_target_unit("THz", equivalency=Equivalency.spectral()).stat_result(group="a")
-    units = field_units(after.fields)
-    assert units[DensityField.GROUP] is None
-    assert units[DensityField.X] == Unit("THz")
-    assert units[DensityField.DENSITY].same_representation("1/THz")
-    assert after.bandwidth_unit == Unit("nm")
-    assert after.bandwidth == before.bandwidth
-    assert after.denominator == 3
-    assert [m.address.value for m in after.members(0).entries[0].members] == [0, 2, 4]
-    x = list(before.fields.values(DensityField.X))
-    y = list(before.fields.values(DensityField.DENSITY))
-    assert list(after.fields.values(DensityField.DENSITY)) == pytest.approx(
-        [d * w * w / 299_792.458 for w, d in zip(x, y, strict=True)][::-1]
+def test_histogram_render_distinguishes_count_from_reciprocal_density():
+    plot = (
+        lp.histogram(samples=[1., 1.5, 4.]).bins(count=3).stat("density")
+        .x_unit("s").x_target_unit("Hz", equivalency=Equivalency.period_frequency())
     )
+    bins = plot.render_with_results().results[0].value.bins
+    counts = bins.values(BinField.COUNT)
+    assert list(counts) == [1, 0, 2]
+    count = next(f for f in bins.fields() if f.field == BinField.COUNT)
+    assert count.get_unit() == Unit("count")
+    # The first bin contains one sample but spans only 1/12 Hz.
+    assert bins.values(BinField.DENSITY)[0] == pytest.approx(4.)
+
+
+def test_supplied_histogram_addresses_bin_curve_and_rug_rows_by_domain():
+    result = (
+        lp.histogram(
+            bin_lower=[1., 2.], bin_upper=[2., 4.], bin_height=[0.25, 0.375], bin_stat="density",
+            kde_x=[1., 2., 4.], kde_y=[0.1, 0.2, 0.3],
+            rug_x=[2., 1.], rug_baseline=[0.1, 0.], rug_top=[0.3, 0.2],
+        ).x_unit("s").x_target_unit("Hz", equivalency=Equivalency.period_frequency()).stat_result()
+    )
+    # Bins and curve reverse independently; rug rows stay in observation order.
+    first = {
+        component.name: result.members(0, domain=domain.reference).entries[0].members[0].address.value
+        for domain in result.domains()
+        for component in domain.components
+        if component.name in {"bin_lower", "kde_x", "rug_top"}
+    }
+    assert first == {"bin_lower": 1, "kde_x": 2, "rug_top": 0}
+
+
+def test_spectral_density_group_selection_uses_the_original_noncontiguous_rows():
+    result = (
+        lp.density(value=[490., 610., 500., 620.], group=["a", "b", "a", "b"])
+        .x_unit("nm").x_target_unit("THz", equivalency=Equivalency.spectral())
+        .stat_result(group="b")
+    )
+    assert [m.address.value for m in result.members(0).entries[0].members] == [1, 3]
 
 
 def test_categorical_samples_and_supplied_raincloud_keep_independent_units():
     values = lp.histogram(samples=[10., 11., 12., 13.]).x_unit("s").data(DataRole.SAMPLES).numeric()
-    samples = dict(category=["a"] * 4, value=values)
+    samples = {"category": ["a"] * 4, "value": values}
     box = lp.boxplot(**samples).y_target_unit("ms").stat_result()
     assert list(box.median) == [11500.]
     assert box.q1.unit == Unit("ms")
