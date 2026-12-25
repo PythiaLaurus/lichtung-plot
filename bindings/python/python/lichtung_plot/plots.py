@@ -25,6 +25,8 @@ from ._native import (
     ProfileQuantiles,
     HistogramBinsData,
     HistogramResult,
+    DotplotResult,
+    QuantileDotResult,
     DensityResult,
     EcdfResult,
     StackplotResult,
@@ -49,6 +51,7 @@ from ._owners import (
     Boxenplot,
     Coefficient,
     Density,
+    Dotplot,
     Dumbbell,
     Ecdf,
     Eventplot,
@@ -116,6 +119,7 @@ class PlotKind(_Enum):
     ECDF = "ecdf"
     RUGPLOT = "rugplot"
     EVENTPLOT = "eventplot"
+    DOTPLOT = "dotplot"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
     LINE = "line"
@@ -181,6 +185,8 @@ __all__ = [
     "Boxplot",
     "Coefficient",
     "Density",
+    "Dotplot",
+    "DotplotResult",
     "Dumbbell",
     "Ecdf",
     "Eventplot",
@@ -197,6 +203,7 @@ __all__ = [
     "StackSpan",
     "Stackplot",
     "ProbabilityPlotResult",
+    "QuantileDotResult",
     "HistogramGeometry",
     "HistogramKde",
     "HistogramRugData",

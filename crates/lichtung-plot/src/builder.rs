@@ -671,6 +671,54 @@ impl Plot<crate::kind::Any> {
         Ok(Self::new(PlotInput::eventplot_sets(sets)?))
     }
 
+    /// Construct a sample dotplot (per-group dotdensity by default, upward stacking;
+    /// also supports equal-probability quantile dots via `.quantiles(k)?`).
+    #[must_use]
+    pub fn dotplot(values: NumericValues) -> Plot<crate::kind::Dotplot> {
+        Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::Samples {
+                values,
+                weights: None,
+            },
+        ))
+    }
+
+    /// Construct a dotplot from supplied bin centers and nonnegative exact integer dot counts.
+    #[must_use]
+    pub fn dotplot_bins(
+        centers: NumericValues,
+        counts: crate::data::IntegerValues,
+    ) -> Plot<crate::kind::Dotplot> {
+        Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::BinCenters { centers, counts },
+        ))
+    }
+
+    /// Construct a dotplot from supplied monotonic bin edges (`b + 1`) and exact integer counts (`b`).
+    #[must_use]
+    pub fn dotplot_bin_edges(
+        edges: NumericValues,
+        counts: crate::data::IntegerValues,
+    ) -> Plot<crate::kind::Dotplot> {
+        Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::BinEdges { edges, counts },
+        ))
+    }
+
+    /// Construct an equal-probability quantile dotplot from supplied midpoint probabilities and values.
+    pub fn dotplot_quantiles(
+        probabilities: NumericValues,
+        values: NumericValues,
+    ) -> crate::Result<Plot<crate::kind::Dotplot>> {
+        crate::input::dotplot::validate_supplied_quantiles_basic(&probabilities, &values)?;
+        Ok(Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::Quantiles {
+                probabilities,
+                values,
+            },
+        )))
+    }
+
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {

@@ -628,6 +628,14 @@ pub trait Backend {
         Ok(())
     }
 
+    /// Active canvas height passed to [`Self::begin`], when available, so
+    /// top-down vector marks prepared before final content-height sizing can
+    /// align with the selected canvas frame.
+    #[doc(hidden)]
+    fn canvas_height(&self) -> Option<f64> {
+        None
+    }
+
     /// Draw an inline top-down raster/SVG image encoded as a data URI (`01a` / `04`).
     #[doc(hidden)]
     #[allow(

@@ -518,6 +518,42 @@ before display unit conversion. Use `.lane(...)`, `.clear_lane()`,
 `.length(...)`, `.get_length()`, and `.clear_length()` on the returned
 `Eventplot` owner.
 
+### Dotplots and equal-probability quantile dotplots (`dotplot`)
+
+`dotplot(data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, binning=None, bin_width=None, bin_edges=None, bin_closure=None, bin_scope=None, quantiles=None, layout=None, stack_direction=None, dot_size=None, stack_ratio=None, orientation=None, weights=None, weight_kind=None, hue=None, group=None)`
+constructs a standalone `Dotplot` (`ElementRole.POINT`) in one of four mutually
+exclusive input modes:
+
+- **Sample binned dotplot (`value=...`)**: defaults to per-group Wilkinson
+  dot-density (`binning="dotdensity"`) with upward stacking; also supports
+  fixed-edge `binning="histodot"` (`bin_width` or `bin_edges`, `bin_closure`
+  `"left"` / `"right"`), cross-group `bin_scope` (`"group"`, `"panel"`, `"plot"`,
+  or grouping dimensions), independent `position(...)` (`"identity"`, `"stack"`,
+  `"dodge"`), and exact nonnegative integer frequency weights
+  (`weights=..., weight_kind="frequency"`). Returns `DotplotResult` entries from
+  `render_with_results()`.
+- **Supplied bins (`centers=..., counts=...` or `edges=..., counts=...`)**:
+  draws exact nonnegative integer dot counts without fabricating edges, centers,
+  or observation rows; marks use `MemberKey.repeat(...)`.
+- **Sample equal-probability quantile dotplot (`value=..., quantiles=k`)**:
+  computes `k` equal-probability midpoints `(i + 0.5) / k` (unweighted type-7 or
+  nonnegative case/frequency weighted mass generalized inverse), mutually
+  exclusive with binning options. Supports `layout="stack" | "weave" | "swarm"`,
+  preserving `MemberKey.level(p)` + group identity and returning
+  `QuantileDotResult` (`probability_mass == 1 / k`, `sample_count == n`).
+- **Supplied equal-probability quantiles (`quantile_values=..., quantile_probabilities=...`)**:
+  validates that probabilities form the exact midpoint set `{(i + 0.5) / k}`
+  (rejecting arbitrary quantiles or scaled percentages) and returns
+  `QuantileDotResult` with `sample_count=None`.
+
+Use `.binning(...)`, `.get_binning()`, `.bin_scope(...)`, `.get_bin_scope()`,
+`.quantiles(k)`, `.get_quantiles()`, `.layout(...)`, `.get_layout()`,
+`.stack_direction(...)`, `.get_stack_direction()`, `.dot_size(...)`,
+`.get_dot_size()`, `.stack_ratio(...)`, `.get_stack_ratio()`,
+`.orientation(...)`, `.get_orientation()`, `.position(...)`, `.get_position()`,
+`.weights(...)`, `.clear_weights()`, `.get_weights()`, and `.get_weight_kind()`
+on the returned `Dotplot` owner.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal

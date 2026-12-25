@@ -1,5 +1,6 @@
 //! Closed semantic inputs for supported plot families.
 
+pub(crate) mod dotplot;
 pub(crate) mod events;
 pub(crate) mod paired;
 mod position;
@@ -649,6 +650,7 @@ pub(crate) enum PlotInput {
         line_lengths: Option<AxisValues>,
         orientation: crate::coordinates::Orientation,
     },
+    Dotplot(dotplot::DotplotInput),
     Interaction {
         condition: CategoryValues,
         estimate: NumericValues,
@@ -875,7 +877,8 @@ impl PlotInput {
             Self::Regression { x, y } | Self::Marginal { x, y } => {
                 Some(if logical == 0 { x } else { y })
             }
-            Self::Density { values, .. }
+            Self::Dotplot(dotplot::DotplotInput::Samples { values, .. })
+            | Self::Density { values, .. }
             | Self::Ecdf { values, .. }
             | Self::Qq { values }
             | Self::Boxplot { value: values, .. }
@@ -929,6 +932,7 @@ impl PlotInput {
             Self::Rugplot { values, .. } => values.len(),
             Self::Strip { category, .. } => category.values().len(),
             Self::Eventplot { times, .. } => times.len(),
+            Self::Dotplot(input) => input.row_len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -1011,6 +1015,7 @@ impl PlotInput {
                 crate::coordinates::Orientation::Horizontal => value.raw_name(),
             }),
             Self::Eventplot { .. } => self.event_axis_name(0),
+            Self::Dotplot(input) => Some(input.measurement().raw_name()),
             Self::Dumbbell {
                 category: condition,
                 ..
@@ -1149,6 +1154,7 @@ impl PlotInput {
             Self::Heatmap { y, .. } => Some(y.name()),
             Self::LineFunction(_) | Self::LinePathFunction(_) => Some("y"),
             Self::Histogram { .. }
+            | Self::Dotplot(_)
             | Self::Density { .. }
             | Self::Ecdf { .. }
             | Self::Qq { .. }

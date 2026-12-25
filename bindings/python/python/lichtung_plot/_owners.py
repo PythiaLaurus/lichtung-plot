@@ -4525,6 +4525,126 @@ class _WeightedSamples(_Handle):
         return "frequency" if isinstance(weights, _native.IntegerValues) else "case"
 
 
+class DotplotBinningInfo(TypedDict):
+    method: Literal["dotdensity", "histodot"]
+    bin_width: float | None
+    bin_edges: tuple[float, ...] | None
+    bin_closure: Literal["left", "right"] | None
+
+
+class Dotplot(
+    _WeightedSamples, _NumericX, _NumericY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _Outline, _CategoricalScale, _PointAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def binning(
+        self,
+        method: Literal["dotdensity", "histodot"] = "dotdensity",
+        *,
+        bin_width: float | None = None,
+        bin_edges: _BinEdgesInput | None = None,
+        bin_closure: Literal["left", "right"] | None = None,
+    ) -> Dotplot:
+        """Select Wilkinson `'dotdensity'` or fixed-edge `'histodot'` sample binning."""
+        self._owner.dotplot_binning(
+            method,
+            bin_width=bin_width,
+            bin_edges=bin_edges,
+            bin_closure=bin_closure,
+        )
+        return self
+
+    def get_binning(self) -> DotplotBinningInfo:
+        """Read the authored sample binning policy."""
+        return cast(DotplotBinningInfo, self._owner.get_dotplot_binning())
+
+    def bin_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[GroupDimension | str] | None = None,
+    ) -> Dotplot:
+        """Train dotplot bin width/edges over the selected population (`'group'` by default)."""
+        self._owner.distribution_scope(scope, by)
+        return self
+
+    def get_bin_scope(self) -> Literal["group", "panel", "plot"] | tuple[GroupDimension | str, ...]:
+        """Return the chosen binning scope or ordered grouping dimensions."""
+        return self._owner.get_distribution_scope()
+
+    def quantiles(self, count: int) -> Dotplot:
+        """Select equal-probability quantile dot mode with `count` dots at `(i + 0.5) / count`."""
+        self._owner.dotplot_quantiles(count)
+        return self
+
+    def get_quantiles(self) -> int | None:
+        """Read the configured equal-probability quantile dot count, if in sample quantile mode."""
+        return self._owner.get_dotplot_quantiles()
+
+    def layout(self, layout: Literal["stack", "weave", "swarm"]) -> Dotplot:
+        """Select the equal-probability quantile dot layout (`'stack'`, `'weave'`, or `'swarm'`)."""
+        self._owner.dotplot_layout(layout)
+        return self
+
+    def get_layout(self) -> Literal["stack", "weave", "swarm"]:
+        """Read the authored quantile dot layout."""
+        return self._owner.get_dotplot_layout()
+
+    def stack_direction(
+        self, direction: Literal["up", "down", "center", "center_whole", "centerwhole"],
+    ) -> Dotplot:
+        """Select dot stacking direction (`'up'`, `'down'`, `'center'`, or `'center_whole'`)."""
+        self._owner.dotplot_stack_direction(direction)
+        return self
+
+    def get_stack_direction(self) -> Literal["up", "down", "center", "center_whole"]:
+        """Read the authored dot stacking direction."""
+        return self._owner.get_dotplot_stack_direction()
+
+    def dot_size(self, size: float) -> Dotplot:
+        """Set the positive finite dot diameter scale multiplier (default `1.0`)."""
+        self._owner.dotplot_dot_size(size)
+        return self
+
+    def get_dot_size(self) -> float:
+        """Read the authored dot diameter scale multiplier."""
+        return self._owner.get_dotplot_dot_size()
+
+    def stack_ratio(self, ratio: float) -> Dotplot:
+        """Set the positive finite spacing ratio between stacked dots (default `1.0`)."""
+        self._owner.dotplot_stack_ratio(ratio)
+        return self
+
+    def get_stack_ratio(self) -> float:
+        """Read the authored stack spacing ratio."""
+        return self._owner.get_dotplot_stack_ratio()
+
+    def orientation(self, orientation: Literal["horizontal", "vertical"]) -> Dotplot:
+        """Select dotplot orientation (`'horizontal'` by default: value on X, stack on Y)."""
+        self._owner.dotplot_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["horizontal", "vertical"]:
+        """Read the authored dotplot orientation."""
+        return self._owner.get_dotplot_orientation()
+
+    def position(self, position: _BinPosition | None) -> Dotplot:
+        """Arrange stacked dot groups (`'identity'`, `'stack'`, `'dodge'`, or `Position`)."""
+        self._owner.position(_distribution_position(position, bins=True))
+        return self
+
+    def get_position(self) -> Position | None:
+        """Read the authored position declaration before group layout."""
+        return self._owner.get_position()
+
+    def clear_weights(self) -> Dotplot:
+        """Clear bound sample weights, returning to unweighted observations."""
+        self._owner.sample_weights(None, "case")
+        return self
+
+
 class SummaryLine(
     _WeightedSamples, _NumericX, _NumericY, _CategoricalX, _Hue, _Group, _Facet, _SeriesKey,
     _Guides, _Annotations, _Outline, _CategoricalScale, _Markers, _PointAlpha, _LineAlpha,
@@ -6008,6 +6128,164 @@ def eventplot(
         )
     )
     plot.orientation(orientation).length(length)
+    return plot
+
+
+@overload
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    value: _NumericInput,
+    binning: Literal["dotdensity", "histodot"] | None = None,
+    bin_width: float | None = None,
+    bin_edges: _BinEdgesInput | None = None,
+    bin_closure: Literal["left", "right"] | None = None,
+    bin_scope: Literal["group", "panel", "plot"] | Sequence[GroupDimension | str] | None = None,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+@overload
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    value: _NumericInput,
+    quantiles: int,
+    layout: Literal["stack", "weave", "swarm"] | None = None,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+@overload
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    centers: _NumericInput,
+    counts: _Frequencies,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+@overload
+def dotplot(
+    *,
+    edges: _NumericInput,
+    counts: _Frequencies,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+@overload
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    quantile_values: _NumericInput,
+    quantile_probabilities: _NumericInput,
+    layout: Literal["stack", "weave", "swarm"] | None = None,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    value: _NumericInput | None = None,
+    centers: _NumericInput | None = None,
+    edges: _NumericInput | None = None,
+    counts: _Frequencies | None = None,
+    quantile_values: _NumericInput | None = None,
+    quantile_probabilities: _NumericInput | None = None,
+    binning: Literal["dotdensity", "histodot"] | None = None,
+    bin_width: float | None = None,
+    bin_edges: _BinEdgesInput | None = None,
+    bin_closure: Literal["left", "right"] | None = None,
+    bin_scope: Literal["group", "panel", "plot"] | Sequence[GroupDimension | str] | None = None,
+    quantiles: int | None = None,
+    layout: Literal["stack", "weave", "swarm"] | None = None,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot:
+    """Construct a binned dotplot or equal-probability quantile dotplot."""
+    plot = Dotplot._from_owner(
+        _native._PlotOwner.dotplot(
+            data,
+            value=value,
+            centers=centers,
+            edges=edges,
+            counts=counts,
+            quantile_values=quantile_values,
+            quantile_probabilities=quantile_probabilities,
+            hue=hue,
+            group=group,
+        )
+    )
+    if binning is not None or bin_width is not None or bin_edges is not None or bin_closure is not None:
+        method: Literal["dotdensity", "histodot"]
+        if binning is not None:
+            method = binning
+        elif bin_edges is not None:
+            method = "histodot"
+        else:
+            method = "dotdensity"
+        plot.binning(
+            method,
+            bin_width=bin_width,
+            bin_edges=bin_edges,
+            bin_closure=bin_closure,
+        )
+    if bin_scope is not None:
+        if isinstance(bin_scope, str):
+            plot.bin_scope(cast(Literal["group", "panel", "plot"], bin_scope))
+        else:
+            plot.bin_scope(by=bin_scope)
+    if quantiles is not None:
+        plot.quantiles(quantiles)
+    if layout is not None:
+        plot.layout(layout)
+    if stack_direction is not None:
+        plot.stack_direction(stack_direction)
+    if dot_size is not None:
+        plot.dot_size(dot_size)
+    if stack_ratio is not None:
+        plot.stack_ratio(stack_ratio)
+    if orientation is not None:
+        plot.orientation(orientation)
+    if weights is not None:
+        resolved_kind: Literal["case", "frequency"]
+        if weight_kind is not None:
+            resolved_kind = weight_kind
+        elif quantiles is not None:
+            resolved_kind = "frequency" if isinstance(weights, _native.IntegerValues) else "case"
+        else:
+            resolved_kind = "frequency"
+        plot._owner.sample_weights(weights, resolved_kind)
+    elif weight_kind is not None:
+        raise TypeError("dotplot: weight_kind requires weights=...")
     return plot
 
 

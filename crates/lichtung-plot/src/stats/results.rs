@@ -1012,6 +1012,10 @@ pub enum ScientificResult {
     Raincloud(crate::plots::RaincloudGeometry),
     /// Actual sampled univariate function line or 2D parametric curve (`§19`).
     Sample(crate::stats::SampleResult),
+    /// Actual binned dotplot bins and member relations.
+    Dotplot(crate::plots::DotplotResult),
+    /// Actual equal-probability quantile dots and member relations.
+    QuantileDots(crate::plots::QuantileDotResult),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.

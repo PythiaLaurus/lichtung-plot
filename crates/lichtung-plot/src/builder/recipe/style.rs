@@ -77,6 +77,10 @@ const FIELDS: &[&str] = &[
     "rug_length",
     "rug_baseline",
     "event_length",
+    "stack_direction",
+    "dot_size",
+    "stack_ratio",
+    "layout",
     "interaction_connectors",
     "waterfall_connectors",
     "waterfall_terminal_total",
@@ -218,6 +222,30 @@ fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
             fields.insert("event_length", length.encode());
         }
     }
+    if description.kind() == PlotKind::Dotplot {
+        let dp = &payload.dotplot;
+        authored(
+            fields,
+            "orientation",
+            &dp.orientation,
+            &crate::coordinates::Orientation::Horizontal,
+        );
+        authored(
+            fields,
+            "stack_direction",
+            &dp.stack_direction,
+            &crate::plots::StackDirection::Up,
+        );
+        if dp.explicit_layout || dp.layout != crate::plots::QuantileDotLayout::Stack {
+            fields.insert("layout", dp.layout.encode());
+        }
+        if dp.dot_size.to_bits() != 1.0_f64.to_bits() {
+            fields.insert("dot_size", dp.dot_size.encode());
+        }
+        if dp.stack_ratio.to_bits() != 1.0_f64.to_bits() {
+            fields.insert("stack_ratio", dp.stack_ratio.encode());
+        }
+    }
 }
 
 fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
@@ -247,6 +275,12 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
         field(fields, "orientation", Some(None))?;
     let event_length: Option<crate::theme::RelativeSpacing> =
         field(fields, "event_length", Some(None))?;
+    let dotplot_stack_direction: Option<crate::plots::StackDirection> =
+        field(fields, "stack_direction", Some(None))?;
+    let dotplot_layout: Option<crate::plots::QuantileDotLayout> =
+        field(fields, "layout", Some(None))?;
+    let dotplot_size: Option<f64> = field(fields, "dot_size", Some(None))?;
+    let dotplot_stack_ratio: Option<f64> = field(fields, "stack_ratio", Some(None))?;
     Ok(Box::new(move |description| {
         description.line_path_style = line_path_style;
         description.line_connection = connection.map(Box::new);
@@ -268,6 +302,31 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
                 *orientation = orient;
             }
             payload.event_length = event_length;
+        }
+        if matches!(payload.input.as_ref(), PlotInput::Dotplot(_)) {
+            if let Some(orient) = event_orientation {
+                payload.dotplot.orientation = orient;
+            }
+            if let Some(dir) = dotplot_stack_direction {
+                payload.dotplot.stack_direction = dir;
+            }
+            if let Some(lay) = dotplot_layout {
+                payload.dotplot.layout = lay;
+                payload.dotplot.explicit_layout = true;
+            }
+            if let Some(size) = dotplot_size {
+                crate::input::dotplot::validate_positive_finite(size, "dotplot dot_size")?;
+                payload.dotplot.dot_size = size;
+            }
+            if let Some(ratio) = dotplot_stack_ratio {
+                crate::input::dotplot::validate_positive_finite(ratio, "dotplot stack_ratio")?;
+                payload.dotplot.stack_ratio = ratio;
+            }
+            if let PlotInput::Dotplot(ref input) = *payload.input {
+                payload
+                    .dotplot
+                    .validate(input, payload.source_rows.as_ref())?;
+            }
         }
         Ok(())
     }))
@@ -1180,6 +1239,10 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "rug_length",
             "rug_baseline",
             "event_length",
+            "stack_direction",
+            "dot_size",
+            "stack_ratio",
+            "layout",
             "interaction_connectors",
             "waterfall_connectors",
             "waterfall_terminal_total",

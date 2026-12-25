@@ -1184,7 +1184,7 @@ fn prepare_histogram(
     finish_histogram(values, weights, edges, reduction)
 }
 
-fn prepare_edges(values: &[f64], bins: &HistogramBins) -> Result<Vec<f64>, Error> {
+pub(crate) fn prepare_edges(values: &[f64], bins: &HistogramBins) -> Result<Vec<f64>, Error> {
     if values.is_empty() {
         return Err(Error::Data(
             "histogram: value column contains no observations".into(),
@@ -1453,10 +1453,24 @@ fn requested_width_edges(minimum: f64, maximum: f64, width: f64) -> Result<Vec<f
     Ok(edges)
 }
 
-fn valid_edges(edges: &[f64]) -> bool {
+pub(crate) fn valid_edges(edges: &[f64]) -> bool {
     edges.len() >= 2
         && edges.iter().all(|edge| edge.is_finite())
         && edges.windows(2).all(|window| window[1] > window[0])
+}
+
+/// Assign one value into strictly increasing `edges` under `closure`.
+/// Returns `None` if `value` lies outside `[edges[0], edges[last]]`.
+pub(crate) fn assign_edge_bin(edges: &[f64], value: f64, closure: BinClosure) -> Option<usize> {
+    let count = edges.len().checked_sub(1)?;
+    if count == 0 || value < edges[0] || value > edges[count] {
+        return None;
+    }
+    let insertion = match closure {
+        BinClosure::Left => edges.partition_point(|edge| *edge <= value),
+        BinClosure::Right => edges.partition_point(|edge| *edge < value),
+    };
+    Some(insertion.saturating_sub(1).min(count - 1))
 }
 
 struct ReducedBins {

@@ -146,6 +146,7 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
         PreparedFamily::Histogram(_)
             | PreparedFamily::Density(_)
             | PreparedFamily::Ecdf(_)
+            | PreparedFamily::Dotplot(_)
             | PreparedFamily::Stackplot(_)
             | PreparedFamily::SummaryLine(_)
             | PreparedFamily::Qq(_)
@@ -197,6 +198,11 @@ pub(crate) fn collect_family_results(
             for value in marks.scientific_results(registered.source, layer)? {
                 let group = crate::stats::results::layer_group(layer, value.domains())?;
                 push_result(results, layer.clone(), group, ScientificResult::Ecdf(value))?;
+            }
+        }
+        PreparedFamily::Dotplot(marks) => {
+            for (group, value) in marks.scientific_results(registered.source, layer)? {
+                push_result(results, layer.clone(), group, value)?;
             }
         }
         PreparedFamily::Stackplot(marks) => push_result(

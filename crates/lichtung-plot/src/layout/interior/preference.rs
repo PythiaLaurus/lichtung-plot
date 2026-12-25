@@ -427,6 +427,12 @@ pub(crate) fn mark_preference(
             )?;
             (marks.ticks.primary_mark_count(), stroke)
         }
+        PlotKind::Dotplot => {
+            let marks = standard!("Dotplot", F::Dotplot(marks) => marks);
+            let r = f64::from(theme.marks.get_points().get_radii().get_scatter())
+                * plot.payload.dotplot.dot_size;
+            (marks.primary_mark_count() as u128, 2.0 * r)
+        }
         PlotKind::Stairs => {
             let marks = standard!("Stairs", F::Stairs(marks) => marks);
             let line = crate::render::geometry::line_ink_width(

@@ -341,6 +341,14 @@ pub(crate) fn guide_sources(
             let order = ticks.group_order(binding)?;
             ticks.guide_entries_in_order(chart, binding, theme, operation, &order)
         }
+        PlotKind::Dotplot => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Dotplot(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            marks.guide_entries(chart, binding, theme, operation)
+        }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Line { marks, .. } => Some(marks),
@@ -1143,6 +1151,7 @@ pub(crate) fn alpha_sources(
             })?
             .alpha_guide(chart, theme, &mut guide)?;
         }
+        PlotKind::Dotplot => standard!(F::Dotplot(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),
         PlotKind::Dumbbell => standard!(F::Dumbbell(marks) => marks),

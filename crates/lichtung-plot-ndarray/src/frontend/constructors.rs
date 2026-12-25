@@ -63,6 +63,7 @@ records!(Density,curve,curve_from_data,curve_input,(x:NumericInput=>bind_numeric
 records!(Ecdf,new,from_data,samples_input,(samples:NumericInput=>bind_numeric),(),Plot::ecdf(samples));
 records!(Rugplot,new,from_data,rugplot_input,(value:AxisInput=>bind_axis),(),Plot::rugplot(value));
 records!(Eventplot,new,from_data,eventplot_input,(time:AxisInput=>bind_axis),(),Plot::eventplot(time));
+records!(Dotplot,new,from_data,dotplot_input,(value:NumericInput=>bind_numeric),(),Plot::dotplot(value));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Qq,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::qq(value));
 records!(PointInterval,new,from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::point_interval(category,estimate,Bounds::new(lower,upper)));
@@ -873,6 +874,105 @@ fn matrix_axis(capture: &Capture<'_>, variables: impl ColumnsInput) -> BindingRe
         local,
         columns,
     })
+}
+
+impl<'source> PlotAdapter<'source, kind::Dotplot> {
+    /// Construct a dotplot from supplied bin centers and exact integer counts.
+    pub fn bins(
+        centers: impl NumericInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        Self::bins_input(None, centers, counts)
+    }
+
+    /// Construct a dotplot from bin centers and exact integer counts selected from `source`.
+    pub fn bins_from_data(
+        source: impl ArraySource + 'source,
+        centers: impl NumericInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        Self::bins_input(context(source)?, centers, counts)
+    }
+
+    fn bins_input(
+        source: Context<'source>,
+        centers: impl NumericInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let centers = capture.bind(centers, 1, |input, src| input.bind_numeric(src, "centers"))?;
+        let counts = capture.bind(counts, 1, super::weights::WeightInput::frequency)?;
+        length("counts", counts.name(), centers.len(), counts.len())?;
+        let len = counts.len();
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::dotplot_bins(centers, counts),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+
+    /// Construct a dotplot from supplied monotonic edges (`b + 1`) and exact integer counts (`b`).
+    pub fn bin_edges(
+        edges: impl NumericInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        let edges = edges.bind_numeric(None, "edges")?;
+        let counts = counts.frequency(None)?;
+        let len = counts.len();
+        Ok(Self::bound(
+            Plot::dotplot_bin_edges(edges, counts),
+            None,
+            Some(len),
+            None,
+        ))
+    }
+
+    /// Construct an equal-probability quantile dotplot from supplied probabilities and values.
+    pub fn quantile_dots(
+        probabilities: impl NumericInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::quantiles_input(None, probabilities, values)
+    }
+
+    /// Construct an equal-probability quantile dotplot from columns of `source`.
+    pub fn quantiles_from_data(
+        source: impl ArraySource + 'source,
+        probabilities: impl NumericInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::quantiles_input(context(source)?, probabilities, values)
+    }
+
+    fn quantiles_input(
+        source: Context<'source>,
+        probabilities: impl NumericInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let probabilities = capture.bind(probabilities, 1, |input, src| {
+            input.bind_numeric(src, "quantile_probabilities")
+        })?;
+        let values = capture.bind(values, 1, |input, src| {
+            input.bind_numeric(src, "quantile_values")
+        })?;
+        length(
+            "quantile_values",
+            values.name(),
+            probabilities.len(),
+            values.len(),
+        )?;
+        let len = values.len();
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::dotplot_quantiles(probabilities, values)?,
+            source,
+            Some(len),
+            reference,
+        ))
+    }
 }
 
 impl<'source> PlotAdapter<'source, kind::Matrix> {

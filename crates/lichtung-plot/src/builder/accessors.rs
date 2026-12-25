@@ -1295,15 +1295,12 @@ impl PlotDescription {
                     crate::coordinates::Orientation::Vertical => Role::Category,
                     crate::coordinates::Orientation::Horizontal => Role::Value,
                 },
-                PlotKind::Density => {
-                    if self.is_supplied_density() {
-                        Role::X
-                    } else {
-                        Role::Value
-                    }
+                PlotKind::Density if self.is_supplied_density() => Role::X,
+                PlotKind::Density | PlotKind::Qq | PlotKind::Beeswarm | PlotKind::Rugplot => {
+                    Role::Value
                 }
-                PlotKind::Qq | PlotKind::Beeswarm | PlotKind::Rugplot => Role::Value,
                 PlotKind::Eventplot => self.event_axis_role(0),
+                PlotKind::Dotplot => self.dotplot_axis_role(0)?,
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
                 }
@@ -1343,6 +1340,7 @@ impl PlotDescription {
                     }
                 }
                 PlotKind::Eventplot => self.event_axis_role(1),
+                PlotKind::Dotplot => self.dotplot_axis_role(1)?,
                 PlotKind::Rugplot
                 | PlotKind::Stackplot
                 | PlotKind::StackedBar
@@ -1460,6 +1458,7 @@ impl PlotDescription {
             input @ PlotInput::Rugplot { .. } => Self::axis_column(input.rug_axis(0)?),
             input @ PlotInput::Strip { .. } => Some(self.strip_columns(input).ok()?[0]),
             PlotInput::Eventplot { .. } => self.event_time_column(0),
+            PlotInput::Dotplot(input) => self.dotplot_axis_column(input, 0),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
@@ -1566,6 +1565,7 @@ impl PlotDescription {
             input @ PlotInput::Rugplot { .. } => Self::axis_column(input.rug_axis(1)?),
             input @ PlotInput::Strip { .. } => Some(self.strip_columns(input).ok()?[1]),
             PlotInput::Eventplot { .. } => self.event_time_column(1),
+            PlotInput::Dotplot(input) => self.dotplot_axis_column(input, 1),
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
@@ -1777,6 +1777,26 @@ impl PlotDescription {
                 .into_iter()
                 .chain(layout.flat_lanes().map(DataColumn::Category))
                 .collect(),
+            PlotInput::Dotplot(input) => match input {
+                crate::input::dotplot::DotplotInput::Samples { values, weights } => {
+                    let mut cols = vec![DataColumn::Numeric(values)];
+                    if let Some(crate::stats::FitWeights::Numeric(w)) = weights {
+                        cols.push(DataColumn::Numeric(w));
+                    }
+                    cols
+                }
+                crate::input::dotplot::DotplotInput::BinCenters { centers, .. } => {
+                    vec![DataColumn::Numeric(centers)]
+                }
+                crate::input::dotplot::DotplotInput::BinEdges { .. } => Vec::new(),
+                crate::input::dotplot::DotplotInput::Quantiles {
+                    probabilities,
+                    values,
+                } => vec![
+                    DataColumn::Numeric(probabilities),
+                    DataColumn::Numeric(values),
+                ],
+            },
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
@@ -3619,6 +3639,34 @@ impl PlotDescription {
 
     pub(crate) fn event_length_spec(&self) -> Option<&crate::theme::RelativeSpacing> {
         self.payload.event_length.as_ref()
+    }
+
+    fn dotplot_axis_role(&self, side: usize) -> Option<crate::data::DataRole> {
+        let value_side = crate::plots::dotplot::value_axis_index(self.payload.dotplot.orientation);
+        if side != value_side {
+            return None;
+        }
+        Some(match self.payload.input.as_ref() {
+            PlotInput::Dotplot(crate::input::dotplot::DotplotInput::BinCenters { .. }) => {
+                crate::data::DataRole::Center
+            }
+            PlotInput::Dotplot(crate::input::dotplot::DotplotInput::BinEdges { .. }) => {
+                crate::data::DataRole::Edges
+            }
+            PlotInput::Dotplot(crate::input::dotplot::DotplotInput::Quantiles { .. }) => {
+                crate::data::DataRole::QuantileValues
+            }
+            _ => crate::data::DataRole::Value,
+        })
+    }
+
+    fn dotplot_axis_column<'a>(
+        &self,
+        input: &'a crate::input::dotplot::DotplotInput,
+        side: usize,
+    ) -> Option<DataColumn<'a>> {
+        (side == crate::plots::dotplot::value_axis_index(self.payload.dotplot.orientation))
+            .then(|| DataColumn::Numeric(input.measurement()))
     }
 
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {

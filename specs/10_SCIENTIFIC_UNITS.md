@@ -507,3 +507,21 @@ its input membership and exchanges lower and upper bounds. A quantile keeps
 its original probability key. Compute sample means and quantiles in the
 original measurement before projecting them. Unused auxiliary tables do
 not expand the axis range.
+
+## Dotplot and quantile dotplot units
+
+`Plot::dotplot`, `Plot::dotplot_bins`, `Plot::dotplot_bin_edges`, and
+`Plot::dotplot_quantiles` perform all Wilkinson dot-density binning, histodot
+edge binning, and equal-probability quantile computation in the author's
+analysis unit on the value axis (`X` for `Orientation::Horizontal`, `Y`
+for `Orientation::Vertical`). Full sample recipes preserve that unit so that
+a compatible replacement cannot reinterpret a width or edge. Supplied bins
+and supplied quantile points keep their own units. Display positions, `DotplotResult` centers and
+bounds, and `QuantileDotResult` quantile values convert to the value axis target
+display unit (including decreasing equivalencies) only after scientific
+preparation completes. `DotplotResult::bin_width()` reports the trained
+width for its own scope in display difference units. Explicit edge lists,
+supplied bins and nonlinear axis conversions have no single such width.
+The perpendicular stack uses physical page space. It has no source unit;
+a measured overlay host retains its own axis. Supplied `quantile_probabilities` must remain
+dimensionless probabilities in `(0, 1)` (units such as `%` are rejected).

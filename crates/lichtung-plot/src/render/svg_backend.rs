@@ -1687,6 +1687,9 @@ macro_rules! svg_backend_methods {
                 SvgSerializer::$name(self, $($arg),*)?;
                 self.check_buffers()
             })*
+            fn canvas_height(&self) -> Option<f64> {
+                Some(self.height)
+            }
         }
     };
 }

@@ -8,7 +8,7 @@
 列出可用签名；不适用于某个图族的选项会被拒绝，而不会悄悄忽略。选图族时，先看手里
 的数据和要表达的比较，而不只看图元外形。
 
-下表列出全部 36 个图族及相应的示例和用法：
+下表列出全部 37 个图族及相应的示例和用法：
 
 | 构造函数 | 用途与必需输入 | 图形及源码讲解 |
 | --- | --- | --- |
@@ -18,6 +18,7 @@
 | `ecdf` | 经验累计分布，可带权重与尾部方向 | [分布诊断](#distribution-diagnostics) |
 | `rugplot` | 在同一轴上按每条观测的位置绘制短线 | [边缘短线](#python) |
 | `eventplot` | 按原始观测时刻在单轨或多轨（含异长与空轨）绘制事件刻痕的事件栅图 | [时间响应](#time-response) |
+| `dotplot` | 堆叠点图（`dotdensity`／`histodot` 样本分箱、给定箱计数）与同族等概率分位点图（`quantiles(k)`、`stack`/`weave`/`swarm`） | [分布诊断](#distribution-diagnostics) |
 | `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |
@@ -52,6 +53,19 @@
 每个图族都规定了必需的数据通道；可选的 hue、group 或 color 设置不能替代它们。
 例如，堆叠柱形图需要类别和组成／系列标签，蜂群图则需要分类行和数值位置。给定箱高
 或雨云摘要等几何时，绘图器直接展示这些值，不会重新分析来生成它们。
+
+#### 点堆图中每个点的含义
+
+`Plot::dotplot(values).binning(DotplotBinning::dotdensity_width(1.0)?)`
+从每箱首个值开始，遇到比它大 1 或更多的值时开新箱。`0.2、0.9、1.1` 三条观测
+因此都堆在极值中点 `0.65`。改用 `DotplotBinning::histodot_edges([0.0, 1.0, 2.0])?`，
+同样的观测在第一箱有两点，第二箱有一点。已有箱计数时可用
+`Plot::dotplot_bin_edges(edges, counts)`。若计数表有 `n` 行，`n + 1` 个边界
+需要独立的数据源。
+
+要让各组点数一致，可用 `Plot::dotplot(values).quantiles(4)?`，在第 12.5、37.5、
+62.5、87.5 百分位各画一点。每点代表四分之一的概率质量。
+通过 `render_with_results()` 的 `ScientificResult::QuantileDots` 可同时读取概率和分位值。
 
 #### 分系列阶段瀑布
 
@@ -93,7 +107,7 @@ plot = lp.waterfall(
 整图加入 `facet_series` 时，会保留各自的内部区域；`facet_map` 可按分组行构造
 复合图。参见[分面与 Canvas](#composition)。
 
-[Python 接口](#python)同样以精确类提供这 36 个图族及各自的选项。可按科学问题浏览
+[Python 接口](#python)同样以精确类提供这 37 个图族及各自的选项。可按科学问题浏览
 [图库](#gallery)，找到完整图形和源码。
 
 <a id="stackplot"></a>

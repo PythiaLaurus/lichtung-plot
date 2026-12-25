@@ -688,9 +688,11 @@ impl PlotRegistration<'_> {
         use crate::plots::PlotKind;
         use crate::scales::ScaleChannel;
         match kind {
-            PlotKind::Scatter | PlotKind::Strip | PlotKind::Matrix | PlotKind::Marginal => {
-                ScaleChannel::PointColor
-            }
+            PlotKind::Scatter
+            | PlotKind::Strip
+            | PlotKind::Dotplot
+            | PlotKind::Matrix
+            | PlotKind::Marginal => ScaleChannel::PointColor,
             PlotKind::Line
             | PlotKind::Step
             | PlotKind::SummaryLine
@@ -711,7 +713,11 @@ impl PlotRegistration<'_> {
 
         let marks = &registered.appearance.marks;
         let (target, role) = match registered.source.kind() {
-            PlotKind::Scatter | PlotKind::Strip | PlotKind::Matrix | PlotKind::Marginal => {
+            PlotKind::Scatter
+            | PlotKind::Strip
+            | PlotKind::Dotplot
+            | PlotKind::Matrix
+            | PlotKind::Marginal => {
                 let mark = marks.get_points().get_primary().get_fill_alpha();
                 (AlphaTarget::Point, mark)
             }
@@ -1752,6 +1758,7 @@ pub(crate) enum PreparedFamily {
     Ecdf(crate::plots::ecdf::PreparedEcdf),
     Rugplot(crate::plots::rugplot::PreparedRugplot),
     Eventplot(crate::plots::eventplot::PreparedEventplot),
+    Dotplot(crate::plots::dotplot::PreparedDotplot),
     Stackplot(crate::plots::stackplot::PreparedStack),
     Stairs(crate::plots::stairs::PreparedStairs),
     Qq(crate::plots::qq::PreparedQq),
@@ -1791,6 +1798,7 @@ impl PreparedFamily {
             Self::SummaryLine(marks) => Some(marks.mark_ranges()[side]),
             Self::Density(marks) => Some(marks.mark_ranges()[side]),
             Self::Ecdf(marks) => Some(marks.mark_ranges()[side]),
+            Self::Dotplot(marks) => marks.ranges[side],
             Self::Stackplot(marks) => Some(marks.ranges[side]),
             Self::Stairs(marks) => Some(marks.mark_ranges()[side]),
             Self::Qq(marks) => Some(marks.mark_ranges()[side]),
@@ -1821,6 +1829,7 @@ impl PreparedFamily {
             Self::Ecdf(marks) => FamilyRef::Ecdf(marks),
             Self::Rugplot(marks) => FamilyRef::Rugplot(marks),
             Self::Eventplot(marks) => FamilyRef::Eventplot(marks),
+            Self::Dotplot(marks) => FamilyRef::Dotplot(marks),
             Self::Stackplot(marks) => FamilyRef::Stackplot(marks),
             Self::Stairs(marks) => FamilyRef::Stairs(marks),
             Self::Qq(marks) => FamilyRef::Qq(marks),
@@ -1859,6 +1868,7 @@ pub(crate) enum FamilyRef<'v> {
     Ecdf(&'v crate::plots::ecdf::PreparedEcdf),
     Rugplot(&'v crate::plots::rugplot::PreparedRugplot),
     Eventplot(&'v crate::plots::eventplot::PreparedEventplot),
+    Dotplot(&'v crate::plots::dotplot::PreparedDotplot),
     Stackplot(&'v crate::plots::stackplot::PreparedStack),
     Stairs(&'v crate::plots::stairs::PreparedStairs),
     Qq(&'v crate::plots::qq::PreparedQq),
@@ -1904,6 +1914,7 @@ impl<'v> FamilyRef<'v> {
             Self::Ecdf(_) => crate::plots::PlotKind::Ecdf,
             Self::Rugplot(_) => crate::plots::PlotKind::Rugplot,
             Self::Eventplot(_) => crate::plots::PlotKind::Eventplot,
+            Self::Dotplot(_) => crate::plots::PlotKind::Dotplot,
             Self::Stackplot(_) => crate::plots::PlotKind::Stackplot,
             Self::Stairs(_) => crate::plots::PlotKind::Stairs,
             Self::Qq(_) => crate::plots::PlotKind::Qq,

@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[36 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[37 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -348,6 +348,17 @@ output = profiles.render()
 固定 `length` 仅作样式，而 `line_offsets`（`DataRole.LINE_OFFSETS`）与
 `line_lengths`（`DataRole.LINE_LENGTHS`）为独立逐轨原量（位置与差量单位），
 先求端点 `[center - length/2, center + length/2]` 再转换到显示单位。
+
+`dotplot(data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, binning=None, bin_width=None, bin_edges=None, bin_closure=None, bin_scope=None, quantiles=None, layout=None, stack_direction=None, dot_size=None, stack_ratio=None, orientation=None, weights=None, weight_kind=None, hue=None, group=None)`
+构造独立 `Dotplot` 图族（`ElementRole.POINT`），四种互斥输入模式覆盖分箱点图与
+等概率分位点图：样本分箱点图（`value=...`，默认按组 `dotdensity` 向上堆叠，支持
+固定边 `histodot`、`bin_closure`、共享 `bin_scope`、独立 `position` 及精确非负整数
+频数权重），给定箱计数点图（`centers=..., counts=...` 或 `edges=..., counts=...`，
+不伪造边/中心/观测行，使用 `MemberKey.repeat(...)`），样本等概率分位点图
+（`value=..., quantiles=k`，与分箱选项互斥，复用既有无权 type-7 或加权质量广义逆，
+支持 `layout="stack" | "weave" | "swarm"` 与 `MemberKey.level(p)`），以及给定等概率
+中点集（`quantile_values=..., quantile_probabilities=...`）。`render_with_results()`
+返回 `DotplotResult` 或 `QuantileDotResult`。
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及

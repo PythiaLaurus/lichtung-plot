@@ -189,6 +189,36 @@ const EVENTPLOT_SETS: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const DOTPLOT_SAMPLES: &[Field] = &[
+    numeric("value", true),
+    numeric("weights", false),
+    custom("weight_kind", false, |_| {
+        grammar::choices(&["case", "frequency"])
+    })
+    .example(Example::Literal(r#""frequency""#)),
+];
+const DOTPLOT_BINS: &[Field] = &[
+    numeric("centers", true),
+    custom(
+        "counts",
+        true,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::Column("nonnegative exact integer dot counts")),
+];
+const DOTPLOT_BIN_EDGES: &[Field] = &[
+    numeric("edges", true).example(Example::IndependentColumn("one more edge than bins")),
+    custom(
+        "counts",
+        true,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::Column("nonnegative exact integer dot counts")),
+];
+const DOTPLOT_QUANTILES: &[Field] = &[
+    numeric("quantile_probabilities", true),
+    numeric("quantile_values", true),
+];
 const SAMPLES: &[Field] = &[numeric("values", true)];
 const SET_KEY: Field =
     mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#));
@@ -305,7 +335,7 @@ const STEP: &[Field] = &[
     }),
 ];
 const STAIRS_EDGES: &[Field] = &[
-    numeric("edges", true),
+    numeric("edges", true).example(Example::IndependentColumn("one more edge than bins")),
     numeric("values", true),
     custom("edges_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
@@ -1025,6 +1055,12 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Eventplot => vec![
             group("events", EVENTPLOT_EVENTS),
             group("sets", EVENTPLOT_SETS),
+        ],
+        K::Dotplot => vec![
+            group("samples", DOTPLOT_SAMPLES),
+            group("bins", DOTPLOT_BINS),
+            group("bin_edges", DOTPLOT_BIN_EDGES),
+            group("quantiles", DOTPLOT_QUANTILES),
         ],
         K::Strip => vec![group("records", STRIP_RECORDS)],
         K::PointInterval => vec![

@@ -378,6 +378,8 @@ pub enum MemberKind {
     Stage,
     /// Numeric quantile or guide level key.
     Level,
+    /// Repeated mark ordinal for an integer frequency row or supplied bin/category key.
+    Repeat,
 }
 
 impl MemberKind {
@@ -394,7 +396,30 @@ impl MemberKind {
             Self::Path => "path",
             Self::Stage => "stage",
             Self::Level => "level",
+            Self::Repeat => "repeat",
         }
+    }
+}
+
+/// Base scientific identity for a [`MemberKeyValue::Repeat`] mark.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RepeatBase {
+    /// Explicit stable source row identity (`SourceRows`).
+    RowId(usize),
+    /// Another scientific member key (for example a supplied bin or index key).
+    Member(Box<MemberKey>),
+}
+
+impl From<usize> for RepeatBase {
+    fn from(id: usize) -> Self {
+        Self::RowId(id)
+    }
+}
+
+impl From<MemberKey> for RepeatBase {
+    fn from(member: MemberKey) -> Self {
+        Self::Member(Box::new(member))
     }
 }
 
@@ -420,6 +445,8 @@ pub enum MemberKeyValue {
     Stage(RawKey),
     /// Level / reference value.
     Level(RawKey),
+    /// Repeated mark `(base, ordinal)` for integer frequency rows or supplied bin counts.
+    Repeat(RepeatBase, usize),
 }
 
 /// Strongly typed scientific member key (`02`).
@@ -513,6 +540,14 @@ impl MemberKey {
         })
     }
 
+    /// Repeated mark key `(base, ordinal)` for integer frequency observations or supplied bin counts.
+    pub fn repeat(base: impl Into<RepeatBase>, ordinal: usize) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Repeat(base.into(), ordinal),
+            group: None,
+        })
+    }
+
     /// Attach an explicit owning group key qualifier.
     #[must_use]
     pub fn group(mut self, group_key: impl Into<GroupKey>) -> Self {
@@ -533,6 +568,7 @@ impl MemberKey {
             MemberKeyValue::Path(_) => MemberKind::Path,
             MemberKeyValue::Stage(_) => MemberKind::Stage,
             MemberKeyValue::Level(_) => MemberKind::Level,
+            MemberKeyValue::Repeat(_, _) => MemberKind::Repeat,
         }
     }
 
@@ -2251,6 +2287,7 @@ pub(crate) fn primary_role_slots_for_kind(
         K::Ecdf => &[(R::Line, None, 0)],
         K::Rugplot => &[(R::Rug, None, 0)],
         K::Eventplot => &[(R::Event, None, 0)],
+        K::Dotplot => &[(R::Point, None, 0)],
         K::PointInterval => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),

@@ -680,7 +680,13 @@ impl PrimaryRenderContext {
             (self.mount.layer_slot(), r)
         };
         let selected_ref = decl_ref.as_ref().map(|d| {
-            if let Some(id) = tag.row_id {
+            if let Some(mk) = tag
+                .member_key
+                .as_ref()
+                .filter(|mk| mk.kind() == crate::elements::MemberKind::Repeat)
+            {
+                d.member(mk.clone())
+            } else if let Some(id) = tag.row_id {
                 d.row_id(id)
             } else if let Some(mk) = &tag.member_key {
                 d.member(mk.clone())
@@ -2411,6 +2417,10 @@ impl Backend for PrimaryOverrideBackend<'_> {
     ) -> Result<()> {
         self.scope_table.push_path_clip(contour, fill_rule)?;
         self.inner.begin_path_clip(contour, fill_rule)
+    }
+
+    fn canvas_height(&self) -> Option<f64> {
+        self.inner.canvas_height().or(Some(self.ctx.root_size.1))
     }
 
     fn draw_vector_path(&mut self, path: &CanonicalVectorPath) -> Result<()> {

@@ -80,7 +80,12 @@ fn bindings(text: &mut String, mode: Mode) {
     }
     // A grouped input can also require an independently keyed table.
     for field in mode.fields {
-        if field.needed && matches!(field.example, Some(Example::Group(_))) {
+        if field.needed
+            && matches!(
+                field.example,
+                Some(Example::Group(_) | Example::IndependentColumn(_))
+            )
+        {
             binding(text, field.name, "");
         }
     }
@@ -103,6 +108,10 @@ fn scalar_fields(text: &mut String, fields: &[Field], prefix: &str) -> Result<()
                     let optional = if field.needed { "" } else { "# " };
                     writeln!(text, "{prefix}{optional}{name} = {name:?}").expect("write to String");
                 }
+            }
+            Some(Example::IndependentColumn(description)) => {
+                writeln!(text, "{prefix}# Separate source: {description}; set key to the column name.\n{prefix}{name} = {{ binding = {name:?}, key = {{}} }}")
+                    .expect("write to String");
             }
             Some(Example::Variables) => {
                 writeln!(text,"{prefix}# Select ordered numeric columns: {{ keys = [\"a\", \"b\"] }}, {{ indices = [0, 1] }}\n{prefix}# or discover the current numeric columns with {{ numeric_only = true }}.\n{prefix}{name} = {{ keys = [{{}}] }}")

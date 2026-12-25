@@ -76,6 +76,7 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | `Stairs::from_data(&frame, &edges, "h")?.baseline("b")?.fill(true)` / `Stairs::indexed_from_data(&frame, "h")` | 绑定 `n + 1` 条单调边界（或显式生成 `0..=n` 边）与 `n` 个数据框高度，可选共享 `.baseline(...)`。 |
 | `Rugplot::from_data(&frame, "value")?.side(AxisSide::Bottom)` | 从数据框列为每个原始观测绘制边缘短线，支持数值、时间与分类轴以及 `.side(...)`、`.length(...)`、`.baseline(...)`。 |
 | `Eventplot::from_data(&frame, "time")?.lane("lane")?` / `Eventplot::sets(sets)?.line_offsets(&o)?.line_lengths(&l)?` | 绑定平表或异长原键事件轨（保留空轨与原键），支持独立逐轨中心 `line_offsets`、全长 `line_lengths`、`orientation` 与样式 `length`。 |
+| `Dotplot::from_data(&frame, "value")` / `Dotplot::bins_from_data(&frame, "c", "n")` / `Dotplot::bin_edges(&e, &n)` / `Dotplot::quantiles_from_data(&frame, "p", "q")` | 绑定样本点图（`dotdensity`/`histodot`、`bin_scope`、`.quantiles(k)?`）、给定精确整数计数箱或给定等概率分位点，支持 `stack`/`weave`/`swarm`、`stack_direction`、`dot_size`、`stack_ratio` 与 `orientation`。 |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])` 及 Violin、Raincloud 对应方法 | 列标签是类别，单元格是样本；`numeric_columns_from_data` 显式发现数值列。 |
 | `Bar::heights_from_data(&frame, "x", "h")?.baseline("b")?.bar_width((WidthUnit::Data, "w"))?` | 按数据框字段绑定有符号高度／跨度、基线和宽／间隙控制；`heights_matrix_from_data(&frame, "cat", ["u", "v"])` 与 `estimates_matrix_from_data` 绑定有序矩阵列。 |
 | `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | 矩形数据加上独立的行显示标签；`records_from_data` 则绑定分类坐标的单元格记录。 |

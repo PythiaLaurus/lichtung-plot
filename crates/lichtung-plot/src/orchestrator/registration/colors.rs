@@ -112,6 +112,7 @@ impl CategoricalBinding {
                 | PlotKind::Ecdf
                 | PlotKind::Rugplot
                 | PlotKind::Eventplot
+                | PlotKind::Dotplot
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
@@ -462,6 +463,7 @@ fn should_prepare_binding(panel: &PlotRegistrationBuild<'_>, binding: &Categoric
                     | PreparedFamily::Histogram(_)
                     | PreparedFamily::Density(_)
                     | PreparedFamily::Ecdf(_)
+                    | PreparedFamily::Dotplot(_)
                     | PreparedFamily::SummaryLine(_)
                     | PreparedFamily::Interaction(_)
             )
@@ -526,6 +528,9 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
         }
         Some(PreparedFamily::Ecdf(marks)) => {
             values.extend(marks.hue_levels().map(str::to_owned));
+        }
+        Some(PreparedFamily::Dotplot(marks)) => {
+            values.extend(marks.hue_levels().into_iter().map(str::to_owned));
         }
         Some(PreparedFamily::SummaryLine(marks)) => {
             values.extend(marks.hue_levels().map(str::to_owned));

@@ -185,6 +185,8 @@ pub(crate) struct Field {
 #[derive(Clone, Copy)]
 pub(crate) enum Example {
     Column(&'static str),
+    /// Column on a separate source, e.g. n + 1 edges for n bins.
+    IndependentColumn(&'static str),
     Variables,
     Grid,
     Literal(&'static str),

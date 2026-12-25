@@ -35,6 +35,7 @@ use self::overrides::connector;
 use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
+mod dotplot;
 mod population;
 mod position;
 use crate::stats::{DistributionNormalization, DistributionScope};
@@ -799,6 +800,13 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::theme::RelativeSpacing>("rug_length"),
     grammar::optional::<RugBaseline>("rug_baseline"),
     grammar::optional::<crate::theme::RelativeSpacing>("event_length"),
+    grammar::optional::<crate::plots::DotplotBinning>("binning"),
+    grammar::optional::<DistributionScope>("bin_scope"),
+    grammar::optional::<usize>("quantiles"),
+    grammar::optional::<crate::plots::QuantileDotLayout>("layout"),
+    grammar::optional::<crate::plots::StackDirection>("stack_direction"),
+    grammar::optional::<f64>("dot_size"),
+    grammar::optional::<f64>("stack_ratio"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
@@ -1150,7 +1158,7 @@ impl Blueprint {
         let stem_orientation = field(
             fields,
             "orientation",
-            Some(if kind == PlotKind::Eventplot {
+            Some(if matches!(kind, PlotKind::Eventplot | PlotKind::Dotplot) {
                 crate::coordinates::Orientation::Horizontal
             } else {
                 crate::coordinates::Orientation::Vertical
@@ -1166,6 +1174,29 @@ impl Blueprint {
         let rug_baseline = field(fields, "rug_baseline", Some(RugBaseline::default()))?;
         let event_length: Option<crate::theme::RelativeSpacing> =
             field(fields, "event_length", Some(None))?;
+        let dotplot_explicit_binning = fields.contains_key("binning");
+        let dotplot_binning: crate::plots::DotplotBinning = field(
+            fields,
+            "binning",
+            Some(crate::plots::DotplotBinning::default()),
+        )?;
+        let dotplot_explicit_bin_scope = fields.contains_key("bin_scope");
+        let dotplot_bin_scope: DistributionScope =
+            field(fields, "bin_scope", Some(DistributionScope::Group))?;
+        let dotplot_quantiles: Option<usize> = field(fields, "quantiles", Some(None))?;
+        let dotplot_explicit_layout = fields.contains_key("layout");
+        let dotplot_layout: crate::plots::QuantileDotLayout = field(
+            fields,
+            "layout",
+            Some(crate::plots::QuantileDotLayout::default()),
+        )?;
+        let dotplot_stack_direction: crate::plots::StackDirection = field(
+            fields,
+            "stack_direction",
+            Some(crate::plots::StackDirection::default()),
+        )?;
+        let dotplot_size: f64 = field(fields, "dot_size", Some(1.0))?;
+        let dotplot_stack_ratio: f64 = field(fields, "stack_ratio", Some(1.0))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
@@ -1680,6 +1711,27 @@ impl Blueprint {
                         return Err(invalid("expected an eventplot input"));
                     };
                     *orientation = stem_orientation;
+                }
+                if kind == PlotKind::Dotplot {
+                    payload.dotplot = crate::input::dotplot::DotplotSpec {
+                        binning: dotplot_binning,
+                        explicit_binning: dotplot_explicit_binning,
+                        bin_scope: dotplot_bin_scope,
+                        explicit_bin_scope: dotplot_explicit_bin_scope,
+                        quantiles: dotplot_quantiles,
+                        layout: dotplot_layout,
+                        explicit_layout: dotplot_explicit_layout,
+                        stack_direction: dotplot_stack_direction,
+                        dot_size: dotplot_size,
+                        stack_ratio: dotplot_stack_ratio,
+                        orientation: stem_orientation,
+                    };
+                    let crate::input::PlotInput::Dotplot(ref input) = *payload.input else {
+                        return Err(invalid("expected a dotplot input"));
+                    };
+                    payload
+                        .dotplot
+                        .validate(input, payload.source_rows.as_ref())?;
                 }
                 payload.position = position;
                 payload.caption = caption;
@@ -2894,6 +2946,39 @@ impl PlotDescription {
             );
             if let Some(length) = &self.payload.event_length {
                 fields.insert("event_length", length.encode());
+            }
+        }
+        if self.kind() == PlotKind::Dotplot {
+            let dp = &self.payload.dotplot;
+            authored(
+                &mut fields,
+                "orientation",
+                &dp.orientation,
+                &crate::coordinates::Orientation::Horizontal,
+            );
+            if dp.explicit_binning || dp.binning != crate::plots::DotplotBinning::default() {
+                fields.insert("binning", dp.binning.try_encode(writer.as_deref_mut())?);
+            }
+            if dp.explicit_bin_scope || dp.bin_scope != DistributionScope::Group {
+                fields.insert("bin_scope", dp.bin_scope.encode());
+            }
+            if let Some(k) = dp.quantiles {
+                fields.insert("quantiles", k.encode());
+            }
+            if dp.explicit_layout || dp.layout != crate::plots::QuantileDotLayout::Stack {
+                fields.insert("layout", dp.layout.encode());
+            }
+            authored(
+                &mut fields,
+                "stack_direction",
+                &dp.stack_direction,
+                &crate::plots::StackDirection::Up,
+            );
+            if dp.dot_size.to_bits() != 1.0_f64.to_bits() {
+                fields.insert("dot_size", dp.dot_size.encode());
+            }
+            if dp.stack_ratio.to_bits() != 1.0_f64.to_bits() {
+                fields.insert("stack_ratio", dp.stack_ratio.encode());
             }
         }
         if !self.payload.position.steps().is_empty() {

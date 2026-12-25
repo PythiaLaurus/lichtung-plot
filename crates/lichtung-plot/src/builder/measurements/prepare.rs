@@ -995,7 +995,10 @@ impl PlotDescription {
     ) -> Result<(Option<Unit>, Option<Unit>)> {
         // A recipe, a later policy change or an inherited target can reach
         // preparation without passing through the unit setters.
-        if matches!(self.input_ref(), PlotInput::Stackplot(_)) {
+        if matches!(
+            self.input_ref(),
+            PlotInput::Stackplot(_) | PlotInput::Dotplot(_)
+        ) {
             self.validate_measurement_declaration(side)?;
         }
         let source = self.source_unit(side).or(inherited).cloned();
@@ -1046,6 +1049,7 @@ impl PlotDescription {
                         | PlotInput::ViolinCurves { .. }
                         | PlotInput::Ridgeline { .. }
                         | PlotInput::RidgelineCurves { .. }
+                        | PlotInput::Dotplot(_)
                 );
             let source = self.normalize_samples(side, source, distribution)?;
             // A fully typed mixed collection has no common source. Each
@@ -1591,6 +1595,7 @@ impl PlotInput {
             | Self::Stairs { .. }
             | Self::Marginal { .. }
             | Self::Histogram { .. }
+            | Self::Dotplot(_)
             | Self::Raincloud { .. }
             | Self::Density { .. }
             | Self::DensityCurve { .. }

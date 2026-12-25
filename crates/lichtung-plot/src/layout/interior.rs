@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -194,6 +194,7 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Eventplot => {
             crate::plots::eventplot::measure_marks(plot, context, request, layout)
         }
+        PlotKind::Dotplot => crate::plots::dotplot::measure_marks(context, request, layout),
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
         }
@@ -373,6 +374,9 @@ impl PlotDescription {
                 registered, theme,
             )?),
             PlotKind::Eventplot => Some(crate::plots::eventplot::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Dotplot => Some(crate::plots::dotplot::intrinsic_body_minimum(
                 registered, theme,
             )?),
             PlotKind::Stairs => Some(crate::plots::stairs::intrinsic_body_minimum(
@@ -720,6 +724,7 @@ pub(crate) enum MarkPayload {
     Histogram(crate::plots::histogram::HistogramPayload),
     Density(crate::plots::density::DensityPayload),
     Ecdf(crate::plots::ecdf::EcdfPayload),
+    Dotplot(crate::plots::dotplot::DotplotPayload),
     Ticks(crate::plots::ticks::TickPayload),
     Stackplot(crate::plots::stackplot::StackPayload),
     Stairs(crate::plots::stairs::StairsPayload),
@@ -785,6 +790,7 @@ impl SelectedMarkPlan {
             MarkPayload::Histogram(payload) => payload.draw(backend),
             MarkPayload::Density(payload) => payload.draw(backend),
             MarkPayload::Ecdf(payload) => payload.draw(backend),
+            MarkPayload::Dotplot(payload) => payload.draw(backend),
             MarkPayload::Ticks(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
             MarkPayload::Stairs(payload) => payload.draw(backend),

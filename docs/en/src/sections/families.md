@@ -9,7 +9,7 @@ lists the available signatures, and options that do not apply to a family are
 rejected rather than silently ignored. Choose a family from the data you have
 and the comparison you want to show, not just from the shape of a mark.
 
-The table lists all 36 families with links to examples and usage notes:
+The table lists all 37 families with links to examples and usage notes:
 
 | Constructor | Use and required input | Figure and code walkthrough |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ The table lists all 36 families with links to examples and usage notes:
 | `ecdf` | Empirical cumulative distribution with optional weights and tails | [Distribution diagnostics](#distribution-diagnostics) |
 | `rugplot` | A tick at each observation on one axis | [Marginal ticks](#python) |
 | `eventplot` | Event raster tick marks at observed times across one or more lanes, including ragged and empty lanes | [Response over time](#time-response) |
+| `dotplot` | Stacked observation/count dotplots (`dotdensity`/`histodot`, supplied bins) and equal-probability quantile dotplots (`quantiles(k)`, `stack`/`weave`/`swarm`) | [Distribution diagnostics](#distribution-diagnostics) |
 | `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
@@ -56,6 +57,21 @@ a category and a component/series label, whereas a beeswarm needs a categorical
 row and a numeric position. When you supply geometry such as bin heights or
 raincloud summaries, the renderer draws those values directly; it does not
 rerun an analysis to compute them.
+
+#### What each dot represents
+
+`Plot::dotplot(values).binning(DotplotBinning::dotdensity_width(1.0)?)`
+starts a new bin when a value reaches the first value in the current bin
+plus one. For `0.2, 0.9, 1.1`, all three observations stack at `0.65`, the
+midpoint of the extremes. With `DotplotBinning::histodot_edges([0.0, 1.0, 2.0])?`,
+the same observations give two dots in the first bin and one in the second.
+Use `Plot::dotplot_bin_edges(edges, counts)` for precomputed counts. A table
+of `n` counts needs a separate source for the `n + 1` edges.
+
+For a fixed number of dots per group, `Plot::dotplot(values).quantiles(4)?`
+places one dot at each of the 12.5th, 37.5th, 62.5th and 87.5th percentiles.
+Each represents one quarter of the probability mass. Read the probabilities
+and values together from `ScientificResult::QuantileDots` in `render_with_results()`.
 
 #### Staged and multi-series waterfalls
 
@@ -100,7 +116,7 @@ afterward. Configure the exact plot before erasing it or placing it in a Canvas.
 used as whole plots in `facet_series`; `facet_map` builds a composite from a
 table grouped by rows. See [facets and Canvas](#composition).
 
-The [Python interface](#python) provides the same 36 families as exact classes
+The [Python interface](#python) provides the same 37 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
 

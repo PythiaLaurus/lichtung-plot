@@ -6670,6 +6670,18 @@ fn encode_member_key(mk: &MemberKey) -> Result<Value> {
             t.insert("kind", Value::from("level"));
             t.insert("key", portable_key(lv)?);
         }
+        MemberKeyValue::Repeat(base, ordinal) => {
+            t.insert("kind", Value::from("repeat"));
+            match base {
+                crate::elements::RepeatBase::RowId(id) => {
+                    t.insert("row_id", id.encode());
+                }
+                crate::elements::RepeatBase::Member(member) => {
+                    t.insert("base", encode_member_key(member)?);
+                }
+            }
+            t.insert("ordinal", ordinal.encode());
+        }
     }
     if let Some(group) = mk.group_key() {
         t.insert("group", encode_group_key(group)?);
@@ -6691,20 +6703,44 @@ const MEMBER_KEYS: &[(&str, &[&str])] = &[
 
 pub(crate) fn member_key_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("MemberKey", |ctx| {
-        grammar::one_of(MEMBER_KEYS.iter().map(|&(kind, keys)| {
-            let mut fields = vec![("kind", grammar::literal(kind))];
-            for &key in keys {
-                let field = match key {
-                    "indices" => serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<usize>()}),
-                    "keys" => serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<RawKey>()}),
-                    _ => ctx.reference::<RawKey>(),
-                };
-                fields.push((key, field));
-            }
-            let required = fields.iter().map(|(key, _)| *key).collect::<Vec<_>>();
-            fields.push(("group",serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<RawKey>()})));
-            grammar::object(fields, &required)
-        }))
+        let mut variants: Vec<serde_json::Value> = MEMBER_KEYS
+            .iter()
+            .map(|&(kind, keys)| {
+                let mut fields = vec![("kind", grammar::literal(kind))];
+                for &key in keys {
+                    let field = match key {
+                        "indices" => serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<usize>()}),
+                        "keys" => serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<RawKey>()}),
+                        _ => ctx.reference::<RawKey>(),
+                    };
+                    fields.push((key, field));
+                }
+                let required = fields.iter().map(|(key, _)| *key).collect::<Vec<_>>();
+                fields.push(("group",serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<RawKey>()})));
+                grammar::object(fields, &required)
+            })
+            .collect();
+        let group_field =
+            serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<RawKey>()});
+        variants.push(grammar::object(
+            [
+                ("kind", grammar::literal("repeat")),
+                ("row_id", ctx.reference::<usize>()),
+                ("ordinal", ctx.reference::<usize>()),
+                ("group", group_field.clone()),
+            ],
+            &["kind", "row_id", "ordinal"],
+        ));
+        variants.push(grammar::object(
+            [
+                ("kind", grammar::literal("repeat")),
+                ("base", serde_json::json!({"$ref": "#/$defs/MemberKey"})),
+                ("ordinal", ctx.reference::<usize>()),
+                ("group", group_field),
+            ],
+            &["kind", "base", "ordinal"],
+        ));
+        grammar::one_of(variants)
     })
 }
 
@@ -6713,6 +6749,33 @@ pub(crate) fn decode_member_key(item: &Item) -> Result<MemberKey> {
         .get("kind")
         .and_then(Item::as_str)
         .ok_or_else(|| invalid("member key requires kind"))?;
+    if kind == "repeat" {
+        let t = table_checked(item, |key| {
+            matches!(key, "kind" | "group" | "row_id" | "base" | "ordinal")
+        })?;
+        let ordinal = field::<usize>(t, "ordinal", None)?;
+        let base = match (t.get("row_id"), t.get("base")) {
+            (Some(_), None) => {
+                crate::elements::RepeatBase::RowId(field::<usize>(t, "row_id", None)?)
+            }
+            (None, Some(inner)) => {
+                crate::elements::RepeatBase::Member(Box::new(decode_member_key(inner)?))
+            }
+            (Some(_), Some(_)) => {
+                return Err(invalid(
+                    "repeat member key cannot specify both row_id and base",
+                ));
+            }
+            (None, None) => {
+                return Err(invalid("repeat member key requires row_id or base"));
+            }
+        };
+        let member = MemberKey::repeat(base, ordinal)?;
+        return match t.get("group") {
+            None => Ok(member),
+            Some(group) => Ok(member.group(decode_group_key(group)?)),
+        };
+    }
     let (_, keys) = MEMBER_KEYS
         .iter()
         .find(|(name, _)| *name == kind)

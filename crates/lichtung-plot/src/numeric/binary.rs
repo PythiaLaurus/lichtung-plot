@@ -210,6 +210,32 @@ impl BinarySum {
             .rev()
             .fold(BigInt::ZERO, |sum, digit| (sum << 64) + digit)
     }
+
+    /// Exact sign of the accumulated sum without heap allocation.
+    pub(crate) fn cmp_zero(&self) -> std::cmp::Ordering {
+        let mut carry = 0_i128;
+        let mut non_zero_low = false;
+        let mask = i128::from(u64::MAX);
+        for &limb in &self.0[..65] {
+            let total = limb + carry;
+            if (total & mask) != 0 {
+                non_zero_low = true;
+            }
+            carry = total >> 64;
+        }
+        let top = self.0[65] + carry;
+        match top.cmp(&0) {
+            std::cmp::Ordering::Less => std::cmp::Ordering::Less,
+            std::cmp::Ordering::Greater => std::cmp::Ordering::Greater,
+            std::cmp::Ordering::Equal => {
+                if non_zero_low {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            }
+        }
+    }
 }
 
 fn parts(value: f64) -> (i128, usize) {

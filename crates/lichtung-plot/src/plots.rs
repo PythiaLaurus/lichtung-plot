@@ -15,6 +15,8 @@ pub use violin::result::{
 };
 pub(crate) mod density;
 pub use density::DensityResult;
+pub(crate) mod dotplot;
+pub use dotplot::{DotplotResult, QuantileDotResult};
 pub(crate) mod ecdf;
 pub use ecdf::result::EcdfResult;
 pub(crate) mod distribution_sample;
@@ -71,6 +73,7 @@ pub use crate::data::IntervalBands;
 pub use crate::geometry::{
     HistogramBinsData, HistogramGeometry, HistogramRugData, RaincloudGeometry,
 };
+pub use crate::input::dotplot::{DotplotBinning, QuantileDotLayout, StackDirection};
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, BoxFliers, BoxMeanStyle, BoxNotch,
