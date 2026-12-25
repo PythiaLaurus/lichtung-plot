@@ -30,10 +30,18 @@ pub enum AccessibilityStatistic {
     Stat,
     /// Box summaries.
     Box,
+    /// Deep-quantile letter values.
+    LetterValues,
     /// Categorical density profiles.
     Profiles,
     /// Raincloud geometry.
     Raincloud,
+    /// Sampled univariate function line or 2D parametric curve.
+    Sample,
+    /// Binned dotplot bins.
+    Dotplot,
+    /// Equal-probability quantile dots.
+    QuantileDots,
 }
 
 /// Shape of one independent member domain in a requested scientific result.
@@ -110,8 +118,12 @@ impl Tree {
                 R::Fit(v) => (S::Fit, v.domains()),
                 R::Stat(v) => (S::Stat, v.domains()),
                 R::Box(v) => (S::Box, v.domains()),
+                R::LetterValues(v) => (S::LetterValues, v.domains()),
                 R::Profiles(v) => (S::Profiles, v.domains()),
                 R::Raincloud(v) => (S::Raincloud, v.domains()),
+                R::Sample(v) => (S::Sample, v.domains()),
+                R::Dotplot(v) => (S::Dotplot, v.domains()),
+                R::QuantileDots(v) => (S::QuantileDots, v.domains()),
             };
             for layer in entry.layers() {
                 let Some(slot) = layer.layer_slot() else {

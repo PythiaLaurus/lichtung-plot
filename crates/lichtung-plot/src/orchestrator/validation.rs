@@ -229,6 +229,91 @@ impl PlotDescription {
                     .into(),
             ));
         }
+        if let Some(option) = self.payload.invalid_function_option {
+            return Err(Error::Data(
+                format!(
+                    "{}: {option} applies only to function-backed curves, not supplied coordinates",
+                    kind.name()
+                )
+                .into(),
+            ));
+        }
+        if self.is_function_curve() {
+            if self.payload.source_rows.is_some() {
+                return Err(Error::Data(
+                    format!(
+                        "{}: function curves have no observation records and do not accept source_rows",
+                        kind.name()
+                    )
+                    .into(),
+                ));
+            }
+            if self.payload.hue.is_some()
+                || self.payload.group.is_some()
+                || self.payload.series.is_some()
+            {
+                return Err(Error::Data(
+                    format!(
+                        "{}: function curves do not accept row-aligned hue, group, or series columns",
+                        kind.name()
+                    )
+                    .into(),
+                ));
+            }
+            if self.has_facets() {
+                return Err(Error::Data(
+                    format!(
+                        "{}: function curves have no observation rows for faceting; use facet_series to group separate function plots",
+                        kind.name()
+                    )
+                    .into(),
+                ));
+            }
+            if self.payload.line_band.is_some() {
+                return Err(Error::Data(
+                    "line: function curves do not accept observation-aligned bands; supply sampled coordinates or overlay a ribbon".into(),
+                ));
+            }
+            if self
+                .payload
+                .line_width
+                .as_ref()
+                .is_some_and(|w| w.mapped().is_some())
+            {
+                return Err(Error::Data(
+                    "line: function curves accept fixed line_width, not observation-mapped line widths".into(),
+                ));
+            }
+            for target in [
+                crate::alpha::AlphaTarget::Point,
+                crate::alpha::AlphaTarget::Line,
+                crate::alpha::AlphaTarget::Fill,
+            ] {
+                if self.payload.alpha.get(target).values().is_some() {
+                    return Err(Error::Data(
+                        format!(
+                            "{}: function curves accept fixed alpha, not observation-mapped alpha values",
+                            kind.name()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            if let Some(input) = self.line_function_input() {
+                if input.domain.is_periodic() {
+                    return Err(Error::Data(
+                        "line: periodic closure is only supported for 2D parametric curves (line_path)".into(),
+                    ));
+                }
+            }
+            if let Some(input) = self.line_path_function_input() {
+                if input.domain.is_host_axis() {
+                    return Err(Error::Data(
+                        "line_path: parametric function curves require an explicit parameter interval or nodes, not HostAxis".into(),
+                    ));
+                }
+            }
+        }
         if self.has_raw_key_axis() {
             return Err(Error::Data(
                 "direct raw-key coordinate input requires a categorical key axis".into(),
@@ -706,6 +791,9 @@ impl PlotDescription {
         reason = "one exhaustive pre-backend validator covers every typed chart channel"
     )]
     pub(crate) fn validate_channel_configuration(&self, kind: PlotKind) -> Result<(), Error> {
+        if self.input_ref().required_group().is_some() && self.payload.group.is_some() {
+            return Err(Error::Data("the input already defines its groups".into()));
+        }
         let kde_overlay = self.histogram_kde_overlay_spec();
         if kde_overlay.is_some() && kind != PlotKind::Histogram {
             return Err(Error::Data(
@@ -736,6 +824,22 @@ impl PlotDescription {
                 || self.density_adjust_spec().to_bits() != 1_f64.to_bits())
         {
             return Err(Error::Data(format!("{kind:?}: supplied geometry cannot be combined with sample kernel or bandwidth options").into()));
+        }
+        if self.boxplot_summary_input().is_some()
+            && self.boxplot_spec().has_sample_estimation_options()
+        {
+            return Err(Error::Data(
+                "boxplot summary: supplied BoxSummary cannot be combined with sample quartile_method, whiskers, or auto_range"
+                    .into(),
+            ));
+        }
+        if self.boxenplot_summary_input().is_some()
+            && self.boxenplot_spec().has_sample_estimation_options()
+        {
+            return Err(Error::Data(
+                "boxenplot summary: supplied LetterValues cannot be combined with sample k_depth"
+                    .into(),
+            ));
         }
         if kind == PlotKind::Ecdf {
             let _ = self.ecdf_tail_spec()?;
@@ -942,20 +1046,31 @@ impl PlotDescription {
                 | PlotKind::Histogram
                 | PlotKind::Density
                 | PlotKind::Ecdf
+                | PlotKind::Rugplot
+                | PlotKind::Eventplot
+                | PlotKind::Dotplot
+                | PlotKind::Timeline
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Errorbar
+                | PlotKind::Strip
                 | PlotKind::Interaction
                 | PlotKind::Bar
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
+                | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
                 | PlotKind::Marginal
@@ -974,12 +1089,21 @@ impl PlotDescription {
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Errorbar
+                | PlotKind::Strip
                 | PlotKind::Interaction
                 | PlotKind::Histogram
                 | PlotKind::Density
                 | PlotKind::Ecdf
+                | PlotKind::Rugplot
+                | PlotKind::Eventplot
+                | PlotKind::Dotplot
+                | PlotKind::Timeline
                 | PlotKind::Marginal
                 | PlotKind::Matrix
                 | PlotKind::Bar
@@ -987,7 +1111,9 @@ impl PlotDescription {
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
+                | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
                 | PlotKind::Dumbbell
@@ -1047,10 +1173,12 @@ impl PlotDescription {
                 "interaction: markers and connectors cannot both be hidden".into(),
             ));
         }
-        if matches!(kind, PlotKind::Boxplot | PlotKind::Violin)
-            && self
-                .hue_col()
-                .is_some_and(|column| Some(column) == self.x_col())
+        if matches!(
+            kind,
+            PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Ridgeline
+        ) && self
+            .hue_col()
+            .is_some_and(|column| Some(column) == self.x_col())
         {
             return Err(Error::Data(format!(
                 "plot kind {kind:?}: hue must use a different column from the x category; a redundant hue channel is not silently ignored"

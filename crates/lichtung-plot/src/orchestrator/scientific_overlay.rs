@@ -74,6 +74,14 @@ pub(crate) enum ScientificOverlaySlot<'src> {
     },
     /// Matched zero source rows after `source_view`/`split` filtering in this occurrence.
     Empty { slot: usize },
+    /// Univariate function overlay adopting the host's independent x-axis window.
+    DeferredHostAxis {
+        slot: usize,
+        target_panels: Vec<PanelPath>,
+        appearance: Box<ResolvedTheme>,
+        background: Option<crate::theme::CategoricalBackgrounds>,
+        channel_guides_visible: bool,
+    },
     /// Prepared once under the host operation and ready for all downstream consumers.
     Prepared(Box<PreparedScientificOverlay<'src>>),
 }
@@ -81,21 +89,23 @@ pub(crate) enum ScientificOverlaySlot<'src> {
 impl<'src> ScientificOverlaySlot<'src> {
     pub(crate) const fn slot(&self) -> usize {
         match self {
-            Self::Empty { slot } | Self::Stat { slot, .. } => *slot,
+            Self::Empty { slot }
+            | Self::Stat { slot, .. }
+            | Self::DeferredHostAxis { slot, .. } => *slot,
             Self::Prepared(ov) => ov.slot,
         }
     }
 
     pub(crate) fn prepared(&self) -> Option<&PreparedScientificOverlay<'src>> {
         match self {
-            Self::Empty { .. } | Self::Stat { .. } => None,
+            Self::Empty { .. } | Self::Stat { .. } | Self::DeferredHostAxis { .. } => None,
             Self::Prepared(ov) => Some(ov),
         }
     }
 
     pub(crate) fn prepared_mut(&mut self) -> Option<&mut PreparedScientificOverlay<'src>> {
         match self {
-            Self::Empty { .. } | Self::Stat { .. } => None,
+            Self::Empty { .. } | Self::Stat { .. } | Self::DeferredHostAxis { .. } => None,
             Self::Prepared(ov) => Some(ov),
         }
     }
@@ -363,6 +373,35 @@ fn build_overlay_scope(
     })
 }
 
+/// Intervals can extend the exact clock domain beyond every observed center.
+/// Layers excluded from domain training still establish the axis kind and zone.
+fn observe_interval_domain(
+    source: &PlotDescription,
+    side: usize,
+    selected: Option<&[usize]>,
+    include_bounds: bool,
+    collector: &mut crate::coordinates::time::TemporalDomainCollector,
+    axis_name: &str,
+) -> Result<bool> {
+    if source.observe_timeline_temporal_domain(
+        side,
+        selected,
+        include_bounds,
+        collector,
+        axis_name,
+    )? {
+        return Ok(true);
+    }
+    crate::plots::errorbar::observe_errorbar_temporal_domain(
+        source,
+        side,
+        selected,
+        include_bounds,
+        collector,
+        axis_name,
+    )
+}
+
 /// Collect exact `i128` temporal domain, display zone, and effective explicit window for one
 /// primary axis (`side`: `0 = X`, `1 = Y`) across `source` and all eligible attached
 /// `Authored` and `Scientific` layers before any floating conversion.
@@ -393,7 +432,9 @@ pub(crate) fn collect_primary_temporal_domain(
     let selected = host_rows.and_then(RowSelection::selected).map(|(s, _)| s);
     let bar_temporal =
         source.observe_bar_temporal_domain(side, selected, &mut collector, axis_name)?;
-    if !bar_temporal {
+    if !bar_temporal
+        && !observe_interval_domain(source, side, selected, true, &mut collector, axis_name)?
+    {
         if let Some(values) = source.temporal_axis_values(is_x) {
             let _ = collector.observe_axis_values(values, selected, None, true, axis_name)?;
         } else if source.kind() == PlotKind::Drawing {
@@ -464,16 +505,27 @@ pub(crate) fn collect_primary_temporal_domain(
                 } else {
                     entry.content.domain_use().includes_y()
                 };
-                if let Some(values) = sci.source.temporal_axis_values(is_x) {
-                    if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
-                        let selected = ov_rows.selected().map(|(s, _)| s);
-                        let _ = collector.observe_axis_values(
-                            values,
-                            selected,
-                            None,
-                            include_bounds,
-                            axis_name,
-                        )?;
+                let ov_rows = build_row_selection(sci, facet_cell, None)?;
+                if let Some(ov_rows) = ov_rows {
+                    let selected = ov_rows.selected().map(|(s, _)| s);
+                    let interval = observe_interval_domain(
+                        &sci.source,
+                        side,
+                        selected,
+                        include_bounds,
+                        &mut collector,
+                        axis_name,
+                    )?;
+                    if !interval {
+                        if let Some(values) = sci.source.temporal_axis_values(is_x) {
+                            let _ = collector.observe_axis_values(
+                                values,
+                                selected,
+                                None,
+                                include_bounds,
+                                axis_name,
+                            )?;
+                        }
                     }
                 }
             }
@@ -515,6 +567,10 @@ type CollectedTemporal = (
     Option<(i128, i128)>,
 );
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects authored and scientific temporal domains for an independent secondary axis in one pass"
+)]
 pub(crate) fn collect_secondary_temporal_domain(
     source: &PlotDescription,
     sec: &crate::coordinates::SecondaryAxis,
@@ -587,16 +643,26 @@ pub(crate) fn collect_secondary_temporal_domain(
                 } else {
                     entry.content.domain_use().includes_y()
                 };
-                if let Some(values) = sci.source.temporal_axis_values(horiz) {
-                    if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
-                        let selected = ov_rows.selected().map(|(s, _)| s);
-                        let _ = collector.observe_axis_values(
-                            values,
-                            selected,
-                            None,
-                            include_bounds,
-                            &axis_name,
-                        )?;
+                if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
+                    let selected = ov_rows.selected().map(|(s, _)| s);
+                    let interval = observe_interval_domain(
+                        &sci.source,
+                        usize::from(!horiz),
+                        selected,
+                        include_bounds,
+                        &mut collector,
+                        &axis_name,
+                    )?;
+                    if !interval {
+                        if let Some(values) = sci.source.temporal_axis_values(horiz) {
+                            let _ = collector.observe_axis_values(
+                                values,
+                                selected,
+                                None,
+                                include_bounds,
+                                &axis_name,
+                            )?;
+                        }
                     }
                 }
             }
@@ -938,6 +1004,10 @@ fn extract_raw_bounds(
         let pair: Option<(f64, f64)> = match panel.family.as_ref() {
             Some(PreparedFamily::Density(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             Some(PreparedFamily::Ecdf(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
+            // Use only intervals that form a retained ribbon in this panel.
+            Some(PreparedFamily::Line { marks, .. }) if source.line_band_configured() => {
+                Some(marks.mark_ranges[side])
+            }
             Some(PreparedFamily::SummaryLine(marks)) => Some(marks.mark_ranges()[side]),
             Some(PreparedFamily::Qq(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             _ => panel
@@ -950,27 +1020,6 @@ fn extract_raw_bounds(
         if let Some((lo, hi)) = pair {
             include_bound(slot, lo);
             include_bound(slot, hi);
-        }
-    }
-    if let Some(band) = source.payload.line_band.as_ref() {
-        let selected = panel.scope.rows.selected().map(|(slots, _)| slots);
-        let push_row = |acc: &mut Option<(f64, f64)>, row: usize| {
-            if let Some(lo) = band.lower().get(row).flatten() {
-                include_bound(acc, lo);
-            }
-            if let Some(hi) = band.upper().get(row).flatten() {
-                include_bound(acc, hi);
-            }
-        };
-        if let Some(slots) = selected {
-            for &row in slots {
-                push_row(&mut out[1], row);
-            }
-        } else {
-            let len = band.lower().len().min(band.upper().len());
-            for row in 0..len {
-                push_row(&mut out[1], row);
-            }
         }
     }
     out
@@ -996,6 +1045,7 @@ fn prepare_overlay_registration<'src>(
     operation: &OperationContext,
     background: Option<crate::theme::CategoricalBackgrounds>,
     channel_guides_visible: bool,
+    host_x_domain: Option<(f64, f64)>,
 ) -> Result<PreparedScientificOverlay<'src>> {
     #[cfg(test)]
     SCIENTIFIC_OVERLAY_PREPARATIONS.with(|count| count.set(count.get() + 1));
@@ -1052,16 +1102,18 @@ fn prepare_overlay_registration<'src>(
         }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let data = panel.data(operation)?;
-            let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
-                source,
-                data,
-                None,
-                panel
-                    .parent_orders
-                    .collectives
-                    .as_deref()
-                    .map(Vec::as_slice),
-            )?;
+            let (marks, ranges, conditions, hues) =
+                crate::plots::line::PreparedLine::new_with_host_domain(
+                    source,
+                    data,
+                    None,
+                    panel
+                        .parent_orders
+                        .collectives
+                        .as_deref()
+                        .map(Vec::as_slice),
+                    host_x_domain,
+                )?;
             panel
                 .categorical
                 .as_mut()
@@ -1089,6 +1141,49 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Stem(marks));
         }
+        PlotKind::Errorbar => {
+            let data = panel.data(operation)?;
+            let (marks, ranges, cats, hues) =
+                crate::plots::errorbar::PreparedErrorbar::new(source, data)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
+            panel.family = Some(PreparedFamily::Errorbar(marks));
+        }
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+            let data = panel.data(operation)?;
+            let (marks, ranges, cats, hues) =
+                crate::plots::fills::prepare(source, data, None, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(crate::plots::shared_x::prepared::prepare_category_pair(
+                &panel,
+                ranges.map(Some),
+                cats,
+            )?);
+            panel.family = Some(PreparedFamily::Fills {
+                kind: source.kind(),
+                marks: Box::new(marks),
+            });
+        }
+        PlotKind::Strip => {
+            let data = panel.data(operation)?;
+            let (marks, ranges, cats, hues) =
+                crate::plots::scatter::PreparedScatter::new_strip(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
+            panel.family = Some(PreparedFamily::Strip(marks));
+        }
         PlotKind::Table | PlotKind::Marginal | PlotKind::Matrix | PlotKind::Drawing => {
             return Err(Error::Data(
                 format!(
@@ -1103,7 +1198,7 @@ fn prepare_overlay_registration<'src>(
         }
     }
     let raw_bounds = extract_raw_bounds(source, &panel);
-    prepare_panel_axes(&mut panel, false)?;
+    prepare_panel_axes(&mut panel, false, operation)?;
     finish_panel(&mut panel, operation)?;
     // A mounted layer's native discrete legend is suppressed, but its
     // independent channel key is placed by the host.
@@ -1222,13 +1317,24 @@ pub(crate) fn prepare_panel_scientific_overlays(
             ))
         .then(|| panel.appearance.categorical_backgrounds())
         .flatten();
-        let channel_guides_visible = sci.source.kind() == PlotKind::Scatter
-            && crate::orchestrator::registration::channel_guides_visible(panel)
-            && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
-            && sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
+        let channel_guides_visible =
+            matches!(sci.source.kind(), PlotKind::Scatter | PlotKind::Strip)
+                && crate::orchestrator::registration::channel_guides_visible(panel)
+                && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
+                && sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
         let destination = (panel.source.kind() != PlotKind::Heatmap
             && panel.source.payload.element_overrides.is_empty())
         .then_some(&panel.appearance);
+        if sci.source.is_host_axis_function() {
+            overlays.push(ScientificOverlaySlot::DeferredHostAxis {
+                slot: entry.slot,
+                target_panels,
+                appearance: Box::new(appearance),
+                background,
+                channel_guides_visible,
+            });
+            continue;
+        }
         let prepared = prepare_overlay_registration(
             entry.slot,
             &panel.scope,
@@ -1241,10 +1347,90 @@ pub(crate) fn prepare_panel_scientific_overlays(
             operation,
             background,
             channel_guides_visible,
+            None,
         )?;
         overlays.push(ScientificOverlaySlot::Prepared(Box::new(prepared)));
     }
     panel.scientific_overlays = overlays;
+    Ok(())
+}
+
+/// Resolve any overlaid univariate function layers with `CurveDomain::HostAxis`
+/// using the host panel's already-determined independent x-axis window.
+pub(crate) fn has_deferred_host_axis_overlays(panel: &PlotRegistrationBuild<'_>) -> bool {
+    panel
+        .scientific_overlays
+        .iter()
+        .any(|slot| matches!(slot, ScientificOverlaySlot::DeferredHostAxis { .. }))
+}
+
+pub(crate) fn resolve_deferred_host_axis_overlays(
+    panel: &mut PlotRegistrationBuild<'_>,
+    independent_x_window: Option<(f64, f64)>,
+    operation: &OperationContext,
+) -> Result<()> {
+    if !has_deferred_host_axis_overlays(panel) {
+        return Ok(());
+    }
+    let destination = (panel.source.kind() != PlotKind::Heatmap
+        && panel.source.payload.element_overrides.is_empty())
+    .then_some(&panel.appearance);
+    let added = panel.source.added_layers_spec();
+    let old_overlays = std::mem::take(&mut panel.scientific_overlays);
+    let mut resolved = Vec::with_capacity(old_overlays.len());
+    for slot in old_overlays {
+        match slot {
+            ScientificOverlaySlot::DeferredHostAxis {
+                slot: entry_slot,
+                target_panels,
+                appearance,
+                background,
+                channel_guides_visible,
+            } => {
+                let Some(AddedLayerContent::Scientific(sci)) = added
+                    .iter()
+                    .find(|entry| entry.slot == entry_slot)
+                    .map(|entry| &entry.content)
+                else {
+                    return Err(Error::Render(
+                        "deferred host-axis function overlay entry is missing".into(),
+                    ));
+                };
+                let target_window = match sci.x_axis.as_ref() {
+                    Some(axis @ AxisRef::Secondary { side, index }) => {
+                        let sec = panel
+                            .source
+                            .secondary_axes_spec()
+                            .iter()
+                            .enumerate()
+                            .find(|(idx, s)| s.side() == *side && *idx == *index)
+                            .map(|(_, s)| s);
+                        sec.and_then(|s| s.get_independent())
+                            .and_then(|opts| opts.window)
+                            .or_else(|| panel.secondary_auto_ranges.get(axis).copied())
+                    }
+                    _ => independent_x_window,
+                };
+                let prepared = prepare_overlay_registration(
+                    entry_slot,
+                    &panel.scope,
+                    &panel.secondary_temporal,
+                    sci,
+                    target_panels,
+                    *appearance,
+                    destination,
+                    RowSelection::Full,
+                    operation,
+                    background,
+                    channel_guides_visible,
+                    target_window,
+                )?;
+                resolved.push(ScientificOverlaySlot::Prepared(Box::new(prepared)));
+            }
+            other => resolved.push(other),
+        }
+    }
+    panel.scientific_overlays = resolved;
     Ok(())
 }
 
@@ -1755,7 +1941,7 @@ fn measure_registered_marks(
 ) -> std::result::Result<Arc<SelectedMarkPlan>, PlanError> {
     let source = registered.source;
     match source.kind() {
-        PlotKind::Scatter => crate::plots::scatter::measure_overlay_marks(
+        PlotKind::Scatter | PlotKind::Strip => crate::plots::scatter::measure_overlay_marks(
             source,
             context,
             request,
@@ -1863,7 +2049,10 @@ pub(crate) fn measure_scientific_layer(
         match find_overlay_slot(&host_context.registered.scientific_overlays, entry_slot) {
             Some(ScientificOverlaySlot::Prepared(ov)) => &ov.registration,
             Some(ScientificOverlaySlot::Empty { .. }) => return Ok(None),
-            Some(ScientificOverlaySlot::Stat { .. }) | None => {
+            Some(
+                ScientificOverlaySlot::Stat { .. } | ScientificOverlaySlot::DeferredHostAxis { .. },
+            )
+            | None => {
                 return Err(Error::Render(
                     format!(
                         "prepared scientific overlay registration missing for slot {entry_slot}"
@@ -2027,6 +2216,7 @@ pub(crate) fn prepare_standalone_scientific_layer<'src>(
         operation,
         None,
         false,
+        None,
     )
 }
 

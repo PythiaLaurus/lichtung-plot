@@ -7,10 +7,12 @@ pub(crate) mod color_scales;
 pub(crate) mod component;
 pub(crate) mod composition;
 pub(crate) mod connection;
+pub(crate) mod curve;
 pub(crate) mod cvd;
 pub(crate) mod data;
 pub(crate) mod distribution;
 pub(crate) mod elements;
+pub(crate) mod error_arms;
 mod font;
 mod guides;
 mod histogram;
@@ -126,6 +128,7 @@ pub(crate) fn is_omitted(value: &Bound<'_, PyAny>) -> bool {
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     OMITTED.get_or_try_init(m.py(), || Py::new(m.py(), Omitted))?;
     bar::register(m)?;
+    error_arms::register(m)?;
     m.add_class::<PyTheme>()?;
     m.add_class::<PyLabels>()?;
     m.add_class::<PyTextTheme>()?;
@@ -137,6 +140,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     text::register_components(m)?;
     text_owners::register(m)?;
     numeric::register(m)?;
+    curve::register(m)?;
     scientific::register(m)?;
     policy::register(m)?;
     cvd::register(m)?;

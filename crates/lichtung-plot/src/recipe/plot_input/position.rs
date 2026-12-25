@@ -41,6 +41,13 @@ pub(crate) struct Position {
     duration: DurationUnit,
 }
 impl Position {
+    pub(super) fn categorical(column: BindingRequirement) -> Self {
+        Self {
+            column,
+            kind: "category".to_owned(),
+            duration: DurationUnit::Nanosecond,
+        }
+    }
     pub(crate) fn read(group: &mut Group<'_, '_>, wide: bool) -> Result<Self> {
         let kind = field(group.fields, "category_type", Some("category".to_owned()))?;
         let duration = read_duration_unit(group.fields, "category_duration_unit", &kind)?;

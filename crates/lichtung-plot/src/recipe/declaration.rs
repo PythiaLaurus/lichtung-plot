@@ -163,6 +163,10 @@ impl BindingRequirement {
             && matches!(
                 self.role(),
                 "plot.input.grid.fill"
+                    | "plot.input.columns.x"
+                    | "plot.input.columns.y"
+                    | "plot.input.cells.x"
+                    | "plot.input.cells.y"
                     | "plot.input.wide.y"
                     | "plot.input.indexed.y"
                     | "plot.input.wide.value"
@@ -172,13 +176,22 @@ impl BindingRequirement {
             )
     }
 
+    pub(crate) fn paired_x(&self) -> bool {
+        self.value_type == BindingValueType::NumericVariables
+            && (matches!(self.role(), "plot.input.columns.x" | "plot.input.cells.x")
+                || self.role().ends_with(".draw.x_collection"))
+    }
+
     /// Relative regional rule consuming a projected numeric collection.
     #[doc(hidden)]
     pub fn collection_region(&self) -> Option<&str> {
         if self.value_type != BindingValueType::NumericVariables {
             return None;
         }
-        let path = self.role().strip_suffix(".draw.collection")?;
+        let path = self
+            .role()
+            .strip_suffix(".draw.collection")
+            .or_else(|| self.role().strip_suffix(".draw.x_collection"))?;
         if let Some(name) = path.strip_prefix("plot.marginal.") {
             return matches!(name, "joint" | "top" | "right").then_some(name);
         }
@@ -363,6 +376,29 @@ impl BindingRequirement {
             .map_err(|error| self.context(error))
     }
 
+    pub(crate) fn read_item(
+        item: &Item,
+        role: String,
+        domain: &str,
+        fallback: Option<&str>,
+        value_type: BindingValueType,
+        requirements: &mut Vec<Self>,
+    ) -> Result<Self> {
+        let reference =
+            DataReference::read(item, fallback).map_err(|error| error.with_prefix(&role))?;
+        let requirement = Self {
+            role,
+            reference,
+            value_type,
+            temporal_type: None,
+            cf_reference: None,
+            shape: vec![domain.to_owned()],
+            upstream: Vec::new(),
+        };
+        requirements.push(requirement.clone());
+        Ok(requirement)
+    }
+
     pub(crate) fn numeric(&self, resolver: &mut Resolver<'_>) -> Result<crate::NumericValues> {
         resolver
             .numeric(&self.reference)
@@ -438,7 +474,7 @@ impl BindingRequirement {
         generated: Option<crate::data::GeneratedColumns>,
     ) -> Result<crate::NumericValues> {
         resolver
-            .primary_rectangle(&self.reference, name, generated)
+            .primary_rectangle(&self.reference, name, generated, self.paired_x())
             .map_err(|error| self.context(error))
     }
 
@@ -542,10 +578,19 @@ impl<'a, 'r> Group<'a, 'r> {
             .fields
             .get(key)
             .ok_or_else(|| invalid(format!("{path} is required")))?;
+        self.nested_item(key, item, allowed)
+    }
+
+    pub(super) fn nested_item<'b>(
+        &'b mut self,
+        key: &str,
+        item: &'b Item,
+        allowed: &[&str],
+    ) -> Result<Group<'b, 'b>> {
         let mut group = Group::new(
             item,
             allowed,
-            path,
+            format!("{}.{key}", self.path),
             &self.domain,
             self.binding.as_deref(),
             self.requirements,
@@ -637,6 +682,9 @@ impl<'a, 'r> Group<'a, 'r> {
             (false, "x") => "x_cf_time",
             (false, "y") => "y_cf_time",
             (false, "height") => "height_cf_time",
+            (false, "time") => "time_cf_time",
+            (false, "line_offsets") => "line_offsets_cf_time",
+            (false, "lane_lower") => "lane_lower_cf_time",
             (false, "start") => "start_cf_time",
             (false, "end") => "end_cf_time",
             (false, "series_keys") => "series_keys_cf_time",

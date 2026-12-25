@@ -78,13 +78,25 @@ from .style import (
 from ._panel_options import prepare as _prepare_panel_options
 from . import _composite
 from .scales import Alpha, AlphaValues, ColorChannel, ScaleChannel
-from .stats import Bandwidth, Kernel, KernelFunction, SampleView, Stat
+from .stats import (
+    Bandwidth,
+    CurveDomain,
+    CurveSampling,
+    Function,
+    Kernel,
+    KernelFunction,
+    ParametricFunction,
+    SampleResult,
+    SampleView,
+    Stat,
+)
 from ._native import (
     AxisInterval,
     AxisRef,
     AxisScale,
     BarSpacing,
     Baseline,
+    BooleanBinding,
     CategoricalColorMap,
     CategoricalColorScale,
     Color,
@@ -95,10 +107,13 @@ from ._native import (
     ContinuousColorScale,
     Coordinates,
     Element,
+    ErrorArms,
     GridLines,
     Inverse2D,
     HistogramGeometry,
     BoxSummary,
+    LetterLevel,
+    LetterValues,
     RaincloudGeometry,
     DensityProfiles,
     DisplayInterval,
@@ -115,6 +130,7 @@ from ._native import (
     Labels,
     Layer,
     MarkWidth,
+    RangeErrors,
     MinorTicks,
     NumericFormat,
     Output,
@@ -179,6 +195,7 @@ _WidthEdit: TypeAlias = float | tuple[_native.NumericValues | Sequence[float | N
 _TransformEdit: TypeAlias = Transform2D | Literal["data", "panel", "figure"] | None
 _ClipEdit: TypeAlias = DataClip | Literal["panel", "visible"] | None
 _ConnectionNamed: TypeAlias = Literal["linear", "hv", "vh", "mid", "smoothstep"]
+_GapPolicy: TypeAlias = Literal["family_default", "break", "connect"]
 _ConnectionInput: TypeAlias = _ConnectionNamed | Sequence[Sequence[float]]
 _ConnectionReadback: TypeAlias = (
     _ConnectionNamed | tuple[tuple[float, float], ...] | None
@@ -287,6 +304,9 @@ if TYPE_CHECKING:
         _NativeNumericColumn | _Array | _Series | _native.NumericValues | _native.AxisValues
     )
     _NumericColumnInput: TypeAlias = _DirectNumericColumn | _SingleColumn
+    _SampleSets: TypeAlias = Iterable[
+        tuple[RawKey, _DirectNumericColumn] | tuple[RawKey, _DataSource, _NumericColumnInput]
+    ]
     _NumericInput: TypeAlias = _NumericColumnInput | _NativeTemporalColumn | _TemporalValues
     _NumericRectangle: TypeAlias = (
         _NativeNumericRectangle | _Array | _Table | ColumnsSelector
@@ -294,12 +314,19 @@ if TYPE_CHECKING:
     _BarQuantityInput: TypeAlias = (
         AxisValueInput | _NumericInput | _NumericRectangle | _native.CellValues
     )
-    _BarBaselineInput: TypeAlias = Baseline | _BarQuantityInput
+    _BarBaselineInput: TypeAlias = Baseline | Quantity | _BarQuantityInput
     _BarMatrixInput: TypeAlias = _NumericRectangle
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
     _WaterfallMeasure: TypeAlias = Literal["relative", "absolute", "total"]
     _MeasureInput: TypeAlias = str | Sequence[_WaterfallMeasure] | _Array | _Series | _SingleColumn | _native.CategoryValues | ColumnSelector
     _PositionColumn: TypeAlias = _CategoryInput | _NumericInput
+    _DirectAxis: TypeAlias = _DirectNumericColumn | _NativeTemporalColumn | _TemporalValues
+    _EventTimes: TypeAlias = (
+        _DirectAxis | _NativeCategoryColumn | _native.CategoryValues | _native.RawKeyValues
+    )
+    _EventSets: TypeAlias = Mapping[Any, _EventTimes] | Iterable[
+        tuple[RawKey, _EventTimes] | tuple[RawKey, _DataSource, _PositionColumn]
+    ]
     _LabelInput: TypeAlias = (
         _CategoryInput | _native.TextValues | list[Text] | list[Text | None]
         | list[str | Text] | list[str | Text | None] | tuple[str | Text | None, ...]
@@ -307,6 +334,9 @@ if TYPE_CHECKING:
     _BooleanColumnInput: TypeAlias = (
         _NativeBooleanColumn | _Array | _Series | _SingleColumn | _native.BooleanValues
     )
+    _ErrorQuantityInput: TypeAlias = AxisValueInput | _NumericInput
+    _ErrorBooleanInput: TypeAlias = bool | BooleanBinding | _BooleanColumnInput
+    _ErrorAxis: TypeAlias = Literal["x", "y"] | AxisRef
     _BooleanInput: TypeAlias = (
         _BooleanColumnInput | _NativeBooleanRectangle | _Table | ColumnsSelector
     )
@@ -2423,6 +2453,17 @@ class _ZeroLine(_Handle):
         return self
 
 
+class _Gaps(_Handle):
+    __slots__ = ()
+
+    def gaps(self, policy: _GapPolicy) -> Self:
+        self._owner.gaps(policy)
+        return self
+
+    def get_gaps(self) -> _GapPolicy:
+        return self._owner.get_gaps()
+
+
 class _Markers(_Handle):
     __slots__ = ()
 
@@ -3197,18 +3238,8 @@ class _PairwiseSignificance(_Handle):
         return self
 
 
-class Scatter(
-    _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
-    _CategoricalScale, _ContinuousColor, _PointAlpha, Plot,
-):
-    """Scatter plot with numeric or temporal coordinates."""
-    __module__ = "lichtung_plot.plots"
+class _ObservationPoints(_Handle):
     __slots__ = ()
-
-    def position(self, position: Position | None) -> Scatter:
-        """Place points and their labels together. None restores default placement."""
-        self._owner.position(position)
-        return self
 
     def get_position(self) -> Position | None:
         return self._owner.get_position()
@@ -3217,7 +3248,7 @@ class Scatter(
         self, values: _LabelInput, *, layout: TextLayout | None = None,
         color: _ColorInput | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
         repel: LabelRepel | None = None,
-    ) -> Scatter:
+    ) -> Self:
         """Bind one label per original point. Only strings use the explicit syntax.
 
         ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
@@ -3233,22 +3264,22 @@ class Scatter(
         scale: SizeScale | None = None,
         *,
         name: str = "Size",
-    ) -> Scatter:
+    ) -> Self:
         self._owner.point_size(values, scale, name)
         return self
 
-    def point_size_legend(self, visible: bool) -> Scatter:
+    def point_size_legend(self, visible: bool) -> Self:
         self._owner.point_size_legend(visible)
         return self
 
     def get_point_size_label(self) -> Text | None:
         return self._owner.get_point_size_label()
 
-    def point_size_label(self, label: TextInput) -> Scatter:
+    def point_size_label(self, label: TextInput) -> Self:
         self._owner.point_size_label(label)
         return self
 
-    def point_size_label_format(self, format: _NumericFormatInput | None) -> Scatter:
+    def point_size_label_format(self, format: _NumericFormatInput | None) -> Self:
         """Set or clear numeric formatting on point-size legend labels.
 
         ``format`` accepts ``NumericFormat``, a format specifier ``str``
@@ -3269,7 +3300,7 @@ class Scatter(
         unit: Unit | str | None = None,
         units: Sequence[Unit | str | None] | None = None,
         name: str = "",
-    ) -> Scatter:
+    ) -> Self:
         """Configure point color as a fixed color, literal sequence, or mapped channel.
 
         ``fixed`` and each element of ``colors`` accept ``Color``,
@@ -3289,6 +3320,63 @@ class Scatter(
             units=list(units) if units is not None else None,
             name=name,
         )
+        return self
+
+
+class Scatter(
+    _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
+    _CategoricalScale, _ContinuousColor, _PointAlpha, _ObservationPoints, Plot,
+):
+    """Scatter plot with numeric or temporal coordinates."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def position(self, position: Position | None) -> Scatter:
+        """Place points and their labels together. None restores default placement."""
+        self._owner.position(position)
+        return self
+
+
+_StripPosition: TypeAlias = Position | Literal["identity", "jitter", "dodge", "jitter_dodge"]
+
+
+def _strip_position(position: _StripPosition | None) -> Position | None:
+    if position is None or isinstance(position, Position):
+        return position
+    if position == "identity":
+        return Position.identity()
+    if position == "jitter":
+        return Position.jitter()
+    if position == "dodge":
+        return Position.dodge()
+    if position == "jitter_dodge":
+        return Position.jitter_dodge()
+    raise ValueError(
+        f"strip position must be Position, 'identity', 'jitter', 'dodge', 'jitter_dodge', or None, got {position!r}"
+    )
+
+
+class Strip(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _NativeScale, _Hue, _Group, _Facet,
+    _SeriesKey, _Guides, _Annotations, _Outline, _CategoricalScale, _ContinuousColor, _PointAlpha,
+    _ObservationPoints, Plot,
+):
+    """Individual-observation strip plot on a categorical or native-scale axis."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Strip:
+        """Select strip orientation (`'vertical'` or `'horizontal'`)."""
+        self._owner.strip_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored strip orientation without preparing the plot."""
+        return self._owner.get_strip_orientation()
+
+    def position(self, position: _StripPosition | None) -> Strip:
+        """Adjust displayed point positions without mutating observations."""
+        self._owner.position(_strip_position(position))
         return self
 
 
@@ -3375,6 +3463,11 @@ class Histogram(
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def sample_weights(self, weights: _SampleSets) -> Histogram:
+        """Bind separate mass vectors by original sample-set key."""
+        self._owner.histogram_set_weights(weights)
+        return self
 
     def position(self, position: _BinPosition | None) -> Histogram:
         """Arrange completed bin heights. None restores overlapping bars."""
@@ -3686,6 +3779,155 @@ class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _Ca
         return self._owner.get_stack_baseline()
 
 
+class Area(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _FillAlpha, Plot,
+):
+    """Filled region between `value` and a constant or per-observation baseline."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def baseline(self, baseline: _BarBaselineInput | None) -> Area:
+        """Set a constant or per-observation baseline on the value axis."""
+        if baseline is None:
+            self._owner.clear_baseline()
+        else:
+            self._owner.baseline(baseline)
+        return self
+
+    def clear_baseline(self) -> Area:
+        """Restore the default constant zero baseline."""
+        self._owner.clear_baseline()
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        """Read the authored baseline declaration without preparing the plot."""
+        return self._owner.get_baseline()
+
+    def interpolate(
+        self, interpolate: Literal["linear", "step_pre", "step_post", "step_mid"],
+    ) -> Area:
+        """Select how adjacent observations are joined along the predictor axis."""
+        self._owner.fill_interpolate(interpolate)
+        return self
+
+    def get_interpolate(self) -> Literal["linear", "step_pre", "step_post", "step_mid"]:
+        """Read the authored interpolation rule without preparing the plot."""
+        return self._owner.get_fill_interpolate()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Area:
+        """Select vertical (default) or horizontal display orientation."""
+        self._owner.fill_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored display orientation without preparing the plot."""
+        return self._owner.get_fill_orientation()
+
+
+class Ribbon(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _FillAlpha, Plot,
+):
+    """Ordered filled band (`lower <= upper`) with optional mask and orientation."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def where(self, mask: _BooleanInput | None) -> Ribbon:
+        """Bind an observation-aligned boolean mask selecting active adjacent spans."""
+        self._owner.fill_where(mask)
+        return self
+
+    def clear_where(self) -> Ribbon:
+        """Clear any boolean mask, filling all valid adjacent spans."""
+        self._owner.fill_where(None)
+        return self
+
+    def get_where(self) -> _native.BooleanValues | None:
+        """Read the authored boolean mask without preparing the plot."""
+        return self._owner.get_fill_where()
+
+    def interpolate(
+        self, interpolate: Literal["linear", "step_pre", "step_post", "step_mid"],
+    ) -> Ribbon:
+        """Select how adjacent observations are joined along the predictor axis."""
+        self._owner.fill_interpolate(interpolate)
+        return self
+
+    def get_interpolate(self) -> Literal["linear", "step_pre", "step_post", "step_mid"]:
+        """Read the authored interpolation rule without preparing the plot."""
+        return self._owner.get_fill_interpolate()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Ribbon:
+        """Select vertical (default) or horizontal display orientation."""
+        self._owner.fill_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored display orientation without preparing the plot."""
+        return self._owner.get_fill_orientation()
+
+
+class FillBetween(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _FillAlpha, Plot,
+):
+    """Filled region between two potentially crossing curves with optional condition or mask."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def condition(self, condition: Literal["above", "below"] | None) -> FillBetween:
+        """Select `'above'`, `'below'`, or `None` (fill all valid intervals)."""
+        self._owner.fill_condition(condition)
+        return self
+
+    def clear_condition(self) -> FillBetween:
+        """Clear any fill condition or mask, restoring full fill between curves."""
+        self._owner.fill_condition(None)
+        return self
+
+    def get_condition(self) -> Literal["above", "below", "mask"] | None:
+        """Read the authored fill condition without preparing the plot."""
+        return self._owner.get_fill_condition()
+
+    def where(self, mask: _BooleanInput | None) -> FillBetween:
+        """Bind an observation-aligned boolean mask selecting active adjacent spans."""
+        self._owner.fill_where(mask)
+        return self
+
+    def clear_where(self) -> FillBetween:
+        """Clear any boolean mask or fill condition."""
+        self._owner.fill_where(None)
+        return self
+
+    def get_where(self) -> _native.BooleanValues | None:
+        """Read the bound boolean mask when mask selection is active."""
+        return self._owner.get_fill_where()
+
+    def interpolate(
+        self, interpolate: Literal["linear", "step_pre", "step_post", "step_mid"],
+    ) -> FillBetween:
+        """Select how adjacent observations are joined along the predictor axis."""
+        self._owner.fill_interpolate(interpolate)
+        return self
+
+    def get_interpolate(self) -> Literal["linear", "step_pre", "step_post", "step_mid"]:
+        """Read the authored interpolation rule without preparing the plot."""
+        return self._owner.get_fill_interpolate()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> FillBetween:
+        """Select vertical (default) or horizontal display orientation."""
+        self._owner.fill_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored display orientation without preparing the plot."""
+        return self._owner.get_fill_orientation()
+
+
 class Stem(
     _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet, _SeriesKey,
     _Guides, _Annotations, _Outline, _CategoricalScale, _ZeroLine, _PointAlpha, _LineAlpha, Plot,
@@ -3729,6 +3971,337 @@ class Stem(
         return self._owner.get_stem_orientation()
 
 
+class Errorbar(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet, _SeriesKey,
+    _Guides, _Annotations, _Outline, _CategoricalScale, _Gaps, _PointAlpha, _LineAlpha,
+    _IntervalSelection, Plot,
+):
+    """Two-dimensional Cartesian errorbar plot with horizontal, vertical, or dual-axis arms."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def position(self, position: Position | None) -> Errorbar:
+        """Apply position adjustments (such as dodge or nudge) across centers and arms."""
+        self._owner.position(position)
+        return self
+
+    def center(self, center: Literal["point", "line", "line_points", "none"]) -> Errorbar:
+        """Select the center representation (`'point'`, `'line'`, `'line_points'`, or `'none'`)."""
+        self._owner.errorbar_center(center)
+        return self
+
+    def get_center(self) -> Literal["point", "line", "line_points", "none"]:
+        """Read the authored center representation without preparing the plot."""
+        return self._owner.get_errorbar_center()
+
+    def caps(self, caps: Literal["theme", "none"] | float) -> Errorbar:
+        """Select error-cap policy (`'theme'`, `'none'`, or explicit CSS pixel cap width)."""
+        self._owner.errorbar_caps(caps)
+        return self
+
+    def get_caps(self) -> Literal["theme", "none"] | float:
+        """Read the authored cap policy without preparing the plot."""
+        return self._owner.get_errorbar_caps()
+
+    def arm_order(self, order: Literal["below_center", "above_center"]) -> Errorbar:
+        """Control whether error arms draw below or above center marks."""
+        self._owner.errorbar_arm_order(order)
+        return self
+
+    def get_arm_order(self) -> Literal["below_center", "above_center"]:
+        """Read the authored arm draw order."""
+        return self._owner.get_errorbar_arm_order()
+
+    def arm_color(self, color: Color | None) -> Errorbar:
+        """Override the stroke color of error arms, caps, and limit markers."""
+        self._owner.errorbar_arm_color(color)
+        return self
+
+    def clear_arm_color(self) -> Errorbar:
+        """Restore series/theme-inherited arm color."""
+        self._owner.errorbar_arm_color(None)
+        return self
+
+    def get_arm_color(self) -> Color | None:
+        """Read the explicit arm color override, if any."""
+        return self._owner.get_errorbar_arm_color()
+
+    def arm_width(self, width_px: float | None) -> Errorbar:
+        """Override the error arm stroke width in CSS pixels."""
+        self._owner.errorbar_arm_width(width_px)
+        return self
+
+    def clear_arm_width(self) -> Errorbar:
+        """Restore the theme arm stroke width."""
+        self._owner.errorbar_arm_width(None)
+        return self
+
+    def get_arm_width(self) -> float | None:
+        """Read the explicit arm stroke width override in CSS pixels, if any."""
+        return self._owner.get_errorbar_arm_width()
+
+    def arm_pattern(self, pattern: LinePattern | str | None) -> Errorbar:
+        """Override the error arm dash pattern."""
+        self._owner.errorbar_arm_pattern(pattern)
+        return self
+
+    def clear_arm_pattern(self) -> Errorbar:
+        """Restore the theme arm dash pattern."""
+        self._owner.errorbar_arm_pattern(None)
+        return self
+
+    def get_arm_pattern(self) -> LinePattern | None:
+        """Read the explicit arm dash pattern override, if any."""
+        return self._owner.get_errorbar_arm_pattern()
+
+    def cap_width(self, width_px: float | None) -> Errorbar:
+        """Override the cap and limit-marker stroke width in CSS pixels."""
+        self._owner.errorbar_cap_width(width_px)
+        return self
+
+    def clear_cap_width(self) -> Errorbar:
+        """Restore the cap stroke width to inherit the arm stroke width."""
+        self._owner.errorbar_cap_width(None)
+        return self
+
+    def get_cap_width(self) -> float | None:
+        """Read the explicit cap stroke width override in CSS pixels, if any."""
+        return self._owner.get_errorbar_cap_width()
+
+    def get_arms(self) -> ErrorArms:
+        """Read the original composite ErrorArms declaration."""
+        return self._owner.get_errorbar_arms()
+
+    def interval_selection(
+        self, selection: _native.IntervalSelection | None = None, /, *,
+        axis: _ErrorAxis | None = None,
+        every: int | None = None, start: int | None = None,
+        slice: _Slice | tuple[int, int, int] | None = None,
+        indices: Sequence[int] | None = None, mask: _BooleanColumnInput | None = None,
+        source_rows: Sequence[int] | None = None,
+        cells: Sequence[GroupKey | RawKey | tuple[RawKey, ...]] | None = None,
+        center: tuple[float, float] | None = None,
+        intersects: tuple[float, float] | None = None,
+        by: Literal["series"] | None = None,
+        domain: Literal["full", "drawn"] = "full",
+    ) -> Errorbar:
+        """Select error arms globally or independently on one axis (`axis='x'` or `axis='y'`)."""
+        if axis is None:
+            return super().interval_selection(
+                selection,
+                every=every,
+                start=start,
+                slice=slice,
+                indices=indices,
+                mask=mask,
+                source_rows=source_rows,
+                cells=cells,
+                center=center,
+                intersects=intersects,
+                by=by,
+                domain=domain,
+            )
+        rules: list[tuple[str, object]] = [
+            ("selection", selection), ("every", every), ("slice", slice),
+            ("indices", indices), ("mask", mask), ("source_rows", source_rows),
+            ("cells", cells), ("center", center), ("intersects", intersects),
+        ]
+        selected = [(name, arg) for name, arg in rules if arg is not None]
+        if len(selected) > 1:
+            raise TypeError("interval_selection requires one rule at a time")
+        rule, value = selected[0] if selected else ("clear", None)
+        if start is not None and rule != "every":
+            raise TypeError("interval_selection start requires every")
+        if by not in (None, "series") or domain not in ("full", "drawn"):
+            raise ValueError("interval_selection accepts by='series' and domain='full' or 'drawn'")
+        if rule in ("clear", "selection") and (by is not None or domain != "full"):
+            raise TypeError("interval_selection modifiers require an explicit rule")
+
+        def slot(item: object) -> int:
+            if isinstance(item, bool) or not isinstance(item, Integral) or item < 0:
+                raise ValueError(f"interval_selection requires nonnegative integer slots, got {item!r}")
+            return int(item)
+
+        if every is not None:
+            value = slot(every), slot(0 if start is None else start)
+        elif slice is not None:
+            if isinstance(slice, _Slice):
+                first = slot(0 if slice.start is None else slice.start)
+                step = slot(1 if slice.step is None else slice.step)
+                if slice.stop is None:
+                    rule, value = "every", (step, first)
+                else:
+                    value = first, slot(slice.stop), step
+            else:
+                value = tuple(slot(i) for i in slice)
+        elif indices is not None or source_rows is not None:
+            value = tuple(slot(i) for i in (indices if indices is not None else cast(Sequence[int], source_rows)))
+        elif cells is not None:
+            value = tuple(cells)
+        self._owner.interval_selection_on(axis, rule, value, by == "series", domain == "drawn")
+        return self
+
+    def get_interval_selection(
+        self, *, axis: _ErrorAxis | None = None,
+    ) -> _native.IntervalSelection | None:
+        """Read the declared interval selection, globally or for one axis (`'x'` or `'y'`)."""
+        if axis is None:
+            return super().get_interval_selection()
+        return self._owner.get_interval_selection_on(axis)
+
+
+class Rugplot(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def side(self, side: Literal["bottom", "top", "left", "right"]) -> Rugplot:
+        """Select which panel edge hosts the rug ticks (`'bottom'` by default)."""
+        self._owner.rug_side(side)
+        return self
+
+    def get_side(self) -> Literal["bottom", "top", "left", "right"]:
+        """Read the authored rug edge without preparing the plot."""
+        return self._owner.get_rug_side()
+
+    def length(self, length: float | Literal["theme"] | None) -> Rugplot:
+        """Set tick length as a fraction in `[0, 1]`, or `'theme'`/`None` for the theme default."""
+        self._owner.rug_length(length)
+        return self
+
+    def get_length(self) -> float | None:
+        """Read the explicit tick length fraction, or `None` when using the theme default."""
+        return self._owner.get_rug_length()
+
+    def clear_length(self) -> Rugplot:
+        """Restore the theme default tick length."""
+        self._owner.rug_length(None)
+        return self
+
+    def baseline(self, baseline: Literal["edge"] | float) -> Rugplot:
+        """Set the perpendicular baseline anchor (`'edge'` or finite coordinate)."""
+        self._owner.rug_baseline(baseline)
+        return self
+
+    def get_baseline(self) -> Literal["edge"] | float:
+        """Read the authored rug baseline without preparing the plot."""
+        return self._owner.get_rug_baseline()
+
+    def clear_baseline(self) -> Rugplot:
+        """Restore the default panel-edge baseline (`'edge'`)."""
+        self._owner.rug_baseline("edge")
+        return self
+
+
+class Eventplot(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def lane(self, lane: _CategoryInput) -> Eventplot:
+        """Bind categorical lane identities on a flat `eventplot(time=...)` input."""
+        self._owner.eventplot_lane(lane)
+        return self
+
+    def clear_lane(self) -> Eventplot:
+        """Clear the optional categorical lane column."""
+        self._owner.eventplot_lane(None)
+        return self
+
+    def line_offsets(self, offsets: _DirectAxis) -> Eventplot:
+        """Set per-lane center coordinates (`DataRole.LINE_OFFSETS`) in the lane domain."""
+        self._owner.eventplot_line_offsets(offsets)
+        return self
+
+    def clear_line_offsets(self) -> Eventplot:
+        """Clear per-lane center coordinates, restoring categorical/default lane placement."""
+        self._owner.eventplot_line_offsets(None)
+        return self
+
+    def line_lengths(self, lengths: _DirectAxis) -> Eventplot:
+        """Set per-lane full tick lengths (`DataRole.LINE_LENGTHS`) in the lane domain."""
+        self._owner.eventplot_line_lengths(lengths)
+        return self
+
+    def clear_line_lengths(self) -> Eventplot:
+        """Clear per-lane full tick lengths, restoring fixed style length."""
+        self._owner.eventplot_line_lengths(None)
+        return self
+
+    def orientation(self, orientation: Literal["horizontal", "vertical"]) -> Eventplot:
+        """Select eventplot orientation (`'horizontal'` by default: time on X, lanes on Y)."""
+        self._owner.eventplot_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["horizontal", "vertical"]:
+        """Read the authored eventplot orientation without preparing the plot."""
+        return self._owner.get_eventplot_orientation()
+
+    def length(self, length: float | Literal["theme"] | None) -> Eventplot:
+        """Set fixed style tick length fraction in `[0, 1]`, or `'theme'`/`None` for default."""
+        self._owner.eventplot_length(length)
+        return self
+
+    def get_length(self) -> float | None:
+        """Read the explicit fixed style tick length fraction, or `None` for the default."""
+        return self._owner.get_eventplot_length()
+
+    def clear_length(self) -> Eventplot:
+        """Restore the default fixed style tick length."""
+        self._owner.eventplot_length(None)
+        return self
+
+
+class Timeline(
+    _NumericX, _NumericY, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _LineAlpha, _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def lane(self, lane: _CategoryInput) -> Timeline:
+        """Bind categorical lane identities (`DataRole.LANE`), mutually exclusive with `lane_extent`."""
+        self._owner.timeline_lane(lane)
+        return self
+
+    def clear_lane(self) -> Timeline:
+        """Clear the optional categorical lane column, returning to a single implicit lane."""
+        self._owner.timeline_lane(None)
+        return self
+
+    def lane_extent(
+        self,
+        lane_lower: _NumericInput,
+        lane_height: _NumericInput,
+    ) -> Timeline:
+        """Bind paired per-entity vertical lower bounds and positive full heights."""
+        self._owner.timeline_lane_extent(lane_lower, lane_height)
+        return self
+
+    def clear_lane_extent(self) -> Timeline:
+        """Clear per-entity `lane_lower`/`lane_height`, restoring categorical lane placement."""
+        self._owner.timeline_lane_extent(None, None)
+        return self
+
+    def overlap(self, overlap: Literal["overlay", "pack"]) -> Timeline:
+        """Select categorical overlap placement (`'overlay'` by default, or `'pack'`)."""
+        self._owner.timeline_overlap(overlap)
+        return self
+
+    def get_overlap(self) -> Literal["overlay", "pack"]:
+        """Read the authored timeline overlap placement without preparing the plot."""
+        return self._owner.get_timeline_overlap()
+
+    def clear_overlap(self) -> Timeline:
+        """Restore the default `'overlay'` overlap placement."""
+        self._owner.timeline_overlap("overlay")
+        return self
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -3756,7 +4329,7 @@ class PointInterval(
 
 
 class Line(
-    _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
+    _Gaps, _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3768,6 +4341,42 @@ class Line(
     ) -> Line:
         self._owner.line_band(lower, upper)
         return self
+
+    @overload
+    def band_levels(
+        self,
+        bands: _native.IntervalBands,
+        /,
+        *,
+        unit: Unit | str | None = None,
+    ) -> Line: ...
+
+    @overload
+    def band_levels(
+        self,
+        *,
+        levels: _DirectNumericColumn | Iterable[float],
+        lower: _Array | _native.NdArray[float] | Iterable[_NumericColumnInput | Iterable[float | None]],
+        upper: _Array | _native.NdArray[float] | Iterable[_NumericColumnInput | Iterable[float | None]],
+        unit: Unit | str | None = None,
+    ) -> Line: ...
+
+    def band_levels(
+        self,
+        bands: _native.IntervalBands | None = None,
+        *,
+        levels: _DirectNumericColumn | Iterable[float] | None = None,
+        lower: _Array | _native.NdArray[float] | Iterable[_NumericColumnInput | Iterable[float | None]] | None = None,
+        upper: _Array | _native.NdArray[float] | Iterable[_NumericColumnInput | Iterable[float | None]] | None = None,
+        unit: Unit | str | None = None,
+    ) -> Line:
+        self._owner.line_band_levels(
+            bands, levels=levels, lower=lower, upper=upper, unit=unit,
+        )
+        return self
+
+    def get_band_levels(self) -> _native.IntervalBands | None:
+        return self._owner.get_band_levels()
 
     def line_width(
         self,
@@ -3796,6 +4405,40 @@ class Line(
 
     def get_connection(self) -> _ConnectionReadback:
         return self._owner.get_connection()
+
+    def sampling(self, sampling: CurveSampling) -> Line:
+        self._owner.curve_sampling(sampling)
+        return self
+
+    def domain(
+        self,
+        domain: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | Literal["host_axis"] | None = None,
+        *,
+        data: _DataSource | None = None,
+        nodes: _NumericInput | None = None,
+    ) -> Line:
+        self._owner.curve_domain(domain, data=data, nodes=nodes)
+        return self
+
+    def get_domain(self) -> CurveDomain | None:
+        return self._owner.get_curve_domain()
+
+    def get_sampling(self) -> CurveSampling | None:
+        return self._owner.get_curve_sampling()
+
+    def get_function(self) -> Function | Callable[[float], float | None] | None:
+        return cast(
+            "Function | Callable[[float], float | None] | None",
+            self._owner.get_curve_function(),
+        )
+
+    def sample_result(
+        self,
+        *,
+        panel: PanelPath | None = None,
+        cancel: CancelToken | None = None,
+    ) -> SampleResult:
+        return self._owner.sample_result(panel=panel, cancel=cancel)
 
     def line_width_label_format(self, format: _NumericFormatInput | None) -> Line:
         """Set or clear numeric formatting on line-width legend labels.
@@ -3957,7 +4600,7 @@ class Stairs(
 
 
 class Trajectory(
-    _NumericX, _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations,
+    _Gaps, _NumericX, _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations,
     _Outline, _CategoricalScale, _PointAlpha, _LineAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3965,7 +4608,7 @@ class Trajectory(
 
 
 class LinePath(
-    _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
+    _Gaps, _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3981,6 +4624,53 @@ class LinePath(
 
     def get_connection(self) -> _ConnectionReadback:
         return self._owner.get_connection()
+
+    def sampling(self, sampling: CurveSampling) -> LinePath:
+        self._owner.curve_sampling(sampling)
+        return self
+
+    def parameter(
+        self,
+        parameter: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | None = None,
+        *,
+        data: _DataSource | None = None,
+        nodes: _NumericInput | None = None,
+    ) -> LinePath:
+        self._owner.curve_parameter(parameter, data=data, nodes=nodes)
+        return self
+
+    def periodic(self, periodic: bool = True) -> LinePath:
+        self._owner.curve_periodic(periodic)
+        return self
+
+    def parameter_unit(self, unit: Unit | str) -> LinePath:
+        self._owner.curve_parameter_unit(unit)
+        return self
+
+    def get_domain(self) -> CurveDomain | None:
+        return self._owner.get_curve_domain()
+
+    def get_sampling(self) -> CurveSampling | None:
+        return self._owner.get_curve_sampling()
+
+    def get_function(
+        self,
+    ) -> ParametricFunction | Callable[[float], tuple[float, float] | None] | None:
+        return cast(
+            "ParametricFunction | Callable[[float], tuple[float, float] | None] | None",
+            self._owner.get_curve_function(),
+        )
+
+    def get_periodic(self) -> bool | None:
+        return self._owner.get_curve_periodic()
+
+    def sample_result(
+        self,
+        *,
+        panel: PanelPath | None = None,
+        cancel: CancelToken | None = None,
+    ) -> SampleResult:
+        return self._owner.sample_result(panel=panel, cancel=cancel)
 
 
 class Interaction(
@@ -4213,6 +4903,126 @@ class _WeightedSamples(_Handle):
         if weights is None:
             return None
         return "frequency" if isinstance(weights, _native.IntegerValues) else "case"
+
+
+class DotplotBinningInfo(TypedDict):
+    method: Literal["dotdensity", "histodot"]
+    bin_width: float | None
+    bin_edges: tuple[float, ...] | None
+    bin_closure: Literal["left", "right"] | None
+
+
+class Dotplot(
+    _WeightedSamples, _NumericX, _NumericY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _Outline, _CategoricalScale, _PointAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def binning(
+        self,
+        method: Literal["dotdensity", "histodot"] = "dotdensity",
+        *,
+        bin_width: float | None = None,
+        bin_edges: _BinEdgesInput | None = None,
+        bin_closure: Literal["left", "right"] | None = None,
+    ) -> Dotplot:
+        """Select Wilkinson `'dotdensity'` or fixed-edge `'histodot'` sample binning."""
+        self._owner.dotplot_binning(
+            method,
+            bin_width=bin_width,
+            bin_edges=bin_edges,
+            bin_closure=bin_closure,
+        )
+        return self
+
+    def get_binning(self) -> DotplotBinningInfo:
+        """Read the authored sample binning policy."""
+        return cast(DotplotBinningInfo, self._owner.get_dotplot_binning())
+
+    def bin_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[GroupDimension | str] | None = None,
+    ) -> Dotplot:
+        """Train dotplot bin width/edges over the selected population (`'group'` by default)."""
+        self._owner.distribution_scope(scope, by)
+        return self
+
+    def get_bin_scope(self) -> Literal["group", "panel", "plot"] | tuple[GroupDimension | str, ...]:
+        """Return the chosen binning scope or ordered grouping dimensions."""
+        return self._owner.get_distribution_scope()
+
+    def quantiles(self, count: int) -> Dotplot:
+        """Select equal-probability quantile dot mode with `count` dots at `(i + 0.5) / count`."""
+        self._owner.dotplot_quantiles(count)
+        return self
+
+    def get_quantiles(self) -> int | None:
+        """Read the configured equal-probability quantile dot count, if in sample quantile mode."""
+        return self._owner.get_dotplot_quantiles()
+
+    def layout(self, layout: Literal["stack", "weave", "swarm"]) -> Dotplot:
+        """Select the equal-probability quantile dot layout (`'stack'`, `'weave'`, or `'swarm'`)."""
+        self._owner.dotplot_layout(layout)
+        return self
+
+    def get_layout(self) -> Literal["stack", "weave", "swarm"]:
+        """Read the authored quantile dot layout."""
+        return self._owner.get_dotplot_layout()
+
+    def stack_direction(
+        self, direction: Literal["up", "down", "center", "center_whole", "centerwhole"],
+    ) -> Dotplot:
+        """Select dot stacking direction (`'up'`, `'down'`, `'center'`, or `'center_whole'`)."""
+        self._owner.dotplot_stack_direction(direction)
+        return self
+
+    def get_stack_direction(self) -> Literal["up", "down", "center", "center_whole"]:
+        """Read the authored dot stacking direction."""
+        return self._owner.get_dotplot_stack_direction()
+
+    def dot_size(self, size: float) -> Dotplot:
+        """Set the positive finite dot diameter scale multiplier (default `1.0`)."""
+        self._owner.dotplot_dot_size(size)
+        return self
+
+    def get_dot_size(self) -> float:
+        """Read the authored dot diameter scale multiplier."""
+        return self._owner.get_dotplot_dot_size()
+
+    def stack_ratio(self, ratio: float) -> Dotplot:
+        """Set the positive finite spacing ratio between stacked dots (default `1.0`)."""
+        self._owner.dotplot_stack_ratio(ratio)
+        return self
+
+    def get_stack_ratio(self) -> float:
+        """Read the authored stack spacing ratio."""
+        return self._owner.get_dotplot_stack_ratio()
+
+    def orientation(self, orientation: Literal["horizontal", "vertical"]) -> Dotplot:
+        """Select dotplot orientation (`'horizontal'` by default: value on X, stack on Y)."""
+        self._owner.dotplot_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["horizontal", "vertical"]:
+        """Read the authored dotplot orientation."""
+        return self._owner.get_dotplot_orientation()
+
+    def position(self, position: _BinPosition | None) -> Dotplot:
+        """Arrange stacked dot groups (`'identity'`, `'stack'`, `'dodge'`, or `Position`)."""
+        self._owner.position(_distribution_position(position, bins=True))
+        return self
+
+    def get_position(self) -> Position | None:
+        """Read the authored position declaration before group layout."""
+        return self._owner.get_position()
+
+    def clear_weights(self) -> Dotplot:
+        """Clear bound sample weights, returning to unweighted observations."""
+        self._owner.sample_weights(None, "case")
+        return self
 
 
 class SummaryLine(
@@ -4473,6 +5283,139 @@ class Boxplot(
         """Prepare the actual scientific result without rendering."""
         return cast(BoxSummary, self._owner.stat_result(panel=panel, cancel=cancel))
 
+    def quartile_method(
+        self,
+        method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    ) -> Boxplot:
+        """Select the sample quartile estimation algorithm."""
+        self._owner.boxplot_quartile_method(method)
+        return self
+
+    def get_quartile_method(self) -> Literal["linear", "plotly_linear", "inclusive", "exclusive"]:
+        return self._owner.get_boxplot_quartile_method()
+
+    def whiskers(
+        self,
+        whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+        | tuple[Literal["iqr", "theoretical_fences"], float]
+        | tuple[Literal["percentiles"], float, float] = "iqr",
+        *,
+        factor: float | None = None,
+        lower: float | None = None,
+        upper: float | None = None,
+    ) -> Boxplot:
+        """Configure the whisker extent policy (IQR observed, theoretical fences, or percentiles)."""
+        self._owner.boxplot_whiskers(whiskers, factor=factor, lower=lower, upper=upper)
+        return self
+
+    def get_whiskers(self) -> str | dict[str, object]:
+        return self._owner.get_boxplot_whiskers()
+
+    def auto_range(self, enabled: bool = True) -> Boxplot:
+        """Extend observed IQR whiskers across the full data range when IQR == 0."""
+        self._owner.boxplot_auto_range(enabled)
+        return self
+
+    def get_auto_range(self) -> bool:
+        return self._owner.get_boxplot_auto_range()
+
+    def notch(
+        self,
+        notch: Literal["none", "asymptotic", "bootstrap", "supplied"] = "asymptotic",
+        *,
+        resamples: int = 1000,
+        seed: int | None = None,
+    ) -> Boxplot:
+        """Configure the median confidence-interval notch policy."""
+        self._owner.boxplot_notch(notch, resamples=resamples, seed=seed)
+        return self
+
+    def get_notch(self) -> str | dict[str, object]:
+        return self._owner.get_boxplot_notch()
+
+    def show_means(self, enabled: bool = True) -> Boxplot:
+        """Toggle the independent group mean mark."""
+        self._owner.boxplot_show_means(enabled)
+        return self
+
+    def get_show_means(self) -> bool:
+        return self._owner.get_boxplot_show_means()
+
+    def mean_style(self, style: Literal["point", "line"] = "point") -> Boxplot:
+        """Select whether the independent group mean mark is rendered as a point or a line."""
+        self._owner.boxplot_mean_style(style)
+        return self
+
+    def get_mean_style(self) -> Literal["point", "line"]:
+        return self._owner.get_boxplot_mean_style()
+
+    def show_fliers(self, enabled: bool = True) -> Boxplot:
+        """Toggle outlier marker visibility independently of raw_overlay."""
+        self._owner.boxplot_show_fliers(enabled)
+        return self
+
+    def get_show_fliers(self) -> bool:
+        return self._owner.get_boxplot_show_fliers()
+
+    def fliers(self, fliers: Literal["all", "classified", "none"] = "all") -> Boxplot:
+        """Configure outlier display and 3-IQR severity classification."""
+        self._owner.boxplot_fliers(fliers)
+        return self
+
+    def get_fliers(self) -> Literal["all", "classified", "none"]:
+        return self._owner.get_boxplot_fliers()
+
+    def get_summary(self) -> BoxSummary | None:
+        """Return the caller-supplied BoxSummary when constructed in supplied-summary mode."""
+        return self._owner.boxplot_get_summary()
+
+
+class Boxenplot(
+    _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _CategoricalScale, _SignificanceStyle, _Outline,
+    _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> LetterValues:
+        """Prepare the actual scientific letter-value result without rendering."""
+        return cast(LetterValues, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def k_depth(
+        self,
+        k_depth: Literal["tukey", "full", "proportion", "trustworthy"] | int = "tukey",
+        *,
+        outlier_prop: float | None = None,
+        trust_alpha: float | None = None,
+    ) -> Boxenplot:
+        """Configure the sample letter-value depth rule."""
+        self._owner.boxenplot_k_depth(k_depth, outlier_prop=outlier_prop, trust_alpha=trust_alpha)
+        return self
+
+    def get_k_depth(self) -> Literal["tukey", "full"] | int | tuple[Literal["proportion", "trustworthy"], float]:
+        return self._owner.boxenplot_get_k_depth()
+
+    def width_method(self, method: Literal["exponential", "linear", "area"] = "exponential") -> Boxenplot:
+        """Select how nested box widths scale across depth levels."""
+        self._owner.boxenplot_width_method(method)
+        return self
+
+    def get_width_method(self) -> Literal["exponential", "linear", "area"]:
+        return self._owner.boxenplot_get_width_method()
+
+    def show_fliers(self, enabled: bool = True) -> Boxenplot:
+        """Show or hide outlier markers outside the outermost letter-value layer."""
+        self._owner.boxenplot_show_fliers(enabled)
+        return self
+
+    def get_show_fliers(self) -> bool:
+        return self._owner.boxenplot_get_show_fliers()
+
+    def get_summary(self) -> LetterValues | None:
+        """Return the caller-supplied LetterValues when constructed in supplied-summary mode."""
+        return self._owner.boxenplot_get_summary()
+
 
 class Violin(
     _SeriesPlacement, _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
@@ -4607,6 +5550,75 @@ class Violin(
     def get_profiles(self) -> DensityProfiles | None:
         """Return caller-supplied DensityProfiles when constructed from curves."""
         return self._owner.violin_get_profiles()
+
+
+class Ridgeline(
+    _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
+    _CategoricalScale, _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> DensityProfiles:
+        """Prepare the actual scientific density profiles without rendering."""
+        return cast(DensityProfiles, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def overlap(self, overlap: float) -> Ridgeline:
+        """Set the vertical overlap fraction between adjacent baselines (`0 <= overlap < 1`)."""
+        self._owner.ridgeline_overlap(overlap)
+        return self
+
+    def get_overlap(self) -> float:
+        return self._owner.get_ridgeline_overlap()
+
+    def normalization(
+        self,
+        normalization: Literal["width", "area", "count"] = "area",
+    ) -> Ridgeline:
+        """Select how profile heights are scaled across the comparison set."""
+        self._owner.ridgeline_normalization(normalization)
+        return self
+
+    def get_normalization(self) -> Literal["width", "area", "count"]:
+        return self._owner.get_ridgeline_normalization()
+
+    def profile_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[str | GroupDimension] | None = None,
+    ) -> Ridgeline:
+        """Select the comparison scope for area and count normalization."""
+        self._owner.ridgeline_profile_scope(scope, by)
+        return self
+
+    def get_profile_scope(self) -> Literal["group", "panel", "plot"] | tuple[str | GroupDimension, ...]:
+        return self._owner.get_ridgeline_profile_scope()
+
+    def grid_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[str | GroupDimension] | None = None,
+    ) -> Ridgeline:
+        """Select the KDE evaluation grid scope for sampled ridgelines."""
+        self._owner.ridgeline_grid_scope(scope, by)
+        return self
+
+    def get_grid_scope(self) -> Literal["group", "panel", "plot"] | tuple[str | GroupDimension, ...] | None:
+        return self._owner.get_ridgeline_grid_scope()
+
+    def series_order(self, order: Sequence[str] | None) -> Ridgeline:
+        """Set an explicit full series order."""
+        self._owner.ridgeline_series_order(list(order) if order is not None else None)
+        return self
+
+    def get_series_order(self) -> tuple[str, ...] | None:
+        return self._owner.get_ridgeline_series_order()
+
+    def get_profiles(self) -> DensityProfiles | None:
+        """Return caller-supplied DensityProfiles when constructed from curves."""
+        return self._owner.ridgeline_get_profiles()
 
 
 class Raincloud(
@@ -5126,6 +6138,13 @@ def scatter(
 
 @overload
 def scatter(
+    data: _DataSource | None = None, *, x_cells: _NumericRectangle, y_cells: _NumericRectangle,
+    hue: _CategoryInput | None = None,
+) -> Scatter: ...
+
+
+@overload
+def scatter(
     *,
     points: Sequence[object],
     unpack: Callable[[Any], tuple[float, float]],
@@ -5140,6 +6159,8 @@ def scatter(
     y: _NumericInput | _NumericRectangle = cast(
         "_NumericInput | _NumericRectangle", _UNSET
     ),
+    x_cells: _NumericRectangle | None = None,
+    y_cells: _NumericRectangle | None = None,
     points: Sequence[object] | None = None,
     unpack: Callable[[Any], tuple[float, float]] | None = None,
     hue: _CategoryInput | None = None,
@@ -5147,6 +6168,13 @@ def scatter(
     numeric_only: bool = False,
 ) -> Scatter:
     """Bind direct values, source columns, or unpacked domain point objects."""
+    if x_cells is not None or y_cells is not None:
+        if (x_cells is None or y_cells is None or x is not _UNSET or y is not _UNSET
+                or points is not None or unpack is not None or by_row_position or numeric_only):
+            raise TypeError("scatter requires both x_cells and y_cells, without other coordinate inputs")
+        return Scatter._from_owner(_native._PlotOwner.scatter_cells(
+            data, x=x_cells, y=y_cells, hue=hue,
+        ))
     if points is not None or unpack is not None:
         return Scatter._from_owner(
             _native._PlotOwner.scatter(
@@ -5199,6 +6227,22 @@ def histogram(
 
 @overload
 def histogram(
+    *, sample_sets: _SampleSets,
+    position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    hue: _CategoryInput | None = None,
+    bin_scope: Literal["group", "panel", "plot"] = "panel",
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
+    weights: _SampleSets | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
+) -> Histogram: ...
+
+
+@overload
+def histogram(
     data: _DataSource | None = None, *,
     bin_lower: _NumericInput, bin_upper: _NumericInput, bin_height: _NumericInput,
     decade_widths: _NumericInput = ...,
@@ -5218,6 +6262,7 @@ def histogram(
 def histogram(
     data: _DataSource | None = None, *,
     geometry: HistogramGeometry | None = None,
+    sample_sets: _SampleSets | None = None,
     samples: _NumericInput = cast("_NumericInput", _UNSET),
     bin_lower: _NumericInput = cast("_NumericInput", _UNSET),
     bin_upper: _NumericInput = cast("_NumericInput", _UNSET),
@@ -5242,23 +6287,36 @@ def histogram(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
-    weights: _NumericInput | None = None,
+    weights: _NumericInput | _SampleSets | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
 ) -> Histogram:
-    plot = Histogram._from_owner(_native._PlotOwner.histogram(
-        data, geometry=geometry, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
-        bin_height=bin_height, decade_widths=decade_widths, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
-        rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
-        rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
-        value_label=value_label, density_label=density_label, unset=_UNSET,
-    ))
+    if sample_sets is not None:
+        if (data is not None or geometry is not None or group is not None
+                or kde_data is not None or rug_data is not None
+                or value_dimension is not None or height_dimension is not None
+                or any(arg is not _UNSET for arg in (
+                    samples, bin_lower, bin_upper, bin_height, decade_widths, bin_stat,
+                    kde_x, kde_y, rug_x, rug_baseline, rug_top, value_label, density_label,
+                ))):
+            raise TypeError("sample_sets supplies its own samples and group keys")
+        plot = Histogram._from_owner(
+            _native._PlotOwner.histogram_sample_sets(sample_sets, weights)
+        )
+    else:
+        plot = Histogram._from_owner(_native._PlotOwner.histogram(
+            data, geometry=geometry, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
+            bin_height=bin_height, decade_widths=decade_widths, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
+            rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
+            rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
+            value_label=value_label, density_label=density_label, unset=_UNSET,
+        ))
+        if weights is not None:
+            plot.weights(cast("_NumericInput", weights))
     if hue is not None:
         plot.hue(hue)
     if group is not None:
         plot.group(group)
-    if weights is not None:
-        plot.weights(weights)
     plot.bin_scope(bin_scope).normalization(normalization)
     if kde_overlay is not None:
         plot.kde_overlay(kde_overlay)
@@ -5381,6 +6439,312 @@ def stackplot(
     return Stackplot._from_owner(owner).alignment(alignment).normalization(normalization).baseline(baseline)
 
 
+def rugplot(
+    data: _DataSource | None = None,
+    *,
+    value: _PositionColumn,
+    side: Literal["bottom", "top", "left", "right"] = "bottom",
+    length: float | Literal["theme"] | None = None,
+    baseline: Literal["edge"] | float = "edge",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Rugplot:
+    """Construct a standalone one-dimensional marginal rugplot."""
+    plot = Rugplot._from_owner(
+        _native._PlotOwner.rugplot(data, value=value, hue=hue, group=group)
+    )
+    plot.side(side).length(length).baseline(baseline)
+    return plot
+
+
+@overload
+def eventplot(
+    data: _DataSource | None = None,
+    *,
+    time: _PositionColumn,
+    lane: _CategoryInput | None = None,
+    line_offsets: _DirectAxis | None = None,
+    line_lengths: _DirectAxis | None = None,
+    orientation: Literal["horizontal", "vertical"] = "horizontal",
+    length: float | Literal["theme"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Eventplot: ...
+@overload
+def eventplot(
+    *,
+    event_sets: _EventSets,
+    line_offsets: _DirectAxis | None = None,
+    line_lengths: _DirectAxis | None = None,
+    orientation: Literal["horizontal", "vertical"] = "horizontal",
+    length: float | Literal["theme"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Eventplot: ...
+def eventplot(
+    data: _DataSource | None = None,
+    *,
+    time: _PositionColumn | None = None,
+    lane: _CategoryInput | None = None,
+    event_sets: _EventSets | None = None,
+    line_offsets: _DirectAxis | None = None,
+    line_lengths: _DirectAxis | None = None,
+    orientation: Literal["horizontal", "vertical"] = "horizontal",
+    length: float | Literal["theme"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Eventplot:
+    """Construct an eventplot from flat `time`/`lane` columns or ragged `event_sets`."""
+    plot = Eventplot._from_owner(
+        _native._PlotOwner.eventplot(
+            data,
+            time=time,
+            lane=lane,
+            event_sets=event_sets,
+            line_offsets=line_offsets,
+            line_lengths=line_lengths,
+            hue=hue,
+            group=group,
+        )
+    )
+    plot.orientation(orientation).length(length)
+    return plot
+
+
+@overload
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    end: _NumericInput,
+    lane: _CategoryInput | None = None,
+    overlap: Literal["overlay", "pack"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline: ...
+@overload
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    end: _NumericInput,
+    lane_lower: _NumericInput,
+    lane_height: _NumericInput,
+    overlap: Literal["overlay"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline: ...
+@overload
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    duration: _NumericInput,
+    lane: _CategoryInput | None = None,
+    overlap: Literal["overlay", "pack"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline: ...
+@overload
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    duration: _NumericInput,
+    lane_lower: _NumericInput,
+    lane_height: _NumericInput,
+    overlap: Literal["overlay"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline: ...
+def timeline(
+    data: _DataSource | None = None,
+    *,
+    start: _NumericInput,
+    end: _NumericInput | None = None,
+    duration: _NumericInput | None = None,
+    lane: _CategoryInput | None = None,
+    lane_lower: _NumericInput | None = None,
+    lane_height: _NumericInput | None = None,
+    overlap: Literal["overlay", "pack"] = "overlay",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Timeline:
+    """Construct a timeline plot from `start` + `end` or `start` + `duration`."""
+    return Timeline._from_owner(
+        _native._PlotOwner.timeline(
+            data,
+            start=start,
+            end=end,
+            duration=duration,
+            lane=lane,
+            lane_lower=lane_lower,
+            lane_height=lane_height,
+            overlap=overlap,
+            hue=hue,
+            group=group,
+        )
+    )
+
+
+@overload
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    value: _NumericInput,
+    binning: Literal["dotdensity", "histodot"] | None = None,
+    bin_width: float | None = None,
+    bin_edges: _BinEdgesInput | None = None,
+    bin_closure: Literal["left", "right"] | None = None,
+    bin_scope: Literal["group", "panel", "plot"] | Sequence[GroupDimension | str] | None = None,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+@overload
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    value: _NumericInput,
+    quantiles: int,
+    layout: Literal["stack", "weave", "swarm"] | None = None,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+@overload
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    centers: _NumericInput,
+    counts: _Frequencies,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+@overload
+def dotplot(
+    *,
+    edges: _NumericInput,
+    counts: _Frequencies,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+@overload
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    quantile_values: _NumericInput,
+    quantile_probabilities: _NumericInput,
+    layout: Literal["stack", "weave", "swarm"] | None = None,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot: ...
+def dotplot(
+    data: _DataSource | None = None,
+    *,
+    value: _NumericInput | None = None,
+    centers: _NumericInput | None = None,
+    edges: _NumericInput | None = None,
+    counts: _Frequencies | None = None,
+    quantile_values: _NumericInput | None = None,
+    quantile_probabilities: _NumericInput | None = None,
+    binning: Literal["dotdensity", "histodot"] | None = None,
+    bin_width: float | None = None,
+    bin_edges: _BinEdgesInput | None = None,
+    bin_closure: Literal["left", "right"] | None = None,
+    bin_scope: Literal["group", "panel", "plot"] | Sequence[GroupDimension | str] | None = None,
+    quantiles: int | None = None,
+    layout: Literal["stack", "weave", "swarm"] | None = None,
+    stack_direction: Literal["up", "down", "center", "center_whole", "centerwhole"] | None = None,
+    dot_size: float | None = None,
+    stack_ratio: float | None = None,
+    orientation: Literal["horizontal", "vertical"] | None = None,
+    weights: _SampleWeights | None = None,
+    weight_kind: Literal["case", "frequency"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Dotplot:
+    """Construct a binned dotplot or equal-probability quantile dotplot."""
+    plot = Dotplot._from_owner(
+        _native._PlotOwner.dotplot(
+            data,
+            value=value,
+            centers=centers,
+            edges=edges,
+            counts=counts,
+            quantile_values=quantile_values,
+            quantile_probabilities=quantile_probabilities,
+            hue=hue,
+            group=group,
+        )
+    )
+    if binning is not None or bin_width is not None or bin_edges is not None or bin_closure is not None:
+        method: Literal["dotdensity", "histodot"]
+        if binning is not None:
+            method = binning
+        elif bin_edges is not None:
+            method = "histodot"
+        else:
+            method = "dotdensity"
+        plot.binning(
+            method,
+            bin_width=bin_width,
+            bin_edges=bin_edges,
+            bin_closure=bin_closure,
+        )
+    if bin_scope is not None:
+        if isinstance(bin_scope, str):
+            plot.bin_scope(cast(Literal["group", "panel", "plot"], bin_scope))
+        else:
+            plot.bin_scope(by=bin_scope)
+    if quantiles is not None:
+        plot.quantiles(quantiles)
+    if layout is not None:
+        plot.layout(layout)
+    if stack_direction is not None:
+        plot.stack_direction(stack_direction)
+    if dot_size is not None:
+        plot.dot_size(dot_size)
+    if stack_ratio is not None:
+        plot.stack_ratio(stack_ratio)
+    if orientation is not None:
+        plot.orientation(orientation)
+    if weights is not None:
+        resolved_kind: Literal["case", "frequency"]
+        if weight_kind is not None:
+            resolved_kind = weight_kind
+        elif quantiles is not None:
+            resolved_kind = "frequency" if isinstance(weights, _native.IntegerValues) else "case"
+        else:
+            resolved_kind = "frequency"
+        plot._owner.sample_weights(weights, resolved_kind)
+    elif weight_kind is not None:
+        raise TypeError("dotplot: weight_kind requires weights=...")
+    return plot
+
+
 def stem(
     data: _DataSource | None = None,
     *,
@@ -5402,15 +6766,250 @@ def stem(
     return plot
 
 
+def errorbar(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    y: _PositionColumn,
+    arms: ErrorArms | None = None,
+    xerr: _ErrorQuantityInput | RangeErrors | None = None,
+    x_minus: _ErrorQuantityInput | None = None,
+    x_plus: _ErrorQuantityInput | None = None,
+    x_lower: _ErrorQuantityInput | None = None,
+    x_upper: _ErrorQuantityInput | None = None,
+    x_lower_only: _ErrorBooleanInput | None = None,
+    x_upper_only: _ErrorBooleanInput | None = None,
+    x_error_unit: Unit | str | None = None,
+    yerr: _ErrorQuantityInput | RangeErrors | None = None,
+    y_minus: _ErrorQuantityInput | None = None,
+    y_plus: _ErrorQuantityInput | None = None,
+    y_lower: _ErrorQuantityInput | None = None,
+    y_upper: _ErrorQuantityInput | None = None,
+    y_lower_only: _ErrorBooleanInput | None = None,
+    y_upper_only: _ErrorBooleanInput | None = None,
+    y_error_unit: Unit | str | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+    center: Literal["point", "line", "line_points", "none"] = "point",
+    caps: Literal["theme", "none"] | float = "theme",
+    arm_order: Literal["below_center", "above_center"] = "below_center",
+    arm_color: Color | None = None,
+    arm_width: float | None = None,
+    arm_pattern: LinePattern | str | None = None,
+    cap_width: float | None = None,
+) -> Errorbar:
+    """Construct a two-dimensional Cartesian errorbar plot."""
+    plot = Errorbar._from_owner(
+        _native._PlotOwner.errorbar(
+            data,
+            x=x,
+            y=y,
+            arms=arms,
+            xerr=xerr,
+            x_minus=x_minus,
+            x_plus=x_plus,
+            x_lower=x_lower,
+            x_upper=x_upper,
+            x_lower_only=x_lower_only,
+            x_upper_only=x_upper_only,
+            x_error_unit=x_error_unit,
+            yerr=yerr,
+            y_minus=y_minus,
+            y_plus=y_plus,
+            y_lower=y_lower,
+            y_upper=y_upper,
+            y_lower_only=y_lower_only,
+            y_upper_only=y_upper_only,
+            y_error_unit=y_error_unit,
+            hue=hue,
+            group=group,
+        )
+    )
+    if center != "point":
+        plot.center(center)
+    if caps != "theme":
+        plot.caps(caps)
+    if arm_order != "below_center":
+        plot.arm_order(arm_order)
+    if arm_color is not None:
+        plot.arm_color(arm_color)
+    if arm_width is not None:
+        plot.arm_width(arm_width)
+    if arm_pattern is not None:
+        plot.arm_pattern(arm_pattern)
+    if cap_width is not None:
+        plot.cap_width(cap_width)
+    return plot
+
+
+def area(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    value: _NumericInput,
+    baseline: _BarBaselineInput | None = None,
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Area:
+    """Construct a filled area plot between `value` and a constant or per-observation baseline."""
+    plot = Area._from_owner(
+        _native._PlotOwner.area(data, x=x, value=value, hue=hue, group=group)
+    )
+    plot.orientation(orientation).interpolate(interpolate)
+    if baseline is not None:
+        plot.baseline(baseline)
+    return plot
+
+
+def ribbon(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    lower: _NumericInput,
+    upper: _NumericInput,
+    where: _BooleanInput | None = None,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Ribbon:
+    """Construct an ordered ribbon band (`lower <= upper`) with optional mask and orientation."""
+    plot = Ribbon._from_owner(
+        _native._PlotOwner.ribbon(
+            data, x=x, lower=lower, upper=upper, where=where, hue=hue, group=group,
+        )
+    )
+    plot.orientation(orientation).interpolate(interpolate)
+    return plot
+
+
+@overload
+def fill_between(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    first: _NumericInput,
+    second: _NumericInput,
+    condition: Literal["above", "below"] | None = None,
+    where: None = None,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> FillBetween: ...
+
+
+@overload
+def fill_between(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    first: _NumericInput,
+    second: _NumericInput,
+    condition: None = None,
+    where: _BooleanInput,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> FillBetween: ...
+
+
+def fill_between(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    first: _NumericInput,
+    second: _NumericInput,
+    condition: Literal["above", "below"] | None = None,
+    where: _BooleanInput | None = None,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> FillBetween:
+    """Construct a filled region between two potentially crossing curves `first` and `second`."""
+    plot = FillBetween._from_owner(
+        _native._PlotOwner.fill_between(
+            data,
+            x=x,
+            first=first,
+            second=second,
+            condition=condition,
+            where=where,
+            hue=hue,
+            group=group,
+        )
+    )
+    plot.orientation(orientation).interpolate(interpolate)
+    return plot
+
+
+def strip(
+    data: _DataSource | None = None,
+    *,
+    category: _PositionColumn,
+    value: _NumericInput,
+    position: _StripPosition | None = None,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    native_scale: bool = False,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Strip:
+    """Construct an individual-observation strip plot."""
+    plot = Strip._from_owner(
+        _native._PlotOwner.strip(data, category=category, value=value, hue=hue, group=group)
+    )
+    if native_scale:
+        plot.native_scale(True)
+    if position is not None:
+        plot.position(position)
+    plot.orientation(orientation)
+    return plot
+
+
 def qq(data: _DataSource | None = None, *, value: _NumericInput) -> Qq:
     return Qq._from_owner(_native._PlotOwner.qq(data, value=value))
 
 
+@overload
 def point_interval(
     data: _DataSource | None = None, *, category: _PositionColumn,
     estimate: _NumericInput, lower: _NumericInput, upper: _NumericInput,
     native_scale: bool = False,
+) -> PointInterval: ...
+
+
+@overload
+def point_interval(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    estimate: _NumericInput, intervals: _native.IntervalBands,
+    native_scale: bool = False,
+) -> PointInterval: ...
+
+
+def point_interval(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    estimate: _NumericInput,
+    lower: _NumericInput | None = None,
+    upper: _NumericInput | None = None,
+    intervals: _native.IntervalBands | None = None,
+    native_scale: bool = False,
 ) -> PointInterval:
+    if intervals is not None:
+        if lower is not None or upper is not None:
+            raise _native.DataError(
+                "point_interval: specify either (lower, upper) or intervals, not both"
+            )
+        return PointInterval._from_owner(_native._PlotOwner.point_interval_levels(
+            data, category=category, estimate=estimate, intervals=intervals,
+        )).native_scale(native_scale)
+    if lower is None or upper is None:
+        raise _native.DataError(
+            "point_interval: lower and upper are required unless intervals is supplied"
+        )
     return PointInterval._from_owner(_native._PlotOwner.point_interval(
         data, category=category, estimate=estimate, lower=lower, upper=upper,
     )).native_scale(native_scale)
@@ -5423,15 +7022,17 @@ def line(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     by_row_position: Literal[False] = False,
     numeric_only: Literal[False] = False,
+    gaps: _GapPolicy = "family_default",
 ) -> Line: ...
 
 
 @overload
 def line(
-    data: _DataSource | None = None, *, y: _NumericRectangle,
+    data: _DataSource | None = None, *, y: _NumericInput | _NumericRectangle,
     by_row_position: Literal[True],
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
+    gaps: _GapPolicy = "family_default",
 ) -> Line: ...
 
 
@@ -5440,6 +7041,35 @@ def line(
     data: _DataSource, *, by_row_position: Literal[True],
     numeric_only: Literal[True],
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    gaps: _GapPolicy = "family_default",
+) -> Line: ...
+
+
+@overload
+def line(
+    *,
+    function: Function | Callable[[float], float | None],
+    domain: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | Literal["host_axis"],
+    samples: int,
+) -> Line: ...
+
+
+@overload
+def line(
+    *,
+    function: Function | Callable[[float], float | None],
+    domain: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | Literal["host_axis"],
+    sampling: CurveSampling | None = None,
+) -> Line: ...
+
+
+@overload
+def line(
+    data: _DataSource | None = None,
+    *,
+    function: Function | Callable[[float], float | None],
+    nodes: _NumericInput,
+    sampling: CurveSampling | None = None,
 ) -> Line: ...
 
 
@@ -5449,11 +7079,49 @@ def line(
     y: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     by_row_position: bool = False, numeric_only: bool = False,
+    gaps: _GapPolicy = "family_default",
+    function: Function | Callable[[float], float | None] | None = None,
+    domain: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | Literal["host_axis"] | None = None,
+    nodes: _NumericInput | None = None,
+    samples: int | None = None,
+    sampling: CurveSampling | None = None,
 ) -> Line:
+    if (
+        function is not None
+        or domain is not None
+        or nodes is not None
+        or samples is not None
+        or sampling is not None
+    ):
+        if function is None:
+            raise TypeError("line() function mode requires function=")
+        if (
+            x is not _UNSET
+            or y is not _UNSET
+            or hue is not None
+            or group is not None
+            or by_row_position
+            or numeric_only
+            or gaps != "family_default"
+        ):
+            raise TypeError(
+                "line() function mode is mutually exclusive with x, y, hue, group, "
+                "by_row_position, numeric_only, and gaps"
+            )
+        return Line._from_owner(
+            _native._PlotOwner.line_function(
+                data,
+                function=function,
+                domain=domain,
+                nodes=nodes,
+                samples=samples,
+                sampling=sampling,
+            )
+        )
     return Line._from_owner(_native._PlotOwner.line(
         data, x=x, y=y, hue=hue, group=group, by_row_position=by_row_position,
         numeric_only=numeric_only, unset=_UNSET,
-    ))
+    )).gaps(gaps)
 
 
 def step(
@@ -5551,19 +7219,149 @@ def summary_line(
 def trajectory(
     data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
     y: _NumericInput, group: _CategoryInput, hue: _CategoryInput | None = None,
+    gaps: _GapPolicy = "family_default",
 ) -> Trajectory:
     return Trajectory._from_owner(_native._PlotOwner.trajectory(
         data, x=x, y=y, group=group, hue=hue,
-    ))
+    )).gaps(gaps)
 
 
+@overload
 def line_path(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
     group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    gaps: _GapPolicy = "family_default",
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    data: _DataSource | None = None, *,
+    x_columns: _NumericRectangle, y_columns: _NumericRectangle | _NumericColumnInput,
+    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    data: _DataSource | None = None, *,
+    x_columns: _NumericColumnInput, y_columns: _NumericRectangle,
+    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    *, series: Iterable[tuple[RawKey, _NumericInput, _NumericInput] | tuple[RawKey, _DataSource, _NumericInput, _NumericInput]],
+    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    *,
+    function: ParametricFunction
+    | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
+    | Callable[[float], tuple[float, float] | None],
+    parameter: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain,
+    samples: int,
+    periodic: bool = False,
+    parameter_unit: Unit | str | None = None,
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    *,
+    function: ParametricFunction
+    | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
+    | Callable[[float], tuple[float, float] | None],
+    parameter: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain,
+    sampling: CurveSampling | None = None,
+    periodic: bool = False,
+    parameter_unit: Unit | str | None = None,
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    data: _DataSource | None = None,
+    *,
+    function: ParametricFunction
+    | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
+    | Callable[[float], tuple[float, float] | None],
+    nodes: _NumericInput,
+    sampling: CurveSampling | None = None,
+    periodic: bool = False,
+    parameter_unit: Unit | str | None = None,
+) -> LinePath: ...
+
+
+def line_path(
+    data: _DataSource | None = None, *, x: _NumericInput | None = None, y: _NumericInput | None = None,
+    x_columns: _NumericRectangle | _NumericColumnInput | None = None,
+    y_columns: _NumericRectangle | _NumericColumnInput | None = None,
+    series: object = None, group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    gaps: _GapPolicy = "family_default",
+    function: ParametricFunction
+    | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
+    | Callable[[float], tuple[float, float] | None]
+    | None = None,
+    parameter: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | None = None,
+    nodes: _NumericInput | None = None,
+    samples: int | None = None,
+    sampling: CurveSampling | None = None,
+    periodic: bool = False,
+    parameter_unit: Unit | str | None = None,
 ) -> LinePath:
+    """Connect rows in source order, optionally in independent keyed series, or sample a 2D parametric curve."""
+    if (
+        function is not None
+        or parameter is not None
+        or nodes is not None
+        or samples is not None
+        or sampling is not None
+        or periodic
+        or parameter_unit is not None
+    ):
+        if function is None:
+            raise TypeError("line_path() function mode requires function=")
+        if (
+            x is not None
+            or y is not None
+            or x_columns is not None
+            or y_columns is not None
+            or series is not None
+            or group is not None
+            or hue is not None
+            or gaps != "family_default"
+        ):
+            raise TypeError(
+                "line_path() function mode is mutually exclusive with x, y, x_columns, "
+                "y_columns, series, group, hue, and gaps"
+            )
+        return LinePath._from_owner(
+            _native._PlotOwner.line_path_function(
+                data,
+                function=function,
+                parameter=parameter,
+                nodes=nodes,
+                samples=samples,
+                sampling=sampling,
+                periodic=periodic,
+                parameter_unit=parameter_unit,
+            )
+        )
+    if x_columns is not None or y_columns is not None:
+        if (x_columns is None or y_columns is None or x is not None or y is not None
+                or series is not None or group is not None):
+            raise TypeError("line_path requires both x_columns and y_columns, without x, y, series or group")
+        return LinePath._from_owner(_native._PlotOwner.line_path_columns(
+            data, x=x_columns, y=y_columns, hue=hue,
+        )).gaps(gaps)
     return LinePath._from_owner(_native._PlotOwner.line_path(
-        data, x=x, y=y, group=group, hue=hue,
-    ))
+        data, x=x, y=y, series=series, group=group, hue=hue,
+    )).gaps(gaps)
 
 
 def interaction(
@@ -6070,6 +7868,50 @@ def boxplot(
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
     native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
+) -> Boxplot: ...
+
+
+@overload
+def boxplot(
+    *, summary: BoxSummary,
+    native_scale: bool = False,
+    notch: Literal["none", "supplied"] | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
+) -> Boxplot: ...
+
+
+@overload
+def boxplot(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    q1: _NumericInput, median: _NumericInput, q3: _NumericInput,
+    low: _NumericInput, high: _NumericInput,
+    series: _CategoryInput | None = None,
+    mean: _NumericInput | None = None,
+    notch_lower: _NumericInput | None = None,
+    notch_upper: _NumericInput | None = None,
+    lower_fence: _NumericInput | None = None,
+    upper_fence: _NumericInput | None = None,
+    native_scale: bool = False,
+    notch: Literal["none", "supplied"] | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot: ...
 
 
@@ -6079,6 +7921,18 @@ def boxplot(
     by_column_name: Literal[True], series: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
     native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot: ...
 
 
@@ -6087,21 +7941,284 @@ def boxplot(
     data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
     series: _CategoryInput | None = None,
     native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
+) -> Boxplot: ...
+
+
+@overload
+def boxplot(
+    *, sample_sets: _SampleSets,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot: ...
 
 
 def boxplot(
     data: _DataSource | None = None, *,
+    sample_sets: _SampleSets | None = None,
     category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
+    summary: BoxSummary | None = None,
+    q1: object = _UNSET,
+    median: object = _UNSET,
+    q3: object = _UNSET,
+    low: object = _UNSET,
+    high: object = _UNSET,
+    mean: _NumericInput | None = None,
+    notch_lower: _NumericInput | None = None,
+    notch_upper: _NumericInput | None = None,
+    lower_fence: _NumericInput | None = None,
+    upper_fence: _NumericInput | None = None,
     native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap", "supplied"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot:
-    return Boxplot._from_owner(_native._PlotOwner.boxplot(
-        data, category=category, value=value, series=series,
-        by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
-    )).native_scale(native_scale)
+    has_summary_cols = any(col is not _UNSET for col in (q1, median, q3, low, high))
+    has_summary_aux = any(
+        col is not None for col in (mean, notch_lower, notch_upper, lower_fence, upper_fence)
+    )
+    if not show_fliers and fliers is not None and fliers != "none":
+        raise ValueError(
+            f"boxplot: show_fliers=False conflicts with fliers={fliers!r}; "
+            "pass fliers='none' or omit show_fliers=False"
+        )
+    if sample_sets is not None and (
+        data is not None or category is not _UNSET or value is not _UNSET
+        or by_column_name or numeric_only or summary is not None or has_summary_cols
+    ):
+        raise TypeError("sample_sets supplies both categories and observations")
+    if summary is not None:
+        if (
+            data is not None
+            or category is not _UNSET
+            or value is not _UNSET
+            or series is not None
+            or by_column_name
+            or numeric_only
+            or has_summary_cols
+            or has_summary_aux
+        ):
+            raise ValueError(
+                "boxplot(summary=...) does not accept data, category, value, series, "
+                "by_column_name, numeric_only, or flat summary column arguments"
+            )
+        if quartile_method != "linear" or whiskers != "iqr" or auto_range:
+            raise ValueError(
+                "boxplot(summary=...) does not accept sample quartile_method, whiskers, or auto_range"
+            )
+        if notch in ("asymptotic", "bootstrap") or notch_seed is not None or notch_resamples != 1000:
+            raise ValueError(
+                "boxplot(summary=...) does not estimate asymptotic or bootstrap notches; "
+                "attach BoxSummary.notches and use notch='supplied' or notch='none'"
+            )
+        plot = Boxplot._from_owner(_native._PlotOwner.boxplot_summary(summary))
+    elif has_summary_cols:
+        if value is not _UNSET or by_column_name or numeric_only:
+            raise ValueError(
+                "boxplot summary columns do not accept value, by_column_name, or numeric_only"
+            )
+        if quartile_method != "linear" or whiskers != "iqr" or auto_range:
+            raise ValueError(
+                "boxplot summary columns do not accept sample quartile_method, whiskers, or auto_range"
+            )
+        if notch in ("asymptotic", "bootstrap") or notch_seed is not None or notch_resamples != 1000:
+            raise ValueError(
+                "boxplot summary columns do not estimate asymptotic or bootstrap notches; "
+                "supply notch_lower/notch_upper and use notch='supplied' or notch='none'"
+            )
+        if any(col is _UNSET for col in (category, q1, median, q3, low, high)):
+            raise ValueError(
+                "boxplot summary columns require category, q1, median, q3, low, and high"
+            )
+        plot = Boxplot._from_owner(_native._PlotOwner.boxplot_summary_data(
+            data, category=category, q1=q1, median=median, q3=q3, low=low, high=high,
+            series=series, mean=mean, notch_lower=notch_lower, notch_upper=notch_upper,
+            lower_fence=lower_fence, upper_fence=upper_fence,
+        ))
+    else:
+        if has_summary_aux:
+            raise ValueError(
+                "boxplot sample mode does not accept summary-only column arguments "
+                "(mean, notch_lower, notch_upper, lower_fence, upper_fence)"
+            )
+        if sample_sets is not None:
+            plot = Boxplot._from_owner(_native._PlotOwner.boxplot_sample_sets(sample_sets))
+            if series is not None:
+                plot.series(series)
+        else:
+            plot = Boxplot._from_owner(_native._PlotOwner.boxplot(
+                data, category=category, value=value, series=series,
+                by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
+            ))
+        if quartile_method != "linear":
+            plot.quartile_method(quartile_method)
+        if whiskers != "iqr":
+            plot.whiskers(whiskers)
+        if auto_range:
+            plot.auto_range(True)
+    plot.native_scale(native_scale)
+    if notch is not None:
+        plot.notch(notch, resamples=notch_resamples, seed=notch_seed)
+    if show_means:
+        plot.show_means(True)
+    if mean_style != "point":
+        plot.mean_style(mean_style)
+    if fliers is not None:
+        plot.fliers(fliers)
+    elif not show_fliers:
+        plot.show_fliers(False)
+    return plot
+
+
+@overload
+def boxenplot(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    value: _NumericInput | _NumericRectangle,
+    series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
+    numeric_only: Literal[False] = False,
+    native_scale: bool = False,
+    k_depth: Literal["tukey", "full", "proportion", "trustworthy"] | int = "tukey",
+    outlier_prop: float | None = None,
+    trust_alpha: float | None = None,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+@overload
+def boxenplot(
+    *, summary: LetterValues,
+    native_scale: bool = False,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+@overload
+def boxenplot(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    level: Sequence[LetterLevel | tuple[float, float]] | str,
+    lower: _NumericInput, upper: _NumericInput, median: _NumericInput,
+    native_scale: bool = False,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+@overload
+def boxenplot(
+    data: _DataSource | None = None, *, value: _NumericRectangle,
+    by_column_name: Literal[True], series: _CategoryInput | None = None,
+    numeric_only: Literal[False] = False,
+    native_scale: bool = False,
+    k_depth: Literal["tukey", "full", "proportion", "trustworthy"] | int = "tukey",
+    outlier_prop: float | None = None,
+    trust_alpha: float | None = None,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+@overload
+def boxenplot(
+    data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+    k_depth: Literal["tukey", "full", "proportion", "trustworthy"] | int = "tukey",
+    outlier_prop: float | None = None,
+    trust_alpha: float | None = None,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+def boxenplot(
+    data: _DataSource | None = None, *,
+    category: object = _UNSET,
+    value: object = _UNSET,
+    series: _CategoryInput | None = None, by_column_name: bool = False,
+    numeric_only: bool = False,
+    summary: LetterValues | None = None,
+    level: object = _UNSET,
+    lower: object = _UNSET,
+    upper: object = _UNSET,
+    median: object = _UNSET,
+    native_scale: bool = False,
+    k_depth: object = _UNSET,
+    outlier_prop: float | None = None,
+    trust_alpha: float | None = None,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot:
+    has_summary_cols = any(col is not _UNSET for col in (level, lower, upper, median))
+    has_sample_depth = k_depth is not _UNSET or outlier_prop is not None or trust_alpha is not None
+    if (summary is not None or has_summary_cols) and (series is not None or by_column_name or numeric_only):
+        raise ValueError("boxenplot summaries do not accept series, by_column_name, or numeric_only; supply series in LetterValues")
+    if summary is not None:
+        if data is not None or category is not _UNSET or value is not _UNSET or has_summary_cols:
+            raise ValueError("boxenplot(summary=...) does not accept raw sample or flat summary column arguments")
+        if has_sample_depth:
+            raise ValueError("boxenplot(summary=...) does not accept sample k_depth, outlier_prop, or trust_alpha")
+        plot = Boxenplot._from_owner(_native._PlotOwner.boxenplot_summary(summary))
+    elif has_summary_cols:
+        if value is not _UNSET:
+            raise ValueError("boxenplot summary columns do not accept value")
+        if has_sample_depth:
+            raise ValueError("boxenplot summary columns do not accept sample k_depth, outlier_prop, or trust_alpha")
+        if any(col is _UNSET for col in (category, level, lower, upper, median)):
+            raise ValueError("boxenplot summary columns require category, level, lower, upper, and median")
+        plot = Boxenplot._from_owner(_native._PlotOwner.boxenplot_summary_data(
+            data, category=category, level=level, lower=lower, upper=upper, median=median,
+        ))
+    else:
+        plot = Boxenplot._from_owner(_native._PlotOwner.boxenplot(
+            data, category=category, value=value, series=series,
+            by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
+        ))
+        if has_sample_depth:
+            depth = "tukey" if k_depth is _UNSET else cast('Literal["tukey", "full", "proportion", "trustworthy"] | int', k_depth)
+            plot.k_depth(depth, outlier_prop=outlier_prop, trust_alpha=trust_alpha)
+    plot.native_scale(native_scale)
+    if width_method != "exponential":
+        plot.width_method(width_method)
+    if not show_fliers:
+        plot.show_fliers(False)
+    return plot
 
 
 @overload
@@ -6178,8 +8295,24 @@ def violin(
 ) -> Violin: ...
 
 
+@overload
+def violin(
+    *, sample_sets: _SampleSets,
+    series: _CategoryInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
+) -> Violin: ...
+
+
 def violin(
     data: _DataSource | None = None, *,
+    sample_sets: _SampleSets | None = None,
     category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
@@ -6196,7 +8329,16 @@ def violin(
     orientation: Literal["vertical", "horizontal"] = "vertical",
     gap: float = 0.0,
 ) -> Violin:
-    if curves is not None:
+    if sample_sets is not None:
+        if (data is not None or category is not _UNSET or value is not _UNSET
+                or by_column_name or numeric_only or curves is not None
+                or coordinate is not _UNSET or density is not _UNSET):
+            raise TypeError("sample_sets supplies both categories and observations")
+        plot = Violin._from_owner(_native._PlotOwner.violin_sample_sets(sample_sets))
+        if series is not None:
+            plot.series(series)
+        plot.kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    elif curves is not None:
         plot = Violin._from_owner(_native._PlotOwner.violin_curves(curves))
     elif coordinate is not _UNSET or density is not _UNSET:
         if coordinate is _UNSET or density is _UNSET or category is _UNSET:
@@ -6220,6 +8362,85 @@ def violin(
         plot.orientation(orientation)
     if gap != 0.0:
         plot.gap(gap)
+    return plot
+
+
+@overload
+def ridgeline(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    value: _NumericInput,
+    series: _CategoryInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
+    overlap: float = 0.5,
+    normalization: Literal["width", "area", "count"] = "area",
+) -> Ridgeline: ...
+
+
+@overload
+def ridgeline(
+    *, curves: DensityProfiles,
+    native_scale: bool = False,
+    overlap: float = 0.5,
+    normalization: Literal["width", "area", "count"] = "area",
+) -> Ridgeline: ...
+
+
+@overload
+def ridgeline(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    coordinate: _NumericInput, density: _NumericInput,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+    overlap: float = 0.5,
+    normalization: Literal["width", "area", "count"] = "area",
+) -> Ridgeline: ...
+
+
+def ridgeline(
+    data: _DataSource | None = None, *,
+    category: _PositionColumn = _NO_BAR_VALUE,
+    value: _NumericInput = _NO_BAR_VALUE,
+    series: _CategoryInput | None = None,
+    curves: DensityProfiles | None = None,
+    coordinate: _NumericInput = _NO_BAR_VALUE,
+    density: _NumericInput = _NO_BAR_VALUE,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
+    overlap: float = 0.5,
+    normalization: Literal["width", "area", "count"] = "area",
+) -> Ridgeline:
+    if curves is not None:
+        if (data is not None or category is not _UNSET or value is not _UNSET
+                or series is not None or coordinate is not _UNSET or density is not _UNSET):
+            raise TypeError("curves supplies complete DensityProfiles and cannot be combined with column inputs")
+        if kernel != "gaussian" or bandwidth != "scott" or adjust != 1.0:
+            raise ValueError("ridgeline curves: supplied density profiles do not accept kernel, bandwidth, or adjust")
+        plot = Ridgeline._from_owner(_native._PlotOwner.ridgeline_curves(curves))
+    elif coordinate is not _UNSET or density is not _UNSET:
+        if value is not _UNSET:
+            raise TypeError("ridgeline curve input (coordinate/density) cannot be combined with value")
+        if coordinate is _UNSET or density is _UNSET or category is _UNSET:
+            raise ValueError("ridgeline curve input requires category, coordinate, and density")
+        if kernel != "gaussian" or bandwidth != "scott" or adjust != 1.0:
+            raise ValueError("ridgeline curves: supplied density profiles do not accept kernel, bandwidth, or adjust")
+        plot = Ridgeline._from_owner(_native._PlotOwner.ridgeline_curves_data(
+            data, category=category, coordinate=coordinate, density=density, series=series,
+        ))
+    else:
+        if category is _UNSET or value is _UNSET:
+            raise TypeError("ridgeline requires category and value, curves, or category/coordinate/density")
+        plot = Ridgeline._from_owner(_native._PlotOwner.ridgeline(
+            data, category=category, value=value, series=series,
+        )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    if native_scale:
+        plot.native_scale(True)
+    if overlap != 0.5:
+        plot.overlap(overlap)
+    if normalization != "area":
+        plot.normalization(normalization)
     return plot
 
 

@@ -455,8 +455,9 @@ pub trait AxisInput: sealed::Sealed {
             .repeat_rows(copies)
             .map_err(|error| binding(role, error.to_string()))
     }
-    /// Bind one bar-matrix axis while preserving exact original keys.
-    fn bind_matrix_axis(
+    /// Preserve original keys on a grouping axis. When `keys_only` is false,
+    /// primitive floats can also serve as physical positions.
+    fn bind_key_axis(
         self,
         source: Option<&dyn ArraySource>,
         role: &'static str,
@@ -475,6 +476,16 @@ impl AxisInput for usize {
         role: &'static str,
     ) -> BindingResult<AxisValues> {
         crate::source::lookup(source, self, role)?.axis_column(self, role)
+    }
+    fn bind_key_axis(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues> {
+        let source = crate::source::lookup(source, self, role)?;
+        let name = crate::source::identity(Some(source), self, role)?;
+        source.key_axis_column(self, role, &name, keys_only)
     }
     fn bind_axis_repeated(
         self,
@@ -496,19 +507,20 @@ impl AxisInput for usize {
             .map_err(|error| binding(role, error.to_string()))
     }
 }
-fn axis<T: ArrayElement>(
+fn named_axis<T: ArrayElement>(
     values: ArrayView1<'_, T>,
     present: Option<ArrayView1<'_, bool>>,
     role: &'static str,
+    name: &str,
 ) -> BindingResult<AxisValues> {
     if T::NUMERIC {
         Ok(AxisValues::Numeric(NumericValues::nullable(
-            role,
+            name,
             crate::snapshot::values(values, present, ArrayElement::numeric, role)?,
         )))
     } else if T::CATEGORY {
         Ok(AxisValues::Category(CategoryValues::nullable(
-            role,
+            name,
             crate::snapshot::values(
                 values,
                 present,
@@ -520,40 +532,20 @@ fn axis<T: ArrayElement>(
         Err(unsupported::<T>(role))
     }
 }
-fn matrix_keys<T: ArrayElement>(
+pub(crate) fn key_axis<T: ArrayElement>(
     values: ArrayView1<'_, T>,
     present: Option<ArrayView1<'_, bool>>,
     role: &'static str,
-) -> BindingResult<AxisValues> {
-    let keys = (0..values.len())
-        .map(|index| {
-            if present.as_ref().is_some_and(|present| !present[index]) {
-                return Ok(None);
-            }
-            let value = values[index]
-                .recipe_key()
-                .ok_or_else(|| binding(role, "unsupported matrix key element"))?;
-            Ok(Some(value))
-        })
-        .collect::<BindingResult<Vec<_>>>()?;
-    crate::data::RawKeyValues::nullable(role, keys)
-        .map(AxisValues::Keys)
-        .map_err(|error| binding(role, error.to_string()))
-}
-
-fn matrix_axis<T: ArrayElement>(
-    values: ArrayView1<'_, T>,
-    present: Option<ArrayView1<'_, bool>>,
-    role: &'static str,
+    name: &str,
     keys_only: bool,
 ) -> BindingResult<AxisValues> {
-    if T::CATEGORY {
-        return axis(values, present, role);
+    if !T::CATEGORY && (T::ID || T::BOOLEAN || keys_only) {
+        let keys = crate::snapshot::values(values, present, ArrayElement::recipe_key, role)?;
+        return Ok(AxisValues::Keys(crate::data::RawKeyValues::nullable(
+            name, keys,
+        )?));
     }
-    if T::ID || T::BOOLEAN || keys_only {
-        return matrix_keys(values, present, role);
-    }
-    axis(values, present, role)
+    named_axis(values, present, role, name)
 }
 
 impl<T: ArrayElement> AxisInput for ArrayView1<'_, T> {
@@ -562,15 +554,15 @@ impl<T: ArrayElement> AxisInput for ArrayView1<'_, T> {
         _: Option<&dyn ArraySource>,
         role: &'static str,
     ) -> BindingResult<AxisValues> {
-        axis(self, None, role)
+        named_axis(self, None, role, role)
     }
-    fn bind_matrix_axis(
+    fn bind_key_axis(
         self,
         _: Option<&dyn ArraySource>,
         role: &'static str,
         keys_only: bool,
     ) -> BindingResult<AxisValues> {
-        matrix_axis(self, None, role, keys_only)
+        key_axis(self, None, role, role, keys_only)
     }
 }
 impl<T: ArrayElement> AxisInput for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
@@ -579,15 +571,15 @@ impl<T: ArrayElement> AxisInput for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
         _: Option<&dyn ArraySource>,
         role: &'static str,
     ) -> BindingResult<AxisValues> {
-        axis(self.0, Some(self.1), role)
+        named_axis(self.0, Some(self.1), role, role)
     }
-    fn bind_matrix_axis(
+    fn bind_key_axis(
         self,
         _: Option<&dyn ArraySource>,
         role: &'static str,
         keys_only: bool,
     ) -> BindingResult<AxisValues> {
-        matrix_axis(self.0, Some(self.1), role, keys_only)
+        key_axis(self.0, Some(self.1), role, role, keys_only)
     }
 }
 impl AxisInput for AxisValues {
@@ -638,14 +630,6 @@ impl AxisInput for crate::data::RawKeyValues {
         _: Option<&dyn ArraySource>,
         _: &'static str,
         _: usize,
-    ) -> BindingResult<AxisValues> {
-        Ok(AxisValues::Keys(self))
-    }
-    fn bind_matrix_axis(
-        self,
-        _: Option<&dyn ArraySource>,
-        _: &'static str,
-        _: bool,
     ) -> BindingResult<AxisValues> {
         Ok(AxisValues::Keys(self))
     }
@@ -964,37 +948,14 @@ macro_rules! one_series {
 }
 one_series!(ArrayView1<'_, T>);
 one_series!((ArrayView1<'_, T>, ArrayView1<'_, bool>));
-macro_rules! matrix_series {
-    ($ty:ty) => {
-        impl<T: ArrayElement> NumericSeriesInput for $ty {
-            fn bind_series(
-                self,
-                source: Option<&dyn ArraySource>,
-                role: &'static str,
-            ) -> BindingResult<SeriesBinding> {
-                multiple(self.bind_columns(source)?, true, role)
-            }
-        }
-    };
-}
-matrix_series!(ArrayView2<'_, T>);
-matrix_series!((ArrayView2<'_, T>, ArrayView2<'_, bool>));
-impl NumericSeriesInput for &[usize] {
+impl<T: ColumnsInput> NumericSeriesInput for T {
     fn bind_series(
         self,
         source: Option<&dyn ArraySource>,
         role: &'static str,
     ) -> BindingResult<SeriesBinding> {
-        multiple(self.bind_columns(source)?, false, role)
-    }
-}
-impl<const N: usize> NumericSeriesInput for [usize; N] {
-    fn bind_series(
-        self,
-        source: Option<&dyn ArraySource>,
-        role: &'static str,
-    ) -> BindingResult<SeriesBinding> {
-        multiple(self.bind_columns(source)?, false, role)
+        let local = self.local_identities();
+        multiple(self.bind_columns(source)?, local, role)
     }
 }
 

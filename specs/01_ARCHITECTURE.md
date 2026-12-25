@@ -115,7 +115,7 @@ edits separate them without live external child aliases. Plot Clone shares nativ
 values/Theme but may copy text, ticks and layer vectors; no general constant-cost
 configuration-copy claim is made.
 
-There are 31 scientific families, the general 2D `Drawing` family, and
+There are 42 scientific families, the general 2D `Drawing` family, and
 the layout-only `Table` family. Matrix owns a native variable grid. Table,
 Matrix and Marginal are Canvas-admissible but not generic-facetable. The other families
 retain their sealed capabilities and data-dependent restrictions. A Canvas
@@ -426,6 +426,16 @@ A clone retains its own declarations and child snapshots.
   versioned JSON Schema and commented task templates. A CompositionPlan retains
   independently ordered placement steps while its editable native base remains
   an ordinary figure.
+- Univariate function lines (`Plot::line_function`) and 2D parametric curves
+  (`Plot::line_path_function`) extend `PlotKind::Line` and `PlotKind::LinePath`
+  without introducing a new `PlotKind`. Construction never evaluates callbacks;
+  each scientific preparation evaluates once under the active operation and
+  shares its `SampleResult` across `render_with_results()`, while frozen `Output`
+  replay performs zero evaluations. Sampled vertices are not observation records
+  and never fabricate `SourceRows`. Portable recipes serialize native
+  mathematical `Function` declarations and composed parametric curves with zero
+  data bindings (or rebind explicit `nodes`), and explicitly reject arbitrary
+  closures naming the offending `function` field.
 
 ## Validation And Failure
 

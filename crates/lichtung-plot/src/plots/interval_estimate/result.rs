@@ -5,10 +5,14 @@ use crate::{
     data::{DataPayload, DataRole, KeyValues, PlotData, SourceMembers, SourceRows},
     elements::ElementRef,
     plots::PlotKind,
-    stats::{results::StatDomainInput, StatResult, SummaryField},
-    Result,
+    stats::{results::StatDomainInput, IntervalField, StatResult, SummaryField},
+    NumericValues, Result,
 };
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "constructs summary and optional multi-level interval domains in one aligned pass"
+)]
 fn result_for_slots(
     chart: &PlotDescription,
     owner: &ElementRef,
@@ -86,16 +90,90 @@ fn result_for_slots(
         })
         .transpose()?;
     let domain_keys = crate::stats::results::result_keys(&columns, &[SummaryField::X.into()])?;
-    StatResult::from_domains(
-        owner,
-        [StatDomainInput {
-            columns,
-            members,
-            group: None,
-            keys: Some(domain_keys),
-            rows,
-        }],
-    )
+    let summary_domain = StatDomainInput {
+        columns,
+        members,
+        group: None,
+        keys: Some(domain_keys),
+        rows,
+    };
+    if let Some(bands) = chart.interval_bands() {
+        let levels = bands.level_values()?;
+        let interval_sources = crate::data::IntervalSources::new(&originals, bands)?;
+        let mut iv_slots = Vec::new();
+        let mut iv_levels = Vec::new();
+        let mut iv_lowers = Vec::new();
+        let mut iv_uppers = Vec::new();
+        let mut iv_members = Vec::new();
+        let statuses = chart.estimate_status_values();
+        for &slot in slots {
+            if statuses.is_some_and(|s| s[slot] == crate::spec::EstimateStatus::NotEstimable) {
+                continue;
+            }
+            for (li, &level) in levels.iter().enumerate() {
+                if let Some((lo, hi)) = bands.bounds_at(li, slot).flatten() {
+                    crate::data::source::reserve_source(&mut iv_slots, 1)?;
+                    crate::data::source::reserve_source(&mut iv_levels, 1)?;
+                    crate::data::source::reserve_source(&mut iv_lowers, 1)?;
+                    crate::data::source::reserve_source(&mut iv_uppers, 1)?;
+                    crate::data::source::reserve_source(&mut iv_members, 1)?;
+                    iv_slots.push(slot);
+                    iv_levels.push(level);
+                    iv_lowers.push(lo);
+                    iv_uppers.push(hi);
+                    iv_members.push(Some(interval_sources.members(li, &[slot])?));
+                }
+            }
+        }
+        let iv_category = if let Some((positions, _)) = chart.input_ref().positions() {
+            crate::stats::select_axis(positions.values(), &iv_slots)?
+        } else {
+            let categories = chart
+                .automatic_axis_category_values(chart.kind(), false)
+                .expect("actual estimate position");
+            match categories.select(&iv_slots)?.key_values() {
+                KeyValues::Strings(values) => DataPayload::Category(values),
+                KeyValues::Raw(values) => DataPayload::RawKeys(values),
+            }
+        };
+        let mut lower_col = NumericValues::new("lower", iv_lowers);
+        let mut upper_col = NumericValues::new("upper", iv_uppers);
+        let effective_unit = bands
+            .get_unit()
+            .cloned()
+            .or_else(|| chart.source_unit(0).cloned());
+        if let Some(unit) = effective_unit {
+            lower_col = lower_col.unit(unit.clone())?;
+            upper_col = upper_col.unit(unit)?;
+        }
+        let iv_columns = vec![
+            (IntervalField::X.into(), iv_category),
+            (
+                IntervalField::Level.into(),
+                DataPayload::Numeric(NumericValues::new("level", iv_levels)),
+            ),
+            (IntervalField::Lower.into(), DataPayload::Numeric(lower_col)),
+            (IntervalField::Upper.into(), DataPayload::Numeric(upper_col)),
+        ];
+        let iv_keys = crate::stats::results::result_keys(
+            &iv_columns,
+            &[IntervalField::X.into(), IntervalField::Level.into()],
+        )?;
+        return StatResult::from_domains(
+            owner,
+            [
+                summary_domain,
+                StatDomainInput {
+                    columns: iv_columns,
+                    members: iv_members,
+                    group: None,
+                    keys: Some(iv_keys),
+                    rows: None,
+                },
+            ],
+        );
+    }
+    StatResult::from_domains(owner, [summary_domain])
 }
 
 impl super::PreparedEstimate {

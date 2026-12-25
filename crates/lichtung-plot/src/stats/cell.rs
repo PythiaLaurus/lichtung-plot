@@ -221,6 +221,32 @@ fn central_quantiles(values: &[f64], level: f64) -> Result<(f64, f64), Error> {
     }
 }
 
+pub(crate) fn bootstrap_median(
+    values: &[f64],
+    resamples: usize,
+    seed: u64,
+    keys: CellKey<'_>,
+) -> Result<(f64, f64), Error> {
+    if values.is_empty() {
+        return Err(stat_error("cannot bootstrap median from no observations"));
+    }
+    if resamples == 0 {
+        return Err(stat_error("bootstrap resamples must be positive"));
+    }
+    if resamples > weighted::MAX_DRAWS
+        || resamples.saturating_mul(values.len()) > weighted::MAX_DRAWS
+    {
+        return Err(stat_error(
+            "bootstrap exceeds its observation budget; reduce resamples or choose an asymptotic notch",
+        ));
+    }
+    if values.len() == 1 {
+        return Ok((values[0], values[0]));
+    }
+    let seed = keys.seed(seed)?;
+    percentile_bootstrap(values, None, 0.95, resamples, seed, &Summary::Median, None)
+}
+
 fn percentile_bootstrap(
     values: &[f64],
     units: Option<&[&[u8]]>,
@@ -279,7 +305,10 @@ fn percentile_bootstrap(
             if view.is_some() {
                 reserve_source(&mut indices, unit.len())?;
             }
-            for _ in 0..unit.len() {
+            for draw_idx in 0..unit.len() {
+                if draw_idx.is_multiple_of(1024) {
+                    crate::operation::checkpoint()?;
+                }
                 let slot = unit[rng.index(unit.len())?];
                 sample.push(values[slot]);
                 if view.is_some() {

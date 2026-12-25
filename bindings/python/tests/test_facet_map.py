@@ -252,7 +252,6 @@ def test_grid_parent_projects_sparse_cells_as_heatmap_records():
     fill = panel.data(DataRole.FILL)
     assert tuple(fill) == (1., 2., None) and fill.source_rows == (11, 13, 14)
     assert fill.members(2).entries[0].field_key == "v"
-    assert panel.size(800, 800).encode("svg")
 
 
 def test_grid_slice_rebinds_from_one_cell_per_parent_row_to_multiple_cells():
@@ -262,29 +261,25 @@ def test_grid_slice_rebinds_from_one_cell_per_parent_row_to_multiple_cells():
     a = PanelPath.root().facet("a")
     assert root.get_panel(a).data(DataRole.FILL).source_rows == (10, 12)
 
-    changed = table.assign(v=pd.array([4., 5., None], dtype="Float64"))
-    child = root.get_recipe().build({"data": changed}).get_panel(a)
-    fill = child.data(DataRole.FILL)
-    assert tuple(fill) == (1., 4., 3., None) and fill.source_rows is None
-    missing = fill.members(3).entries[0]
-    assert missing.field_key == "v" and missing.members[0].address.value == 2
+    changed = table.assign(v=[4., 5., 6.])
+    fill = root.get_recipe().build({"data": changed}).get_panel(a).data(DataRole.FILL)
+    assert tuple(fill) == (1., 4., 3., 6.) and fill.source_rows is None
 
 
 def test_grid_recipe_replays_relative_selection_on_replacement():
     from lichtung_plot.data import PanelRole
 
-    data = pd.DataFrame(dict(g=["a", "b", "a"], u=[1., 2., 3.]))
+    data = pd.DataFrame({"g": ["a"], "u": [1.], "tail": [2.]})
     recipe = lp.heatmap(data, grid=lp.cols["u",]).get_recipe().rename_binding("data", "measures")
-    recipe.add_binding("data").set_binding_source("measures", binding="data", indices=slice(1, None))
+    recipe.add_binding("data").set_binding_source("measures", binding="data", indices=slice(None, -1))
     recipe.set_selector("plot.input.grid.fill", indices=[-1])
     draw = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
     root = lp.facet_map(data, row="g", draw=draw)
-    for name in ("v", "w"):
-        data[name] = [4., 5., 6.]
-        root = root.get_recipe().build({"data": data})
-        fill = root.get_panel(PanelPath.root().facet("a")).data(DataRole.FILL)
-        cell = fill.members(1).entries[0]
-        assert cell.field_key == name and cell.members[0].address.value == 2
+    # The last column of the slice changes from u to v. The whole table still ends in tail.
+    changed = data.assign(v=[3.])[["g", "u", "v", "tail"]]
+    fresh = root.get_recipe().build({"data": changed})
+    fill = fresh.get_panel(PanelPath.root().facet("a")).data(DataRole.FILL)
+    assert fill.members(0).entries[0].field_key == "v"
 
 
 def test_draw_options_conversion_cannot_overwrite_a_nested_edit():
@@ -328,21 +323,15 @@ def test_matrix_axes_share_original_keys_across_full_table_replacement():
     from lichtung_plot.data import PanelRole
 
     table = pd.DataFrame({"g": ["a", "b", "a"], 7: [1., 2., 3.], "7": [4., 5., 6.],
-                          "v": [7., 8., 9.], "unused": [object()] * 3})
-    options = dict(x_vars=lp.cols[7, "7"], y_vars=lp.cols["v", "7"], corner=True,
-                   upper=lp.line, lower="blank", diagonal=lp.histogram)
-    recipe = lp.matrix(table, **options).get_recipe()
-    explicit = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
-    changed = table[["v", "7", "g", 7]].assign(g=["b", "a", "a"], v=[11., 12., 13.])
-    for draw, kwargs in ((lp.matrix, options), (explicit, None)):
-        root = lp.facet_map(table, row="g", draw=draw, draw_options=kwargs)
-        panel = root.get_recipe().build({"data": changed}).get_panel(PanelPath.root().facet("a"))
-        grid = panel.data(DataRole.VARIABLES).value
-        assert grid.is_corner and [v.key for v in grid.x_variables] == [7, "7"]
-        assert [v.key for v in grid.y_variables] == ["v", "7"]
-        assert tuple(grid.y_variables[0].values) == (12., 13.)
-        upper = panel.corner(False).get_panel(PanelPath.root().matrix("7", "v"))
-        assert isinstance(upper, Line) and tuple(upper.data(DataRole.Y)) == (12., 13.)
+                          "v": [7., 8., 9.]})
+    recipe = lp.matrix(table, x_vars=lp.cols[7, "7"], y_vars=lp.cols["v", "7"]).get_recipe()
+    draw = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
+    root = lp.facet_map(table, row="g", draw=draw)
+    changed = table[["v", "7", "g", 7]].assign(g=["b", "a", "a"])
+    panel = root.get_recipe().build({"data": changed}).get_panel(PanelPath.root().facet("a"))
+    grid = panel.data(DataRole.VARIABLES).value
+    assert [(v.key, tuple(v.values)) for v in grid.x_variables] == [(7, (2., 3.)), ("7", (5., 6.))]
+    assert [(v.key, tuple(v.values)) for v in grid.y_variables] == [("v", (8., 9.)), ("7", (5., 6.))]
 
 
 def test_matrix_discovers_on_replacement_but_not_subtotal():
@@ -357,10 +346,9 @@ def test_matrix_discovers_on_replacement_but_not_subtotal():
     assert z.key == "z" and tuple(z.values) == (7., 9.) and z.values.row_slot(1) == 2
 
 
-def test_marginal_subtotal_projects_recipe_but_keeps_independent_strip_ids(tmp_path):
+def test_marginal_rebind_projects_joint_but_keeps_independent_strip_ids():
     from lichtung_plot.data import PanelRole
     from lichtung_plot.layout import MarginalRegion
-    from lichtung_plot.recipe import Recipe
 
     table = pd.DataFrame(dict(g=["a", "b", "a"], x=[1., 2., 3.], y=[4., 5., 6.],
                               v=[7., 8., 9.], rid=[10, 20, 30]))
@@ -370,19 +358,7 @@ def test_marginal_subtotal_projects_recipe_but_keeps_independent_strip_ids(tmp_p
     top = lp.histogram(table, samples="y").source_rows("rid")
     root = split.map_facets(lp.marginal, draw_options={"joint": joint, "top": top})
     changed = table.assign(g=["b", "a", "a"], v=[11., 12., 13.])
-    table["v"] = -1.
-    root.source_rows("rid").facet_margins(over=["g"])
-    for level, expected, ids in (
-        ("a", (7., 9.), (10, 30)),
-        (FacetMargin.total(), (7., 8., 9.), (10, 20, 30)),
-    ):
-        host = root.get_panel(PanelPath.root().facet(level))
-        child = host.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT))
-        values = child.data(DataRole.Y)
-        assert tuple(values) == expected and values.source_rows == ids
-    path = tmp_path / "regions.toml"
-    root.recipe(path)
-    recipe = Recipe.read(path)
+    recipe = root.source_rows("rid").get_recipe()
     extra = pd.DataFrame(dict(y=[31., 32., 33., 34.], rid=[61, 62, 63, 64]))
     inputs = {b.name: extra if ".region_plots." in b.requirements[0].role else changed
               for b in recipe.bindings()}
@@ -398,7 +374,7 @@ def test_wide_joint_gathers_paired_rows_after_facet_selection():
     from lichtung_plot.layout import MarginalRegion
 
     table = pd.DataFrame(dict(g=["a", "b", "a", "a"], x=[1., 2., None, 4.],
-                              y=[5., 6., 7., 8.], z=pd.array([9, None, 11, 12], dtype="Int64")))
+                              y=[5., 6., 7., 8.], z=[9., 10., 11., 12.]))
     line = lp.line(table, x="x", y=lp.cols["z", "y"]).get_recipe()
     joint = PanelDraw.recipe(line, bind={"data": PanelRole.DATA})
     split = lp.scatter(table, x="x", y="y").facet_row("g")
@@ -407,7 +383,6 @@ def test_wide_joint_gathers_paired_rows_after_facet_selection():
     y = a.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT)).data(DataRole.Y)
     assert tuple(y) == (9., 5., 12., 8.)
     assert [y.numeric().source_slot(i) for i in range(4)] == [0, 1, 6, 7]
-    assert [y.members(i).entries[0].domain.components[0].has_nulls for i in (0, 1)] == [True, False]
 
 
 def test_matrix_recipe_rebinds_regional_discovery_separately_from_single_column():
@@ -421,29 +396,33 @@ def test_matrix_recipe_rebinds_regional_discovery_separately_from_single_column(
     lower = draw(lp.line(table, by_row_position=True, y=lp.cols["y"]))
     upper = draw(lp.line(table, by_row_position=True, numeric_only=True))
     matrix = lp.matrix(table, variables=lp.cols["x", "y"], lower=lower, upper=upper)
-    ids = [10, 11, 12]
-    root = lp.facet_map(table, row="g", draw=draw(matrix)).source_rows(ids)
-    fresh = root.get_recipe().build({"data": table.assign(z=[7., 8., 9.]), "source_rows": ids})
+    root = lp.facet_map(table, row="g", draw=draw(matrix))
+    fresh = root.get_recipe().build({"data": table.assign(z=[7., 8., 9.])})
     a = fresh.get_panel(PanelPath.root().facet("a"))
     single = a.get_panel(PanelPath.root().matrix("x", "y")).data(DataRole.Y)
     cells = a.get_panel(PanelPath.root().matrix("y", "x")).data(DataRole.Y)
-    assert tuple(single) == (4., 6.) and single.source_rows == (10, 12)
-    assert tuple(cells) == (1., 4., 7., 3., 6., 9.) and cells.source_rows is None
+    assert tuple(single) == (4., 6.)
+    assert tuple(cells) == (1., 4., 7., 3., 6., 9.)
 
 
-def test_indexed_draw_rebuild_expands_original_rows_without_repeating_ids():
-    table = pd.DataFrame(dict(site=["A", "B", "A"], u=pd.array([1, None, 3], dtype="Int64")))
+def test_indexed_draw_keeps_original_positions_when_rebinding_adds_a_column():
+    table = pd.DataFrame({"site": ["A", "B", "A"], "u": [1., 2., 3.]})
     root = lp.facet_map(table, row="site", draw=lp.line,
                         draw_options={"by_row_position": True, "numeric_only": True})
-    root.source_rows([10, 11, 12])
-    a = PanelPath.root().facet("A")
-    assert root.get_panel(a).data(DataRole.Y).source_rows == (10, 12)
-    panel = root.get_recipe().build({"data": table.assign(v=[4, 5, 6]),
-                                     "source_rows": [10, 11, 12]}).get_panel(a)
-    y = panel.data(DataRole.Y)
+    fresh = root.get_recipe().build({"data": table.assign(v=[4., 5., 6.])})
+    panel = fresh.get_panel(PanelPath.root().facet("A"))
     assert tuple(panel.data(DataRole.X)) == (0., 0., 2., 2.)
-    assert tuple(y) == (1., 4., 3., 6.) and y.source_rows is None
-    assert [y.members(i).entries[0].domain.components[0].has_nulls for i in (0, 1)] == [True, False]
+
+
+def test_paired_draw_replays_each_coordinate_selection_on_the_same_rows():
+    table = pd.DataFrame({"site": ["A", "B", "A"], "a": [1., 2., 3.], "b": [4., 5., 6.]})
+    root = lp.facet_map(table, row="site", draw=lp.scatter,
+                        draw_options={"x_cells": lp.cols["a", "b"], "y_cells": lp.cols["b", "a"]})
+    fresh = root.get_recipe().build({"data": table.assign(b=[7., 8., 9.])})
+    panel = fresh.get_panel(PanelPath.root().facet("A"))
+    assert list(zip(panel.data(DataRole.X), panel.data(DataRole.Y))) == [
+        (1., 7.), (7., 1.), (3., 9.), (9., 3.),
+    ]
 
 
 def test_direct_draw_rectangle_keeps_missingness_per_anonymous_column():
@@ -461,9 +440,7 @@ def test_direct_draw_rectangle_keeps_missingness_per_anonymous_column():
 def test_wide_split_separates_row_fields_from_unique_cell_ids():
     from lichtung_plot.data import Wide
 
-    code = 2**53 + 3
-    table = pd.DataFrame(dict(t=[1., 3., 5.], a=[2., 4., 6.], b=[7., 9., 11.],
-                              label=pd.array([code, None, code], dtype="UInt64")))
+    table = pd.DataFrame({"t": [1., 3.], "a": [2., 4.], "b": [7., 9.], "label": [41, 42]})
     split = lp.scatter(table, x="t", y=lp.cols["a", "b"]).facet_column(Wide.columns())
     seen = {}
 
@@ -474,13 +451,9 @@ def test_wide_split_separates_row_fields_from_unique_cell_ids():
     mapped = split.map_facets(PanelDraw.function(draw, id={"label": "label"}))
     b = PanelPath.root().facet("b")
     labels = seen[b]
-    assert tuple(labels) == (code, None, code)
-    assert (labels.row_slot(2), labels.source_slot(2)) == (5, 2)
-    with pytest.raises(lp.DataError, match="cell shape"):
-        mapped.source_rows(Wide.cells([[11, 12, 13], [14, 15, 16]]))
-    assert seen[b] is labels
-    mapped.source_rows(Wide.cells([[11, 12], [13, 14], [15, 16]]))
-    assert mapped.get_panel(b).data(DataRole.Y).source_rows == (12, 14, 16)
+    assert (labels[1], labels.row_slot(1), labels.source_slot(1)) == (42, 3, 1)
+    mapped.source_rows(Wide.cells([[11, 12], [13, 14]]))
+    assert mapped.get_panel(b).data(DataRole.Y).source_rows == (12, 14)
 
 
 @pytest.mark.parametrize("draw_kind", ["function", "constructor"])

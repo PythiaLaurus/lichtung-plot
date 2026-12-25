@@ -435,17 +435,23 @@ impl GroupKeys {
         self.keys.get(index)
     }
 
+    pub(crate) fn components_at<'a>(
+        &'a self,
+        prefix: &'a [&'a str],
+    ) -> impl Iterator<Item = super::DataComponentInfo> + 'a {
+        self.columns.iter().enumerate().map(move |(index, column)| {
+            let mut path: Vec<_> = prefix.iter().copied().map(Into::into).collect();
+            path.extend([
+                "groups".into(),
+                "columns".into(),
+                super::ComponentPathPart::Index(index),
+            ]);
+            super::DataComponentInfo::group_column(path, column)
+        })
+    }
+
     pub(crate) fn components(&self) -> crate::Result<Vec<super::DataComponentInfo>> {
-        super::source::collect_source(self.columns.iter().enumerate().map(|(index, column)| {
-            super::DataComponentInfo::captured_at(
-                vec![
-                    "groups".into(),
-                    "columns".into(),
-                    super::ComponentPathPart::Index(index),
-                ],
-                &super::DataPayload::Axis(column.clone()),
-            )
-        }))
+        super::source::collect_source(self.components_at(&[]).map(Ok))
     }
 
     pub(crate) fn member_keys(&self) -> crate::Result<super::RawKeyValues> {

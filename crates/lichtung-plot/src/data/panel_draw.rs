@@ -155,8 +155,12 @@ impl PanelDraw {
     #[doc(hidden)]
     pub fn constructor(plot: &Plot, inputs: &PanelInputs) -> Result<Self> {
         crate::operation::run(&crate::operation::OperationOptions::default(), || {
-            PanelRecipe::constructor(plot, !inputs.collections.primary.columns.is_empty())
-                .map(Self::from_recipe)
+            PanelRecipe::constructor(
+                plot,
+                !inputs.collections.primary.columns.is_empty()
+                    || !inputs.collections.paired_x.columns.is_empty(),
+            )
+            .map(Self::from_recipe)
         })
     }
 
@@ -418,8 +422,9 @@ impl PanelDraw {
                 Some(copies)
             };
             if let Some(copies) = inputs.collection_copies {
-                for axis in std::iter::once(&self.collections.primary)
-                    .chain(self.collections.regions.values())
+                for axis in [&self.collections.primary, &self.collections.paired_x]
+                    .into_iter()
+                    .chain(self.collections.regions.values().flatten())
                 {
                     if let Some(first) = axis
                         .columns

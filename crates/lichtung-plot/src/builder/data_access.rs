@@ -90,6 +90,54 @@ impl PlotDescription {
         self.refresh_panel_rows();
     }
 
+    /// Extract the primary plot's actual center key columns in canonical role order
+    /// for supplied multi-level [`data::IntervalBands`] long-table validation and recipes.
+    pub(crate) fn supplied_interval_center_keys(&self) -> Result<Vec<(&'static str, AxisValues)>> {
+        let root = PanelPath::root();
+        let owner = ElementRef::layer(
+            &self.identity,
+            &crate::elements::AncestorChain::EMPTY,
+            &self.identity,
+            &self.identity,
+            LayerSlot::Primary,
+            &root,
+            &root,
+        );
+        let values = self.primary_layer_data(&owner.declaration());
+        let candidates: &[(Role, &'static str)] = match self.kind() {
+            crate::plots::PlotKind::PointInterval => &[(Role::Category, "category")],
+            _ => &[
+                (Role::X, "x"),
+                (Role::Group, "group"),
+                (Role::Hue, "hue"),
+                (Role::FacetRow, "facet_row"),
+                (Role::FacetColumn, "facet_column"),
+                (Role::FacetWrap, "facet_wrap"),
+            ],
+        };
+        let mut keys = Vec::new();
+        for &(role, name) in candidates {
+            if let Some(val) = values.iter().find(|v| v.info().role() == Some(role)) {
+                keys.push((name, val.axis()?));
+            }
+        }
+        Ok(keys)
+    }
+
+    /// Validate any attached long-table [`data::IntervalBands`] against the plot's
+    /// actual center key columns.
+    pub(crate) fn validate_supplied_interval_bands(&self) -> Result<()> {
+        let Some(bands) = self.interval_bands() else {
+            return Ok(());
+        };
+        if !bands.has_long_center_keys() {
+            return Ok(());
+        }
+        let keys = self.supplied_interval_center_keys()?;
+        let axes: Vec<AxisValues> = keys.into_iter().map(|(_, ax)| ax).collect();
+        bands.validate_center_keys(&axes)
+    }
+
     /// Only the actual observation channels participate. Independent overlays,
     /// supplied geometry and keyed (rather than observation) alpha do not.
     fn common_panel_rows(&self) -> Option<&std::sync::Arc<data::PanelRows>> {
@@ -695,6 +743,7 @@ struct RoleInventory<'a> {
     owner: &'a ElementRef,
     length: usize,
     explicit_rows: Option<crate::data::SourceRows>,
+    independent: Option<&'a data::RawKey>,
     values: Vec<DataValue>,
     // A panel consumes the complete authored category, including display
     // labels. Ordinary role inspection exposes the original key vector.
@@ -710,6 +759,7 @@ impl<'a> RoleInventory<'a> {
             owner,
             length: description.row_count(),
             explicit_rows: None,
+            independent: None,
             values: Vec::new(),
             for_panel: false,
         }
@@ -723,6 +773,7 @@ impl<'a> RoleInventory<'a> {
             owner,
             length,
             explicit_rows: None,
+            independent: None,
             values: Vec::new(),
             for_panel: false,
         }
@@ -778,12 +829,12 @@ impl<'a> RoleInventory<'a> {
         } else if slot == DomainSlot::EvaluationGrid {
             revision = self.revision(Role::EvaluationGrid);
         }
-        DataDomainInfo::bound(
-            DataDomainRef::bound(self.owner, slot, revision),
-            length,
-            rows,
-            components,
-        )
+        let mut reference = DataDomainRef::bound(self.owner, slot, revision);
+        if let Some(key) = self.independent {
+            reference = reference.in_group(key);
+            rows = self.explicit_rows.as_ref();
+        }
+        DataDomainInfo::bound(reference, length, rows, components)
     }
 
     fn push(
@@ -816,10 +867,14 @@ impl<'a> RoleInventory<'a> {
         let mut payload = payload;
         // Readback after an explicit rebind must not revive the previous IDs
         // when the native column is passed to another constructor.
-        if let Some(panel) = self.description.and_then(|plot| {
-            plot.payload.source_rows.as_ref()?;
-            plot.payload.panel_rows.as_ref()
-        }) {
+        if let Some(panel) = self
+            .description
+            .filter(|_| self.independent.is_none())
+            .and_then(|plot| {
+                plot.payload.source_rows.as_ref()?;
+                plot.payload.panel_rows.as_ref()
+            })
+        {
             match &mut payload {
                 DataPayload::Numeric(v) => v.bind_panel(panel),
                 DataPayload::Category(v) => v.bind_panel(panel),
@@ -882,8 +937,8 @@ impl<'a> RoleInventory<'a> {
             .and_then(|plot| plot.original_measurement_unit(values))
             .or_else(|| {
                 match role {
-                    Role::X | Role::X0 | Role::X1 => self.authored_sources[0],
-                    Role::Y | Role::Y0 | Role::Y1 | Role::Lower | Role::Upper => {
+                    Role::X | Role::X0 | Role::X1 | Role::Samples => self.authored_sources[0],
+                    Role::Y | Role::Y0 | Role::Y1 | Role::Lower | Role::Upper | Role::Value => {
                         self.authored_sources[1]
                     }
                     _ => None,
@@ -999,6 +1054,64 @@ impl<'a> RoleInventory<'a> {
         }
     }
 
+    fn independent_group(
+        &self,
+        key: &'a data::RawKey,
+        offset: usize,
+        len: usize,
+    ) -> RoleInventory<'a> {
+        let plot = self.description.expect("independent input");
+        let [x_side, y_side] = plot.payload.axis_order.pair([0, 1]);
+        let mut group = RoleInventory::new(plot, self.owner);
+        group.independent = Some(key);
+        group.length = len;
+        group.authored_sources = [plot.input_unit(x_side), plot.input_unit(y_side)];
+        group.explicit_rows = plot
+            .source_row_map()
+            .and_then(|rows| rows.window(offset, len));
+        group
+    }
+
+    fn sample_inputs(
+        &mut self,
+        role: Role,
+        values: &NumericValues,
+        weights: Option<&NumericValues>,
+    ) {
+        let parts = self
+            .description
+            .and_then(|plot| plot.input_ref().sample_sets())
+            .filter(|_| !self.for_panel);
+        if let Some(parts) = parts {
+            let mut offset = 0;
+            for set in parts {
+                let mut group = self.independent_group(&set.key, offset, set.values.len());
+                group.numeric(role, &set.values);
+                if let Some(w) = &set.weights {
+                    group.numeric(Role::Weights, w);
+                }
+                self.values.extend(group.values);
+                offset += set.values.len();
+            }
+        } else {
+            self.numeric(role, values);
+            if let Some(w) = weights {
+                self.numeric(Role::Weights, w);
+            }
+        }
+    }
+
+    fn independent_paths(&mut self, parts: &'a [crate::input::series::PathSeries]) {
+        let mut offset = 0;
+        for (key, x, y) in parts {
+            let mut group = self.independent_group(key, offset, x.len());
+            group.axis(Role::X, x);
+            group.axis(Role::Y, y);
+            self.values.extend(group.values);
+            offset += x.len();
+        }
+    }
+
     fn stack_inputs(&mut self, input: &crate::plots::stackplot::StackInput) {
         use crate::plots::stackplot::Origin;
         // Independent operands and matrix rows have their own domains. Keep
@@ -1105,6 +1218,193 @@ impl<'a> RoleInventory<'a> {
         self.numeric(Role::Upper, bounds.upper());
     }
 
+    fn supplied_intervals(&mut self, intervals: &crate::input::SuppliedIntervals) {
+        match intervals {
+            crate::input::SuppliedIntervals::Single(bounds) => self.bounds(bounds),
+            crate::input::SuppliedIntervals::Levels(bands) => self.interval_bands(bands),
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "registers independent levels and bounds domains across Matrix, Wide, and Long IntervalBands provenances"
+    )]
+    fn interval_bands(&mut self, bands: &data::IntervalBands) {
+        use crate::data::interval_bands::IntervalBandsProvenance;
+
+        let k = bands.level_count();
+        let n = bands.len();
+        let shape = vec![k, n];
+        let effective_unit = bands.get_unit().cloned().or_else(|| {
+            let plot = self.description?;
+            let logical_value_side = match plot.kind() {
+                crate::plots::PlotKind::PointInterval => 0,
+                _ => 1,
+            };
+            let display_side = plot.payload.axis_order.pair([0, 1])[logical_value_side];
+            plot.source_unit(display_side).cloned()
+        });
+        let levels_domain = self
+            .domain(
+                DomainSlot::IntervalLevels,
+                k,
+                vec![DataComponentInfo::numeric(
+                    vec!["levels".into()],
+                    bands.levels(),
+                )],
+            )
+            .with_keys(&bands.level_keys);
+
+        let bounds_domain = match bands.provenance() {
+            IntervalBandsProvenance::Matrix(sources) => self
+                .domain(
+                    DomainSlot::IntervalCells,
+                    k * n,
+                    vec![
+                        DataComponentInfo::ndarray_2d(
+                            vec!["lower".into()],
+                            Some("lower"),
+                            bands.lower(),
+                            &sources[0],
+                            effective_unit.as_ref(),
+                        ),
+                        DataComponentInfo::ndarray_2d(
+                            vec!["upper".into()],
+                            Some("upper"),
+                            bands.upper(),
+                            &sources[1],
+                            effective_unit.as_ref(),
+                        ),
+                    ],
+                )
+                .rectangular([k, n]),
+            IntervalBandsProvenance::Wide(cols) => {
+                let plot_panel = self
+                    .description
+                    .and_then(|plot| plot.payload.panel_rows.as_ref());
+                let primary_table_source: Option<&data::DataSourceRef> =
+                    self.description.and_then(|plot| {
+                        let aligned = plot.aligned_columns().ok()?;
+                        let mut refs = aligned.into_iter().map(|col| match col {
+                            crate::data::DataColumn::Numeric(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Category(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Boolean(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Date(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Instant(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Duration(v) => {
+                                v.vector_source().info().reference()
+                            }
+                        });
+                        let first = refs.next()?;
+                        let shares_table = refs.any(|r| r.same_source(first));
+                        shares_table.then_some(first)
+                    });
+                let same_observation_domain = n == self.length
+                    && match (plot_panel, primary_table_source) {
+                        (Some(panel), _) => cols.iter().all(|c| {
+                            c.lower_source
+                                .panel()
+                                .is_some_and(|p| std::sync::Arc::ptr_eq(p, panel))
+                                && c.upper_source
+                                    .panel()
+                                    .is_some_and(|p| std::sync::Arc::ptr_eq(p, panel))
+                        }),
+                        (None, Some(table_src)) => cols.iter().all(|c| {
+                            c.lower_source.info().reference().same_source(table_src)
+                                && c.upper_source.info().reference().same_source(table_src)
+                        }),
+                        (None, None) => cols.iter().all(|c| {
+                            c.lower_source.panel().is_none()
+                                && c.upper_source.panel().is_none()
+                                && c.lower_source.info().selected_keys().is_none()
+                                && c.upper_source.info().selected_keys().is_none()
+                        }),
+                    };
+                let slot = if same_observation_domain {
+                    DomainSlot::Observations
+                } else {
+                    DomainSlot::IntervalWide
+                };
+                let mut components = Vec::with_capacity(cols.len() * 2);
+                for (level, c) in bands.level_keys.iter().zip(cols) {
+                    let key =
+                        ComponentPathPart::Key(level.expect("validated interval level").clone());
+                    components.push(DataComponentInfo::wide_bound(
+                        vec!["lower".into(), key.clone()],
+                        &c.lower_name,
+                        c.lower_field.as_ref(),
+                        &c.lower_source,
+                        n,
+                        c.lower_has_nulls,
+                        effective_unit.as_ref(),
+                    ));
+                    components.push(DataComponentInfo::wide_bound(
+                        vec!["upper".into(), key],
+                        &c.upper_name,
+                        c.upper_field.as_ref(),
+                        &c.upper_source,
+                        n,
+                        c.upper_has_nulls,
+                        effective_unit.as_ref(),
+                    ));
+                }
+                self.domain(slot, n, components)
+            }
+            IntervalBandsProvenance::Long(long) => {
+                let m = long.level_column.len();
+                let mut components = Vec::with_capacity(long.key_columns.len() + 3);
+                for kc in &long.key_columns {
+                    components.push(DataComponentInfo::position(
+                        vec![
+                            "keys".into(),
+                            ComponentPathPart::Field(kc.name().to_owned()),
+                        ],
+                        kc,
+                    ));
+                }
+                components.push(DataComponentInfo::numeric(
+                    vec!["level".into()],
+                    &long.level_column,
+                ));
+                let lo_col = match &effective_unit {
+                    Some(u) if long.lower_column.get_unit().is_none() => {
+                        long.lower_column.with_default_unit(u)
+                    }
+                    _ => long.lower_column.clone(),
+                };
+                let hi_col = match &effective_unit {
+                    Some(u) if long.upper_column.get_unit().is_none() => {
+                        long.upper_column.with_default_unit(u)
+                    }
+                    _ => long.upper_column.clone(),
+                };
+                components.push(DataComponentInfo::numeric(vec!["lower".into()], &lo_col));
+                components.push(DataComponentInfo::numeric(vec!["upper".into()], &hi_col));
+                self.domain(DomainSlot::IntervalRecords, m, components)
+                    .with_keys(&long.record_keys)
+            }
+        };
+
+        let payload = DataPayload::IntervalBands(bands.clone());
+        self.push(
+            Role::Intervals,
+            payload,
+            Some(shape),
+            None,
+            vec![levels_domain, bounds_domain],
+        );
+    }
+
     fn array(&mut self, role: Role, values: crate::data::ArrayValues) {
         let shape = values.shape();
         let length = values.len();
@@ -1159,6 +1459,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::StackedHorizontalBar
                 | crate::plots::PlotKind::Stairs
                 | crate::plots::PlotKind::Stem
+                | crate::plots::PlotKind::Area
         ) {
             return;
         }
@@ -1206,13 +1507,58 @@ impl<'a> RoleInventory<'a> {
     fn primary_input(&mut self) {
         let plot = self.description.expect("actual primary declaration");
         match plot.payload.input.as_ref() {
-            PlotInput::Scatter { x, y } | PlotInput::Line { x, y } => {
+            PlotInput::Scatter { x, y, .. } | PlotInput::Line { x, y } => {
                 self.axis(Role::X, x);
                 self.axis(Role::Y, y);
+            }
+            PlotInput::Errorbar { x, y, arms } => {
+                self.axis(Role::X, x);
+                self.axis(Role::Y, y);
+                let mut components = Vec::new();
+                arms.push_components(&mut components);
+                let shape = arms.first_vector_len().map(|len| vec![len]);
+                let domain = self.domain(DomainSlot::Observations, self.length, components);
+                self.push(
+                    Role::ErrorArms,
+                    DataPayload::ErrorArms(arms.as_ref().clone()),
+                    shape,
+                    None,
+                    vec![domain],
+                );
             }
             PlotInput::Step { x, y } => {
                 self.axis(Role::X, x);
                 self.numeric(Role::Y, y);
+            }
+            PlotInput::Area { x, value } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::Value, value);
+            }
+            PlotInput::Ribbon {
+                x,
+                lower,
+                upper,
+                mask,
+            } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::Lower, lower);
+                self.numeric(Role::Upper, upper);
+                if let Some(mask) = mask {
+                    self.boolean(Role::Where, mask);
+                }
+            }
+            PlotInput::FillBetween {
+                x,
+                first,
+                second,
+                condition,
+            } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::First, first);
+                self.numeric(Role::Second, second);
+                if let Some(crate::plots::FillCondition::Mask(mask)) = condition {
+                    self.boolean(Role::Where, mask);
+                }
             }
             PlotInput::SummaryLine {
                 x,
@@ -1247,9 +1593,20 @@ impl<'a> RoleInventory<'a> {
                 self.category(Role::Group, group);
             }
             PlotInput::Stackplot(input) => self.stack_inputs(input),
-            PlotInput::LinePath { x, y, group } => {
-                self.axis(Role::X, x);
-                self.axis(Role::Y, y);
+            PlotInput::LinePath {
+                x,
+                y,
+                group,
+                layout,
+            } => {
+                if let (crate::input::series::PathLayout::Series(parts), false) =
+                    (layout, self.for_panel)
+                {
+                    self.independent_paths(parts);
+                } else {
+                    self.axis(Role::X, x);
+                    self.axis(Role::Y, y);
+                }
                 if let Some(group) = group {
                     self.category(Role::Group, group);
                 }
@@ -1260,11 +1617,17 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::Position, position);
                 self.numeric(Role::Value, value);
             }
+            PlotInput::Strip {
+                category, value, ..
+            } => {
+                self.axis(Role::Category, category.values());
+                self.numeric(Role::Value, value);
+            }
             PlotInput::Histogram { input } => {
                 if let Some(values) = input.samples_input() {
-                    self.numeric(Role::Samples, values);
-                    if let Some(w) = input.weights() {
-                        self.numeric(Role::Weights, w);
+                    self.sample_inputs(Role::Samples, values, input.weights());
+                    if let Some(g) = plot.input_ref().required_group() {
+                        self.category(Role::Group, g);
                     }
                     if let HistogramComposite::KdeAndRug(kde) =
                         plot.payload.histogram_composite.as_ref()
@@ -1318,6 +1681,131 @@ impl<'a> RoleInventory<'a> {
                     self.numeric(Role::Weights, weights);
                 }
             }
+            PlotInput::Rugplot { values, .. } => self.axis(Role::Value, values),
+            PlotInput::Eventplot {
+                times,
+                layout,
+                line_offsets,
+                line_lengths,
+                ..
+            } => {
+                match layout {
+                    crate::input::events::EventLayout::Rows { lanes } => {
+                        self.axis(Role::Time, times);
+                        if let Some(lanes) = lanes {
+                            self.category(Role::Lane, lanes);
+                        }
+                    }
+                    crate::input::events::EventLayout::Sets { sets, .. } => {
+                        if self.for_panel {
+                            self.axis(Role::Time, times);
+                        } else {
+                            let mut offset = 0;
+                            for set in sets.iter() {
+                                let mut group =
+                                    self.independent_group(&set.key, offset, set.times.len());
+                                group.axis(Role::Time, &set.times);
+                                self.values.extend(group.values);
+                                offset += set.times.len();
+                            }
+                        }
+                    }
+                }
+                for (role, values) in [
+                    (Role::LineOffsets, line_offsets.as_ref()),
+                    (Role::LineLengths, line_lengths.as_ref()),
+                ] {
+                    let Some(values) = values else { continue };
+                    let domain = self.domain(
+                        DomainSlot::Variable(role, 0),
+                        values.len(),
+                        vec![DataComponentInfo::position(vec![], values)],
+                    );
+                    self.push(
+                        role,
+                        DataPayload::Axis(values.clone()),
+                        Some(vec![values.len()]),
+                        Some(values.name()),
+                        vec![domain],
+                    );
+                }
+            }
+            PlotInput::Dotplot(input) => match input {
+                crate::input::dotplot::DotplotInput::Samples { values, weights } => {
+                    self.numeric(Role::Value, values);
+                    if let Some(w) = weights {
+                        match w {
+                            crate::stats::FitWeights::Numeric(n) => self.numeric(Role::Weights, n),
+                            crate::stats::FitWeights::Frequency(ints) => self.simple(
+                                Role::Weights,
+                                DataPayload::Integer(ints.clone()),
+                                DataComponentInfo::integer(vec![], ints),
+                                ints.len(),
+                            ),
+                        }
+                    }
+                }
+                crate::input::dotplot::DotplotInput::BinCenters { centers, counts } => {
+                    self.numeric(Role::Center, centers);
+                    self.simple(
+                        Role::Count,
+                        DataPayload::Integer(counts.clone()),
+                        DataComponentInfo::integer(vec![], counts),
+                        counts.len(),
+                    );
+                }
+                crate::input::dotplot::DotplotInput::BinEdges { edges, counts } => {
+                    let edge_domain = self.domain(
+                        DomainSlot::Variable(Role::Edges, 0),
+                        edges.len(),
+                        vec![DataComponentInfo::numeric(vec![], edges)],
+                    );
+                    self.push(
+                        Role::Edges,
+                        DataPayload::Numeric(edges.clone()),
+                        Some(vec![edges.len()]),
+                        Some(edges.name()),
+                        vec![edge_domain],
+                    );
+                    self.simple(
+                        Role::Count,
+                        DataPayload::Integer(counts.clone()),
+                        DataComponentInfo::integer(vec![], counts),
+                        counts.len(),
+                    );
+                }
+                crate::input::dotplot::DotplotInput::Quantiles {
+                    probabilities,
+                    values,
+                } => {
+                    self.numeric(Role::QuantileProbabilities, probabilities);
+                    self.numeric(Role::QuantileValues, values);
+                }
+            },
+            PlotInput::Timeline {
+                start,
+                span,
+                lanes,
+                lane_extent,
+                ..
+            } => {
+                self.axis(Role::Start, start);
+                match span {
+                    crate::input::timeline::TimelineSpanInput::End(end) => {
+                        self.axis(Role::End, end);
+                    }
+                    crate::input::timeline::TimelineSpanInput::Duration(duration) => {
+                        self.axis(Role::Duration, duration);
+                    }
+                }
+                if let Some(lanes) = lanes {
+                    self.category(Role::Lane, lanes);
+                }
+                if let Some(extent) = lane_extent {
+                    self.axis(Role::LaneLower, &extent.lower);
+                    self.axis(Role::LaneHeight, &extent.height);
+                }
+            }
             PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {
                 estimate,
@@ -1326,7 +1814,7 @@ impl<'a> RoleInventory<'a> {
             } => {
                 self.axis(Role::Category, category.values());
                 self.numeric(Role::Estimate, estimate);
-                self.bounds(bounds);
+                self.supplied_intervals(bounds);
             }
             PlotInput::Interaction {
                 condition,
@@ -1435,13 +1923,26 @@ impl<'a> RoleInventory<'a> {
                 self.numeric(Role::Value, value);
                 self.category(Role::Series, series);
             }
-            PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
-                self.axis(Role::Category, category.values());
-                self.numeric(Role::Value, value);
+            PlotInput::Boxplot {
+                category, value, ..
             }
-            PlotInput::ViolinCurves { profiles, category } => {
+            | PlotInput::Boxenplot { category, value }
+            | PlotInput::Violin {
+                category, value, ..
+            }
+            | PlotInput::Ridgeline { category, value } => {
                 self.axis(Role::Category, category.values());
-                self.numeric(Role::Value, profiles.coordinate());
+                self.sample_inputs(Role::Value, value, None);
+            }
+            PlotInput::BoxplotSummary { summary, .. } => {
+                self.box_summary(summary);
+            }
+            PlotInput::BoxenplotSummary { summary, .. } => {
+                self.letter_values(summary);
+            }
+            PlotInput::ViolinCurves { profiles, .. }
+            | PlotInput::RidgelineCurves { profiles, .. } => {
+                self.density_profiles(profiles);
             }
             PlotInput::Raincloud { input } => {
                 if let Some((category, value)) = input.samples_input() {
@@ -1525,6 +2026,16 @@ impl<'a> RoleInventory<'a> {
                     }
                 }
             },
+            PlotInput::LineFunction(input) => {
+                if let Some(nodes) = input.domain.get_nodes() {
+                    self.density_grid(&crate::data::EvaluationGrid::points(nodes.clone()));
+                }
+            }
+            PlotInput::LinePathFunction(input) => {
+                if let Some(nodes) = input.domain.get_nodes() {
+                    self.density_grid(&crate::data::EvaluationGrid::points(nodes.clone()));
+                }
+            }
             PlotInput::Drawing | PlotInput::Table(_) => {}
         }
     }
@@ -1586,7 +2097,7 @@ impl<'a> RoleInventory<'a> {
             }
         }
         if let Some(bounds) = &plot.payload.line_band {
-            self.bounds(bounds);
+            self.supplied_intervals(bounds);
         }
         if let Some(binding) = &plot.payload.estimate_status {
             self.simple(
@@ -1840,6 +2351,217 @@ impl<'a> RoleInventory<'a> {
         );
     }
 
+    fn box_summary(&mut self, summary: &crate::plots::BoxSummary) {
+        let columns = summary_columns(summary, &[]);
+        let mut summary_domain = self
+            .domain(DomainSlot::BoxSummary, summary.groups().len(), columns)
+            .with_source_rows(
+                self.description
+                    .and_then(crate::builder::PlotDescription::source_row_map),
+            );
+        if let Ok(keys) = summary.groups().member_keys() {
+            summary_domain = summary_domain.with_keys(&keys);
+        }
+        let mut domains = vec![summary_domain];
+        if let Some(outliers) = summary.get_outliers() {
+            let mut out_cols = outliers.groups().components_at(&[]).collect::<Vec<_>>();
+            out_cols.push(DataComponentInfo::numeric(
+                vec!["get_outliers".into(), "values".into()],
+                outliers.values(),
+            ));
+            let out_domain = self
+                .domain(
+                    DomainSlot::BoxSummaryOutliers,
+                    outliers.values().len(),
+                    out_cols,
+                )
+                .with_source_rows(outliers.source_rows());
+            domains.push(out_domain);
+        }
+        self.push(
+            Role::Summary,
+            DataPayload::BoxSummary(summary.clone()),
+            None,
+            None,
+            domains,
+        );
+    }
+
+    fn letter_values(&mut self, summary: &crate::plots::LetterValues) {
+        let centers = summary.get_centers();
+        let layers = summary.get_layers();
+
+        let mut center_cols = centers.groups().components_at(&[]).collect::<Vec<_>>();
+        center_cols.push(DataComponentInfo::numeric(
+            vec!["get_centers".into(), "median".into()],
+            centers.median(),
+        ));
+        let mut center_domain = self
+            .domain(DomainSlot::LetterValueCenters, centers.len(), center_cols)
+            .with_source_rows(
+                self.description
+                    .and_then(crate::builder::PlotDescription::source_row_map),
+            );
+        if let Ok(keys) = centers.groups().member_keys() {
+            center_domain = center_domain.with_keys(&keys);
+        }
+
+        let mut layer_cols = layers.groups().components_at(&[]).collect::<Vec<_>>();
+        layer_cols.push(DataComponentInfo::numeric(
+            vec!["get_layers".into(), "lower".into()],
+            layers.lower(),
+        ));
+        layer_cols.push(DataComponentInfo::numeric(
+            vec!["get_layers".into(), "upper".into()],
+            layers.upper(),
+        ));
+        if let Some(flat_median) = summary.flat_median() {
+            layer_cols.push(DataComponentInfo::numeric(
+                vec!["median".into()],
+                flat_median,
+            ));
+        }
+        let mut layer_domain = self.domain(DomainSlot::LetterValueLayers, layers.len(), layer_cols);
+        let layer_keys: Vec<crate::data::RawKey> = layers
+            .groups()
+            .keys()
+            .iter()
+            .zip(layers.levels().iter())
+            .map(|(gk, lv)| {
+                let mut parts = gk.keys().to_vec();
+                parts.push(lv.key().clone());
+                crate::data::RawKey::Tuple(parts)
+            })
+            .collect();
+        if let Ok(key_values) = crate::data::RawKeyValues::new("layer", layer_keys) {
+            layer_domain = layer_domain.with_keys(&key_values);
+        }
+
+        let mut domains = vec![center_domain, layer_domain];
+        if let Some(outliers) = summary.get_outliers() {
+            let mut out_cols = outliers.groups().components_at(&[]).collect::<Vec<_>>();
+            out_cols.push(DataComponentInfo::numeric(
+                vec!["get_outliers".into(), "values".into()],
+                outliers.values(),
+            ));
+            let out_domain = self
+                .domain(
+                    DomainSlot::LetterValueOutliers,
+                    outliers.values().len(),
+                    out_cols,
+                )
+                .with_source_rows(outliers.source_rows());
+            domains.push(out_domain);
+        }
+        self.push(
+            Role::Summary,
+            DataPayload::LetterValues(summary.clone()),
+            None,
+            None,
+            domains,
+        );
+    }
+
+    fn density_profiles(&mut self, profiles: &crate::plots::DensityProfiles) {
+        use DomainSlot::{
+            ProfileCounts, ProfileCurves, ProfileExtrema, ProfileMeans, ProfileObservations,
+            ProfileOutliers, ProfileQuantiles, ProfileSummaries,
+        };
+        let mut columns: Vec<_> = profiles.groups().components_at(&[]).collect();
+        columns.push(numeric_field("coordinate", profiles.coordinate()));
+        columns.push(numeric_field("density", profiles.density()));
+        let curve = self
+            .domain(ProfileCurves, profiles.groups().len(), columns)
+            .with_source_rows(self.description.and_then(PlotDescription::source_row_map));
+        let mut domains = vec![curve];
+        if let Some(summary) = profiles.get_summaries() {
+            domains.push(self.domain(
+                ProfileSummaries,
+                summary.groups().len(),
+                summary_columns(summary, &["summaries"]),
+            ));
+        }
+        for (slot, prefix, observations) in [
+            (
+                ProfileOutliers,
+                &["summaries", "outliers"][..],
+                profiles
+                    .get_summaries()
+                    .and_then(crate::plots::BoxSummary::get_outliers),
+            ),
+            (
+                ProfileObservations,
+                &["observations"][..],
+                profiles.get_observations(),
+            ),
+        ] {
+            if let Some(obs) = observations {
+                let mut fields: Vec<_> = obs.groups().components_at(prefix).collect();
+                let path = prefix
+                    .iter()
+                    .copied()
+                    .chain(["values"])
+                    .map(Into::into)
+                    .collect();
+                fields.push(DataComponentInfo::numeric(path, obs.values()));
+                domains.push(
+                    self.domain(slot, obs.values().len(), fields)
+                        .with_source_rows(obs.source_rows()),
+                );
+            }
+        }
+        if let Some(counts) = profiles.get_counts() {
+            let mut cols: Vec<_> = counts.groups().components_at(&["counts"]).collect();
+            cols.push(DataComponentInfo::integer(
+                vec!["counts".into(), "counts".into()],
+                counts.counts(),
+            ));
+            domains.push(self.domain(ProfileCounts, counts.groups().len(), cols));
+        }
+        let mut append =
+            |slot, name: &str, groups: &data::GroupKeys, fields: &[(&str, &NumericValues)]| {
+                let mut cols: Vec<_> = groups.components_at(&[name]).collect();
+                cols.extend(fields.iter().map(|&(field, values)| {
+                    DataComponentInfo::numeric(vec![name.into(), field.into()], values)
+                }));
+                domains.push(self.domain(slot, groups.len(), cols));
+            };
+        if let Some(means) = profiles.get_means() {
+            append(
+                ProfileMeans,
+                "means",
+                means.groups(),
+                &[("means", means.means())],
+            );
+        }
+        if let Some(extrema) = profiles.get_extrema() {
+            append(
+                ProfileExtrema,
+                "extrema",
+                extrema.groups(),
+                &[("low", extrema.low()), ("high", extrema.high())],
+            );
+        }
+        if let Some(quantiles) = profiles.get_quantiles() {
+            append(
+                ProfileQuantiles,
+                "quantiles",
+                quantiles.groups(),
+                &[
+                    ("probabilities", quantiles.probabilities()),
+                    ("values", quantiles.values()),
+                ],
+            );
+        }
+        self.push(
+            Role::Curves,
+            DataPayload::DensityProfiles(profiles.clone()),
+            None,
+            None,
+            domains,
+        );
+    }
+
     fn cells(&mut self, role: Role, cells: &crate::CellValues) {
         let len = cells.keys().len();
         let domain = self
@@ -1881,6 +2603,12 @@ impl<'a> RoleInventory<'a> {
             if let Some(geometry) = description.raincloud_geometry_input() {
                 domain_slot = DomainSlot::RaincloudPoints;
                 length = geometry.point_y().len();
+            } else if let Some(summary) = description.boxplot_summary_input() {
+                domain_slot = DomainSlot::BoxSummaryOutliers;
+                length = summary.get_outliers().map_or(0, |o| o.values().len());
+            } else if let Some(summary) = description.boxenplot_summary_input() {
+                domain_slot = DomainSlot::LetterValueOutliers;
+                length = summary.get_outliers().map_or(0, |o| o.values().len());
             } else {
                 domain_slot = DomainSlot::Observations;
                 length = self.length;
@@ -1908,6 +2636,41 @@ impl<'a> RoleInventory<'a> {
             vec![domain],
         );
     }
+}
+
+fn summary_columns(summary: &crate::plots::BoxSummary, prefix: &[&str]) -> Vec<DataComponentInfo> {
+    let mut columns: Vec<_> = summary.groups().components_at(prefix).collect();
+    let mut add = |parts: &[&str], values| {
+        let path = prefix
+            .iter()
+            .chain(parts)
+            .copied()
+            .map(Into::into)
+            .collect();
+        columns.push(DataComponentInfo::numeric(path, values));
+    };
+    for (field, values) in [
+        ("q1", summary.q1()),
+        ("median", summary.median()),
+        ("q3", summary.q3()),
+        ("low", summary.low()),
+        ("high", summary.high()),
+    ] {
+        add(&[field], values);
+    }
+    if let Some(means) = summary.get_means() {
+        add(&["means"], means);
+    }
+    for (field, bounds) in [
+        ("notches", summary.get_notches()),
+        ("fences", summary.get_fences()),
+    ] {
+        if let Some(bounds) = bounds {
+            add(&[field, "lower"], bounds.lower());
+            add(&[field, "upper"], bounds.upper());
+        }
+    }
+    columns
 }
 
 fn numeric_field(name: &str, values: &NumericValues) -> DataComponentInfo {

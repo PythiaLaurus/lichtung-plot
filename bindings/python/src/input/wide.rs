@@ -10,8 +10,8 @@ use super::array::Role;
 use super::binding::{self, Y};
 use super::columns::{self, Scalar};
 use super::families::{
-    self, BoxplotArgs, HeatmapArgs, LineArgs, MatrixArgs, RaincloudArgs, ViolinArgs,
-    ViolinCurvesArgs,
+    self, BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs, BoxplotSummaryArgs, HeatmapArgs,
+    LineArgs, MatrixArgs, RaincloudArgs, ViolinArgs, ViolinCurvesArgs,
 };
 use super::{Config, InputRoots, Origin, Prepared};
 
@@ -128,6 +128,14 @@ wide_config!(
 wide_config!(
     boxplot_config,
     Boxplot,
+    AxisValues,
+    columns,
+    columns_from_data,
+    "value"
+);
+wide_config!(
+    boxenplot_config,
+    Boxenplot,
     AxisValues,
     columns,
     columns_from_data,
@@ -263,11 +271,6 @@ pub(crate) fn line(
         &mut aliases,
         "y",
     )?;
-    if args.by_row_position && !y.collection() {
-        return Err(PyTypeError::new_err(
-            "by_row_position requires a column collection or rectangle",
-        ));
-    }
     let copies = y.copies_for("y")?;
     let x = if args.by_row_position {
         None
@@ -295,7 +298,16 @@ pub(crate) fn line(
             y.collection(),
         )))
     };
-    let config = line_config(&y, x)?;
+    let config = if args.by_row_position && !y.collection() {
+        let values = y.native_numeric("y")?;
+        if polars {
+            families::from_pl(pl::Line::indexed(values).map_err(super::pl_error)?)
+        } else {
+            families::from_nd(nd::Line::indexed(values).map_err(super::nd_error)?)
+        }
+    } else {
+        line_config(&y, x)?
+    };
     let config =
         super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
     let config = super::channels::initial_group(
@@ -409,12 +421,207 @@ fn distribution_samples<K: kind::Series>(
 }
 
 distribution!(boxplot, BoxplotArgs, Boxplot, boxplot_config, Plot::boxplot);
+distribution!(
+    boxenplot,
+    BoxenplotArgs,
+    Boxenplot,
+    boxenplot_config,
+    Plot::boxenplot
+);
 distribution!(violin, ViolinArgs, Violin, violin_config, Plot::violin);
 
-pub(crate) fn violin_curves_data(
+#[expect(
+    clippy::too_many_lines,
+    reason = "binds required and optional BoxSummary columns in one capture pass"
+)]
+pub(crate) fn boxplot_summary_data(
+    data: Option<&Bound<'_, PyAny>>,
+    args: BoxplotSummaryArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Boxplot>> {
+    let (source, mut roots) = families::context(data)?;
+    let mut aliases = Vec::new();
+    let cat = columns::profile_axis_scoped(
+        source.as_ref(),
+        args.category,
+        "category",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let q1 =
+        columns::profile_numeric_scoped(source.as_ref(), args.q1, "q1", &mut roots, &mut aliases)?;
+    let median = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.median,
+        "median",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let q3 =
+        columns::profile_numeric_scoped(source.as_ref(), args.q3, "q3", &mut roots, &mut aliases)?;
+    let low = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.low,
+        "low",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let high = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.high,
+        "high",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let cat_dim = lichtung_plot::data::GroupDimensionRef::Named(lichtung_plot::data::RawKey::from(
+        cat.name(),
+    ));
+    let mut dims = vec![cat_dim];
+    let mut cols = vec![cat];
+    if let Some(series) = args.series.filter(|s| !s.is_none()) {
+        let ser = columns::key_axis(
+            source.as_ref(),
+            series,
+            "series",
+            false,
+            &mut roots,
+            &mut aliases,
+        )?;
+        dims.push(lichtung_plot::data::GroupDimension::Series.into());
+        cols.push(ser);
+    }
+    let groups = lichtung_plot::data::GroupKeys::new(dims, cols).map_err(crate::native_error)?;
+    let mut summary =
+        lichtung_plot::plots::BoxSummary::from_groups(groups, q1, median, q3, low, high)
+            .map_err(crate::native_error)?;
+    if let Some(mean) = args.mean.filter(|m| !m.is_none()) {
+        let m = columns::profile_numeric_scoped(
+            source.as_ref(),
+            mean,
+            "mean",
+            &mut roots,
+            &mut aliases,
+        )?;
+        summary = summary.means(m).map_err(crate::native_error)?;
+    }
+    let nlo = args.notch_lower.filter(|v| !v.is_none());
+    let nhi = args.notch_upper.filter(|v| !v.is_none());
+    if nlo.is_some() != nhi.is_some() {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "notch_lower and notch_upper must be supplied together",
+        ));
+    }
+    if let (Some(nlo), Some(nhi)) = (nlo, nhi) {
+        let lo = columns::profile_numeric_scoped(
+            source.as_ref(),
+            nlo,
+            "notch_lower",
+            &mut roots,
+            &mut aliases,
+        )?;
+        let hi = columns::profile_numeric_scoped(
+            source.as_ref(),
+            nhi,
+            "notch_upper",
+            &mut roots,
+            &mut aliases,
+        )?;
+        summary = summary.notches(lo, hi).map_err(crate::native_error)?;
+    }
+    let flo = args.lower_fence.filter(|v| !v.is_none());
+    let fhi = args.upper_fence.filter(|v| !v.is_none());
+    if flo.is_some() != fhi.is_some() {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "lower_fence and upper_fence must be supplied together",
+        ));
+    }
+    if let (Some(flo), Some(fhi)) = (flo, fhi) {
+        let lo = columns::profile_numeric_scoped(
+            source.as_ref(),
+            flo,
+            "lower_fence",
+            &mut roots,
+            &mut aliases,
+        )?;
+        let hi = columns::profile_numeric_scoped(
+            source.as_ref(),
+            fhi,
+            "upper_fence",
+            &mut roots,
+            &mut aliases,
+        )?;
+        summary = summary.fences(lo, hi).map_err(crate::native_error)?;
+    }
+    let config = Config {
+        native: Plot::boxplot_summary(summary),
+        origin: Origin::Core,
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(families::finish(config, roots, aliases))
+}
+
+pub(crate) fn boxenplot_summary_data(
+    data: Option<&Bound<'_, PyAny>>,
+    args: BoxenplotSummaryArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Boxenplot>> {
+    let (source, mut roots) = families::context(data)?;
+    let mut aliases = Vec::new();
+    let cat = columns::profile_axis_scoped(
+        source.as_ref(),
+        args.category,
+        "category",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let lower = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.lower,
+        "lower",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let upper = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.upper,
+        "upper",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let median = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.median,
+        "median",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let level_obj = if let Some(table) = data {
+        if let Ok(col_name) = args.level.extract::<String>() {
+            table.get_item(col_name)?
+        } else {
+            args.level.clone()
+        }
+    } else {
+        args.level.clone()
+    };
+    let levels = crate::values::results::py_extract_letter_levels(&level_obj)?;
+    let summary = lichtung_plot::plots::LetterValues::new(cat, levels, lower, upper, median)
+        .map_err(crate::native_error)?;
+    let config = Config {
+        native: Plot::boxenplot_summary(summary),
+        origin: Origin::Core,
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(families::finish(config, roots, aliases))
+}
+
+fn bind_profile_curves<K: kind::ExactFamily>(
     data: Option<&Bound<'_, PyAny>>,
     args: ViolinCurvesArgs<'_, '_>,
-) -> PyResult<Prepared<kind::Violin>> {
+    build: impl FnOnce(lichtung_plot::plots::DensityProfiles) -> Plot<K>,
+) -> PyResult<Prepared<K>> {
     let (source, mut roots) = families::context(data)?;
     let mut aliases = Vec::new();
     let cat = columns::profile_axis_scoped(
@@ -444,10 +651,11 @@ pub(crate) fn violin_curves_data(
     let mut dims = vec![cat_dim];
     let mut cols = vec![cat];
     if let Some(series) = args.series.filter(|s| !s.is_none()) {
-        let ser = columns::profile_axis_scoped(
+        let ser = columns::key_axis(
             source.as_ref(),
             series,
             "series",
+            false,
             &mut roots,
             &mut aliases,
         )?;
@@ -458,13 +666,27 @@ pub(crate) fn violin_curves_data(
     let profiles = lichtung_plot::plots::DensityProfiles::new(groups, coord, dens)
         .map_err(crate::native_error)?;
     let config = Config {
-        native: Plot::violin_curves(profiles),
+        native: build(profiles),
         origin: Origin::Core,
     };
     if let Some(source) = &source {
         source.verify()?;
     }
     Ok(families::finish(config, roots, aliases))
+}
+
+pub(crate) fn violin_curves_data(
+    data: Option<&Bound<'_, PyAny>>,
+    args: ViolinCurvesArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Violin>> {
+    bind_profile_curves(data, args, Plot::violin_curves)
+}
+
+pub(crate) fn ridgeline_curves_data(
+    data: Option<&Bound<'_, PyAny>>,
+    args: ViolinCurvesArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Ridgeline>> {
+    bind_profile_curves(data, args, Plot::ridgeline_curves)
 }
 
 pub(super) fn raincloud_samples(
@@ -820,6 +1042,146 @@ pub(crate) fn line_band(
         Origin::Polars(metadata) => families::from_pl(
             pl::Line::from_parts(config.native.clone(), metadata.clone())
                 .band(lower, upper)
+                .map_err(super::pl_error)?,
+        ),
+    };
+    Ok(families::finish(config, roots, aliases))
+}
+
+// A native rectangle is indexed [level, observation]. Column selectors and
+// bound columns keep the original vector sources, including null metadata.
+fn interval_rows<'py>(value: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, bool)> {
+    use pyo3::types::{PyInt, PyList, PyString};
+    if value.is_instance_of::<crate::values::data::PyNdArray>()
+        || super::instance(value, "numpy", "ndarray")?
+    {
+        return Ok((value.clone(), false));
+    }
+    if value.is_instance_of::<PyString>() {
+        return Err(crate::data_error(
+            "interval_bands: supply one column per level",
+        ));
+    }
+    let rows = value.try_iter()?.collect::<PyResult<Vec<_>>>()?;
+    let wide = if let Some(first) = rows.first() {
+        first.is_instance_of::<PyString>()
+            || first.is_instance_of::<PyInt>()
+            || first.is_instance_of::<crate::values::data::PyNumericValues>()
+            || first.is_instance_of::<crate::values::data::access::PyAxisValues>()
+            || super::selectors::description(first)?.is_some()
+            || super::instance(first, "numpy", "integer")?
+            || super::instance(first, "polars", "Series")?
+            || super::instance(first, "pandas", "Series")?
+    } else {
+        false
+    };
+    Ok((PyList::new(value.py(), rows)?.into_any(), wide))
+}
+
+pub(crate) fn line_band_levels(
+    config: &Config<kind::Line>,
+    roots: &InputRoots,
+    bands: Option<&Bound<'_, PyAny>>,
+    levels: Option<&Bound<'_, PyAny>>,
+    lower: Option<&Bound<'_, PyAny>>,
+    upper: Option<&Bound<'_, PyAny>>,
+    unit: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Prepared<kind::Line>> {
+    let py = bands
+        .or(levels)
+        .or(lower)
+        .or(upper)
+        .ok_or_else(|| {
+            crate::data_error(
+                "line.band_levels requires either an IntervalBands object or levels/lower/upper",
+            )
+        })?
+        .py();
+    let mut roots = roots.stage(py)?;
+    let mut aliases = Vec::new();
+    let interval_bands = if let Some(b) = bands.filter(|v| !v.is_none()) {
+        if levels.is_some_and(|v| !v.is_none())
+            || lower.is_some_and(|v| !v.is_none())
+            || upper.is_some_and(|v| !v.is_none())
+        {
+            return Err(crate::data_error(
+                "line.band_levels: pass either IntervalBands or (levels, lower, upper), not both",
+            ));
+        }
+        let mut parsed = b
+            .extract::<PyRef<'_, crate::values::data::access::PyIntervalBands>>()
+            .map_err(|_| crate::data_error("line.band_levels: expected an IntervalBands instance"))?
+            .native
+            .clone();
+        if let Some(u) = unit.filter(|v| !v.is_none()) {
+            let parsed_unit = crate::values::units::extract_unit(u)?;
+            parsed = parsed.unit(parsed_unit).map_err(crate::native_error)?;
+        }
+        parsed
+    } else {
+        let levels = levels
+            .filter(|v| !v.is_none())
+            .ok_or_else(|| crate::data_error("line.band_levels: levels is required"))?;
+        let lower = lower
+            .filter(|v| !v.is_none())
+            .ok_or_else(|| crate::data_error("line.band_levels: lower is required"))?;
+        let upper = upper
+            .filter(|v| !v.is_none())
+            .ok_or_else(|| crate::data_error("line.band_levels: upper is required"))?;
+        let polars = matches!(config.origin, Origin::Polars(_));
+        let lv = super::interval_levels(levels)?;
+        let (lower, lo_wide) = interval_rows(lower)?;
+        let (upper, hi_wide) = interval_rows(upper)?;
+        let mut parsed = if lo_wide || hi_wide {
+            let mut columns = |values: &Bound<'_, PyAny>,
+                               role: &'static str|
+             -> PyResult<Vec<NumericValues>> {
+                values
+                    .try_iter()?
+                    .map(|item| {
+                        let mut s =
+                            binding::fresh_series(&mut roots, &item?, polars, &mut aliases, role)?;
+                        s.copies_for(role)?;
+                        s.native_numeric(role)
+                    })
+                    .collect()
+            };
+            core::data::IntervalBands::from_level_columns(
+                lv,
+                &columns(&lower, "lower")?,
+                &columns(&upper, "upper")?,
+            )
+        } else {
+            core::data::IntervalBands::new(
+                lv,
+                super::interval_matrix(&lower, "lower")?,
+                super::interval_matrix(&upper, "upper")?,
+            )
+        }
+        .map_err(crate::native_error)?;
+        if let Some(u) = unit.filter(|v| !v.is_none()) {
+            let parsed_unit = crate::values::units::extract_unit(u)?;
+            parsed = parsed.unit(parsed_unit).map_err(crate::native_error)?;
+        }
+        parsed
+    };
+    let config = match &config.origin {
+        Origin::Core => Config {
+            native: config
+                .native
+                .clone()
+                .band_levels(interval_bands)
+                .map_err(crate::native_error)?,
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => families::from_nd(
+            nd::Line::from_parts(config.native.clone(), metadata.clone())
+                .band_levels(interval_bands)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => families::from_pl(
+            pl::Line::from_parts(config.native.clone(), metadata.clone())
+                .band_levels(interval_bands)
                 .map_err(super::pl_error)?,
         ),
     };

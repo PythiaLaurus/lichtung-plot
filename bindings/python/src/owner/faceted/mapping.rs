@@ -588,6 +588,7 @@ impl<'py> Declaration<'py> {
         let mut independent = Vec::new();
         let mut opaque_region = None;
         let columns = self.composite.columns.take();
+        let x_columns = self.composite.x_columns.take();
         let callable = if self.composite.active() {
             if overlay {
                 return Err(PyValueError::new_err(
@@ -624,7 +625,7 @@ impl<'py> Declaration<'py> {
         let (draw, pin) = match self.mode {
             DrawMode::Recipe => (self.recipe.expect("resolved recipe"), None),
             DrawMode::Constructor => {
-                let mut draw = constructor_draw(&callable, &inputs, parent, columns)?;
+                let mut draw = constructor_draw(&callable, &inputs, parent, columns, x_columns)?;
                 for (name, plot) in independent {
                     draw = draw.region_plot(&name, plot).map_err(crate::native_error)?;
                 }
@@ -656,14 +657,18 @@ fn constructor_draw(
     inputs: &PanelInputs,
     parent: Option<&PanelInputs>,
     columns: Option<input::panel::PreparedColumns>,
+    x_columns: Option<input::panel::PreparedColumns>,
 ) -> PyResult<PanelDraw> {
     let py = f.py();
     let data = values::data::PyPanelData {
         native: inputs
-            .constructor_data(parent, columns.is_some())
+            .constructor_data(parent, columns.is_some() || x_columns.is_some())
             .map_err(crate::native_error)?,
     };
-    let value = if let Some(columns) = columns {
+    let value = if let Some(x) = x_columns {
+        let y = columns.map(|v| Py::new(py, v)).transpose()?;
+        f.call1((Py::new(py, data)?, y, Py::new(py, x)?))?
+    } else if let Some(columns) = columns {
         f.call1((Py::new(py, data)?, Py::new(py, columns)?))?
     } else {
         f.call1((Py::new(py, data)?,))?

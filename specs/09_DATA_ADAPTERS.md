@@ -126,14 +126,23 @@ from lengths or a similar upstream plotting signature.
 | Density | value (samples) or x, density (curve) | Native sample density with built-in kernel, bandwidth and adjustment readback, or supplied `(x, density)` curves without re-estimation. |
 | Ecdf | samples | Native empirical CDF with optional mass weights; `normalization`, `complementary`, `tail` and `stat` configure the denominator, endpoint convention and vertical statistic, with `get_tail`, `get_complementary`, `get_stat` and `get_normalization` readback. |
 | Qq | value | Native sample/reference policies. |
-| PointInterval | category, estimate, lower, upper | Required supplied bounds; explicit status is separate. |
-| Line | x, y-or-ys | Native sorted numeric lines; band(lower, upper), independent PointLayer, and optional shared connection template between adjacent retained endpoints. |
+| PointInterval | category, estimate, lower, upper (or `levels` / `levels_columns` / `levels_long_from_data`) | Required supplied single bounds (`Bounds`) or multi-level `IntervalBands`; explicit status is separate. |
+| Errorbar | x, y, arms (`new`/`from_data`, `horizontal`/`horizontal_from_data`, `vertical`/`vertical_from_data`, `both`/`both_from_data`) | Standalone 2D Cartesian errorbar family with reusable `ErrorArms`/`RangeErrors` (and adapter `ErrorArmsSpec`/`RangeErrorsSpec` for source columns, scalars, and Boolean limit flags), single composite `DataRole::ErrorArms` readback, `center`/`caps`/`arm_order`/`arm_*`/`cap_width`, and shared or per-axis `interval_selection_on`/`interval_selection_mask_on`. |
+| Line | x, y-or-ys | Native sorted numeric lines; `band(lower, upper)`, multi-level `band_levels` / `band_levels_columns` / `band_levels_from_data` / `band_levels_long` / ndarray `band_levels_arrays`, independent PointLayer, and optional shared connection template between adjacent retained endpoints. |
+| Area | x, value | Filled curve-to-baseline region (`ElementRole::Area`) with shared `Baseline` (default constant `0.0` or bound values column), `FillInterpolate` (`Linear`, `StepPre`, `StepPost`, `StepMid`), and `Orientation`. |
+| Ribbon | x, lower, upper | Ordered filled envelope (`lower <= upper`, no center, `ElementRole::Band`) with optional aligned boolean `where_true(mask)`, `FillInterpolate`, and `Orientation`. |
+| FillBetween | x, first, second | Filled region between two crossing curves (`ElementRole::Area`) with optional `FillCondition::{Above, Below, Mask}`, `FillInterpolate`, and `Orientation`. |
 | Step | x, y | Ordered observation step series (`StepWhere::{Pre, Post, Mid}`, default `Post`) over numeric, temporal, or categorical x (`Mid` requires an interpolable x axis); markers default hidden. |
 | SummaryLine | x, value | Native grouped repeated-observation summary series reusing `Stat::summary` with `statistic`, single- or multi-level `interval`, case or exact frequency `weights`, `sampling_units`, `omit_null`, `output_unit`, and `stat_result`/`stat_result_group` readback. |
 | Trajectory | x, y, group | Constructor-owned group; explicit numeric-x/categorical-x constructors resolve ambiguous inputs. |
 | LinePath | x, y, group | Numeric x and original source-order paths; optional shared connection template between adjacent retained endpoints. |
 | Stairs | edges, values (or `indexed(values)`) | `n + 1` strictly monotonic numeric or exact temporal edges paired with `n` supplied heights, optional shared `Baseline`, `fill`, `close_chord`, and `Orientation`. |
 | Stem | position, value | Two-dimensional stem/lollipop plot accepting categorical, key, numeric, or temporal positions; `baseline` (`constant` or bound `values`, default true zero), `head` (`circle` or `none`), and `orientation` (`vertical` or `horizontal`) with readback. |
+| Rugplot | value | Standalone one-dimensional marginal rugplot accepting numeric, temporal, categorical, or raw-key observations; `side` (`bottom`, `top`, `left`, `right`), `length` (theme `sampled_rug_height` or `RelativeSpacing` in `[0, 1]`), and `baseline` (`Edge` or finite `Coordinate`) with readback. |
+| Strip | category, value | Individual-observation strip plot accepting categorical, key, numeric, or temporal positions; default `identity` placement with shared `Position` (`jitter`, `dodge`, `jitter_dodge`, `nudge`, `swarm`), `native_scale`, `orientation` (`vertical` or `horizontal`), and shared observation point channels. |
+| Eventplot | time (or `sets`) | Flat single- or multi-lane (`lane`) event raster or independent ragged keyed `sets` (preserving empty lanes, original keys, and duplicate timestamps); independent per-lane `line_offsets` and `line_lengths` (`DataRole::LineOffsets`, `DataRole::LineLengths`), `orientation` (`horizontal` default or `vertical`), and style `length` with readback. |
+| Dotplot | value (or `bins(centers, counts)`, `bin_edges(edges, counts)`, `quantile_dots(probabilities, values)`) | Standalone binned dotplot (`dotdensity` / `histodot`, `bin_scope`, exact integer frequency weights/counts) and equal-probability quantile dotplot (`.quantiles(k)?` or supplied midpoints, `QuantileDotLayout::{Stack, Weave, Swarm}`), with `stack_direction`, `dot_size`, `stack_ratio`, `orientation`, and `position`. |
+| Timeline | start, end (or `durations(start, duration)`) | Horizontal interval spans (`DataRole::Start`, mutually exclusive `DataRole::End` or `DataRole::Duration`) with optional categorical `lane` (`DataRole::Lane`) and `overlap` (`overlay` default or per-lane isolated `pack`), or mutually exclusive paired per-entity `lane_extent(lane_lower, lane_height)` (`DataRole::LaneLower`, `DataRole::LaneHeight`). |
 | Interaction | condition, estimate, group, lower, upper | Constructor-owned group and supplied bounds. |
 | Coefficient | term, estimate | Point-only; with_intervals chooses supplied bounds. |
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |
@@ -143,14 +152,26 @@ from lengths or a similar upstream plotting signature.
 | HorizontalBar | category, samples | Same sample/estimate distinctions, sample statistics and native sign/reference capabilities. |
 | StackedBar | category, value, series | Required positioned-series values and native sums. |
 | StackedHorizontalBar | category, value, series | Same stack semantics and exact native family. |
-| Boxplot | category, value-or-values | Native samples and positioned-series expansion; explicit columns modes. |
+| Boxplot | category, value-or-values, or supplied `BoxSummary` | Native samples (configurable quartile methods, IQR/theoretical-fence/percentile whiskers, `auto_range`, asymptotic/seeded-bootstrap notches, independent means, outlier classification), positioned-series expansion, explicit columns modes, and supplied `BoxSummary` (`summary`/`summary_from_data` with optional `means`, `notches`, `fences`, `outliers_from_data`). |
+| Boxenplot | category, value-or-values, or supplied `LetterValues` | Native samples (configurable `k_depth` rules `tukey`/`full`/`count`/`proportion`/`trustworthy`, `width_method` `exponential`/`linear`/`area`, `show_fliers`), positioned-series expansion, explicit columns modes, and supplied `LetterValues` (`summary`, `summary_layers` / `summary_layers_from_data`, and `outliers_from_data`). |
 | Violin | category, value-or-values, or supplied `DensityProfiles` | Sampled KDE or supplied curves; sides (`both`/`left`/`right`/`split`), inner marks, `width`/`area`/`count` normalization, orientation, `Positioned` slots, and independent auxiliary domains. |
+| Ridgeline | category, value, or supplied `DensityProfiles` (`curves` / `curves_from_data` / `curves_with_series_from_data`) | Horizontal x density profiles stacked along vertical category or `native_scale` baselines; exposes supplied curves as `DataRole::Curves`, shares `DensityProfiles`, `grid_scope`, `profile_scope`, and exact normalization with `Violin`, defaulting to `normalization = area` and `overlap = 0.5`. |
 | Raincloud | category, value-or-values | Samples/columns; geometry binds complete flat summary/density/point columns. |
 | Regression | x, y | Existing native OLS and RegressionBand policy. |
 | Marginal | x, y | Native composed views and restrictions. |
 | Matrix | variables / selected x and y columns | Ordered square columns or rectangular `pairs_from_data(source, x_columns, y_columns)`; explicit numeric discovery for the square; `corner(bool)`; no generic facets. |
 | Beeswarm | category, value, color | Constructor-owned numeric color. |
 | Waterfall | category, delta, base | Literal base and original ordered deltas. |
+
+For `Line` and `PointInterval`, the order of the lower and upper column lists
+matches the supplied probability vector. `Line::band_levels_from_data` binds
+columns from a separate source in original observation order. `Line::band_levels_long`
+joins an independent table on predictor, group, hue, facet row, facet column, facet
+wrap (in order, omitting absent roles) and probability. `PointInterval::levels_long_from_data`
+uses the raw category and probability. Each key must identify one center. Records
+may be shuffled or sparse; member addresses refer to the actual source records.
+`Line::band_levels_arrays` reads even non-contiguous ndarray views in logical
+`[level, observation]` order.
 
 Both Rust adapters generate `heights`, `spans` and matching `_with_error_bars`/
 `_with_offsets` constructors (with `_from_data`), plus `heights_matrix`/
@@ -231,11 +252,15 @@ Both full and style recipes retain `histogram_element` without changing
 statistical bindings or bin membership.
 
 `interval_selection` and `get_interval_selection` retain the native rule.
-Both Rust adapters expose `interval_selection_mask` on eligible families. It
+Both Rust adapters expose `interval_selection_mask` on eligible families, and
+`Errorbar` additionally exposes per-axis `interval_selection_on`,
+`interval_selection_mask_on`, `clear_interval_selection_on`, and
+`get_interval_selection_on` (`AxisRef::X` or `AxisRef::Y`). It
 binds one Boolean column from the retained source or a direct vector, including
-the original validity. Python uses `interval_selection(mask=...)` and reads the
+the original validity. Python uses `interval_selection(mask=...)` (plus optional
+`axis="x" | "y"` on `Errorbar`) and reads the
 same binding through `get_interval_selection().mask`. Full recipes capture
-`plot.interval_selection` with one of `every` (optional `start`), `slice`
+`plot.interval_selection` (and per-axis `plot.interval_selections.{x,y}` on `Errorbar`) with one of `every` (optional `start`), `slice`
 (start, exclusive stop, stride), `indices`, `source_rows`, `cells`, `mask`,
 `center` or `intersects`. `mask` uses a Boolean data reference in the original
 row domain and follows replacement data. Cell keys are ordered component
@@ -269,6 +294,12 @@ Groups compare original positions before display conversion, with signed zeros
 equal and instants compared in UTC. Retain the first representative and the
 original observation values. Group and series keys remain discrete for paint,
 comparisons and supplemental points.
+
+For supplied distributions, `*_with_series_from_data` binds the series as
+a discrete key axis. Primitive integer and Boolean series retain their exact
+types through the summary or curve, independent observations and recipe
+rebinding. A numeric first dimension can still supply physical positions.
+Explicitly typed axis inputs retain their declared representation.
 
 Relative widths use the smallest positive spacing of distinct anchors across
 the declaration's facets, independent of the visible window. On a log axis
@@ -968,10 +999,23 @@ adapter before splitting again so its policy caches stay synchronized.
 - Ordinary primitive integers/floats normalize to f64 with ordinary rounding,
   without a losslessness gate or general strictness switch. Null remains distinct
   from present NaN, infinity and signed zero.
+- In supplied distribution summaries and profiles the first dimension can
+  be a numeric or temporal position. Use `RawKeyValues` for explicit ordinal
+  keys. Series and facet labels are discrete: retain exact integer keys,
+  including through recipe replacement. Never infer an axis from these
+  labels. An explicitly typed `AxisValues` keeps its declared type.
 - Binding does not compact, sort, impute, aggregate, infer tests, parse strings or
   invent temporal units. Native families retain their own statistics, validation
   and applicability. In particular, Line, Trajectory and LinePath keep their
   different native ordering meanings; sample bars apply the selected native summary.
+- For Line, Trajectory and LinePath, the core and both Rust adapters expose
+  `gaps(GapPolicy)` and `get_gaps()`. Python accepts the `gaps=` keyword and
+  the corresponding methods with `"family_default"`, `"break"` or `"connect"`.
+  Preserve the input slots, including null and NaN, for native preparation.
+  The optional full recipe field `gaps` defaults to `"family_default"`;
+  reapply it to the replacement data. Style transfer leaves the receiving
+  observation policy intact.
+
 - For explicit `WeightKind::Frequency`, bind the integer column before any
   numeric conversion. Keep nullable source information and original field keys;
   sample bars reject null, negative or noninteger counts. Use `FitWeights::Frequency`
@@ -1079,6 +1123,96 @@ foreign pair is never reused for every series. Prepared native bounds retain
 their original expanded slot semantics.
 
 `indexed`/`indexed_from_data` on Scatter/Line explicitly choose zero-based row x.
+
+For a single numeric vector, `Plot::line_indexed(y)`, both adapters'
+`Line::indexed(y)` and Python `line(y=y, by_row_position=True)` generate a
+`RowPosition` x for each input slot. A scalar field selection in
+`Line::indexed_from_data` has the same meaning. Preserve source order,
+including slots with an invalid response. Projecting groups or panels
+keeps these positions. Keep y as a vector with its original provenance
+and validity. There is no generated group or hue. A one-column collection
+still follows rectangular expansion and retains its column identity.
+Full recipes use `line` input mode `indexed_vector` with the y binding
+alone and regenerate positions from the replacement length. Rectangles
+retain `indexed` and their variable collection. Supplying x and selecting
+row positions together is invalid.
+
+`Plot::line_path_columns(x, y)` and `Plot::scatter_cells(x, y)` accept numeric
+matrices of equal shape with at least one column. Use `NdArray<f64, 2>` for native
+arrays. Both adapters expose `LinePath::columns`, `Scatter::cells` and the
+corresponding `_from_data` selectors. Python takes `x_columns` with `y_columns`
+or `x_cells` with `y_cells`. These pairs exclude ordinary coordinate inputs.
+A path may share one numeric vector across all columns of the opposite
+matrix. Its length must match the row count. A single-column matrix is
+still a matrix. Scatter requires two matrices.
+
+Pair cells in logical row and column order. Path markers at `(r, c)` and
+`(r + 1, c)` belong to the same route, subject to gaps. Identify each
+route by the original selected Y field, or X field when Y is shared.
+Anonymous matrices use zero-based column positions. Scatter does not
+infer groups or hue. Both modes align per-cell channels and explicit IDs
+in row-major order. A point's `MemberKey::index` uses `(row, column)` in
+the selected rectangle. The underlying `members(slot)` preserve the
+original array indices or source fields and rows, including a shared axis's
+row projection. Full recipes use `columns` or `cells` with separate `x`
+and `y` references; `scope = "rows"` denotes a shared vector. Recheck
+the shapes and regenerate column keys after replacement.
+
+In projected panel draws, `x_collection` selects the X rectangle and
+`collection` the Y rectangle. A common vector uses a row field instead.
+Apply the same row selection to both axes before pairing. Keep the original
+cell indices when a facet skips rows. A parent row ID survives a one-column
+projection; it cannot identify multiple cells.
+
+`Plot::line_path_series`, both adapters' `LinePath::series` and Python
+`line_path(series=...)` take ordered `(key, x, y)` entries. In a source-bound
+entry, put the local table after the key (`LinePath::series_from_data`).
+Each key is unique. Each pair has matching positive lengths and preserves
+row order; lengths may differ between pairs. Preserve exact temporal axes.
+Numeric units within each axis must agree up to affine conversion. Apply
+`gaps` independently. A declaration has one X and one Y per original key.
+Those two references share a domain; different keys have distinct domains
+even with equal lengths. Use `DataRoleRef::group_key()` or
+`reference.group_key` to choose one. Role-only lookup fails on ambiguity.
+Global source IDs and aligned channels follow declaration order, then local
+row order. A group's original member addresses remain local. Picked paths
+retain ordered segment keys under the default connection too. For independent
+paths, a marker or connector refers to the original coordinates of its own
+group. A field used for both axes counts once per observation. Distinct fields
+keep separate entries, and skipped observations are excluded.
+Recipe mode
+`line_path.input.series` stores an ordered array of `level`, `x` and `y`
+records, each with its own alignment domain. Each replacement pair can
+change length independently.
+
+`HistogramInput::sample_sets`, `Plot::boxplot_sample_sets` and
+`Plot::violin_sample_sets` take an ordered sequence of `(key, values)`
+entries. Supply at least one entry. Each vector must be numeric and
+nonempty, and each raw key must be unique. Lengths may differ.
+Both adapters offer `sample_sets` and `sample_sets_from_data` on the
+corresponding family. Python takes
+`sample_sets=` with `(key, values)` or `(key, table, column)` entries.
+Each sample set defines a histogram group or a box or violin category.
+Use the original key to select each `Samples` (histogram) or `Value`
+(box or violin) reference. Its observation domain is local to that key.
+Additional observation channels and explicit IDs follow set order and
+then local row order. Preserve original units on readback; measured sets
+use affine conversions into the first vector's unit for joint analysis.
+
+In sample-based box and violin plots, the aggregate member key is the
+category or, with a series channel, the observed `(category, series)`
+pair in that order. A series group selector still selects that series
+across categories. Observation marks keep their original sample address.
+
+Histogram mass vectors use `sample_weights` on the input, plot or adapter,
+`sample_weights_from_data` on an adapter, or `weights=` in Python. Match
+by original key, requiring one aligned vector per set. Do not broadcast or
+silently assign unit weights to a missing group. Each `Weights` reference
+shares its set's domain. The active bin scope determines which sets train
+edges together. The default trains once per panel. A recipe's `sample_sets`
+array stores `level`, `values` and optional histogram `weights` for each
+set. Resolve and validate each entry independently on replacement.
+
 `columns`/`columns_from_data` on Boxplot/Violin/Raincloud explicitly choose column
 categories with cell samples. `indexed_numeric_from_data`,
 `numeric_columns_from_data` and Matrix `numeric_from_data` explicitly discover
@@ -1739,6 +1873,11 @@ same native capabilities through the unrestricted re-exports.
 The local forwarding inventories include native Text-slot clearing with the same
 family bounds, and PointLayerAdapter forwards legend-label style/layout clearing.
 They do not reconstruct owners or store an adapter-specific appearance override.
+Both adapters also provide function-curve constructors on `Line` and `LinePath`
+(`function`, `function_nodes`, and `function_nodes_from_data`) and forward
+`sampling`, `domain`/`parameter`, `periodic`, `parameter_unit`, `get_domain`,
+`get_sampling`, `get_function`, `get_periodic`, and `sample_result*` without
+evaluating callbacks at binding time.
 Both adapters also forward `Plot::pathtext(carrier, text)` (alongside existing
 `add`, `add_named` and `add_with` acceptance of `Element::pathtext(...)`) with
 original native `Result<Self>` error preservation, exact-family retention and
@@ -3102,7 +3241,9 @@ consumes a whole collection through `data`. For example,
 `draw.region_collections.joint={binding="data",numeric_only=true}` supplies
 `plot.marginal.joint.draw.collection` in the private host recipe. Use
 the actual rule name, including `"pairs[0]"` for the first Matrix pair
-override. Missing or unused supplies are invalid. The host's own
+override. For a paired regional draw, `draw.region_x_collections` supplies
+the X matrices by the same rule names. A shared coordinate vector is a
+row field. Missing or unused supplies are invalid. The host's own
 `draw.collection` and each regional selection have independent column
 axes and binding paths. Gather the captured source rows first by facet
 or subtotal, then by regional membership. On a wide split, each expanded

@@ -23,19 +23,24 @@ pub(crate) enum CollectionMode {
     Wide,
     Indexed,
     ColumnSamples,
+    Paired,
     Grid,
 }
 
 pub(crate) fn mode(input: &Item, kind: PlotKind) -> Option<CollectionMode> {
     if kind == PlotKind::Heatmap && input.get("grid").is_some() {
         Some(CollectionMode::Grid)
+    } else if (kind == PlotKind::LinePath && input.get("columns").is_some())
+        || (kind == PlotKind::Scatter && input.get("cells").is_some())
+    {
+        Some(CollectionMode::Paired)
     } else if input.get("wide").is_some() {
         Some(CollectionMode::Wide)
     } else if input.get("indexed").is_some() {
         Some(CollectionMode::Indexed)
     } else if matches!(
         kind,
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud
+        PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud
     ) && input.get("columns").is_some()
     {
         Some(CollectionMode::ColumnSamples)
@@ -45,6 +50,11 @@ pub(crate) fn mode(input: &Item, kind: PlotKind) -> Option<CollectionMode> {
 }
 
 pub(super) fn read(mut group: Group<'_, '_>, kind: PlotKind, mode: &str) -> Result<BuildInput> {
+    if (kind == PlotKind::LinePath && mode == "columns")
+        || (kind == PlotKind::Scatter && mode == "cells")
+    {
+        return read_pair(group, kind == PlotKind::LinePath);
+    }
     if kind == PlotKind::Heatmap {
         let fill = group.required("fill", BindingValueType::NumericVariables)?;
         return Ok(Box::new(move |resolver| {
@@ -99,6 +109,7 @@ pub(super) fn read(mut group: Group<'_, '_>, kind: PlotKind, mode: &str) -> Resu
                 }
             } else {
                 PlotInput::Scatter {
+                    cells: false,
                     x,
                     y: AxisValues::Numeric(y),
                 }
@@ -117,10 +128,16 @@ pub(super) fn read(mut group: Group<'_, '_>, kind: PlotKind, mode: &str) -> Resu
         };
         Ok(match kind {
             PlotKind::Boxplot => PlotInput::Boxplot {
+                sets: None,
+                category: crate::input::Positions::new(category),
+                value,
+            },
+            PlotKind::Boxenplot => PlotInput::Boxenplot {
                 category: crate::input::Positions::new(category),
                 value,
             },
             PlotKind::Violin => PlotInput::Violin {
+                sets: None,
                 category: crate::input::Positions::new(category),
                 value,
             },
@@ -276,7 +293,27 @@ pub(super) fn capture(
         return Ok(Some(group_record("grid", fields)));
     }
     match input {
+        PlotInput::LinePath {
+            x: AxisValues::Numeric(x),
+            y: AxisValues::Numeric(y),
+            layout: crate::input::series::PathLayout::Columns(pairing),
+            ..
+        } => capture_pair(x, y, "columns", *pairing, context, path).map(Some),
         PlotInput::Scatter {
+            x: AxisValues::Numeric(x),
+            y: AxisValues::Numeric(y),
+            cells: true,
+        } => capture_pair(
+            x,
+            y,
+            "cells",
+            crate::input::paired::Pairing::Both,
+            context,
+            path,
+        )
+        .map(Some),
+        PlotInput::Scatter {
+            cells: false,
             x,
             y: AxisValues::Numeric(y),
         }
@@ -284,9 +321,12 @@ pub(super) fn capture(
             x,
             y: AxisValues::Numeric(y),
         } if actual_wide(y) => capture_xy(x, y, context, path).map(Some),
-        PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value }
-            if actual_wide(value) =>
-        {
+        PlotInput::Boxplot {
+            category, value, ..
+        }
+        | PlotInput::Violin {
+            category, value, ..
+        } if actual_wide(value) => {
             capture_distribution(category, value, "value", context, path).map(Some)
         }
         PlotInput::Raincloud { input } => {
@@ -300,4 +340,94 @@ pub(super) fn capture(
         }
         _ => Ok(None),
     }
+}
+
+fn read_pair(mut group: Group<'_, '_>, paths: bool) -> Result<BuildInput> {
+    use crate::input::paired::Pairing;
+    let shared = |key| {
+        group
+            .fields
+            .get(key)
+            .and_then(|item| item.get("scope"))
+            .and_then(Item::as_str)
+            == Some("rows")
+    };
+    let pairing = match (shared("x"), shared("y")) {
+        (true, false) if paths => Pairing::SharedX,
+        (false, true) if paths => Pairing::SharedY,
+        (false, false) => Pairing::Both,
+        _ => return Err(invalid("only paths accept a single shared row vector")),
+    };
+    let identity = field(
+        group.fields,
+        "column_identity",
+        Some(GeneratedColumns::default_columns()),
+    )?;
+    let role = |is_vector| {
+        if is_vector {
+            BindingValueType::Numeric
+        } else {
+            BindingValueType::NumericVariables
+        }
+    };
+    let x = group.required("x", role(pairing == Pairing::SharedX))?;
+    let y = group.required("y", role(pairing == Pairing::SharedY))?;
+    Ok(Box::new(move |r| {
+        let (x, y) = match pairing {
+            Pairing::SharedY => (x.primary_rectangle(r, "x", Some(identity))?, y.numeric(r)?),
+            Pairing::SharedX => {
+                let y = y.primary_rectangle(r, "y", Some(identity))?;
+                (x.numeric(r)?, y)
+            }
+            Pairing::Both => {
+                let mut x =
+                    x.primary_rectangle(r, "x", Some(GeneratedColumns::default_columns()))?;
+                let y = y.primary_rectangle(r, "y", Some(identity))?;
+                // Two separately projected rectangles still describe the same
+                // observations. Keep their original field slots independent.
+                if let (Some(a), Some(b)) = (x.vector_source().panel(), y.vector_source().panel()) {
+                    if a.slots != b.slots {
+                        return Err(invalid("paired coordinates must project the same cells"));
+                    }
+                    x.bind_panel(b);
+                }
+                (x, y)
+            }
+        };
+        PlotInput::paired(x, y, paths, pairing)
+    }))
+}
+
+fn capture_pair(
+    x: &NumericValues,
+    y: &NumericValues,
+    mode: &str,
+    pairing: crate::input::paired::Pairing,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    use crate::input::paired::Pairing;
+    let mut fields = InlineTable::new();
+    let prefix = format!("{path}.input.{mode}");
+    let (base, primary, other, second) = if pairing == Pairing::SharedY {
+        ("x", x, "y", y)
+    } else {
+        ("y", y, "x", x)
+    };
+    if pairing == Pairing::Both {
+        fields.insert(
+            other,
+            context.primary_rectangle(second, other, &format!("{prefix}.{other}"))?,
+        );
+    }
+    fields.insert(
+        base,
+        context.primary_rectangle(primary, base, &format!("{prefix}.{base}"))?,
+    );
+    insert_identity(&mut fields, primary)?;
+    if pairing != Pairing::Both {
+        let vector = context.numeric(second, other, &format!("{prefix}.{other}"))?;
+        fields.insert(other, with_scope(vector, Some(ValueScope::Rows)));
+    }
+    Ok(group_record(mode, fields))
 }

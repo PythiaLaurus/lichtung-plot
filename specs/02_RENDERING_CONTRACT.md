@@ -251,8 +251,10 @@ estimates or estimates_with_intervals. Validate aligned finite drawable endpoint
 and `lower<=estimate<=upper`; unavailable rows retain explicit status semantics.
 Ordinary Line alone accepts optional band geometry via `Plot::band`.
 
-PointInterval, Forest, Coefficient with bounds, Interaction and ordinary Bar
-and HorizontalBar accept an `elements::IntervalSelection`. Validate the entire
+PointInterval, Errorbar, Forest, Coefficient with bounds, Interaction and ordinary Bar
+and HorizontalBar accept an `elements::IntervalSelection`. `Errorbar` also
+accepts independent per-axis overrides via `interval_selection_on` /
+`interval_selection_mask_on` (`AxisRef::X` or `AxisRef::Y`). Validate the entire
 scientific input and compute every estimate and interval before selecting arms.
 Preserve every center, connector, reference, status, result field and member.
 Exclude omitted arms and caps from ink, picking, clearance and alpha guides.
@@ -328,7 +330,25 @@ numeric, exact temporal (including odd nanosecond spacing via exact `i128`
 deltas), and categorical x; `StepWhere::Mid` requires an interpolable x axis
 and is rejected with `Error::Data` on categorical x.
 
-When a numeric Line, Step, LinePath, or connected `Element::line` layer
+Line, Trajectory and LinePath accept `plots::GapPolicy`. `FamilyDefault`
+preserves their strict coordinate validation. With `Break`, a null or NaN
+response separates runs within its actual group and panel. With `Connect`,
+the retained observations on either side become adjacent. Neither policy
+accepts infinity. Line and Trajectory require an x even on a missing-response
+row: sort by the original predictor or condition and check uniqueness before
+applying the policy. LinePath uses source order, so a missing x can also
+separate runs. A group must retain at least one point for Line and two for
+Trajectory or LinePath, even if they fall in different runs.
+
+Keep all source slots and validity on readback. A skipped observation
+contributes no marker, interval, interpolation endpoint or picked segment.
+Compute template extents, strokes, bands and text carriers within continuous
+runs. A single retained observation can own a marker without owning a
+segment. All runs in a group share its route and connector pick owner;
+segment keys refer to the two real endpoints. An open axis break continues
+to cut the visible path under either policy.
+
+When a numeric Line, Step, Trajectory, LinePath, or connected `Element::line` layer
 undergoes unit conversion on either logical axis (including transposed axes),
 sorting, duplicate checking, and explicit connection template interpolation or
 extrapolation evaluate in the authored source unit before converting to display
@@ -363,6 +383,28 @@ one `IntervalField` domain alongside the single center domain, draw wider
 probability levels underneath narrower levels, preserve non-nested HDI bounds
 without clamping, and address individual level bands by `MemberKey::level`
 (qualified with the actual `GroupKey` when grouped).
+
+`IntervalBands` (`DataRole::Intervals`, `DataValueType::IntervalBands`) stores unique
+ordered probability fractions `[k]` in `(0, 1]` and two nullable `[k, n]` matrices in the
+same optional physical unit. Fractions may be bare or measured in unit `1`. At each
+level and observation, both endpoints must be finite with `lower <= upper`, or both
+must be absent. A missing interval leaves its center intact. Levels paint in descending
+probability order. Endpoints may be non-nested and may exclude their center.
+
+`Plot<kind::Line>::band_levels` requires a line without a single band. The existing
+`band(Bounds)` setter replaces the band with single bounds. The line uses its normal
+sort and gap policy before splitting each level at missing intervals. A run needs at
+least two points. Axis breaks clip each retained face in data space. All visible
+pieces of a level in one group share the same `MemberKey::level` and source members.
+`Plot::point_interval_levels` (Python `point_interval(..., intervals=...)`) emits one
+center `SummaryField` domain and one `IntervalField` domain of present pairs. It draws
+one center per estimate and varies stroke weight by level. `interval_selection`
+controls arms and the requested display range while preserving both domains. Neither
+clipping nor axis breaks create endpoint caps.
+
+Recipes preserve `matrix`, `wide` or keyed `long` declarations. Rebinding a long
+table joins the new observations on their original typed keys and level. Duplicate
+or unknown keys, conflicting units, and partially missing bounds are errors.
 
 Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x
@@ -850,6 +892,59 @@ Otherwise required content fits complete uncut ink or fails. Exact image size do
 not implicitly enable clipping layout content. Theme chrome absence does not remove
 semantic content, and Heatmap's category-label policy does not authorize omitting
 unrelated text.
+
+### Function Curves (`Line` And `LinePath`)
+
+`Plot::line_function(domain, function)` and
+`Plot::line_path_function(parameter, function)` extend `PlotKind::Line` and
+`PlotKind::LinePath` with mutually exclusive function-backed inputs that reuse
+the standard `PreparedLine` rendering path. They reject observation-only
+controls (`source_rows`, `hue`, `group`, `series`, `facet`, `line_band`,
+mapped `line_width`, and observation-mapped alpha).
+
+- **Evaluation domains**: `CurveDomain::Interval` evaluates uniformly under
+  `CurveSampling::fixed` (closed `[a, b]` by default; half-open `[a, b)` with
+  unique nodes and closed seam when `periodic(true)` on `LinePath`) or
+  adaptively under `CurveSampling::adaptive` using 1/4, 1/2, and 3/4 probes
+  against each chord with shared-node reuse (including periodic wrap reuse of
+  `f(start)`), component-wise `atol_j + rtol * max(|actual|, |interp|)`
+  tolerances, and optional `M * dt^2 / 8` second-derivative bounds.
+  Fixed sampling admits 2–1,000,000 nodes. Adaptive sampling starts with
+  1–1,000,000 segments. Check the initial evaluation budget before allocating
+  the grid. Reject coincident generated nodes and unrepresentable probes.
+  A sampled marker uses `MemberKey::index([i])` in the owning sample grid;
+  `i` includes earlier gaps and carries no observation ID.
+  `CurveDomain::Nodes` evaluates strictly in author order (strictly monotonic
+  non-duplicate `x` for `Line`; arbitrary `t`-order preserving fold-back and
+  self-intersection for `LinePath`) and exposes only `DataRole::EvaluationGrid`.
+  `CurveDomain::HostAxis` (univariate `Line` only) adopts the host's independent
+  x-window when overlaid and fails standalone when no independent window exists.
+  Fixed x axes use the union of independent facet extents; free x axes use
+  each panel's own extent. An explicit window takes precedence.
+  Replacing the domain with `parameter(...)` replaces its periodicity and unit
+  together with its coordinates. A bare pair is nonperiodic and unitless.
+  The sampling policy is a separate setting.
+- **Discontinuities, failures, and cancellation**: Returning `None` inserts an
+  explicit curve gap without bridging across it (adaptive sampling refines
+  straddling boundaries up to `max_depth`). Non-finite outputs (`NaN`, `±inf`)
+  fail with `DiagnosticKind::InvalidValue` rather than becoming gaps. Exceeding
+  `max_evals` (including `max_evals(0)`) fails with
+  `DiagnosticKind::BudgetExceeded` on `BudgetResource::FunctionEvaluations`;
+  failing to meet tolerance at `max_depth` fails with
+  `DiagnosticKind::NonConvergence` (`adaptive_curve_sampling`,
+  `NonConvergenceReason::IterationLimit`). Callback errors and `CancelToken`
+  cancellations propagate immediately.
+- **Lifecycle and identity**: Construction invokes zero callbacks. Standalone
+  `sample_result*()` performs one fresh evaluation; `render_with_results()`
+  evaluates once and shares the resulting `ScientificResult::Sample` across both
+  `Output` and `results()`; frozen `Output` and device replays perform zero
+  evaluations. `SampleResult::members*()` returns `Ok(None)` and picking never
+  fabricates `SourceRows` or `SourceMembers`.
+- **Portable recipes**: Arbitrary closures are rejected during export naming the
+  offending `function` field. Native `Function::polynomial`, `Function::bspline`,
+  `Function::sin`/`cos`, and composed `(x, y)` `ParametricFunction` declarations
+  round-trip with zero data bindings on interval/`host_axis` domains and rebind
+  explicit `nodes` via standard `Recipe` data bindings.
 
 ## Presentation Owners
 
@@ -3709,6 +3804,334 @@ rather than a bound data role.
   shared picking, local edits, clipping, freezing, faceting, cross-layer
   overlays, and full recipe roundtrip / source rebinding.
 
+### Two-Dimensional Errorbar (`Plot::errorbar`)
+
+`Plot::errorbar(x, y, arms)` constructs a standalone two-dimensional Cartesian
+errorbar plot with authored `DataRole::X`, `DataRole::Y` (`AxisValues`: numeric,
+Gregorian date, exact UTC instant, exact duration, categorical, or raw-key), and
+one composite `DataRole::ErrorArms` (`ErrorArms` / `RangeErrors` /
+`BooleanBinding`, distinct from `stats::ErrorBar`). At least one error axis (`X`
+or `Y`) is required, and each axis selects exactly one of `RangeErrors::symmetric`,
+`RangeErrors::offsets(minus, plus)`, or `RangeErrors::endpoints(lower, upper)`,
+plus optional `BooleanBinding` censoring flags (`lower_only`, `upper_only`) and
+optional fallback physical unit. Only explicit scalar magnitudes broadcast;
+aligned vector and Boolean inputs must match the observation count. Composite
+readback preserves actual axes, branches, scalar/column forms, Boolean flags,
+source domains/members, and units without flattening into synthetic roles or
+presenting computed endpoints as original inputs.
+
+- **Center, Caps, Order & Styling.** `ErrorbarCenter` defaults to `Point` and
+  also supports `Line`, `LinePoints`, and `None`; `ErrorbarCenter::None` retains
+  all parent source records and validates every row before interval selection.
+  `ErrorbarCaps` selects `Theme`, `None`, or `Px(width)` in CSS pixels.
+  `ErrorbarArmOrder` selects `BelowCenter` (default) or `AboveCenter`. Explicit
+  `arm_color`, `arm_width` (CSS px), `arm_pattern`, and `cap_width` (CSS px)
+  configure arms, caps, and limit markers with full getter readback.
+- **Validation, Per-Axis Interval Selection & Domains.** Every parent row's
+  error values, limit flags, units, temporal arithmetic, precision-collapse
+  checks (rejecting any nonzero error or distinct endpoint pair that collapses
+  to the center in source space or display conversion while allowing true zero),
+  and nonlinear endpoints validate prior to `IntervalSelection` (so a negative
+  offset or collapsed arm on an unselected row is rejected even when
+  `center = None`). Bare numeric scalar operands capture their physical
+  `reference_unit` from the axis's source unit (`U.difference()` for offsets,
+  `U` for endpoints) without governing bound columns, preserving scalar units
+  across recipe round-trip and compatible source replacement. Shared
+  `interval_selection` and per-axis `interval_selection_on`
+  (`AxisRef::X` / `AxisRef::Y`) select arms by original observation slot, ID,
+  mask, or coordinate rule, with `IntervalDomain::Full` vs
+  `IntervalDomain::Drawn` controlling whether omitted arm extents contribute to
+  automatic axis limits.
+  Shared `center` and `intersects` rules apply in each armed axis's source
+  coordinates. When the references differ, recipes retain each axis's own
+  unit for rebinding. A scientific overlay that contributes to an automatic
+  temporal axis includes its eligible arm endpoints in the exact time domain.
+- **Clipping, Censoring Limits & Reversed / Decreasing Axes.** Window bounds and
+  open axis breaks clip arm segments through the shared break-splitting engine;
+  a visible arm spanning a window emits only the clipped interval segment with
+  no fabricated center mark, cap, or limit arrow at clip boundaries. `lower_only`
+  and `upper_only` choose their active arm half, one-sided automatic domain,
+  limit identity (`ElementSide::Lower` / `Upper`), and directional
+  `ElementRole::LimitMarker` arrowhead in the original source quantity
+  direction (reversing screen direction on reversed axes and reversing display
+  direction under decreasing unit conversions via `Converter::is_decreasing()`;
+  two-sided `ElementRole::ErrorCap` retains original source-lower / source-upper
+  sides; when both limit flags are true, both halves carry limit markers).
+- **Elements, Position, Facets & Recipes.** `ElementRole::Point`,
+  `ElementRole::Line`, `ElementRole::ErrorBar`, `ElementRole::ErrorCap`
+  (`ElementSide::Lower` / `Upper`), and `ElementRole::LimitMarker`
+  (`ElementSide::Lower` / `Upper`) carry distinct `axis` (`AxisRef::X` /
+  `AxisRef::Y`), `side`, `(row_slot, row_id)`, and group/hue keys across
+  `elements()`, `edit_element()`, `render_for_picking()`, `Position` (dodge /
+  nudge / jitter), row/column/wrap facets (including non-contiguous facets),
+  overlays, `Canvas`, frozen replay, and full recipe round-trip / source
+  replacement.
+
+### Standalone Rugplot (`Plot::rugplot`)
+
+`Plot::rugplot(value)` constructs a standalone one-dimensional marginal rugplot
+with authored `DataRole::Value` (`AxisValues`: numeric, Gregorian date, exact
+UTC instant, exact duration, categorical, or raw-key). Each admitted
+observation owns one tick (`ElementRole::Rug`,
+`GeometryKind::Segment`) at its original value in declaration order (color
+mapping by `hue` never reorders drawn ticks), preserving duplicates,
+`(row_slot, row_id)`, `StatisticalGroups` `(group, hue)` keys (folding when one
+field serves both roles and keeping distinct fields independent), and
+`SourceMembers` pointing to the installed `DataRole::Value` domain and original
+slot (retaining explicit `SourceRows` without fabricating missing IDs or a
+second data coordinate). Tick length is a panel-span fraction and never encodes
+a data weight.
+
+- **Edge, Length & Baseline.** `side` (`AxisSide::Bottom` default, `Top`,
+  `Left`, `Right`) selects the hosting panel edge and assigns the value axis
+  (`X` for `Bottom`/`Top`, `Y` for `Left`/`Right`). `length` defaults to the
+  active theme's `marks.extents.sampled_rug_height` (`RelativeSpacing`) or an
+  explicit `RelativeSpacing` in `[0, 1]`; zero length emits no segments, and
+  values outside `[0, 1]` are rejected. `baseline` defaults to
+  `RugBaseline::Edge` (anchored on the physical panel edge, extending inward by
+  `length`), or accepts `RugBaseline::Coordinate(f64)` (finite coordinate on the
+  perpendicular axis, validated against that axis's scale). A coordinate
+  baseline keeps the same inward direction. Clip the resulting segment to
+  the panel and remove the open gaps in the perpendicular axis before
+  recording picks. All retained pieces share the observation; a fully
+  excluded tick has no pick.
+  An edge tick contributes only its observed value to axis training. A
+  coordinate baseline also contributes its perpendicular coordinate. Tick
+  length and the local display fallback cannot extend a shared domain.
+- **Scales, Breaks, Facets & Editing.** Numeric observations follow the value
+  axis's unit conversion and scale domain (`Log10` rejects non-positive values).
+  Observations strictly inside an open axis break are omitted while surviving
+  observations retain their original `row_slot` and `SourceRows` IDs. Non-
+  contiguous facets preserve original row IDs and shared hue/group ordering.
+  `ElementRole::Rug` supports stroke/line edits (`line_color`, `line_width`,
+  `line_pattern`, `line_alpha`, `visible`, etc.) independently of `length`, and
+  participates in recipes (`rug_side`, `rug_length`, `rug_baseline`), style
+  transfer, scientific overlays, freezing, and all output devices.
+
+### Observation Strip (`Plot::strip`)
+
+`Plot::strip(category, value)` constructs a native individual-observation strip
+plot with authored `DataRole::Category` (`AxisValues`: categorical, raw-key,
+numeric, Gregorian date, exact UTC instant, or exact duration) and
+`DataRole::Value` (`NumericValues`).
+
+- **Projection, Orientation & Native Scale.** `Orientation::Vertical` (default)
+  maps `category` to the horizontal axis and `value` to the vertical axis;
+  `Orientation::Horizontal` swaps displayed axes without altering data meaning.
+  With `native_scale(false)` (default), `category` maps into discrete category
+  slots; with `native_scale(true)`, numeric or temporal `category` values
+  project at their true physical coordinates and units while pure string or
+  raw-key categories remain discrete.
+- **Shared Position & Scatter Pipeline.** `Plot::strip` reuses the shared
+  `Position` and scatter point projection, color, size, outline, alpha, label,
+  editing (`ElementRole::Point`), and picking pipelines. Default placement is
+  `Position::identity()`. Default
+  `Position::jitter()`, `Position::dodge()`, and `Position::jitter_dodge()`
+  displace along the category axis (`X` when vertical, `Y` when horizontal)
+  using each observation's stable `row_id` (or source slot) and bound
+  `group`/`hue` keys. `PositionOffset::Data` is rejected on categorical axes.
+- **Identity & Composition.** Every observation retains its exact original
+  row slot and any supplied row ID. Picked points report the original category
+  and value sources, including after placement, filtering and faceting. The
+  plot supports overlays, Canvas layout and recipe capture and rebinding.
+
+### Eventplot (`Plot::eventplot`, `Plot::eventplot_sets`)
+
+`Plot::eventplot(time)` constructs a flat eventplot (`DataRole::Time`, with
+optional `.lane(lanes)` exposing `DataRole::Lane`; single-lane inputs never
+synthesize a fake `DataRole::Lane` column). `Plot::eventplot_sets(sets)`
+constructs an eventplot from independent ragged keyed lanes, preserving empty
+lanes, original `RawKey` order, duplicate timestamps, and per-lane
+`DataRole::Time` domains. Each admitted event owns one tick
+(`ElementRole::Event`, `GeometryKind::Segment`) in original observation order,
+retaining `(row_slot, row_id)`, optional `hue`/`group` keys, and exact
+`SourceMembers` for picking.
+
+- **Orientation, Style Length & Per-Lane Raw Extents.** `orientation` defaults
+  to `Orientation::Horizontal` (time on X, lanes on Y) and also supports
+  `Orientation::Vertical` (time on Y, lanes on X). Fixed `.length(...)`
+  (`RelativeSpacing` in `[0, 1]`, or default when omitted) is style-only.
+  Independent per-lane `.line_offsets(offsets)` (`DataRole::LineOffsets`,
+  position coordinates aligned to lane count `k`, not event count `n`) and
+  `.line_lengths(lengths)` (`DataRole::LineLengths`, nonnegative numeric or
+  duration delta lengths aligned to `k`) place lane `i` at `[center_i -
+  length_i / 2, center_i + length_i / 2]` in raw source units before converting
+  endpoints to the lane axis display unit. Empty lanes remain present in the
+  lane axis domain and categorical labels.
+- **Scales, Breaks, Facets, Overlays & Recipes.** Numeric and exact temporal
+  inputs follow their axis scale and unit contracts; events inside open axis
+  breaks are omitted without disturbing surviving observation IDs. Clip
+  both fixed-length and data-length ticks at the lane window and open breaks.
+  All visible pieces retain the same event identity and source members.
+  For both Eventplot and Rugplot, a fixed categorical observation axis
+  uses first appearance across the input; a free axis uses the panel rows.
+  `ElementRole::Event` supports stroke/line edits (`line_color`, `line_width`,
+  `line_pattern`, `line_alpha`, `visible`, etc.) and participates in facets,
+  scientific overlays, freezing, all output devices, and recipe capture/rebind
+  (`events` and `sets` input modes, `orientation`, `event_length`).
+
+### Dotplot and Equal-Probability Quantile Dotplot (`Plot::dotplot`, `Plot::dotplot_bins`, `Plot::dotplot_bin_edges`, `Plot::dotplot_quantiles`)
+
+`PlotKind::Dotplot` (`kind::Dotplot`) covers binned observation/count dotplots
+and equal-probability quantile dotplots in one standalone family with mutually
+exclusive input and statistical modes, emitting `ElementRole::Point` marks
+without introducing a second renderer or duplicating statistical kernels:
+
+- **Sample Binned Dotplot (`Plot::dotplot(v)`):** Defaults to per-group
+  Wilkinson dot-density (`DotplotBinning::dotdensity()`, `DistributionScope::Group`,
+  `StackDirection::Up`) scanning sorted raw sample values (`x >= bin_start +
+  bin_width`, bin center = midpoint of bin extremes; automatic width `span / 30`
+  rejects zero-span scopes). Fixed-edge `DotplotBinning::histodot(...)` reuses
+  the shared histogram edge engine with `BinClosure::Left` / `BinClosure::Right`.
+  Shared binning (`bin_scope(Panel | Plot | By)`) is independent of mark
+  stacking (`Position::Identity`, `Position::Stack`, `Position::Dodge`).
+  Unweighted sample dots retain original `(row_slot, row_id)` identity; exact
+  nonnegative integer frequency weights emit `MemberKey::repeat(row_id | slot,
+  ordinal)` while preserving `row_id` lineage (non-integer, negative, or
+  budget-exceeding counts fail before allocation). `render_with_results()`
+  produces `ScientificResult::Dotplot(DotplotResult)`.
+- **Supplied Bins (`Plot::dotplot_bins(centers, counts)`, `Plot::dotplot_bin_edges(edges, counts)`):**
+  Accept only exact nonnegative integer counts and expose only the real roles
+  (`DataRole::Center` + `DataRole::Count` or `DataRole::Edges` + `DataRole::Count`,
+  never fabricating `Center` for edge inputs or observation `Value` rows). Dots
+  carry `MemberKey::repeat(Index([bin]) | Bin(lo, hi), ordinal)` and trace to
+  supplied bin slots; `source_rows` is rejected. For edge inputs, bin `i`
+  cites count `i` and both edge slots `i` and `i+1` in their own domains.
+  A zero-count bin retains this relation in the result and emits no mark.
+- **Equal-Probability Quantile Dotplot (`Plot::dotplot(samples).quantiles(k)?`, `Plot::dotplot_quantiles(probs, q)?`):**
+  Represents `k` equal-probability midpoints `(i + 0.5) / k` (each dot carries
+  probability mass `1 / k`, never an observation count) and is mutually
+  exclusive with binning (`binning`, `bin_scope`) and supplied count modes.
+  Sample mode reuses `OrderedSample` (exact unweighted type-7 interpolation or
+  weighted mass generalized inverse with case/frequency weights); supplied mode
+  validates the exact midpoint set `{(i + 0.5) / k}` (rejecting duplicates,
+  arbitrary quantiles, or scaled percentages). Supports
+  `QuantileDotLayout::{Stack, Weave, Swarm}` (`Swarm` reuses beeswarm packing),
+  preserving `ElementRole::Point`, original group keys, `MemberKey::level(p)`,
+  and `QuantileDotResult` (`sample_count = Some(n)` vs `None`).
+- **Geometry, Breaks, Units, Edits & Recipes:** `dot_size`, `stack_direction`
+  (`Up`, `Down`, `Center`, `CenterWhole`), `stack_ratio`, and `orientation`
+  (`Horizontal` default or `Vertical`) adjust display geometry only without
+  altering underlying bin assignments, counts, quantile values, or member keys.
+  Binning and quantile computation execute in author units before display unit
+  conversion; dots falling inside open axis breaks are clipped without altering
+  scientific results. Supports point styling, `edit_elements` (by `row_id`,
+  `group`, `MemberKey::repeat`, and `MemberKey::level`), non-contiguous facets,
+  overlays, Canvas composition, and recipe capture/rebind (`samples`, `bins`,
+  `bin_edges`, `quantiles` input modes).
+
+### Area, Ribbon, and FillBetween (`Plot::area`, `Plot::ribbon`, `Plot::fill_between`)
+
+`Plot::area(x, value)`, `Plot::ribbon(x, lower, upper)`, and
+`Plot::fill_between(x, first, second)` are three distinct exact plot families
+backed by one shared single native filled-region preparation and geometry
+engine. Each family accepts numeric, exact temporal (`DateValues`, `TimeValues`,
+`DurationValues`), or categorical/raw-key predictor `x` and numeric response
+columns (no synthetic center or hidden wrapper around another family), groups
+by observed `(group, hue)` pairs in first-observed order, sorts each group by
+original predictor order, and rejects duplicate `x` within the same group and
+panel.
+
+- **Data Roles, Element Roles & Options.**
+  - `Area`: `DataRole::X`, `DataRole::Value`, optional per-observation
+    `DataRole::Baseline` (`Baseline::constant(0.0)` default, `Baseline::constant(c)`,
+    or `Baseline::values(col)`), `FillInterpolate::{Linear, StepPre, StepPost, StepMid}`
+    (default `Linear`), `Orientation::{Vertical, Horizontal}` (default `Vertical`),
+    emits `ElementRole::Area` (`FillRole::DensityArea`). Nonlinear response axes
+    (such as `Log10`) reject the implicit `0.0` baseline and require an explicit
+    in-domain baseline.
+  - `Ribbon`: `DataRole::X`, `DataRole::Lower`, `DataRole::Upper`, optional
+    aligned boolean `DataRole::Where` via `.where_true(mask)`, `FillInterpolate`
+    (default `Linear`), `Orientation` (default `Vertical`), emits
+    `ElementRole::Band` (`FillRole::LineBand`). Requires `lower <= upper` at
+    every present observation in original source units; `lower > upper` is an
+    `Error::Data` citing the offending source row.
+  - `FillBetween`: `DataRole::X`, `DataRole::First`, `DataRole::Second`,
+    optional `FillCondition::{Above, Below, Mask(BooleanValues)}` (default
+    unconditioned full fill; `DataRole::Where` is exposed only for `Mask`;
+    Python `condition=` and `where=` are mutually exclusive), `FillInterpolate`
+    (default `Linear`), `Orientation` (default `Vertical`), emits
+    `ElementRole::Area` (`FillRole::DensityArea`).
+- **Crossings, Step Boundaries, Masks, Missing Values & Empty Results.**
+  - Nonfinite `±inf` coordinates or baselines fail with `Error::Data` naming
+    the source row. Missing (`None` or `NaN`) response or baseline entries break
+    contiguous runs without interpolating across gaps; isolated singletons
+    retain axis training without emitting polygons.
+  - `FillInterpolate::Linear` computes exact curve crossings `(x*, y*)` in
+    original source coordinates (`BigInt` binary64 arithmetic for numeric axes
+    and exact `i128` clocks for temporal axes) before display unit conversion or
+    axis projection, splitting every sign-changing linear span into simple
+    non-self-intersecting polygons (and selecting the exact sub-span for
+    `FillCondition::Above`/`Below`).
+  - `StepPre`, `StepPost`, and `StepMid` switch strictly at the horizontal step
+    boundary (`x0`, `x1`, or exact source midpoint) without fabricating diagonal
+    crossings. `StepMid` requires an interpolable numeric or temporal predictor
+    axis and is rejected on categorical predictors.
+  - Boolean masks (`Ribbon::where_true`, `FillCondition::Mask`) fill an adjacent
+    pair `(a, b)` if and only if both endpoints evaluate to `Some(true)` (`false`
+    and `None` do not fill, and no zero crossing is extrapolated).
+  - Completely empty or all-missing inputs fail with `Error::Data`, whereas
+    valid observations that yield zero filled spans (such as an all-false mask,
+    alternating `[true, false, true]` mask, unsatisfied `Above`/`Below`, or
+    isolated singletons) train axes normally and render zero faces cleanly.
+- **Clipping, Styling, Picking, Composition & Recipes.** Physical windows and
+  simultaneous X/Y open axis breaks clip polygons in display-data space
+  (re-subdividing curved edges on nonlinear scales or nonlinear unit maps).
+  Post-clip polygons are retained only when their exact signed twice-area
+  (`BinarySum`) is nonzero, so spans touching a window or break boundary only
+  along a line or at a point emit no degenerate fill, pickable member, or
+  synthetic boundary edge (while preserving real shapes under large
+  translations and extreme magnitudes). Each emitted face carries its real
+  `GroupKey`, `MemberKey::segment(start, end)`, and `SourceMembers`;
+  `source_rows` is populated only when explicit or inherited row IDs are bound
+  and remains `None` otherwise. All three families support `edit_element`
+  styling (fill color/paint, fill alpha, outline, visibility), facets
+  (including non-contiguous panel rows), overlays, `Canvas` layout, freezing,
+  all output devices, and Full/Style recipe capture and source rebinding
+  (including rebinding `baseline` columns and `where` masks).
+
+### Timeline (`Plot::timeline`, `Plot::timeline_durations`)
+
+`Plot::timeline(start, end)` (`DataRole::Start`, `DataRole::End`) and
+`Plot::timeline_durations(start, duration)` (`DataRole::Start`,
+`DataRole::Duration`) construct horizontal interval spans
+(`ElementRole::TimelineSpan`) on a numeric or exact temporal X axis (`Date`,
+`Timestamp` including CF time, or `Duration`). `End` and `Duration` are
+mutually exclusive; duration mode preserves `DataRole::Duration` without
+synthesizing a raw `End` column. Reversed intervals (`end < start`), negative
+durations, overflows, and non-zero spans that collapse under floating-point or
+display conversion are rejected with the original source row. Zero-duration
+intervals (`start == end` or `duration == 0`) remain visible and pickable as
+vertical instantaneous strokes.
+
+- **Categorical Lanes & Isolated Packing.** Without `.lane(...)` or
+  `.lane_extent(...)`, all spans share one implicit categorical lane without
+  fabricating `DataRole::Lane`. With `.lane(lanes)`, categorical lanes follow
+  first-seen order (shared across facets when Y is shared, or panel-local when
+  Y is free) while preserving exact `RawKey` identities. `TimelineOverlap::Overlay`
+  (default) draws spans in source order on the lane band. `TimelineOverlap::Pack`
+  assigns deterministic non-overlapping sub-rows independently within each lane
+  (stable by `(start, end, row_index)` in raw coordinates), leaving times
+  unchanged and preventing one lane's overlaps from altering any other lane's
+  placement.
+- **Per-Entity Horizontal Bar Extents.** `.lane_extent(lower, height)?` binds
+  paired per-entity `DataRole::LaneLower` (numeric or exact temporal position)
+  and positive `DataRole::LaneHeight` (numeric delta or positive `DurationValues`),
+  placing each span across `[lower_i, lower_i + height_i]` on the Y axis.
+  `lane_extent` is mutually exclusive with categorical `.lane(...)` and with
+  `TimelineOverlap::Pack`.
+- **Identity, Clipping, Composition & Recipes.** Each span retains its exact
+  `(row_slot, row_id)` (never fabricating `source_rows` when no explicit row IDs
+  were bound), optional `hue`/`group` keys, and aligned `SourceMembers` covering
+  its active observation roles. Spans clip in data space against explicit X/Y
+  windows, reversed axes, and open X/Y axis breaks before projection, with all
+  surviving pieces keeping the same span identity. `ElementRole::TimelineSpan`
+  supports fill, stroke, alpha, and visibility edits and participates in facets,
+  scientific overlays, Canvas/freezing, all output devices, and recipe
+  capture/rebind (`endpoints` and `durations` input modes, `overlap`).
+
+### Density results and group selection
+
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.
 A standalone query of Density, a native Matrix diagonal or a native Marginal
@@ -3911,8 +4334,127 @@ contributions, ends include the current contribution. Their ordered prefix
 relations share the original immutable member storage.
 
 Boxplot results retain the actual quartiles, whisker endpoints, theoretical
-fences and independently identified outlier observations. Violin profiles
-retain the evaluated Gaussian density and bandwidth, including the unmodified
+fences, optional group means and median notch bounds, and independently
+identified outlier observations (including far outliers reaching `Q1 - 3*IQR`
+or `Q3 + 3*IQR`).
+
+### Boxplot Quartiles, Whiskers, Notches, Means, Fliers And Supplied Summaries
+
+Sampled `Plot::boxplot` and supplied `Plot::boxplot_summary(BoxSummary)` share
+one prepared group, summary, and rendering contract while keeping sample
+estimation strictly separated from caller-supplied values:
+
+- **Quartile methods (`QuartileMethod`)**: `linear` (default, Type-7 rank
+  `(n - 1) * p`), `plotly_linear` (Plotly `Lib.interp` rank `n * p - 0.5`
+  clamped to `[0, n - 1]`), `inclusive` (odd `n` includes the median in both
+  halves; even `n` uses full-sample `Lib.interp`), and `exclusive` (odd `n`
+  excludes the median from both halves; even `n` uses full-sample `Lib.interp`).
+- **Whiskers (`BoxWhiskers`) and `auto_range`**: `iqr(factor)` (default `1.5`)
+  places whiskers at the most extreme observations within
+  `[Q1 - factor * IQR, Q3 + factor * IQR]` (extending to `[min, max]` with no
+  fliers when `auto_range(true)` is enabled and `IQR == 0`);
+  `theoretical_fences(factor)` places whiskers directly at the theoretical
+  fences; `percentiles(lower, upper)` places whiskers at the requested sample
+  percentiles, clamped outward to `[min(p_lo, Q1), max(p_hi, Q3)]` so whiskers
+  never enter inside `[Q1, Q3]`. Changing the quartile method never
+  implicitly switches between observed whiskers and theoretical fences.
+- **Notches (`BoxNotch`)**: `none` (default for sampled), `asymptotic`
+  (`median ± 1.57 * IQR / sqrt(n)`), `bootstrap { resamples, seed }` (explicit
+  seed combined with each group's original keys, 95% percentile CI of bootstrap
+  medians), and `supplied` (draws `BoxSummary::get_notches()`). Notch bounds
+  extending beyond `[Q1, Q3]` are never clamped to quartiles.
+- **Independent means and fliers (`show_means`, `BoxMeanStyle`, `show_fliers`,
+  `BoxFliers`)**: `show_means` renders an independent point (`point`) or dashed
+  line (`line`) at the group mean without inferring means from five-number
+  summaries. Both geometries expose `ElementRole::Mean`, with point or line
+  edits matching the selected style. `show_fliers` and `fliers` (`all`,
+  `classified`, `none`) control outlier display. A visible raw overlay
+  already draws every sample, so it suppresses duplicate fliers. Under
+  `classified`, ordinary
+  outliers strictly outside the inner fence (values equal to the inner fence
+  are not outliers) are distinguished from far outliers reaching `Q1 - 3*IQR`
+  or `Q3 + 3*IQR`.
+- **Selection and provenance**: The box, median, mean, whiskers and caps
+  address the original category or `(category, series)` pair. A series
+  selection applies across categories. Within a panel each summary mark
+  refers to its contributing samples or the supplied summary row. Supplied
+  outliers address a separate row domain, optionally carrying explicit IDs
+  via `outliers_with_source_rows`. Recipe replay binds these IDs with the
+  outliers. With no IDs, selection uses the original outlier slots.
+- **Supplied `BoxSummary`**: `BoxSummary::new` / `BoxSummary::from_groups`
+  retains original `GroupKeys` and supplied `q1`, `median`, `q3`, `low`, `high`
+  (actual whisker endpoints, never replaced by theoretical fences) plus
+  optional `.means(...)`, `.notches(lower, upper)`, `.fences(lower, upper)`,
+  and independent `.outliers(keys, values)`. Supplied summaries never estimate
+  quartiles, whiskers, means, notches, or outliers; requesting `show_means`,
+  `notch(Asymptotic | Bootstrap | Supplied)`, `fliers(Classified)`, or
+  `raw_overlay` without the required real domain fails with a role-specific
+  error.
+
+### Boxenplot Letter Values, Depth Rules, Width Scaling And Supplied Summaries
+
+`PlotKind::Boxenplot` is an independent categorical distribution family for
+deep-quantile letter-value plots, supporting both sampled observations
+(`Plot::boxenplot(category, value)`) and caller-supplied nested summaries
+(`Plot::boxenplot_summary(LetterValues)`):
+
+- **Depth stopping rules (`KDepth`)**: With `I = trunc` (truncation toward
+  zero) and `k = max(1, k_0)`: `tukey` (`k_0 = I(log2(n)) - 3`, default),
+  `full` (`k_0 = I(log2(n)) + 1`), `count(k)` (explicit positive `k`),
+  `proportion(p)` (`k_0 = I(log2(n)) - I(log2(n * p)) + 1`, default
+  `p = 0.007`), and `trustworthy(alpha)` (`k_0 = I(log2(n / (2 * z^2))) + 1`
+  with `z = Phi^-1(1 - alpha / 2)`, default `alpha = 0.05`). Layers use paired
+  tail probabilities `2^-2 .. 2^-(k+1)` and their mirror `1 - 2^-(i+1)`; under
+  `full`, the outermost layer replaces its tail pair with `(0.0, 1.0)` (0/100
+  percentiles). Outliers are observations strictly outside the outermost layer
+  endpoints (values equal to an outer endpoint are not outliers).
+- **Width scaling (`BoxenWidthMethod`)**: `exponential` (`2^-j`, default),
+  `linear` (`(m - j) / m`), and `area` (each non-overlapping band—the innermost
+  core `[lower_0, upper_0]` and each outer layer's separate lower wing
+  `[lower_j, lower_{j-1}]` and upper wing `[upper_{j-1}, upper_j]`—uses its own
+  independent probability mass divided by its own vertical height, normalized by
+  the group's maximum positive-height density without pooling both wings or
+  clamping widths to an artificial floor). Outer layers paint only their
+  non-overlapping lower and upper wings without intruding into inner layers;
+  single-sided or core zero-height positive-mass bands are retained as
+  coincident quantiles without producing infinite widths or synthetic
+  continuous areas. Each layer's `ElementRole::BoxBody` marks carry an
+  independent `(actual_group_key, level_key)` `MemberKey::level` identity for
+  picking and local edits.
+- **Supplied `LetterValues`**: `LetterValues::from_layers(center_keys, median,
+  layer_keys, levels, lower, upper)` retains independent center (`groups`,
+  `median`), layer (`groups`, `levels` via `LetterLevel::probabilities` or
+  `LetterLevel::keyed`, `lower`, `upper`), and optional `.outliers(keys,
+  values)` domains under `DataRole::Summary` without re-running `k_depth` or
+  synthesizing missing `SourceRows`. Endpoint ordering, nesting, and median
+  containment are validated in a common compatible affine unit while preserving
+  original columns, units, and full group dimension identities across centers,
+  layers, and outliers. The flat convenience constructor
+  `LetterValues::new(category, levels, lower, upper, median)` deduplicates
+  per-group centers, retains every repeated input row in each center's source
+  membership, and rejects conflicting repeated medians or crossing probability
+  or value intervals. In recipes, independent center/layer summaries roundtrip
+  under `summary` (`LetterValues::from_layers`), whereas flat repeated-median
+  tables roundtrip under `flat` (`LetterValues::new`), preserving repeated
+  center provenance, mixed keyed/unkeyed layer identities (via nullable
+  `level_key`), exact row counts across all layer columns, and dimensionless
+  fraction / unit-`1` probability columns. Combining supplied `LetterValues`
+  with sample `k_depth` fails with `Error::Data`.
+- A decreasing unit conversion exchanges displayed sides. Each wing carries
+  its original probability mass to its new side, and `area` divides that
+  mass by the converted height. Layer selection retains its authored key.
+- Resolve an edited layer against the actual group depth in the selected
+  facet, including on recipe replay. A declaration spanning panels can match
+  any one panel; never pool observations across panels to infer depth.
+- Plot-level `source_rows` identify observations or separate center rows.
+  Flat tables have no separate center rows, so they reject this option.
+  Both supplied modes bind optional outlier IDs with the outlier table.
+  Each outlier refers to its own row even if an equal ID occurs in a
+  different table.
+
+### Violin profiles
+
+Violin profiles retain the evaluated Gaussian density and bandwidth, including the unmodified
 support endpoints. Closing the painted profile at zero and normalizing by the
 actual display maximum do not change scientific density values. On Cartesian
 axes, projected violin and raincloud outlines stop where the two sides
@@ -3955,12 +4497,16 @@ one prepared slot, side, spine, orientation and inner-mark geometry:
   `quantiles` consume real summary/quantile domains. `raw_overlay` remains
   independent of `inner` and preserves its legacy jitter algorithm.
 - **Width normalization and scopes (`ViolinNormalization`, `DistributionScope`)**:
-  `width` (default) normalizes each group by its own peak; `area` scales unit-
-  area profiles by the maximum unit-area peak across `profile_scope` (default
-  `panel`, also `group`, `plot`, or `by(...)`) using actual piecewise-linear
+  `width` (default for `Violin`) normalizes each group by its own peak; `area`
+  (default for `Ridgeline`) scales unit-area profiles by the maximum unit-area
+  peak across `profile_scope` (default `panel`, also `group`, `plot`, or
+  `by(...)`) using actual piecewise-linear
   curve area; `count` scales peak width by `n_i / max(n)` across `profile_scope`
   using real observation counts. `grid_scope` controls sampled KDE grid sharing
   (`panel` default or `group`). Display windows never recompute normalization.
+  Area comparisons retain the full trapezoidal integrals through scaling. A
+  finite display maximum and its normalized widths are rounded independently;
+  an unrepresentable final maximum is an error even when the widths fit.
 - **Supplied `DensityProfiles`**: `DensityProfiles::new(groups, coordinate, density)`
   preserves original `GroupKeys` and supplied curves without re-running KDE or
   fabricating samples. Independent auxiliary domains `.summaries(BoxSummary)`,
@@ -3970,6 +4516,31 @@ one prepared slot, side, spine, orientation and inner-mark geometry:
   or `count` normalization without the corresponding real domain fails with a
   role-specific error. Picking a `ViolinBody` reports group/curve identity;
   picking an individual observation point reports its observation row.
+  `ViolinBody` and `DensityFill` identify the full supplied curve group
+  and the original node slots in that group. Only explicit row IDs appear
+  as `source_rows`. A node never stands in for an observation.
+  `InnerPoint`, `InnerStick` and the independent `RawPoint` overlay select
+  real observations, using the observation table's IDs or local slots.
+  `Mean`, `Extrema`, `Median` and inner boxes retain the source of the
+  corresponding measurement. `Quantile` identifies a requested probability
+  by `MemberKey::level(p).group(key)`; distinct probabilities must not be
+  joined by a tolerance. An inner quartile uses the supplied summary or the
+  original sample. The median uses `Median`.
+  A sampled violin retains each requested quantile in `get_quantiles()`
+  in group order, then request order. Each row has the original sample
+  members and a key consisting of the group components followed by the
+  probability. Repeated requests for the same probability retain one row.
+  Supplied probabilities are bare fractions or have the representation of
+  unit `1`. A decreasing projection preserves the original probability of
+  each quantile and inner quartile.
+- **Ridgeline baselines**: each series in a category shares that category's
+  measured baseline. Project the density on X and the category or physical
+  position on Y. The peak height in slots is `1 / (1 - overlap)`, with
+  `0 <= overlap < 1` and default `0.5`. Order overlapping fills by their
+  on-screen baselines. Clip the resulting physical polygon to both windows
+  and breaks on either axis. Visible pieces identify one source group;
+  the gap has no pick geometry. A large common offset must not change
+  whether a representable polygon has nonzero area.
 Group counts,
 summaries and observations retain their own member domains and complete original
 category, series and applicable facet keys.

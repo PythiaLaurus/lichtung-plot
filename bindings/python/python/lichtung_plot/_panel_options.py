@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ._owners import Plot
     from .data import PanelData
 
-_Kind = Literal["numeric", "category", "axis", "id"]
+_Kind = Literal["numeric", "category", "axis", "boolean", "id"]
 _Callback = Callable[["PanelData"], "Plot"]
 _Fields = tuple[tuple[str, str, object], ...]
 
@@ -34,8 +34,21 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "point_interval": {
         "category": "category", "estimate": "numeric", "lower": "numeric", "upper": "numeric",
     },
+    "errorbar": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
     "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
     "stackplot": {"x": "axis", "value": "numeric", "series": "category"},
+    "area": {
+        "x": "axis", "value": "numeric", "baseline": "numeric",
+        "hue": "category", "group": "category",
+    },
+    "ribbon": {
+        "x": "axis", "lower": "numeric", "upper": "numeric", "where": "boolean",
+        "hue": "category", "group": "category",
+    },
+    "fill_between": {
+        "x": "axis", "first": "numeric", "second": "numeric", "where": "boolean",
+        "hue": "category", "group": "category",
+    },
     "line_path": {
         "x": "axis", "y": "axis", "group": "category", "hue": "category",
     },
@@ -70,6 +83,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
         "category": "category", "value": "numeric", "series": "category",
     },
     "boxplot": {"category": "category", "value": "numeric", "series": "category"},
+    "boxenplot": {"category": "category", "value": "numeric", "series": "category"},
     "violin": {"category": "category", "value": "numeric", "series": "category"},
     "raincloud": {
         "category": "category", "value": "numeric", "series": "category",
@@ -91,6 +105,8 @@ def _read_field(panel: "PanelData", kind: _Kind, alias: str) -> object:
         return panel.numeric(alias)
     if kind == "category":
         return panel.category(alias)
+    if kind == "boolean":
+        return panel.boolean(alias)
     if kind == "id":
         return panel.id(alias)
     return panel.data[alias]
@@ -145,6 +161,37 @@ def prepare(
             return construct(grid=collection)
 
         return grid_draw, (("collection", "grid", options["grid"]),)
+    pair = {"line_path": ("x_columns", "y_columns"), "scatter": ("x_cells", "y_cells")}.get(name)
+    if pair and any(options.get(key) is not None for key in pair):
+        x_key, y_key = pair
+        allowed = {*pair, "hue"}
+        if name == "line_path":
+            allowed.add("gaps")
+        if options.keys() - allowed or any(options.get(key) is None for key in pair):
+            raise _fail(name, f"supply both {x_key} and {y_key} without other coordinate inputs")
+        kind_name = "series" if name == "line_path" else "collection"
+        paired_fields = [(kind_name, key, options[key]) for key in pair]
+        if options.get("hue") is not None:
+            paired_fields.append(("category", "hue", options["hue"]))
+
+        def paired_draw(
+            panel: PanelData, y_columns: Callable[..., object] | None = None,
+            x_columns: Callable[..., object] | None = None,
+        ) -> Plot:
+            primary_columns = y_columns if y_columns is not None else x_columns
+            if primary_columns is None:
+                raise _fail(name, "expected at least one rectangle")
+            kwargs: dict[str, object] = {
+                x_key: x_columns if x_columns is not None else panel.numeric(x_key),
+                y_key: y_columns if y_columns is not None else panel.numeric(y_key),
+            }
+            if options.get("hue") is not None:
+                kwargs["hue"] = primary_columns(panel, "hue", False)
+            if "gaps" in options:
+                kwargs["gaps"] = options["gaps"]
+            return construct(**kwargs)
+
+        return paired_draw, tuple(paired_fields)
     if name == "scatter":
         points = options.pop("points", None)
         unpack = options.pop("unpack", None)
@@ -186,7 +233,8 @@ def prepare(
         literal_color = name == "beeswarm" and key == "color" and isinstance(value, Color)
         if kind is not None and value is not None and not literal_color:
             if accepts_series and key == primary:
-                fields.append(("collection" if generated else "series", key, value))
+                collection_only = generated and name != "line"
+                fields.append(("collection" if collection_only else "series", key, value))
             else:
                 fields.append((kind, key, value))
             runtime_fields.append((kind, key))

@@ -31,15 +31,23 @@ pub(crate) use alpha::{
     AlphaInputArgs, AlphaMapArgs, AlphaRequestArgs, AlphaSourceArgs,
 };
 pub(crate) use binding::{scatter, source_rows, source_rows_cells};
+
+pub(crate) fn independent_rows(
+    value: &pyo3::Bound<'_, pyo3::PyAny>,
+) -> pyo3::PyResult<lichtung_plot::data::SourceRows> {
+    binding::capture_rows(&mut InputRoots::default(), value, &mut Vec::new(), |_| {
+        Ok(())
+    })
+}
 pub(crate) use channels::{
-    column_labels, direct_numeric, estimate_status, estimate_status_boolean,
+    bound_numeric, column_labels, direct_numeric, estimate_status, estimate_status_boolean,
     estimate_status_categorical, group, group_cells, group_columns, highlight_cells, hue,
     hue_cells, hue_columns, line_width, point_color_categorical, point_color_components,
     point_color_numeric, point_size, series, series_cells, series_columns, waterfall_base,
     x_labels, y_labels, LayerBinder,
 };
 pub(crate) use columns::{
-    bootstrap_units, direct_axis, direct_profile_axis, direct_profile_numeric,
+    bootstrap_units, direct_axis, direct_group_axis, direct_profile_axis, direct_profile_numeric,
 };
 pub(crate) use facets::{
     facet_axes, facet_axes_mode, facet_column, facet_column_cells, facet_columns_column,
@@ -51,19 +59,26 @@ pub(crate) use facets::{
     facet_wrap_cells,
 };
 pub(crate) use families::{
-    bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
-    dumbbell, ecdf, forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans,
-    interaction, line_path, marginal, point_interval, qq, regression, stacked_bar,
-    stacked_horizontal_bar, stackplot, stairs, stem, step, summary_line, trajectory, waterfall,
-    BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs,
-    CoefficientArgs, DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs,
+    area, bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
+    dotplot, dumbbell, ecdf, errorbar, eventplot, eventplot_lane, eventplot_line_lengths,
+    eventplot_line_offsets, fill_between, fill_between_where, forest, horizontal_bar,
+    horizontal_bar_heights, horizontal_bar_spans, interaction, line_path, line_path_columns,
+    marginal, point_interval, point_interval_levels, qq, regression, ribbon, ribbon_where,
+    ridgeline, rugplot, sample_sets, scatter_cells, set_weights, stacked_bar,
+    stacked_horizontal_bar, stackplot, stairs, stem, step, strip, summary_line, timeline,
+    timeline_lane, timeline_lane_extent, trajectory, waterfall, AreaArgs, BarArgs, BarHeightsArgs,
+    BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs,
+    BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs, DensityArgs, DensityCurveArgs,
+    DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs, EventplotArgs, FillBetweenArgs, ForestArgs,
     HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
-    MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs,
-    StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs,
-    SummaryLineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, RibbonArgs,
+    RidgelineArgs, RugplotArgs, StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs,
+    StairsArgs, StemArgs, StepArgs, StripArgs, SummaryLineArgs, TimelineArgs, TrajectoryArgs,
+    ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{
-    composite_precomputed_kde, histogram, owned_raincloud, owned_violin_curves, raincloud,
+    composite_precomputed_kde, histogram, owned_boxenplot_summary, owned_boxplot_summary,
+    owned_raincloud, owned_ridgeline_curves, owned_violin_curves, raincloud,
 };
 pub(crate) use layers::{
     bar_point_layer, horizontal_bar_point_layer, line_point_layer, BarPointLayerArgs,
@@ -76,7 +91,10 @@ pub(crate) use significance::{
 };
 pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
-pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin, violin_curves_data};
+pub(crate) use wide::{
+    boxenplot, boxenplot_summary_data, boxplot, boxplot_summary_data, heatmap, line, line_band,
+    line_band_levels, matrix, ridgeline_curves_data, violin, violin_curves_data,
+};
 
 use lichtung_plot::{
     coordinates::{AxisTick, AxisValue},
@@ -547,6 +565,77 @@ impl<K: kind::Marker> From<Prepared<K>> for InitialPlot<K> {
 pub(crate) struct Prepared<K: kind::Marker> {
     pub(crate) config: Config<K>,
     pub(crate) roots: InputRoots,
+}
+
+pub(crate) fn interval_matrix(
+    value: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<lichtung_plot::data::NdArray<f64, 2>> {
+    if let Ok(arr) = value.cast::<crate::values::data::PyNdArray>() {
+        if let lichtung_plot::data::ArrayValues::F64D2(nd) = &arr.try_borrow()?.native {
+            return Ok(nd.clone());
+        }
+        return Err(crate::data_error(format!(
+            "interval_bands: {role} NdArray must be a 2D float64 array"
+        )));
+    }
+    if instance(value, "numpy", "ndarray")? {
+        let (scratch, rank) = array::numpy(value)?;
+        if rank != 2 {
+            return Err(crate::data_error(format!(
+                "interval_bands: {role} must be a 2D array"
+            )));
+        }
+        let values = scratch.numeric()?;
+        return lichtung_plot::data::NdArray::nullable(
+            [values.nrows(), values.ncols()],
+            values.into_iter().collect(),
+        )
+        .map_err(crate::native_error);
+    }
+    let mut cells = Vec::new();
+    let mut rows = 0;
+    let mut columns = None;
+    for row in value.try_iter()? {
+        let start = cells.len();
+        for cell in row?.try_iter()? {
+            let cell = cell?;
+            if cell.is_instance_of::<pyo3::types::PyBool>() || instance(&cell, "numpy", "bool_")? {
+                return Err(crate::data_error(format!(
+                    "interval_bands: {role} entries must be numeric, not Boolean"
+                )));
+            }
+            cells.push(cell.extract::<Option<f64>>()?);
+        }
+        let width = cells.len() - start;
+        if columns.get_or_insert(width) != &width {
+            return Err(crate::data_error(format!(
+                "interval_bands: {role} row {rows} has inconsistent length {width}"
+            )));
+        }
+        rows += 1;
+    }
+    lichtung_plot::data::NdArray::nullable([rows, columns.unwrap_or(0)], cells)
+        .map_err(crate::native_error)
+}
+
+pub(crate) fn interval_levels(value: &Bound<'_, PyAny>) -> PyResult<lichtung_plot::NumericValues> {
+    if value.is_instance_of::<pyo3::types::PyList>()
+        || value.is_instance_of::<pyo3::types::PyTuple>()
+        || value.is_instance_of::<crate::values::data::PyNumericValues>()
+        || value.is_instance_of::<crate::values::data::access::PyAxisValues>()
+        || instance(value, "numpy", "ndarray")?
+        || instance(value, "polars", "Series")?
+        || instance(value, "pandas", "Series")?
+    {
+        return direct_numeric(value, "levels", "levels");
+    }
+    let items = value.try_iter()?.collect::<PyResult<Vec<_>>>()?;
+    direct_numeric(
+        pyo3::types::PyList::new(value.py(), items)?.as_any(),
+        "levels",
+        "levels",
+    )
 }
 
 /// Optional containers are recognized through their already-loaded public module.

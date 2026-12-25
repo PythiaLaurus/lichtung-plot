@@ -835,6 +835,13 @@ impl PyElementRef {
         crate::values::object_model::side_enum_object(py, self.native.side())
     }
     #[getter]
+    fn axis(&self) -> Option<crate::values::numeric::coords::PyAxisRef> {
+        self.native
+            .axis()
+            .cloned()
+            .map(|native| crate::values::numeric::coords::PyAxisRef { native })
+    }
+    #[getter]
     fn selection(&self) -> Option<crate::values::object_model::PyElementSelection> {
         self.native
             .selection()
@@ -1585,6 +1592,13 @@ impl PyLayer {
 #[pymethods]
 impl PyDataRoleRef {
     #[getter]
+    fn group_key(&self) -> Option<PyGroupKey> {
+        self.native
+            .group_key()
+            .cloned()
+            .map(|native| PyGroupKey { native })
+    }
+    #[getter]
     fn role(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         role_object(py, self.native.role())
     }
@@ -2268,6 +2282,7 @@ pub(in crate::values) fn payload_object(
     use crate::values::{
         bar::{PyBarSpacing, PyBaseline, PyMarkWidth},
         histogram::{PyHistogramKde, PyRaincloudGeometry},
+        results::{PyBoxSummary, PyDensityProfiles, PyLetterValues},
         PyAlphaEncoding, PyHistogramGeometry,
     };
     macro_rules! wrap {
@@ -2311,6 +2326,9 @@ pub(in crate::values) fn payload_object(
         DataPayload::EvaluationGrid(native) => wrap!(PyEvaluationGrid, native),
         DataPayload::HistogramKde(native) => wrap!(PyHistogramKde, native),
         DataPayload::RaincloudGeometry(native) => wrap!(PyRaincloudGeometry, native),
+        DataPayload::BoxSummary(native) => wrap!(PyBoxSummary, native),
+        DataPayload::LetterValues(native) => wrap!(PyLetterValues, native),
+        DataPayload::DensityProfiles(native) => wrap!(PyDensityProfiles, native),
         DataPayload::Variables(native) => wrap!(PyVariableValues, native),
         DataPayload::KeyColumns(native) => wrap!(PyKeyColumns, native),
         DataPayload::AlphaEncoding(native) => {
@@ -2328,6 +2346,14 @@ pub(in crate::values) fn payload_object(
         DataPayload::MarkWidth(native) => wrap!(PyMarkWidth, native),
         DataPayload::Baseline(native) => wrap!(PyBaseline, native),
         DataPayload::BarSpacing(native) => wrap!(PyBarSpacing, native),
+        DataPayload::IntervalBands(native) => wrap!(PyIntervalBands, native),
+        DataPayload::ErrorArms(native) => Ok(Py::new(
+            py,
+            crate::values::error_arms::PyErrorArms {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
         _ => Err(PyTypeError::new_err("unsupported native data payload")),
     }
 }
@@ -2417,6 +2443,16 @@ impl PyDataValue {
             native: self.native.axis().map_err(crate::native_error)?,
         })
     }
+    fn error_arms(&self) -> PyResult<crate::values::error_arms::PyErrorArms> {
+        match self.native.value() {
+            DataPayload::ErrorArms(arms) => Ok(crate::values::error_arms::PyErrorArms {
+                native: arms.clone(),
+            }),
+            _ => Err(PyTypeError::new_err(
+                "this data role does not hold an ErrorArms value",
+            )),
+        }
+    }
     fn measures(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let values = self.native.measures().map_err(crate::native_error)?;
         Ok(PyTuple::new(
@@ -2445,6 +2481,13 @@ impl PyDataValue {
                 .into_any()
                 .unbind());
         }
+        if let DataPayload::IntervalBands(bands) = self.native.value() {
+            let (li, obs) = interval_bands_index(at, bands)?;
+            return match bands.bounds_at(li, obs).flatten() {
+                Some((lo, hi)) => Ok((lo, hi).into_pyobject(at.py())?.into_any().unbind()),
+                None => Ok(at.py().None()),
+            };
+        }
         let object = if matches!(self.native.value(), DataPayload::Array(_)) {
             self.value(at.py())?
         } else {
@@ -2463,6 +2506,10 @@ impl PyDataValue {
         if let DataPayload::Measures(values) = self.native.value() {
             index(at, values.len())?;
             return Ok(true);
+        }
+        if let DataPayload::IntervalBands(bands) = self.native.value() {
+            let (li, obs) = interval_bands_index(at, bands)?;
+            return Ok(bands.is_valid(li, obs).unwrap_or(false));
         }
         let object = if matches!(self.native.value(), DataPayload::Array(_)) {
             self.value(at.py())?
@@ -2518,5 +2565,137 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyAxisValues>()?;
     module.add_class::<PyEvaluationGrid>()?;
     module.add_class::<PyVariableValues>()?;
-    module.add_class::<PyNamedNumericValues>()
+    module.add_class::<PyNamedNumericValues>()?;
+    module.add_class::<PyIntervalBands>()
+}
+
+fn interval_bands_index(
+    at: &Bound<'_, PyAny>,
+    bands: &data::IntervalBands,
+) -> PyResult<(usize, usize)> {
+    let shape = [bands.level_count(), bands.len()];
+    let mut coords = Vec::with_capacity(2);
+    if let Ok(tuple) = at.cast::<PyTuple>() {
+        for item in tuple.iter() {
+            coords.push(item);
+        }
+    } else if let Ok(iter) = at.try_iter() {
+        for item in iter {
+            coords.push(item?);
+        }
+    } else {
+        return Err(pyo3::exceptions::PyIndexError::new_err(
+            "IntervalBands indexing requires a (level_index, observation) pair",
+        ));
+    }
+    if coords.len() != 2 {
+        return Err(pyo3::exceptions::PyIndexError::new_err(format!(
+            "IntervalBands requires 2 indices, got {}",
+            coords.len()
+        )));
+    }
+    let li = index(&coords[0], shape[0])?;
+    let obs = index(&coords[1], shape[1])?;
+    Ok((li, obs))
+}
+
+#[pyclass(name = "IntervalBands", module = "lichtung_plot._native", frozen)]
+pub(crate) struct PyIntervalBands {
+    pub(crate) native: data::IntervalBands,
+}
+
+#[pymethods]
+impl PyIntervalBands {
+    #[new]
+    #[pyo3(signature = (levels, lower, upper, *, unit=None))]
+    fn new(
+        levels: &Bound<'_, PyAny>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let levels = crate::input::interval_levels(levels)?;
+        let lower = crate::input::interval_matrix(lower, "lower")?;
+        let upper = crate::input::interval_matrix(upper, "upper")?;
+        let mut bands =
+            data::IntervalBands::new(levels, lower, upper).map_err(crate::native_error)?;
+        if let Some(u) = unit.filter(|u| !u.is_none()) {
+            let parsed = crate::values::units::extract_unit(u)?;
+            bands = bands.unit(parsed).map_err(crate::native_error)?;
+        }
+        Ok(Self { native: bands })
+    }
+
+    #[getter]
+    fn levels(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.levels().clone(),
+        }
+    }
+
+    #[getter]
+    fn lower(&self) -> PyNdArray {
+        PyNdArray {
+            native: data::ArrayValues::F64D2(self.native.lower().clone()),
+        }
+    }
+
+    #[getter]
+    fn upper(&self) -> PyNdArray {
+        PyNdArray {
+            native: data::ArrayValues::F64D2(self.native.upper().clone()),
+        }
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native
+            .get_unit()
+            .cloned()
+            .map(crate::values::units::PyUnit)
+    }
+
+    #[getter]
+    fn level_count(&self) -> usize {
+        self.native.level_count()
+    }
+
+    fn __len__(&self) -> usize {
+        self.native.len()
+    }
+
+    fn is_valid(&self, level_index: usize, observation: usize) -> Option<bool> {
+        self.native.is_valid(level_index, observation)
+    }
+
+    fn bounds_at(&self, level_index: usize, observation: usize) -> Option<(f64, f64)> {
+        self.native.bounds_at(level_index, observation).flatten()
+    }
+
+    fn with_unit(&self, unit: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let parsed = crate::values::units::extract_unit(unit)?;
+        let native = self
+            .native
+            .clone()
+            .unit(parsed)
+            .map_err(crate::native_error)?;
+        Ok(Self { native })
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, Self>>()
+            .is_ok_and(|rhs| self.native == rhs.native)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "IntervalBands(level_count={}, len={}, unit={:?})",
+            self.native.level_count(),
+            self.native.len(),
+            self.native
+                .get_unit()
+                .map(lichtung_plot::units::Unit::expression),
+        )
+    }
 }

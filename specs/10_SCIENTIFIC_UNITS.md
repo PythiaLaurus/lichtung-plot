@@ -436,3 +436,179 @@ position axis and `value` measurements on the value axis according to
 converted to the effective target display unit; per-observation
 `Baseline::values` columns with compatible units convert first to the value
 source unit and then to the display unit, rejecting incompatible units.
+
+## Errorbar arm offsets, endpoints, and temperature differences
+
+`Plot::errorbar(x, y, arms)` retains each axis's source unit during preparation
+so error intervals are always computed in the original quantity domain before
+display unit conversion or nonlinear scale transforms:
+
+- **Offsets (`RangeErrors::symmetric`, `RangeErrors::offsets`).** Numeric
+  offsets are difference quantities. On an axis with source unit `U` (including
+  affine temperature scales such as `°C` or `°F`), bare numeric scalar offsets
+  capture `U.difference()` as `RangeErrors::reference_unit` (preserved across
+  recipe round trips and compatible source replacements, and updated when a
+  post-construction source declaration binds a bare axis); bound error columns
+  keep their own unit metadata (or default to the active axis's `U.difference()`)
+  and are never governed by scalar `reference_unit`. Explicit
+  `RangeErrors::unit` supersedes `reference_unit` for both scalars and bare
+  columns. Unit-bearing offsets convert via difference-unit conversion into
+  `U.difference()` (rejecting affine temperature-point units such as `°C` for
+  offsets and requiring `Δ°C`, `Δ°F`, or `ΔK`). Endpoints
+  `[center_src - minus_src, center_src + plus_src]` are computed in `U` first
+  and then converted to the axis's target display unit as absolute quantities.
+- **Endpoints (`RangeErrors::endpoints`).** Explicit lower and upper endpoints
+  are absolute quantities in the axis domain; bare numeric scalar endpoints
+  capture `U` as `RangeErrors::reference_unit` without affecting bound columns,
+  and unit-bearing endpoints convert directly to `U` (and then to the target
+  display unit), preserving affine temperature-point conversions.
+- **Decreasing Conversions & Precision Collapse.** Under a decreasing display
+  conversion (`Converter::is_decreasing()`, such as `s` to `Hz` via
+  `Equivalency::period_frequency()`), error arms preserve original source-lower
+  and source-upper identity for caps (`ElementSide::Lower` / `Upper`),
+  one-sided limit direction (`lower_only` points toward larger source values,
+  `upper_only` toward smaller source values), bidirectional limit arrows, and
+  one-sided automatic domains, taking ordered min/max only where a geometric
+  display interval is needed. A nonzero error magnitude or distinct endpoint
+  pair whose source arithmetic or display conversion collapses back to the
+  center (or collapses distinct endpoints together) is rejected with the source
+  observation slot; true zero magnitudes remain valid.
+- **Temporal Axes & Nonlinear Scales.** On `Date`, `Instant`, and `Duration`
+  axes, offsets require real `Duration` scalars or `DurationValues` (nonnegative)
+  and add/subtract exact nanoseconds/days; endpoints require matching real
+  temporal values. On nonlinear scales (such as `Log10`, `Log`, or `Logit`),
+  original endpoints are computed first and validated against the nonlinear
+  scale domain rather than adding offsets in transformed space.
+
+## Rugplot value axis and coordinate baseline units
+
+`Plot::rugplot(value)` converts numeric `value` observations along the active
+value axis (`X` for `AxisSide::Bottom` / `AxisSide::Top`, `Y` for
+`AxisSide::Left` / `AxisSide::Right`) using that axis's source unit, target
+display unit, and equivalency. `RugBaseline::Edge` stays anchored on the
+physical panel edge regardless of perpendicular axis units; when
+`RugBaseline::Coordinate(c)` is used on a perpendicular axis with declared
+source/target units, `c` converts with that perpendicular axis.
+
+## Strip axis units and native-scale categories
+
+`Plot::strip(category, value)` converts `value` measurements on the value axis
+(`Y` when `Orientation::Vertical`, `X` when `Orientation::Horizontal`). When
+`native_scale(true)` is enabled on numeric `category` measurements, the
+category axis retains and converts its declared physical unit on the category
+axis (`X` when `Vertical`, `Y` when `Horizontal`); discrete categorical axes
+accept slot and CSS pixel position offsets and reject numeric data-unit offsets.
+
+## Eventplot time, lane center, and lane length units
+
+`Plot::eventplot` / `Plot::eventplot_sets` converts numeric `time` observations
+along the active time axis (`X` for `Orientation::Horizontal`, `Y` for
+`Orientation::Vertical`). Per-lane `line_offsets` are position quantities on
+the perpendicular lane axis and `line_lengths` are nonnegative difference
+quantities (numeric delta units or exact `DurationValues`). For each lane `i`,
+`line_lengths[i]` converts as a difference unit into `line_offsets`'s source
+unit, endpoints `[center_i - length_i / 2, center_i + length_i / 2]` are
+computed in that source unit first, and only the resulting endpoints convert to
+the lane axis display unit.
+
+## Timeline interval and lane-extent units
+
+`Plot::timeline(start, end)` and `Plot::timeline_durations(start, duration)`
+keep raw inputs in their source units until span endpoints are formed. For
+numeric `start` + `end`, both endpoints convert as absolute point quantities
+(including affine temperature scales). For numeric `start` + `duration`,
+`duration` converts strictly as a difference unit (`Unit::difference`) into
+`start`'s source unit, `end_raw = start_raw + duration_in_start` is computed
+and checked against negative values, overflow, and collapse in source space,
+and both resulting endpoints then convert as absolute points to the X display
+unit. Exact temporal `Date`, `Timestamp` (including CF time), and `Duration`
+spans compute endpoints in exact integer units before temporal axis projection.
+When `.lane_extent(lane_lower, lane_height)` is supplied, Y-axis units derive
+solely from vertical positioning (`lane_lower` as point, `lane_height` as
+positive difference or `DurationValues`), never from the X time axis, following
+the same source-endpoint-first conversion rule before Y projection.
+
+## Function curve source-quantity evaluation and display units
+
+Univariate function lines (`Plot::line_function`) and 2D parametric curves
+(`Plot::line_path_function`) always evaluate in source quantity units before
+converting sampled coordinates to effective display target units. A univariate
+interval constructed with `CurveDomain::quantities` or `.with_unit(...)` (or
+measured explicit `nodes`) supplies the x-axis source unit and participates in
+`UnitTarget::Automatic` training without pre-converting the evaluation domain;
+`SampleResult` preserves the source units on `parameters`, `x`, and `y`, while
+rendering converts to `x_target_unit` / `y_target_unit`. Overlaid
+`CurveDomain::HostAxis` windows convert back from the host display unit to the
+curve's source unit before evaluation. For `LinePath`, `parameter_unit` stays
+independent of the spatial `x` and `y` display axes.
+When rebinding a measured evaluation grid, convert compatible replacement
+nodes to the captured parameter unit before applying native coefficients.
+
+## Ridgeline axis units
+
+`Plot::ridgeline(category, value)` and `Plot::ridgeline_curves(profiles)` convert
+measurement coordinates on the horizontal `X` axis using that axis's declared
+source unit, target display unit, and equivalency. Converted densities scale by
+the inverse Jacobian so curve integrals remain invariant, while `overlap`
+controls vertical baseline spacing without altering scientific densities, grids,
+normalization divisors, or counts. When `native_scale(true)` is enabled on
+numeric or temporal `category` baselines, the vertical `Y` axis preserves and
+converts its physical coordinate or exact temporal unit while scaling ridge peak
+height relative to the minimum positive baseline spacing without shifting anchors.
+
+For both supplied violins and ridgelines, a density column with its own unit
+is converted from that unit. A bare density uses the reciprocal of the
+coordinate's difference unit. An auxiliary measurement without a unit uses
+the original coordinate unit. Convert an explicitly measured auxiliary
+column to the original coordinate unit before applying the position axis's
+equivalency. A measured density or auxiliary needs a coordinate unit.
+A decreasing conversion reverses each profile's node order together with
+its input membership and exchanges lower and upper bounds. A quantile keeps
+its original probability key. Compute sample means and quantiles in the
+original measurement before projecting them. Unused auxiliary tables do
+not expand the axis range.
+
+## Dotplot and quantile dotplot units
+
+`Plot::dotplot`, `Plot::dotplot_bins`, `Plot::dotplot_bin_edges`, and
+`Plot::dotplot_quantiles` perform all Wilkinson dot-density binning, histodot
+edge binning, and equal-probability quantile computation in the author's
+analysis unit on the value axis (`X` for `Orientation::Horizontal`, `Y`
+for `Orientation::Vertical`). Full sample recipes preserve that unit so that
+a compatible replacement cannot reinterpret a width or edge. Supplied bins
+and supplied quantile points keep their own units. Display positions, `DotplotResult` centers and
+bounds, and `QuantileDotResult` quantile values convert to the value axis target
+display unit (including decreasing equivalencies) only after scientific
+preparation completes. `DotplotResult::bin_width()` reports the trained
+width for its own scope in display difference units. Explicit edge lists,
+supplied bins and nonlinear axis conversions have no single such width.
+The perpendicular stack uses physical page space. It has no source unit;
+a measured overlay host retains its own axis. Supplied `quantile_probabilities` must remain
+dimensionless probabilities in `(0, 1)` (units such as `%` are rejected).
+
+## Area, Ribbon, and FillBetween source-quantity evaluation and display units
+
+`Plot::area`, `Plot::ribbon`, and `Plot::fill_between` keep their logical
+predictor (`x`) and paired response columns (`value`/`baseline`, `lower`/`upper`,
+or `first`/`second`) in their original source units throughout scientific
+preparation. Paired response columns with distinct compatible units (for
+example, `m` and `cm`) convert to their common source unit before checking
+`Ribbon`'s `lower <= upper` ordering, sorting by original `x`, computing exact
+linear curve crossings `(x*, y*)`, or evaluating `FillInterpolate::StepMid`
+midpoints. Only after source-space geometry is constructed do vertices convert
+to the effective display target units (respecting `Orientation::Horizontal`
+when resolving physical `X` vs `Y` display axes). Consequently, decreasing or
+nonlinear unit conversions (such as wavelength `nm` to frequency `THz` under
+`Equivalency::spectral()`) preserve source ordering, original-quantity crossing
+coordinates, and curved display edges through adaptive subdivision.
+
+For `Area`, a bare numeric scalar `Baseline` obeys the bare-coordinate capture
+rule on the active value axis (physical `Y` when vertical, physical `X` when
+horizontal): it captures the fixed display target in force at the edit,
+otherwise the unique established source reference, or binds at the first
+unambiguous unit declaration (including after an orientation change). An
+explicit `Quantity` scalar baseline keeps its own unit, and a bound baseline
+column keeps its column unit without double conversion. Captured scalar
+references are preserved across target edits, target clears, orientation
+changes, and recipe round trips without rewriting the authored scalar value,
+and recipes reject contradictory scalar-unit baseline declarations.

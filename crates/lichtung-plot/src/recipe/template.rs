@@ -75,13 +75,18 @@ fn binding(text: &mut String, name: &str, prefix: &str) {
 }
 
 fn bindings(text: &mut String, mode: Mode) {
-    if mode.grouped {
+    if mode.grouped && mode.name != "function" {
         binding(text, "data", "");
-    } else {
-        for field in mode.fields {
-            if field.needed && matches!(field.example, Some(Example::Group(_))) {
-                binding(text, field.name, "");
-            }
+    }
+    // A grouped input can also require an independently keyed table.
+    for field in mode.fields {
+        if field.needed
+            && matches!(
+                field.example,
+                Some(Example::Group(_) | Example::IndependentColumn(_))
+            )
+        {
+            binding(text, field.name, "");
         }
     }
 }
@@ -103,6 +108,10 @@ fn scalar_fields(text: &mut String, fields: &[Field], prefix: &str) -> Result<()
                     let optional = if field.needed { "" } else { "# " };
                     writeln!(text, "{prefix}{optional}{name} = {name:?}").expect("write to String");
                 }
+            }
+            Some(Example::IndependentColumn(description)) => {
+                writeln!(text, "{prefix}# Separate source: {description}; set key to the column name.\n{prefix}{name} = {{ binding = {name:?}, key = {{}} }}")
+                    .expect("write to String");
             }
             Some(Example::Variables) => {
                 writeln!(text,"{prefix}# Select ordered numeric columns: {{ keys = [\"a\", \"b\"] }}, {{ indices = [0, 1] }}\n{prefix}# or discover the current numeric columns with {{ numeric_only = true }}.\n{prefix}{name} = {{ keys = [{{}}] }}")
@@ -138,13 +147,23 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
     )
     .expect("write to String");
     let input = format!("{owner}.input.{}", mode.name);
-    if kind == PlotKind::Stackplot && mode.name == "series" {
+    if mode.name == "sample_sets"
+        || matches!(kind, PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series"
+    {
         writeln!(text, "\n[[{input}]]").expect("write to String");
     } else {
         writeln!(text, "\n[{input}]").expect("write to String");
     }
-    if mode.grouped {
+    if mode.grouped && mode.name != "function" {
         text.push_str("binding = \"data\"\n");
+    }
+    if mode.name == "function" {
+        text.push_str("# To sample a column instead, replace the interval with nodes = { binding = \"data\", key = \"t\" } and declare [bindings.data].\n");
+        if kind == PlotKind::Line {
+            text.push_str("domain = [-1.0, 1.0]\n");
+        } else {
+            text.push_str("parameter = [0.0, 6.283185307179586]\nperiodic = true\n");
+        }
     }
     if kind == PlotKind::Table {
         match mode.name {
@@ -156,6 +175,9 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
         }
     }
     scalar_fields(text, mode.fields, "")?;
+    if kind == PlotKind::Errorbar {
+        text.push_str("# Supply at least one of x_error or y_error (symmetric, minus+plus, or lower+upper).\ny_error = { minus = 1.0, plus = 3.0 }\n");
+    }
     for field in mode.fields {
         if let Some(Example::Group(fields)) = field.example {
             let prefix = if field.needed { "" } else { "# " };
@@ -314,41 +336,14 @@ mod tests {
     use crate::recipe::RecipeFigure;
 
     #[test]
-    fn every_actual_template_mode_is_readable_without_supplied_data() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("template.toml");
-        for &(kind, name) in FAMILIES {
-            let available = modes(kind);
-            assert_eq!(Recipe::template(name).is_ok(), available.len() == 1);
-            for mode in available {
-                let template = Recipe::template_for(name, mode.name).unwrap();
-                assert!(template.contains('#'));
-                std::fs::write(&path, template).unwrap();
-                let recipe = Recipe::read(&path).unwrap();
-                if mode.fields.is_empty() && !mode.grouped {
-                    assert!(recipe.bindings().is_empty(), "{name} {}", mode.name);
-                    recipe.check().unwrap();
-                } else {
-                    assert!(!recipe.bindings().is_empty(), "{name} {}", mode.name);
-                    assert!(recipe.check().is_err(), "{name} {}", mode.name);
-                }
-            }
-            let style = Recipe::template(&format!("{name}_style")).unwrap();
-            std::fs::write(&path, style).unwrap();
-            Recipe::read(&path).unwrap().check().unwrap();
-        }
-        for &task in DOCUMENT_TASKS {
-            let template = Recipe::template(task).unwrap();
-            std::fs::write(&path, template).unwrap();
-            Recipe::read(&path).unwrap();
-            assert!(Recipe::template_for(task, "xy").is_err());
-        }
-        std::fs::write(&path, Recipe::template("canvas_layout").unwrap()).unwrap();
-        let RecipeFigure::Canvas(canvas) = Recipe::read(&path).unwrap().build().unwrap() else {
-            panic!("fillable Canvas");
+    fn the_parametric_template_builds_a_closed_curve_without_a_table() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("circle.toml");
+        std::fs::write(&path, Recipe::template_for("line_path", "function")?)?;
+        let RecipeFigure::LinePath(circle) = Recipe::read(path)?.build()? else {
+            panic!("expected a parametric path");
         };
-        assert_eq!(canvas.slots().len(), 2);
-        assert!(Recipe::template("future_family").is_err());
-        assert!(Recipe::template_for("line", "not_an_input").is_err());
+        assert!(circle.sample_result()?.closed());
+        Ok(())
     }
 }

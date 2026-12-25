@@ -70,6 +70,7 @@ use crate::{Color, Result};
 pub(crate) struct PrimaryMarkTag {
     pub(crate) role: ElementRole,
     pub(crate) side: Option<ElementSide>,
+    pub(crate) axis: Option<crate::coordinates::AxisRef>,
     /// A selected text occurrence, bound by observation or scientific member.
     label: bool,
     connector: Option<usize>,
@@ -79,6 +80,8 @@ pub(crate) struct PrimaryMarkTag {
     /// Original IDs contributing to an aggregate, distinct from a single row selection.
     pub(crate) member_rows: Option<Arc<SourceRows>>,
     pub(crate) source_members: Option<Arc<crate::data::SourceMembers>>,
+    /// A point batch can address another domain than the primary observations.
+    pub(crate) point_domain: Option<Arc<crate::data::DataDomainInfo>>,
     pub(crate) group_key: Option<GroupKey>,
     pub(crate) member_key: Option<MemberKey>,
     pub(crate) data_pos: Option<DataPosition>,
@@ -122,7 +125,29 @@ fn positioned_observation(source: &PlotDescription, tag: &PrimaryMarkTag) -> Opt
             ElementRole::Point,
         )
         | (PlotInput::Boxplot { value, .. }, ElementRole::RawPoint | ElementRole::Outlier)
-        | (PlotInput::Violin { value, .. }, ElementRole::RawPoint) => value,
+        | (PlotInput::Boxenplot { value, .. }, ElementRole::Outlier)
+        | (
+            PlotInput::Violin { value, .. },
+            ElementRole::RawPoint | ElementRole::InnerPoint | ElementRole::InnerStick,
+        ) => value,
+        (
+            PlotInput::ViolinCurves { profiles, .. },
+            ElementRole::InnerPoint | ElementRole::InnerStick | ElementRole::RawPoint,
+        ) => {
+            let observations = profiles.get_observations()?;
+            positions = &observations.groups().columns()[0];
+            observations.values()
+        }
+        (PlotInput::BoxplotSummary { summary, .. }, ElementRole::Outlier) => {
+            let outliers = summary.get_outliers()?;
+            positions = &outliers.groups().columns()[0];
+            outliers.values()
+        }
+        (PlotInput::BoxenplotSummary { summary, .. }, ElementRole::Outlier) => {
+            let outliers = summary.get_outliers()?;
+            positions = &outliers.groups().columns()[0];
+            outliers.values()
+        }
         (PlotInput::Dumbbell { left, right, .. }, ElementRole::Endpoint) => match tag.side? {
             ElementSide::Left => left,
             ElementSide::Right => right,
@@ -229,6 +254,7 @@ fn resolve_exact_tag_data_position(
         && !matches!(
             source.kind(),
             crate::plots::PlotKind::Scatter
+                | crate::plots::PlotKind::Strip
                 | crate::plots::PlotKind::Line
                 | crate::plots::PlotKind::Step
                 | crate::plots::PlotKind::Trajectory
@@ -249,6 +275,7 @@ impl PrimaryMarkTag {
         Self {
             role,
             side: None,
+            axis: None,
             label: false,
             connector: None,
             connection_members: None,
@@ -256,6 +283,7 @@ impl PrimaryMarkTag {
             row_id: None,
             member_rows: None,
             source_members: None,
+            point_domain: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -268,6 +296,12 @@ impl PrimaryMarkTag {
     #[must_use]
     pub(crate) const fn with_side(mut self, side: ElementSide) -> Self {
         self.side = Some(side);
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_axis(mut self, axis: crate::coordinates::AxisRef) -> Self {
+        self.axis = Some(axis);
         self
     }
 
@@ -340,6 +374,7 @@ impl PrimaryMarkTag {
         Self {
             role,
             side: None,
+            axis: None,
             label: false,
             connector: None,
             connection_members: None,
@@ -347,6 +382,7 @@ impl PrimaryMarkTag {
             row_id: None,
             member_rows: None,
             source_members: None,
+            point_domain: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -361,6 +397,7 @@ impl PrimaryMarkTag {
         Self {
             role: ElementRole::Layer,
             side: None,
+            axis: None,
             label: false,
             connector: None,
             connection_members: None,
@@ -368,6 +405,7 @@ impl PrimaryMarkTag {
             row_id: None,
             member_rows: None,
             source_members: None,
+            point_domain: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -628,10 +666,15 @@ impl PrimaryRenderContext {
             (Some(*slot), Some(r))
         } else {
             let obs_rev = crate::elements::ops::primary_obs_revision(source, &self.layer_identity);
+            let ordinal = crate::elements::model::primary_child_ordinal(
+                source.kind,
+                tag.role,
+                tag.axis.as_ref(),
+            );
             let r = source
                 .payload
                 .primary_child_ids
-                .get(tag.role, tag.side, 0)
+                .get(tag.role, tag.side, ordinal)
                 .map(|cid| {
                     ElementRef::child(
                         &self.root_id,
@@ -646,13 +689,20 @@ impl PrimaryRenderContext {
                         &self.declaring_panel,
                         Some(obs_rev),
                     )
+                    .with_axis(tag.axis.clone())
                     .with_direct_mount(self.direct_element)
                     .with_line_domain(line_domain)
                 });
             (self.mount.layer_slot(), r)
         };
         let selected_ref = decl_ref.as_ref().map(|d| {
-            if let Some(id) = tag.row_id {
+            if let Some(mk) = tag
+                .member_key
+                .as_ref()
+                .filter(|mk| mk.kind() == crate::elements::MemberKind::Repeat)
+            {
+                d.member(mk.clone())
+            } else if let Some(id) = tag.row_id {
                 d.row_id(id)
             } else if let Some(mk) = &tag.member_key {
                 d.member(mk.clone())
@@ -771,6 +821,7 @@ struct PrimaryPickOwnerKey {
     aux: Option<(LayerSlot, InstanceId)>,
     role: ElementRole,
     side: Option<ElementSide>,
+    axis: Option<crate::coordinates::AxisRef>,
     row_slot: Option<usize>,
     row_id: Option<usize>,
     group_key: Option<GroupKey>,
@@ -795,9 +846,19 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     group_interner: PaletteInterner<GroupKey>,
     member_interner: PaletteInterner<MemberKey>,
     primary_root_capture: ChildCapture,
-    child_captures: HashMap<(ElementRole, Option<ElementSide>, PanelPath), ChildCapture>,
+    child_captures: HashMap<
+        (
+            ElementRole,
+            Option<ElementSide>,
+            Option<crate::coordinates::AxisRef>,
+            PanelPath,
+        ),
+        ChildCapture,
+    >,
     aux_captures: HashMap<(LayerSlot, InstanceId), ChildCapture>,
     pick_owner_cache: HashMap<PrimaryPickOwnerKey, u32>,
+    cell_sources: Option<crate::input::series::CoordinateSources>,
+    sample_sources: Option<crate::input::samples::SampleSources>,
     domain_clip: Option<crate::render::vector::FrozenPath>,
     paint_batch_depth: usize,
     /// Active primary root clip/composite wrappers for `PrimaryRoot`-level `opacity`/`blend`/`clip`.
@@ -811,10 +872,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
         source: &'a PlotDescription,
         ctx: &'a PrimaryRenderContext,
     ) -> Self {
-        let scatter_builtin_shape_only = source.kind() == crate::plots::PlotKind::Scatter
-            && source
-                .point_shape_override_spec()
-                .is_some_and(|sh| !matches!(sh, PointShape::Path(_)));
+        let scatter_builtin_shape_only = matches!(
+            source.kind(),
+            crate::plots::PlotKind::Scatter | crate::plots::PlotKind::Strip
+        ) && source
+            .point_shape_override_spec()
+            .is_some_and(|sh| !matches!(sh, PointShape::Path(_)));
         let has_native_style_overrides = (source.point_shape_override_spec().is_some()
             && !scatter_builtin_shape_only)
             || matches!(source.point_outline_stroke_spec(), StyleOverride::Set(_))
@@ -855,6 +918,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             child_captures: HashMap::new(),
             aux_captures: HashMap::new(),
             pick_owner_cache: HashMap::new(),
+            cell_sources: None,
+            sample_sources: None,
             domain_clip: None,
             paint_batch_depth: 0,
             root_composite_open: false,
@@ -1016,16 +1081,31 @@ impl<'a> PrimaryOverrideBackend<'a> {
             // only null or excluded labels. It owns no drawable fragment.
             if self.source.payload.point_labels.is_some() {
                 self.child_captures
-                    .entry((ElementRole::DataLabel, None, self.ctx.panel_path.clone()))
+                    .entry((
+                        ElementRole::DataLabel,
+                        None,
+                        None,
+                        self.ctx.panel_path.clone(),
+                    ))
                     .or_default();
             }
-            for ((role, side, panel), mut cap) in self.child_captures {
+            for ((role, side, axis, panel), mut cap) in self.child_captures {
                 let bound_label =
                     role == ElementRole::DataLabel && self.source.payload.point_labels.is_some();
                 if cap.is_empty() && !bound_label {
                     continue;
                 }
-                let Some(cid) = self.source.payload.primary_child_ids.get(role, side, 0) else {
+                let ordinal = crate::elements::model::primary_child_ordinal(
+                    self.source.kind,
+                    role,
+                    axis.as_ref(),
+                );
+                let Some(cid) = self
+                    .source
+                    .payload
+                    .primary_child_ids
+                    .get(role, side, ordinal)
+                else {
                     continue;
                 };
                 let child_ref = ElementRef::child(
@@ -1041,6 +1121,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &self.ctx.declaring_panel,
                     Some(obs_rev.clone()),
                 )
+                .with_axis(axis.clone())
                 .with_direct_mount(self.ctx.direct_element)
                 .with_line_domain(self.line_domain.clone());
                 let brackets = std::mem::take(&mut cap.brackets);
@@ -1051,7 +1132,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     child_ref,
                     None,
                     panel,
-                    self.ctx.layer_axis.clone(),
+                    axis.or_else(|| self.ctx.layer_axis.clone()),
                     Vec::new(),
                     indexed,
                     root_h,
@@ -1138,11 +1219,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .as_ref()
             .map(|panel| panel.local_to(&self.ctx.declaring_panel));
         let facet_panel = local_cell.as_ref().or(self.ctx.local_facet.as_ref());
-        let mut rec = crate::elements::ops::resolve_primary_mark_override(
+        let mut rec = crate::elements::ops::resolve_primary_mark_override_on(
             self.source,
             Some(&self.ctx.placement_id),
             tag.role,
             tag.side,
+            tag.axis.as_ref(),
             tag.row_slot,
             tag.row_id,
             tag.group_key.as_ref(),
@@ -1163,8 +1245,10 @@ impl<'a> PrimaryOverrideBackend<'a> {
         // `plots/scatter.rs` resolves and applies observation-level visual properties itself
         // during measurement; strip those fields here so declaration-level overrides are not
         // double-applied (e.g. squaring `opacity` or overwriting per-row `point_color`).
-        if self.source.kind == crate::spec::PlotKind::Scatter
-            && tag.role == ElementRole::Point
+        if matches!(
+            self.source.kind,
+            crate::spec::PlotKind::Scatter | crate::spec::PlotKind::Strip
+        ) && tag.role == ElementRole::Point
             && tag.auxiliary_layer.is_none()
         {
             rec.visible = None;
@@ -1184,6 +1268,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 tag.role,
                 ElementRole::Point
                     | ElementRole::RawPoint
+                    | ElementRole::InnerPoint
                     | ElementRole::StripPoint
                     | ElementRole::Outlier
                     | ElementRole::Endpoint
@@ -1311,7 +1396,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         self.primary_root_capture.push_op_index(idx);
         let cap = self
             .child_captures
-            .entry((tag.role, tag.side, panel))
+            .entry((tag.role, tag.side, tag.axis.clone(), panel))
             .or_default();
         cap.push_op_index(idx);
         cap.push_member_index(
@@ -1328,7 +1413,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
         let panel = tag.panel_override.as_ref().unwrap_or(&self.ctx.panel_path);
         self.child_captures
-            .entry((tag.role, tag.side, panel.clone()))
+            .entry((tag.role, tag.side, tag.axis.clone(), panel.clone()))
             .or_default()
     }
 
@@ -1425,7 +1510,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .scatter_batches
             .push(batch.clone());
         self.child_captures
-            .entry((tag.role, tag.side, panel))
+            .entry((tag.role, tag.side, tag.axis.clone(), panel))
             .or_default()
             .scatter_batches
             .push(batch);
@@ -1449,6 +1534,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             aux: tag.auxiliary_layer.clone(),
             role: tag.role,
             side: tag.side,
+            axis: tag.axis.clone(),
             row_slot: tag.row_slot,
             row_id: tag.row_id,
             group_key: tag.group_key.clone(),
@@ -1470,7 +1556,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .or_else(|| tag.row_id.and_then(|id| SourceRows::new([id]).ok()));
         let prepared_bar_position = matches!(
             self.source.kind(),
-            crate::plots::PlotKind::Bar | crate::plots::PlotKind::HorizontalBar
+            crate::plots::PlotKind::Bar
+                | crate::plots::PlotKind::HorizontalBar
+                | crate::plots::PlotKind::Timeline
         ) && tag.auxiliary_layer.is_none()
             && tag.data_pos.is_some();
         let data_position = if prepared_bar_position {
@@ -1503,6 +1591,15 @@ impl<'a> PrimaryOverrideBackend<'a> {
         };
         if let Some(members) = &tag.connection_members {
             members.attach(&mut el);
+        } else if tag.axis.is_some() || tag.side.is_some() {
+            el.parts.push(crate::elements::picking::PickedPart {
+                kind: geom_kind,
+                member_key: tag.member_key.clone(),
+                axis: tag.axis.clone(),
+                side: tag.side,
+                ink_bounds: None,
+                visible_bounds: None,
+            });
         }
         let owner_id = if self.ctx.is_overlay() {
             pick_arc.lock().ok()?.register_authored_owner(&panel, el)?
@@ -1513,12 +1610,127 @@ impl<'a> PrimaryOverrideBackend<'a> {
         Some(owner_id)
     }
 
-    fn resolve_active_pick_owner(&mut self, geom_kind: GeometryKind) -> Option<u32> {
-        if !self.capture_picks {
-            return None;
+    fn attach_observation_sources(&mut self, tag: &mut PrimaryMarkTag) -> Result<()> {
+        use crate::data::DataRole;
+        use crate::input::PlotInput;
+
+        let Some(slot) = tag.row_slot else {
+            return Ok(());
+        };
+        if tag.auxiliary_layer.is_some() || tag.source_members.is_some() {
+            return Ok(());
         }
-        let tag = self.tag_stack.last()?.clone();
-        self.resolve_pick_owner_for_tag(&tag, geom_kind)
+        if let Some(domain) = &tag.point_domain {
+            tag.source_members = Some(crate::data::source::source_arc(
+                crate::data::SourceMembers::from_domains(&[domain], [slot])?,
+            )?);
+            return Ok(());
+        }
+        let inputs = |this: &Self| -> Result<_> {
+            let panel = tag.panel_override.as_ref().unwrap_or(&this.ctx.panel_path);
+            let (_, declaration, _) =
+                this.ctx
+                    .references(this.source, tag, panel, this.line_domain.clone());
+            let owner = declaration
+                .ok_or_else(|| crate::Error::Render("missing observation owner".into()))?;
+            Ok(this.source.primary_layer_data(&owner.declaration()))
+        };
+        let roles: &[DataRole] = match (tag.role, self.source.input_ref()) {
+            (ElementRole::Point | ElementRole::DataLabel, PlotInput::Strip { .. }) => {
+                &[DataRole::Category, DataRole::Value]
+            }
+            (ElementRole::Point, PlotInput::Errorbar { .. }) => &[DataRole::X, DataRole::Y],
+            (
+                ElementRole::ErrorBar | ElementRole::ErrorCap | ElementRole::LimitMarker,
+                PlotInput::Errorbar { .. },
+            ) => &[DataRole::X, DataRole::Y, DataRole::ErrorArms],
+            (ElementRole::Event, PlotInput::Eventplot { .. }) => &[DataRole::Time, DataRole::Lane],
+            (ElementRole::TimelineSpan, PlotInput::Timeline { .. }) => &[
+                DataRole::Start,
+                DataRole::End,
+                DataRole::Duration,
+                DataRole::Lane,
+                DataRole::LaneLower,
+                DataRole::LaneHeight,
+            ],
+            (ElementRole::Rug, PlotInput::Rugplot { .. }) => &[DataRole::Value],
+            (
+                ElementRole::RawPoint
+                | ElementRole::InnerPoint
+                | ElementRole::InnerStick
+                | ElementRole::Outlier
+                | ElementRole::Whisker
+                | ElementRole::Rug,
+                input,
+            ) if input.sample_sets().is_some()
+                || matches!(
+                    input,
+                    PlotInput::Boxplot { .. }
+                        | PlotInput::Boxenplot { .. }
+                        | PlotInput::Violin { .. }
+                ) =>
+            {
+                &[DataRole::Value, DataRole::Samples, DataRole::Weights]
+            }
+            _ => &[],
+        };
+        if !roles.is_empty() {
+            let sources = if let Some(sources) = &self.sample_sources {
+                sources
+            } else {
+                let originals = inputs(self)?;
+                self.sample_sources
+                    .insert(crate::input::samples::SampleSources::new(
+                        &originals, roles,
+                    )?)
+            };
+            tag.source_members = Some(sources.shared([slot])?);
+            return Ok(());
+        }
+        if tag.role == ElementRole::Event && self.source.kind() == crate::plots::PlotKind::Eventplot
+        {
+            use crate::data::DataRole;
+            let sources = if let Some(sources) = &self.sample_sources {
+                sources
+            } else {
+                let originals = inputs(self)?;
+                self.sample_sources
+                    .insert(crate::input::samples::SampleSources::new(
+                        &originals,
+                        &[DataRole::Time, DataRole::Lane],
+                    )?)
+            };
+            tag.source_members = Some(sources.shared([slot])?);
+            return Ok(());
+        }
+        if tag.role != ElementRole::Point || self.source.input_ref().paired_shape().is_none() {
+            return Ok(());
+        }
+        let sources = if let Some(sources) = &self.cell_sources {
+            sources
+        } else {
+            let originals = inputs(self)?;
+            self.cell_sources
+                .insert(crate::input::series::CoordinateSources::rectangular(
+                    &originals,
+                )?)
+        };
+        tag.source_members = sources
+            .members(&[slot])?
+            .map(crate::data::source::source_arc)
+            .transpose()?;
+        Ok(())
+    }
+
+    fn resolve_active_pick_owner(&mut self, geom_kind: GeometryKind) -> Result<Option<u32>> {
+        if !self.capture_picks {
+            return Ok(None);
+        }
+        let Some(mut tag) = self.tag_stack.last().cloned() else {
+            return Ok(None);
+        };
+        self.attach_observation_sources(&mut tag)?;
+        Ok(self.resolve_pick_owner_for_tag(&tag, geom_kind))
     }
 
     fn emit_owned<R>(
@@ -1526,7 +1738,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         geom_kind: GeometryKind,
         f: impl FnOnce(&mut dyn Backend) -> Result<R>,
     ) -> Result<R> {
-        let owner = self.resolve_active_pick_owner(geom_kind);
+        let owner = self.resolve_active_pick_owner(geom_kind)?;
         if let Some(id) = owner {
             self.inner.begin_pick_owner(id);
         }
@@ -1598,7 +1810,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
 
         let effects = rec.path_effects.as_deref().unwrap_or(&[]);
-        let owner = self.resolve_active_pick_owner(geom_kind);
+        let owner = self.resolve_active_pick_owner(geom_kind)?;
         if let Some(id) = owner {
             self.inner.begin_pick_owner(id);
         }
@@ -2274,6 +2486,10 @@ impl Backend for PrimaryOverrideBackend<'_> {
         self.inner.begin_path_clip(contour, fill_rule)
     }
 
+    fn canvas_height(&self) -> Option<f64> {
+        self.inner.canvas_height().or(Some(self.ctx.root_size.1))
+    }
+
     fn draw_vector_path(&mut self, path: &CanonicalVectorPath) -> Result<()> {
         if self.is_suppressed_by_visibility() {
             self.record_hidden_tag();
@@ -2316,6 +2532,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 ElementRole::Point
                 | ElementRole::Outlier
                 | ElementRole::RawPoint
+                | ElementRole::InnerPoint
                 | ElementRole::StripPoint
                 | ElementRole::Endpoint
                 | ElementRole::StemHead,
@@ -3103,6 +3320,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                                     .map(|(x, y)| DataPosition::new(x, y));
                             }
                         }
+                        self.attach_observation_sources(&mut t)?;
                         if let Some(id) = self.resolve_pick_owner_for_tag(&t, GeometryKind::Point) {
                             owners.push(id);
                         } else {

@@ -199,54 +199,39 @@ fn install_distribution_colors_and_axes(
     domains: Vec<String>,
 ) -> Result<(), Error> {
     let categorical = panel.categorical.as_mut().expect("prepared color binding");
-    if let crate::plots::categorical_distribution::PreparedDistribution::Violin(violin) = marks {
-        if !violin.series_keys.is_empty()
-            && violin.series_keys.len() == violin.sample.group_levels.len()
-        {
-            let field_name = source.hue_dimension_key().unwrap_or("series");
-            let field = crate::data::category::RawField::new(field_name)?;
-            let ordered = violin
-                .series_keys
-                .iter()
-                .zip(&violin.sample.group_levels)
-                .map(|(key, label)| {
-                    Ok(crate::data::category::CategoryKey::from_raw(
-                        field.clone(),
-                        crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    ))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            categorical.set_local_keys(ordered)?;
-        } else if violin.supplied.is_some()
-            && !violin.category_keys.is_empty()
-            && violin.category_keys.len() == categories.len()
-        {
-            let field_name = source
-                .violin_curves_input()
-                .and_then(|p| p.groups().columns().first())
-                .map_or("category", crate::data::AxisValues::name);
-            let field = crate::data::category::RawField::new(field_name)?;
-            let ordered = violin
-                .category_keys
-                .iter()
-                .zip(&categories)
-                .map(|(key, label)| {
-                    Ok(crate::data::category::CategoryKey::from_raw(
-                        field.clone(),
-                        crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    ))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            categorical.set_local_keys(ordered)?;
-        } else {
-            categorical.set_local_hues(domains)?;
-        }
+    let (cat_keys, series_keys) = marks.position_keys();
+    let supplied = source.boxplot_summary_input().is_some()
+        || source.boxenplot_summary_input().is_some()
+        || source.supplied_profiles_input().is_some();
+    let series = marks.positioned_groups().unwrap_or_default();
+    let colors = if !series_keys.is_empty() && series_keys.len() == series.len() {
+        Some((
+            source.hue_dimension_key().unwrap_or("series"),
+            series_keys,
+            series,
+        ))
+    } else if supplied && !cat_keys.is_empty() && cat_keys.len() == categories.len() {
+        let field = source
+            .input_ref()
+            .positions()
+            .map_or("category", |(p, _)| p.values().name());
+        Some((field, cat_keys, categories.as_slice()))
+    } else {
+        None
+    };
+    if let Some((name, keys, levels)) = colors {
+        let field = crate::data::category::RawField::new(name)?;
+        let ordered =
+            crate::data::source::collect_source(keys.iter().zip(levels).map(|(key, label)| {
+                Ok(crate::data::category::CategoryKey::from_raw(
+                    field.clone(),
+                    crate::data::category::RawCategory::from_key(
+                        crate::data::category::shared_text(label)?,
+                        key.clone(),
+                    ),
+                ))
+            }))?;
+        categorical.set_local_keys(ordered)?;
     } else {
         categorical.set_local_hues(domains)?;
     }
@@ -255,36 +240,39 @@ fn install_distribution_colors_and_axes(
         clippy::cast_precision_loss,
         reason = "category lengths are admitted source rows"
     )]
-    let slots = (0.0, categories.len() as f64);
-    let horizontal = source.kind() == PlotKind::Violin
-        && source.violin_orientation() == crate::coordinates::Orientation::Horizontal;
+    let slots = if source.kind() == PlotKind::Ridgeline {
+        crate::plots::ridgeline::y_slot_range(categories.len(), source.ridgeline_spec())
+    } else {
+        (0.0, categories.len() as f64)
+    };
+    let horizontal = source.kind() == PlotKind::Ridgeline
+        || (source.kind() == PlotKind::Violin
+            && source.violin_orientation() == crate::coordinates::Orientation::Horizontal);
     let ranges = if horizontal {
         [marks.range(), slots]
     } else {
         [slots, marks.range()]
     };
-    if let crate::plots::categorical_distribution::PreparedDistribution::Violin(violin) = marks {
-        if !violin.category_keys.is_empty() && violin.category_keys.len() == categories.len() {
-            let labels = source.get_labels();
-            let source_displays = categories
-                .iter()
-                .zip(&violin.category_keys)
-                .map(|(raw, key)| labels.source_explicit_display(raw, key).map(str::to_owned))
-                .collect();
-            let cat_source = PreparedCategorySource {
-                raw: categories,
-                keys: violin.category_keys.clone(),
-                source_displays,
-                ticks: Vec::new(),
-            };
-            let cat_pair = if horizontal {
-                [None, Some(cat_source)]
-            } else {
-                [Some(cat_source), None]
-            };
-            panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cat_pair)?);
-            return Ok(());
-        }
+    if !cat_keys.is_empty() && cat_keys.len() == categories.len() {
+        let labels = source.get_labels();
+        let source_displays = categories
+            .iter()
+            .zip(cat_keys)
+            .map(|(raw, key)| labels.source_explicit_display(raw, key).map(str::to_owned))
+            .collect();
+        let cat_source = PreparedCategorySource {
+            raw: categories,
+            keys: cat_keys.to_vec(),
+            source_displays,
+            ticks: Vec::new(),
+        };
+        let cat_pair = if horizontal {
+            [None, Some(cat_source)]
+        } else {
+            [Some(cat_source), None]
+        };
+        panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cat_pair)?);
+        return Ok(());
     }
     let cats = if horizontal {
         [None, Some(categories)]
@@ -370,7 +358,7 @@ fn prepare_summary_line(
     Ok(PreparedFamily::SummaryLine(marks))
 }
 
-fn prepare_category_pair(
+pub(crate) fn prepare_category_pair(
     build: &PlotRegistrationBuild<'_>,
     ranges: [Option<(f64, f64)>; 2],
     [x_categories, y_categories]: [Option<PreparedCategorySource>; 2],
@@ -605,7 +593,11 @@ pub(crate) fn prepare_plot_registration(
             )?);
             Ok(PreparedFamily::Interaction(marks))
         }
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             let (marks, categories, domains) =
                 crate::plots::categorical_distribution::PreparedDistribution::new(
                     source, data, None,
@@ -699,6 +691,92 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
             Ok(PreparedFamily::Stem(marks))
         }
+        PlotKind::Errorbar => {
+            let (marks, ranges, cats, hues) =
+                crate::plots::errorbar::PreparedErrorbar::new(source, data)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+            Ok(PreparedFamily::Errorbar(marks))
+        }
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+            let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
+                source,
+                data,
+                None,
+                panel
+                    .parent_orders
+                    .collectives
+                    .as_deref()
+                    .map(Vec::as_slice),
+            )?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cats)?);
+            Ok(PreparedFamily::Fills {
+                kind: source.kind(),
+                marks: Box::new(marks),
+            })
+        }
+        PlotKind::Strip => {
+            let (marks, ranges, cats, hues) =
+                crate::plots::scatter::PreparedScatter::new_strip(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+            Ok(PreparedFamily::Strip(marks))
+        }
+        PlotKind::Rugplot => {
+            let (marks, cats, hues) =
+                crate::plots::rugplot::PreparedRugplot::new(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+            Ok(PreparedFamily::Rugplot(marks))
+        }
+        PlotKind::Eventplot => {
+            let (marks, cats, hues) =
+                crate::plots::eventplot::PreparedEventplot::new(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+            Ok(PreparedFamily::Eventplot(marks))
+        }
+        PlotKind::Timeline => {
+            let (marks, cats, hues) = crate::plots::timeline::PreparedTimeline::new(source, data)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+            Ok(PreparedFamily::Timeline(marks))
+        }
+        PlotKind::Dotplot => {
+            let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+            Ok(PreparedFamily::Dotplot(marks))
+        }
         PlotKind::Histogram => {
             let (marks, ranges) =
                 crate::plots::histogram::HistogramSemantics::new(source, data, &panel.appearance)?;
@@ -765,6 +843,7 @@ struct ReferenceAxisConfig<'a, 'src> {
 pub(crate) fn prepare_panel_axes(
     panel: &mut PlotRegistrationBuild<'_>,
     override_labels: bool,
+    resources: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
     let source = panel.source;
     let family = panel.family.as_mut().expect("prepared family");
@@ -794,6 +873,8 @@ pub(crate) fn prepare_panel_axes(
             _ => {}
         }
     }
+    prepare_host_curves(std::slice::from_mut(panel), false, resources)?;
+    let family = panel.family.as_mut().expect("prepared family");
     let config = ReferenceAxisConfig {
         explicit_training: panel.scope.facet_shrink.is_some(),
         linked: panel.policy.linked_axes.each_ref().map(Option::is_some),
@@ -820,6 +901,64 @@ pub(crate) fn prepare_panel_axes(
         axis.canvas = member.take();
     }
     panel.axes = Some(axes);
+    Ok(())
+}
+
+/// Collect the same independent numeric contributions as axis training. Pending
+/// curves have no prepared marks yet, so cannot contribute to their own domain.
+fn independent_x_window(panel: &PlotRegistrationBuild<'_>) -> crate::Result<Option<(f64, f64)>> {
+    if let Some(window) = panel.source.x_axis_spec().window {
+        return Ok(Some((window.lower, window.upper)));
+    }
+    let mut bounds = panel
+        .axes
+        .as_ref()
+        .and_then(|axes| axes.coordinate())
+        .and_then(|axes| axes.sources()[0].base_seed)
+        .map(DisplayExtent::pair);
+    collect_added_layer_numeric_bounds(
+        panel.source,
+        true,
+        panel.scope.numeric_owner.original_facet.as_ref(),
+        &panel.scientific_overlays,
+        OverlayBounds::Automatic,
+        &mut bounds,
+    )?;
+    Ok(bounds)
+}
+
+/// Resolve one occurrence per mounted curve, after every fixed-axis facet
+/// contributes its data and before any curve trains the dependent axis.
+fn prepare_host_curves(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    shared_x: bool,
+    resources: &crate::font::canonical::OperationContext,
+) -> crate::Result<()> {
+    use crate::orchestrator::scientific_overlay::{
+        has_deferred_host_axis_overlays, resolve_deferred_host_axis_overlays,
+    };
+    if !panels.iter().any(has_deferred_host_axis_overlays) {
+        return Ok(());
+    }
+    let mut union: Option<(f64, f64)> = None;
+    if shared_x {
+        for panel in panels.iter() {
+            if let Some((lo, hi)) = independent_x_window(panel)? {
+                union = Some(union.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+            }
+        }
+    }
+    for panel in panels
+        .iter_mut()
+        .filter(|panel| has_deferred_host_axis_overlays(panel))
+    {
+        let range = if shared_x {
+            union
+        } else {
+            independent_x_window(panel)?
+        };
+        resolve_deferred_host_axis_overlays(panel, range.filter(|(lo, hi)| lo < hi), resources)?;
+    }
     Ok(())
 }
 
@@ -883,14 +1022,23 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Marginal
             | PlotKind::Density
             | PlotKind::Ecdf
+            | PlotKind::Rugplot
+            | PlotKind::Eventplot
+            | PlotKind::Dotplot
+            | PlotKind::Timeline
             | PlotKind::Stackplot
+            | PlotKind::Area
+            | PlotKind::Ribbon
+            | PlotKind::FillBetween
             | PlotKind::Stairs
             | PlotKind::SummaryLine
             | PlotKind::Qq
             | PlotKind::Regression
             | PlotKind::Dumbbell
             | PlotKind::Stem
+            | PlotKind::Strip
             | PlotKind::PointInterval
+            | PlotKind::Errorbar
             | PlotKind::Coefficient
             | PlotKind::Forest
             | PlotKind::Bar
@@ -898,13 +1046,15 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::StackedBar
             | PlotKind::StackedHorizontalBar
             | PlotKind::Boxplot
+            | PlotKind::Boxenplot
             | PlotKind::Violin
+            | PlotKind::Ridgeline
             | PlotKind::Raincloud
             | PlotKind::Interaction
             | PlotKind::Drawing
     ) {
         prepare_plot_registration(panel, resources)?;
-        prepare_panel_axes(panel, false)?;
+        prepare_panel_axes(panel, false, resources)?;
         return Ok(());
     }
     let source_data = panel.data(resources)?;
@@ -912,7 +1062,7 @@ pub(crate) fn prepare_single_plot_axes(
         let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, source_data)?;
         panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
         panel.family = Some(PreparedFamily::Scatter(marks));
-        prepare_panel_axes(panel, false)?;
+        prepare_panel_axes(panel, false, resources)?;
         return Ok(());
     }
     if matches!(
@@ -940,7 +1090,7 @@ pub(crate) fn prepare_single_plot_axes(
             [conditions, None],
         )?);
         panel.family = Some(PreparedFamily::Line { kind, marks });
-        prepare_panel_axes(panel, false)?;
+        prepare_panel_axes(panel, false, resources)?;
         return Ok(());
     }
     let axes = prepare(
@@ -1096,6 +1246,7 @@ pub(crate) fn prepare_registered(
         let density = crate::plots::density::Plan::train(source, None)?;
         let histogram = crate::plots::histogram::Plan::train(source)?;
         let ecdf = crate::plots::ecdf::Plan::train(source)?;
+        let dotplot = crate::plots::dotplot::DotplotPlan::train(source)?;
         // Parent guide order is resolved after scientific ranges. A positioned
         // distribution already needs the declaration's order for its extents.
         let distribution_order = (matches!(source.kind(), PlotKind::Histogram | PlotKind::Density)
@@ -1178,7 +1329,9 @@ pub(crate) fn prepare_registered(
                         | PlotKind::HorizontalBar
                         | PlotKind::StackedHorizontalBar
                         | PlotKind::Boxplot
+                        | PlotKind::Boxenplot
                         | PlotKind::Violin
+                        | PlotKind::Ridgeline
                         | PlotKind::Raincloud
                 )
             })
@@ -1214,7 +1367,7 @@ pub(crate) fn prepare_registered(
                 Some("condition"),
             )?)?)
         } else {
-            None
+            crate::plots::ticks::facet_levels(source)?
         };
         let hues = source
             .hue_col()
@@ -1226,7 +1379,9 @@ pub(crate) fn prepare_registered(
                         | PlotKind::StackedBar
                         | PlotKind::StackedHorizontalBar
                         | PlotKind::Boxplot
+                        | PlotKind::Boxenplot
                         | PlotKind::Violin
+                        | PlotKind::Ridgeline
                         | PlotKind::Raincloud
                 )
             })
@@ -1240,15 +1395,15 @@ pub(crate) fn prepare_registered(
                 )?)
             })
             .transpose()?;
+        let facet = crate::data::FacetAxisSources {
+            hues: hues.as_deref(),
+            groups: groups.as_deref(),
+            conditions: conditions.as_deref(),
+        };
         for panel in panels.iter_mut() {
             let source = panel.source;
             let prepared = panel.family.take();
             let data = panel.data(resources)?;
-            let facet = crate::data::FacetAxisSources {
-                hues: hues.as_deref(),
-                groups: groups.as_deref(),
-                conditions: conditions.as_deref(),
-            };
             let family = match source.kind() {
                 PlotKind::Table => {
                     return Err(crate::Error::Data("Table is not a scientific layer".into()))
@@ -1305,6 +1460,107 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Stem(marks)
+                }
+                PlotKind::Errorbar => {
+                    let (marks, ranges, cats, hues) =
+                        crate::plots::errorbar::PreparedErrorbar::new(source, data)?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+                    PreparedFamily::Errorbar(marks)
+                }
+                PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+                    let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
+                        source,
+                        data,
+                        facet.conditions,
+                        panel
+                            .parent_orders
+                            .collectives
+                            .as_deref()
+                            .map(Vec::as_slice),
+                    )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cats)?);
+                    PreparedFamily::Fills {
+                        kind: source.kind(),
+                        marks: Box::new(marks),
+                    }
+                }
+                PlotKind::Strip => {
+                    let (marks, ranges, cats, hues) =
+                        crate::plots::scatter::PreparedScatter::new_strip(
+                            source,
+                            data,
+                            facet.conditions,
+                        )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+                    PreparedFamily::Strip(marks)
+                }
+                PlotKind::Rugplot => {
+                    let (marks, cats, hues) = crate::plots::rugplot::PreparedRugplot::new(
+                        source,
+                        data,
+                        facet.conditions,
+                    )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+                    PreparedFamily::Rugplot(marks)
+                }
+                PlotKind::Eventplot => {
+                    let (marks, cats, hues) = crate::plots::eventplot::PreparedEventplot::new(
+                        source,
+                        data,
+                        facet.conditions,
+                    )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+                    PreparedFamily::Eventplot(marks)
+                }
+                PlotKind::Timeline => {
+                    let (marks, cats, hues) =
+                        crate::plots::timeline::PreparedTimeline::new(source, data)?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+                    PreparedFamily::Timeline(marks)
+                }
+                PlotKind::Dotplot => {
+                    let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(
+                        source,
+                        data,
+                        dotplot.as_ref(),
+                    )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+                    PreparedFamily::Dotplot(marks)
                 }
                 PlotKind::SummaryLine => prepare_summary_line(panel, resources)?,
                 PlotKind::Histogram => {
@@ -1448,7 +1704,11 @@ pub(crate) fn prepare_registered(
                     )?);
                     PreparedFamily::Interaction(marks)
                 }
-                PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+                PlotKind::Boxplot
+                | PlotKind::Boxenplot
+                | PlotKind::Violin
+                | PlotKind::Ridgeline
+                | PlotKind::Raincloud => {
                     let (marks, categories, domains) =
                         crate::plots::categorical_distribution::PreparedDistribution::new(
                             source,
@@ -1523,11 +1783,22 @@ pub(crate) fn prepare_registered(
                     continue;
                 }
             };
+            panel.family = Some(family);
+        }
+        prepare_host_curves(
+            panels,
+            !topology.shared_axis_members[0].is_empty(),
+            resources,
+        )?;
+        for panel in panels.iter_mut() {
+            if matches!(panel.source.kind(), PlotKind::Matrix | PlotKind::Marginal) {
+                continue;
+            }
             let axes = prepare(
-                source,
+                panel.source,
                 &panel.scope.id,
                 Some(facet),
-                Some(&family),
+                panel.family.as_ref(),
                 Some(ReferenceAxisConfig {
                     explicit_training: panel.scope.facet_shrink.is_some(),
                     members: panel.canvas_axes.each_ref().map(Option::as_ref),
@@ -1543,10 +1814,7 @@ pub(crate) fn prepare_registered(
                 }),
                 panel.axes.take(),
             )?;
-            panel.family = Some(family);
             panel.axes = Some(axes);
-        }
-        for panel in panels.iter_mut() {
             if panel.canvas_axes.iter().any(Option::is_some) {
                 let axes = panel.axes.as_mut().expect("prepared facet axes");
                 for (axis, member) in axes.sources_mut().iter_mut().zip(&mut panel.canvas_axes) {
@@ -1571,7 +1839,7 @@ pub(crate) fn finish_facets(
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
     let source = panels[0].source;
-    if source.kind() == PlotKind::Violin {
+    if matches!(source.kind(), PlotKind::Violin | PlotKind::Ridgeline) {
         let mut violin_panels: Vec<&mut crate::plots::violin::PreparedViolin> = Vec::new();
         for panel in panels.iter_mut() {
             if let Some(PreparedFamily::Distribution {
@@ -1796,6 +2064,7 @@ fn prepare(
     let specs = inputs.map(|input| input.spec);
     let windows = inputs.map(|input| input.window.map(crate::layout::RawWindow::pair));
     let mut categories: [Option<Vec<CategoryEntry>>; 2] = [None, None];
+    let mut unmeasured = [false; 2];
     let mut ranges = match chart.kind() {
         PlotKind::Table => return Err(crate::Error::Data("Table has no scientific ranges".into())),
         PlotKind::Drawing => {
@@ -1859,6 +2128,51 @@ fn prepare(
                 },
             ]
         }
+        PlotKind::Errorbar => {
+            marks!(family, PreparedFamily::Errorbar(marks) => marks, "Errorbar axis inputs require prepared semantics");
+            let axes = prepared_axes.as_mut().expect("prepared Errorbar axes");
+            let mut ranges = axes.ranges();
+            let temporal_x = axes.sources()[0].temporal.is_some();
+            let temporal_y = axes.sources()[1].temporal.is_some();
+            categories[0] = axes.sources_mut()[0]
+                .categories
+                .take()
+                .map(take_host_categories);
+            categories[1] = axes.sources_mut()[1]
+                .categories
+                .take()
+                .map(take_host_categories);
+            if !temporal_x && categories[0].is_none() && windows[0].is_none() {
+                extend_range_with_guides(
+                    chart,
+                    true,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[0],
+                )?;
+            }
+            if !temporal_y && categories[1].is_none() && windows[1].is_none() {
+                extend_range_with_guides(
+                    chart,
+                    false,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[1],
+                )?;
+            }
+            [
+                if temporal_x || categories[0].is_some() {
+                    ranges[0]
+                } else {
+                    inputs[0].physical_range(ranges[0], "x-axis")?
+                },
+                if temporal_y || categories[1].is_some() {
+                    ranges[1]
+                } else {
+                    inputs[1].physical_range(ranges[1], "y-axis")?
+                },
+            ]
+        }
         PlotKind::Histogram => {
             marks!(family, PreparedFamily::Histogram(marks) => marks, "Histogram axes require prepared semantics");
             let ranges = prepared_axes.as_ref().expect("prepared Histogram axes").ranges();
@@ -1907,50 +2221,65 @@ fn prepare(
             marks!(reference, PreparedFamily::Marginal(marks) => marks, "marginal axes require retained semantics");
             prepared_axes.as_ref().expect("prepared Marginal axes").ranges()
         }
-        PlotKind::Stem => {
-            marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
-            let axes = prepared_axes.as_mut().expect("prepared Stem axes");
-            categories[0] = axes.sources_mut()[0]
-                .categories
-                .take()
-                .map(take_host_categories);
-            categories[1] = axes.sources_mut()[1]
-                .categories
-                .take()
-                .map(take_host_categories);
-            let mut ranges = axes.ranges();
-            let temporal_x = axes.sources()[0].temporal.is_some();
-            let temporal_y = axes.sources()[1].temporal.is_some();
-            if categories[0].is_none() && !temporal_x && windows[0].is_none() {
-                extend_range_with_guides(
-                    chart,
-                    true,
-                    active_facet,
-                    scientific_overlays,
-                    &mut ranges[0],
-                )?;
+        PlotKind::Stem
+        | PlotKind::Rugplot
+        | PlotKind::Strip
+        | PlotKind::Eventplot | PlotKind::Dotplot | PlotKind::Timeline
+        | PlotKind::Area
+        | PlotKind::Ribbon
+        | PlotKind::FillBetween => {
+            match chart.kind() {
+                PlotKind::Stem => {
+                    marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
+                }
+                PlotKind::Rugplot => {
+                    marks!(family, PreparedFamily::Rugplot(marks) => marks, "Rugplot axes require prepared semantics");
+                }
+                PlotKind::Strip => {
+                    marks!(family, PreparedFamily::Strip(marks) => marks, "Strip axes require prepared semantics");
+                }
+                PlotKind::Eventplot => {
+                    marks!(family, PreparedFamily::Eventplot(marks) => marks, "Eventplot axes require prepared semantics");
+                }
+                PlotKind::Dotplot => {
+                    marks!(family, PreparedFamily::Dotplot(marks) => marks, "Dotplot axes require prepared semantics");
+                }
+                PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+                    marks!(family, PreparedFamily::Fills { marks, .. } => marks, "Fills axes require prepared semantics");
+                }
+                PlotKind::Timeline => {
+                    marks!(family, PreparedFamily::Timeline(marks) => marks, "Timeline axes require prepared semantics");
+                }
+                _ => unreachable!(),
             }
-            if categories[1].is_none() && !temporal_y && windows[1].is_none() {
-                extend_range_with_guides(
-                    chart,
-                    false,
-                    active_facet,
-                    scientific_overlays,
-                    &mut ranges[1],
-                )?;
+            let axes = prepared_axes.as_mut().expect("prepared position axes");
+            let mut ranges = [(0., 0.); 2];
+            for (side, source) in axes.sources_mut().iter_mut().enumerate() {
+                categories[side] = source.categories.take().map(take_host_categories);
+                let mut observed = source.base_seed.map(DisplayExtent::pair);
+                if categories[side].is_some() || source.temporal.is_some() {
+                    ranges[side] = windows[side].or(observed).expect("prepared position domain");
+                    continue;
+                }
+                if windows[side].is_none() {
+                    collect_added_layer_numeric_bounds(
+                        chart, side == 0, active_facet, scientific_overlays,
+                        OverlayBounds::Automatic, &mut observed,
+                    )?;
+                }
+                ranges[side] = if let Some(extent) = observed {
+                    inputs[side].physical_range(extent, ["x-axis", "y-axis"][side])?
+                } else if let Some(window) = windows[side] {
+                    window
+                } else {
+                    // An edge tick has no perpendicular data. Use a local
+                    // display interval only when no layer supplies that axis.
+                    unmeasured[side] = true;
+                    let scale = &specs[side].scale;
+                    (scale.inverse(0.)?, scale.inverse(1.)?)
+                };
             }
-            [
-                if categories[0].is_some() || temporal_x {
-                    windows[0].unwrap_or(ranges[0])
-                } else {
-                    inputs[0].physical_range(ranges[0], "x-axis")?
-                },
-                if categories[1].is_some() || temporal_y {
-                    windows[1].unwrap_or(ranges[1])
-                } else {
-                    inputs[1].physical_range(ranges[1], "y-axis")?
-                },
-            ]
+            ranges
         }
         PlotKind::Bar
         | PlotKind::StackedBar
@@ -1991,10 +2320,15 @@ fn prepare(
                 [slots, values]
             }
         }
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             let marks = marks!(reference, PreparedFamily::Distribution { marks, .. } => marks, "categorical distribution axes require retained semantics");
-            let horizontal = chart.kind() == PlotKind::Violin
-                && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal;
+            let horizontal = chart.kind() == PlotKind::Ridgeline
+                || (chart.kind() == PlotKind::Violin
+                    && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal);
             let cat_axis = usize::from(horizontal);
             let val_axis = 1 - cat_axis;
             let levels = take_host_categories(
@@ -2007,7 +2341,11 @@ fn prepare(
                     .expect("prepared distribution categories"),
             );
             let values = marks.range();
-            let slots = (0.0, levels.len() as f64);
+            let slots = if chart.kind() == PlotKind::Ridgeline {
+                crate::plots::ridgeline::y_slot_range(levels.len(), chart.ridgeline_spec())
+            } else {
+                (0.0, levels.len() as f64)
+            };
             categories[cat_axis] = Some(levels);
             let val_range = crate::layout::continuous_auto_range(values, windows[val_axis])?;
             if horizontal {
@@ -2137,8 +2475,12 @@ fn prepare(
             ))
         }
     };
-    if let Some((_, side)) = chart.native_positions() {
-        let entries = categories[side].take().expect("group positions");
+    // Individual observations already occupy their physical coordinates.
+    // Only grouped marks need to replace discrete slots with native positions.
+    if let Some((side, entries)) = chart
+        .native_positions()
+        .and_then(|(_, side)| categories[side].take().map(|entries| (side, entries)))
+    {
         let source = &mut prepared_axes.as_mut().expect("grouped axes").sources_mut()[side];
         let groups = group_source(entries, Vec::new());
         let positions = super::positions::NativePositions::prepare(
@@ -2205,8 +2547,17 @@ fn prepare(
     if !chart.added_layers_spec().is_empty() {
         let already_extended_numeric = matches!(
             chart.kind(),
-            PlotKind::Stackplot
+            PlotKind::Rugplot
+                | PlotKind::Eventplot
+                | PlotKind::Dotplot
+                | PlotKind::Timeline
+                | PlotKind::Stem
+                | PlotKind::Stackplot
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::Scatter
+                | PlotKind::Strip
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory
@@ -2435,9 +2786,10 @@ fn prepare(
         } else {
             policies[side]
         };
-        // A Drawing's local placeholder must never train a linked measurement.
+        // A local display interval must never train a linked measurement.
         let untrained = linked[side]
-            && matches!(family, Some(PreparedFamily::Drawing(m)) if [m.x_range, m.y_range][side].is_none());
+            && (unmeasured[side]
+                || matches!(family, Some(PreparedFamily::Drawing(m)) if [m.x_range, m.y_range][side].is_none()));
         source.base_seed = (!untrained).then_some(DisplayExtent {
             lower: ranges[side].0,
             upper: ranges[side].1,

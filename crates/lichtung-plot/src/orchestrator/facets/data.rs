@@ -228,8 +228,17 @@ pub(super) fn parent_orders(
         PlotKind::Histogram
             | PlotKind::Density
             | PlotKind::Ecdf
+            | PlotKind::Rugplot
+            | PlotKind::Eventplot
+            | PlotKind::Dotplot
+            | PlotKind::Timeline
             | PlotKind::Line
+            | PlotKind::Area
+            | PlotKind::Ribbon
+            | PlotKind::FillBetween
             | PlotKind::Stem
+            | PlotKind::Errorbar
+            | PlotKind::Strip
             | PlotKind::SummaryLine
             | PlotKind::Interaction
     ) || matches!(kind, PlotKind::LinePath | PlotKind::Step)

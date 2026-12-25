@@ -140,16 +140,11 @@ fn finite(value: f64) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-fn sample_inputs(originals: &[DataValue]) -> Vec<&DataValue> {
-    originals
-        .iter()
-        .filter(|v| {
-            matches!(
-                v.info().role(),
-                Some(DataRole::Samples | DataRole::X | DataRole::Weights)
-            )
-        })
-        .collect()
+fn sample_inputs(originals: &[DataValue]) -> Result<crate::input::samples::SampleSources> {
+    crate::input::samples::SampleSources::new(
+        originals,
+        &[DataRole::Samples, DataRole::X, DataRole::Weights],
+    )
 }
 
 fn supplied_members(domain: &DataDomainInfo, reverse: bool) -> Result<Vec<Option<SourceMembers>>> {
@@ -629,14 +624,13 @@ impl BinTable<'_> {
             columns.push((field.into(), DataPayload::Numeric(values)));
         };
         let (members, denominator) = if let Some(contributions) = self.contributions {
-            let inputs = sample_inputs(originals);
-            let members =
-                crate::data::source::collect_source(contributions.members.iter().map(|slots| {
-                    Ok(Some(SourceMembers::from_slots(
-                        &inputs,
-                        slots.iter().copied(),
-                    )?))
-                }))?;
+            let inputs = sample_inputs(originals)?;
+            let members = crate::data::source::collect_source(
+                contributions
+                    .members
+                    .iter()
+                    .map(|slots| Ok(Some(inputs.members(slots.iter().copied())?))),
+            )?;
             let mass = &contributions.mass;
             let counts =
                 IntegerValues::new("count", mass.counts.iter().copied().map(ExactInteger::from))?;
@@ -730,7 +724,7 @@ impl Series {
         let supplied = originals
             .iter()
             .find(|value| value.info().role() == Some(DataRole::Geometry));
-        let inputs = sample_inputs(&originals);
+        let inputs = sample_inputs(&originals)?;
         let raw_kde = if self.kde_overlay.is_some() {
             let points = self.raw_kde.as_ref().ok_or_else(|| {
                 Error::Render("histogram KDE overlay missing raw density curve".into())
@@ -766,8 +760,7 @@ impl Series {
                 // Actual geometry declaration order: bins, optional KDE, optional rug.
                 supplied_members(&supplied.info().domains()[1], self.decreasing())?
             } else if self.kde_internal {
-                let whole =
-                    SourceMembers::from_slots(&inputs, self.composite_slots.iter().copied())?;
+                let whole = inputs.members(self.composite_slots.iter().copied())?;
                 crate::data::source::collect_source((0..x.len()).map(|_| Ok(Some(whole.clone()))))?
             } else {
                 let kde = crate::data::select_value(&originals, DataRole::Kde.into())?;
@@ -795,7 +788,7 @@ impl Series {
                 crate::data::source::collect_source(
                     self.composite_slots
                         .iter()
-                        .map(|&slot| Ok(Some(SourceMembers::from_slots(&inputs, [slot])?))),
+                        .map(|&slot| Ok(Some(inputs.members([slot])?))),
                 )?
             };
             push_numeric_domain(

@@ -7,7 +7,10 @@ use super::{
     RawKeyValues, TimeValues, VariableValues, WaterfallMeasure,
 };
 use crate::{
-    plots::{BarSpacing, Baseline, HistogramGeometry, HistogramKde, MarkWidth, RaincloudGeometry},
+    plots::{
+        BarSpacing, Baseline, BoxSummary, DensityProfiles, HistogramGeometry, HistogramKde,
+        LetterValues, MarkWidth, RaincloudGeometry,
+    },
     scales::AlphaEncoding,
     BooleanValues, CategoryValues, NumericValues,
 };
@@ -68,10 +71,15 @@ payloads!(
     HistogramKde(HistogramKde) => "histogram_kde",
     HistogramGeometry(HistogramGeometry) => "histogram_geometry",
     RaincloudGeometry(RaincloudGeometry) => "raincloud_geometry",
+    BoxSummary(BoxSummary) => "box_summary",
+    LetterValues(LetterValues) => "letter_values",
+    DensityProfiles(DensityProfiles) => "density_profiles",
     Variables(VariableValues) => "variables",
     KeyColumns(KeyColumns) => "key_columns",
     AlphaEncoding(AlphaEncoding) => "alpha_encoding",
     MarkWidth(MarkWidth) => "mark_width",
     Baseline(Baseline) => "baseline",
     BarSpacing(BarSpacing) => "bar_spacing",
+    ErrorArms(super::ErrorArms) => "error_arms",
+    IntervalBands(super::IntervalBands) => "interval_bands",
 );

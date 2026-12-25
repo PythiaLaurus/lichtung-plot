@@ -48,12 +48,12 @@ pub(crate) fn options(
     Ok(options)
 }
 
-pub(crate) fn scatter(
-    config: &Config<kind::Scatter>,
+pub(crate) fn scatter<K: kind::ObservationPoints>(
+    config: &Config<K>,
     roots: &InputRoots,
     input: &Bound<'_, PyAny>,
     options: PointLabels,
-) -> PyResult<Prepared<kind::Scatter>> {
+) -> PyResult<Prepared<K>> {
     let mut staged = roots.stage(input.py())?;
     let mut aliases = Vec::new();
     let values = capture(

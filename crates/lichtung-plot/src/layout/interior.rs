@@ -59,8 +59,8 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Stackplot, Qq, Regression },
-    OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
+    OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
 
@@ -177,19 +177,31 @@ pub(crate) fn measure_selected_interior(
             layout
         };
     match plot.kind() {
-        PlotKind::Scatter => crate::plots::scatter::measure_marks(plot, context, request, layout),
+        PlotKind::Scatter | PlotKind::Strip => {
+            crate::plots::scatter::measure_marks(plot, context, request, layout)
+        }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             crate::plots::line::measure_marks(plot, context, request, layout)
         }
         PlotKind::Stem => crate::plots::stem::measure_marks(plot, context, request, layout),
+        PlotKind::Errorbar => crate::plots::errorbar::measure_marks(plot, context, request, layout),
         PlotKind::SummaryLine => {
             crate::plots::summary_line::measure_marks(context, request, layout)
         }
         PlotKind::Histogram => crate::plots::histogram::measure_marks(context, request, layout),
         PlotKind::Density => crate::plots::density::measure_marks(context, request, layout),
         PlotKind::Ecdf => crate::plots::ecdf::measure_marks(context, request, layout),
+        PlotKind::Rugplot => crate::plots::rugplot::measure_marks(plot, context, request, layout),
+        PlotKind::Eventplot => {
+            crate::plots::eventplot::measure_marks(plot, context, request, layout)
+        }
+        PlotKind::Dotplot => crate::plots::dotplot::measure_marks(context, request, layout),
+        PlotKind::Timeline => crate::plots::timeline::measure_marks(plot, context, request, layout),
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
+        }
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+            crate::plots::fills::measure_marks(plot, context, request, layout)
         }
         PlotKind::Stairs => crate::plots::stairs::measure_marks(context, request, layout),
         PlotKind::Qq => crate::plots::qq::measure_marks(plot, context, request, layout),
@@ -207,7 +219,10 @@ pub(crate) fn measure_selected_interior(
             crate::plots::horizontal_bar::measure_marks(plot, context, request, layout)
         }
         PlotKind::Boxplot => crate::plots::boxplot::measure_marks(plot, context, request, layout),
-        PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxenplot => {
+            crate::plots::boxenplot::measure_marks(plot, context, request, layout)
+        }
+        PlotKind::Violin | PlotKind::Ridgeline | PlotKind::Raincloud => {
             crate::plots::violin::measure_marks(plot, context, request, layout)
         }
         PlotKind::Interaction => {
@@ -332,13 +347,16 @@ impl PlotDescription {
         theme: &crate::text::TextRequestContext<'_, '_>,
         ranges: Option<[(f64, f64); 2]>,
     ) -> Result<(f64, f64), Error> {
-        let mut minimum = self.intrinsic_axes_minimum(registered, intrinsic, operation, theme)?;
+        let minimum = self.intrinsic_axes_minimum(registered, intrinsic, operation, theme)?;
         let mark = match self.kind() {
             PlotKind::Table => return Err(Error::Data("Table has no scientific marks".into())),
-            PlotKind::Scatter => Some(crate::plots::scatter::intrinsic_body_minimum(
-                self, registered, theme,
-            )?),
+            PlotKind::Scatter | PlotKind::Strip => Some(
+                crate::plots::scatter::intrinsic_body_minimum(self, registered, theme)?,
+            ),
             PlotKind::Stackplot => None,
+            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => Some(
+                crate::plots::fills::intrinsic_body_minimum(self, registered, theme)?,
+            ),
             PlotKind::Qq => Some(crate::plots::qq::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
@@ -351,6 +369,9 @@ impl PlotDescription {
             PlotKind::Stem => Some(crate::plots::stem::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
+            PlotKind::Errorbar => Some(crate::plots::errorbar::intrinsic_body_minimum(
+                self, registered, theme,
+            )?),
             PlotKind::SummaryLine => Some(crate::plots::summary_line::intrinsic_body_minimum(
                 registered, theme,
             )?),
@@ -360,29 +381,27 @@ impl PlotDescription {
             PlotKind::Ecdf => Some(crate::plots::ecdf::intrinsic_body_minimum(
                 registered, theme,
             )?),
+            PlotKind::Rugplot => Some(crate::plots::rugplot::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Eventplot => Some(crate::plots::eventplot::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Dotplot => Some(crate::plots::dotplot::intrinsic_body_minimum(
+                registered, theme,
+            )?),
+            PlotKind::Timeline => Some(crate::plots::timeline::intrinsic_body_minimum(
+                registered, theme,
+            )?),
             PlotKind::Stairs => Some(crate::plots::stairs::intrinsic_body_minimum(
                 registered, theme,
             )?),
             PlotKind::Histogram => Some(crate::plots::histogram::intrinsic_body_minimum(
                 registered, theme,
             )?),
-            PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {
-                let registered = registered.ok_or_else(|| {
-                    Error::Render("estimate intrinsic requires root-prepared rows".into())
-                })?;
-                let crate::orchestrator::registration::FamilyRef::Estimate { marks, .. } =
-                    registered.family.as_ref()
-                else {
-                    return Err(Error::Render(
-                        "estimate intrinsic requires prepared estimates".into(),
-                    ));
-                };
-                let categories = registered
-                    .axes
-                    .groups(1)
-                    .expect("prepared Estimate categories");
-                Some(marks.mark_intrinsic(registered, &categories.raw, theme)?)
-            }
+            PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => Some(
+                crate::plots::interval_estimate::intrinsic_body_minimum(registered, theme)?,
+            ),
             PlotKind::Dumbbell => Some(crate::plots::dumbbell::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
@@ -395,10 +414,13 @@ impl PlotDescription {
             PlotKind::Boxplot => Some(crate::plots::boxplot::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
+            PlotKind::Boxenplot => Some(crate::plots::boxenplot::intrinsic_body_minimum(
+                self, registered, theme,
+            )?),
             PlotKind::Raincloud if self.raincloud_geometry_input().is_some() => Some(
                 crate::plots::violin::precomputed::intrinsic_body_minimum(self, registered, theme)?,
             ),
-            PlotKind::Violin | PlotKind::Raincloud => Some(
+            PlotKind::Violin | PlotKind::Ridgeline | PlotKind::Raincloud => Some(
                 crate::plots::violin::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Interaction => Some(crate::plots::interaction::intrinsic_body_minimum(
@@ -421,11 +443,9 @@ impl PlotDescription {
                 self, registered, operation, theme,
             )?),
         };
-        if let Some(mark) = mark {
-            minimum.0 = minimum.0.max(mark.0);
-            minimum.1 = minimum.1.max(mark.1);
-        }
-        Ok(minimum)
+        Ok(mark.map_or(minimum, |(width, height)| {
+            (minimum.0.max(width), minimum.1.max(height))
+        }))
     }
 }
 
@@ -712,11 +732,16 @@ pub(crate) enum MarkPayload {
     Scatter(crate::plots::scatter::ScatterPayload),
     Line(crate::plots::line::LinePayload),
     Stem(crate::plots::stem::StemPayload),
+    Errorbar(crate::plots::errorbar::ErrorbarPayload),
     SummaryLine(crate::plots::summary_line::SummaryLinePayload),
     Histogram(crate::plots::histogram::HistogramPayload),
     Density(crate::plots::density::DensityPayload),
     Ecdf(crate::plots::ecdf::EcdfPayload),
+    Dotplot(crate::plots::dotplot::DotplotPayload),
+    Ticks(crate::plots::ticks::TickPayload),
+    Timeline(crate::plots::timeline::TimelinePayload),
     Stackplot(crate::plots::stackplot::StackPayload),
+    Fills(crate::plots::fills::FillPayload),
     Stairs(crate::plots::stairs::StairsPayload),
     Qq(crate::plots::qq::QqPayload),
     Regression(crate::plots::regression::RegressionPayload),
@@ -777,10 +802,15 @@ impl SelectedMarkPlan {
             MarkPayload::Dumbbell(payload) => payload.draw(backend),
             MarkPayload::Scatter(payload) => payload.draw(backend),
             MarkPayload::Stem(payload) => payload.draw(backend),
+            MarkPayload::Errorbar(payload) => payload.draw(backend),
             MarkPayload::Histogram(payload) => payload.draw(backend),
             MarkPayload::Density(payload) => payload.draw(backend),
             MarkPayload::Ecdf(payload) => payload.draw(backend),
+            MarkPayload::Dotplot(payload) => payload.draw(backend),
+            MarkPayload::Ticks(payload) => payload.draw(backend),
+            MarkPayload::Timeline(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
+            MarkPayload::Fills(payload) => payload.draw(backend),
             MarkPayload::Stairs(payload) => payload.draw(backend),
             MarkPayload::SummaryLine(payload) => payload.draw(backend),
             MarkPayload::Qq(payload) => payload.draw(backend),

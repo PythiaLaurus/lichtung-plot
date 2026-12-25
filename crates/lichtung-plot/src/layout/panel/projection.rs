@@ -954,16 +954,15 @@ impl Projection {
         Ok(())
     }
 
-    fn remap_axis_value(&self, slot: usize, value: f64) -> Result<f64, crate::Error> {
+    pub(crate) fn remap_axis_value(&self, slot: usize, value: f64) -> Result<f64, crate::Error> {
         self.transforms
             .as_ref()
             .and_then(|t| t.slot_remap[slot].as_ref())
             .map_or(Ok(value), |map| map.place(value, self.mark_slot))
     }
 
-    fn try_project_native_axis(&self, side: AxisSide, value: f64) -> Result<f64, crate::Error> {
+    fn try_project_physical_axis(&self, side: AxisSide, value: f64) -> Result<f64, crate::Error> {
         let axis = self.native_axis(side);
-        let value = self.remap_axis_value(axis.slot, value)?;
         self.axis_mapping(side).try_project(
             value,
             axis.start,
@@ -973,9 +972,15 @@ impl Projection {
         )
     }
 
-    /// Fallibly project a numeric data coordinate `(x, y)` into math-style canvas space,
-    /// propagating scale/coordinate errors and rejecting open breaks and invalid domains.
-    pub(crate) fn try_project(&self, x: f64, y: f64) -> Result<(f64, f64), crate::Error> {
+    fn try_project_native_axis(&self, side: AxisSide, value: f64) -> Result<f64, crate::Error> {
+        let axis = self.native_axis(side);
+        let value = self.remap_axis_value(axis.slot, value)?;
+        self.try_project_physical_axis(side, value)
+    }
+
+    /// Fallibly project an already-remapped physical data coordinate `(x, y)` into
+    /// math-style canvas space without applying `slot_remap` again.
+    pub(crate) fn try_project_physical(&self, x: f64, y: f64) -> Result<(f64, f64), crate::Error> {
         #[cfg(test)]
         PROJECT_CALLS.with(|calls| calls.set(calls.get() + 1));
         if !x.is_finite() || !y.is_finite() {
@@ -988,14 +993,20 @@ impl Projection {
         self.validate_pixel_box()?;
         if let Some(t) = &self.transforms {
             if let Some(coords) = &t.coordinates {
-                let x = self.remap_axis_value(0, x)?;
-                let y = self.remap_axis_value(1, y)?;
                 return self.try_project_coordinates(t, coords, x, y);
             }
         }
-        let px = self.try_project_native_axis(AxisSide::Bottom, x)?;
-        let py = self.try_project_native_axis(AxisSide::Left, y)?;
+        let px = self.try_project_physical_axis(AxisSide::Bottom, x)?;
+        let py = self.try_project_physical_axis(AxisSide::Left, y)?;
         Ok((px, py))
+    }
+
+    /// Fallibly project a numeric data coordinate `(x, y)` into math-style canvas space,
+    /// propagating scale/coordinate errors and rejecting open breaks and invalid domains.
+    pub(crate) fn try_project(&self, x: f64, y: f64) -> Result<(f64, f64), crate::Error> {
+        let x = self.remap_axis_value(0, x)?;
+        let y = self.remap_axis_value(1, y)?;
+        self.try_project_physical(x, y)
     }
 
     /// Validate one primary axis projection without invoking a scale callback.
@@ -1502,7 +1513,7 @@ fn fraction(value: f64, range: (f64, f64)) -> f64 {
 pub(crate) struct AxisMapping<'a> {
     pub(crate) scale: &'a crate::coordinates::AxisScale,
     pub(crate) scaled_range: (f64, f64),
-    pub(super) reversed: bool,
+    pub(crate) reversed: bool,
     pub(super) breaks: &'a [crate::coordinates::AxisInterval],
     pub(crate) map: Option<&'a crate::coordinates::scale::PiecewiseBreakMap>,
 }

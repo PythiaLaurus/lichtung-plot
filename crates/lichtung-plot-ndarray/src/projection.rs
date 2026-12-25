@@ -338,6 +338,21 @@ impl ArraySource for ColumnProjection<'_> {
         Ok(self.columns.iter().map(|(index, _)| *index).collect())
     }
 
+    fn key_axis_column(
+        &self,
+        index: usize,
+        role: &'static str,
+        name: &str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues> {
+        if self.units.contains_key(&index) {
+            return self.axis_column(index, role);
+        }
+        self.column(index, role)?
+            .key_axis_column(0, role, name, keys_only)
+            .map_err(|error| original_column(error, index))
+    }
+
     fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues> {
         match sealed::Sealed::axis_kind(self, index, role)? {
             AxisKind::Numeric => {
@@ -397,17 +412,5 @@ impl crate::binding::ColumnsInput for &ColumnProjection<'_> {
             .map(|(index, _)| *index)
             .collect::<Vec<_>>();
         crate::input::selected(Some(self), &indices)
-    }
-}
-
-impl crate::binding::NumericSeriesInput for &ColumnProjection<'_> {
-    fn bind_series(
-        self,
-        source: Option<&dyn ArraySource>,
-        role: &'static str,
-    ) -> BindingResult<crate::input::SeriesBinding> {
-        use crate::binding::ColumnsInput;
-        let local = self.local_identities();
-        crate::input::multiple(self.bind_columns(source)?, local, role)
     }
 }

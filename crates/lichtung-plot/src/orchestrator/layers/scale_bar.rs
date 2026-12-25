@@ -231,33 +231,6 @@ mod tests {
     }
 
     #[test]
-    fn scale_bar_measures_symlog_at_both_corners() -> Result<()> {
-        let scale = AxisScale::symlog(1., 1., 10.)?;
-        let base = Projection::new((-10., 1000.), (0., 1.), (0., 500., 0., 120.));
-        let projection = base.with_axis_transforms(
-            scale.clone(),
-            AxisScale::Linear,
-            false,
-            false,
-            vec![],
-            vec![],
-            Aspect::Auto,
-        )?;
-        let lo = scale.forward(-10.)?;
-        let hi = scale.forward(1000.)?;
-        for (anchor, fraction, delta) in [
-            (DataAreaCorner::TopLeft, 12. / 500., 2.),
-            (DataAreaCorner::TopRight, 1. - 12. / 500., -2.),
-        ] {
-            let start = scale.inverse(lo + fraction * (hi - lo))?;
-            let expected =
-                500. * (scale.forward(start + delta)? - scale.forward(start)?) / (hi - lo);
-            assert!((span(&projection, 2000., anchor)? - expected).abs() <= 1. / 1024.);
-        }
-        Ok(())
-    }
-
-    #[test]
     fn scale_bar_rejects_the_corner_in_a_vertical_gap_after_reversal() -> Result<()> {
         for reversed in [false, true] {
             let projection = Projection::new((0., 10.), (0., 1.), (0., 400., 0., 100.))

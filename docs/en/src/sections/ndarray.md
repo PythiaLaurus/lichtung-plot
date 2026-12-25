@@ -7,7 +7,7 @@
 
 `lichtung-plot-ndarray` plots `ndarray` views without first copying them into a
 contiguous array. Use it when your data already live in Rust arrays and you want
-to select strided, reversed or transposed views directly. All 31 plot families
+to select strided, reversed or transposed views directly. All 42 plot families
 offer `new(...)` for direct views and `from_data(view, ...)` for source-column
 bindings. The adapter re-exports the native `Plot`, `Canvas`, policies,
 `kind`, `stats`, `Error` and `Result`; the core renderer does not depend on
@@ -54,8 +54,18 @@ one another, while `.labels(...)` replaces the complete label policy.
 | `Scatter::new(x.view(), y.view())` | Direct one-dimensional variables; numeric primitives and their `Option` forms convert to `f64`. |
 | `Scatter::from_data(table.view(), 0, 2)` | Rows are observations; `usize` selectors index logical columns. One call may mix selectors and direct views. |
 | `Line::from_data(table.view(), 0, [2, 1])` | One real x column and ordered many-y columns; keep irregular x coordinates instead of substituting row positions. Direct many-y input may be a 2D view. |
+| `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | Pair coordinates by column for paths or by cell for points. Add `_from_data` to select columns from a table. |
+| `Histogram::sample_sets(s)` / `Boxplot::sample_sets(s)` / `Violin::sample_sets(s)` | Each `(key, values)` vector keeps its own length. Use `sample_sets_from_data` for a separate source per key. |
+| `LinePath::series(paths)` / `LinePath::series_from_data([("A", a.view(), 0, 1)])` | Each keyed path keeps its own coordinates and row order. |
+| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(a.view(), 0, f)` / `LinePath::function((0., TAU), g)` | Evaluate univariate or 2D parametric curves on intervals or ndarray evaluation nodes and forward `.sampling(...)`, `.periodic(...)`, and `.sample_result()`. |
+| `Line::indexed(v.view())` with a vector, or `Line::indexed_from_data(a.view(), 1)` | Pair each sample with its row position. Selecting `[1]` keeps the column identity as group and hue. |
 | `Line::indexed(view2)` and equivalent Scatter methods | Use zero-based row positions as x; source-bound forms select indices or `..`. |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | Bind `n + 1` monotonic edges and `n` heights (or explicit `0..=n` indexed edges); `from_data` / `indexed_from_data` retain a source table for `.baseline(...)`. |
+| `Area::new(x, v)` / `Ribbon::new(x, lo, hi)` / `FillBetween::new(x, a, b)` | Bind sibling filled-region families directly or via `from_data`, forwarding `.baseline(...)`, `.where_true(...)`, `.condition(...)`, `.interpolate(...)`, and `.orientation(...)` (with `get_*`/`clear_*` readback). |
+| `Rugplot::new(values.view())` / `Rugplot::from_data(view, 0usize)` | Bind one observation per marginal tick (`side`, `length`, `baseline` with readback); supports numeric, temporal, and categorical axes. |
+| `Eventplot::new(times.view())` / `Eventplot::from_data(view, 0usize)?.lane(1usize)?` / `Eventplot::sets(sets)?.line_offsets(o.view())?.line_lengths(l.view())?` | Bind flat single- or multi-lane event times or ragged keyed sets (preserving empty lanes and original keys), with independent per-lane `line_offsets`/`line_lengths`, `orientation`, and style `length`. |
+| `Dotplot::new(values.view())` / `Dotplot::bins(c.view(), n.view())` / `Dotplot::bin_edges(e.view(), n.view())` / `Dotplot::quantile_dots(p.view(), q.view())` | Bind sample dotplots (`dotdensity`/`histodot`, `bin_scope`, `.quantiles(k)?`), supplied integer-count bins, or supplied equal-probability quantile dots with `stack`/`weave`/`swarm`, `stack_direction`, `dot_size`, `stack_ratio`, and `orientation`. |
+| `Timeline::new(s.view(), e.view())` / `Timeline::durations_from_data(a.view(), 0, 1)?.lane_extent(2, 3)?` | Bind horizontal interval spans from `start`+`end` or `start`+`duration`, with optional categorical `.lane(...)` / `.overlap(...)` or mutually exclusive paired `.lane_extent(lo, ht)?`. |
 | `Boxplot::columns(view2)` and equivalent Violin/Raincloud methods | Column names are the categories and cells are samples; ordinary category/many-y constructors use positioned series instead. |
 | `Bar::heights_from_data(view, 0usize, 1usize)?.baseline(2usize)?.bar_width((WidthUnit::Data, 3usize))?` | Bind signed height/span records, baselines and width/gap controls by logical column. Also `heights_from_data`, `spans_from_data`, error/offset variants, and `heights_matrix`/`estimates_matrix`. |
 | `Heatmap::new(view2)` or `records(x, y, fill)` | Explicit rectangle or categorical cell records; no implicit binning. |

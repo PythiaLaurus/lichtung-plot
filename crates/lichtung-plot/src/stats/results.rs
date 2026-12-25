@@ -450,6 +450,24 @@ impl ResultDomains {
         Ok(&self.relations[self.index(domain)?])
     }
 
+    /// Preserve the identities and member relations of unchanged result
+    /// tables when one auxiliary table is replaced.
+    pub(crate) fn excluding(&self, removed: &[DataDomainInfo]) -> Result<Self> {
+        let mut retained = Self::default();
+        crate::data::source::reserve_source(&mut retained.infos, self.infos.len())?;
+        crate::data::source::reserve_source(&mut retained.relations, self.relations.len())?;
+        for (domain, relation) in self.infos.iter().zip(&self.relations) {
+            if !removed
+                .iter()
+                .any(|other| other.reference() == domain.reference())
+            {
+                retained.infos.push(domain.clone());
+                retained.relations.push(Arc::clone(relation));
+            }
+        }
+        Ok(retained)
+    }
+
     pub(crate) fn extend(&mut self, other: &Self) -> Result<()> {
         crate::data::source::reserve_source(&mut self.infos, other.infos.len())?;
         crate::data::source::reserve_source(&mut self.relations, other.relations.len())?;
@@ -986,10 +1004,18 @@ pub enum ScientificResult {
     Stat(StatResult),
     /// Actual box summaries and outlier relations.
     Box(crate::plots::BoxSummary),
+    /// Actual deep-quantile letter values (centers, nested layers, and outliers).
+    LetterValues(crate::plots::LetterValues),
     /// Actual categorical density profiles and auxiliary domains.
     Profiles(crate::plots::DensityProfiles),
     /// Actual raincloud geometry and independent original domains.
     Raincloud(crate::plots::RaincloudGeometry),
+    /// Actual sampled univariate function line or 2D parametric curve (`§19`).
+    Sample(crate::stats::SampleResult),
+    /// Actual binned dotplot bins and member relations.
+    Dotplot(crate::plots::DotplotResult),
+    /// Actual equal-probability quantile dots and member relations.
+    QuantileDots(crate::plots::QuantileDotResult),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.

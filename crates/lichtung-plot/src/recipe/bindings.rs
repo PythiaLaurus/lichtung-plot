@@ -900,7 +900,44 @@ impl BindingInput for Vec<NumericValues> {
     }
 }
 
+pub(super) fn matrix_columns(array: &crate::data::NdArray<f64, 2>) -> Result<Vec<NumericValues>> {
+    use crate::data::source::collect_source;
+    let [rows, cols] = array.shape();
+    collect_source((0..cols).map(|c| {
+        let values = collect_source((0..rows).map(|r| Ok(array.get([r, c]).flatten().copied())))?;
+        Ok(NumericValues::nullable(format!("Column {}", c + 1), values))
+    }))
+}
+
+impl BindingInput for &crate::data::NdArray<f64, 2> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        BindingObject::numeric_matrix(self)
+    }
+}
+
+impl BindingInput for crate::data::NdArray<f64, 2> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        BindingObject::numeric_matrix(self)
+    }
+}
+
 impl<'a> BindingObject<'a> {
+    /// Read an owned matrix snapshot in logical row order, preserving each null.
+    #[doc(hidden)]
+    pub fn numeric_matrix(array: &crate::data::NdArray<f64, 2>) -> Result<Self> {
+        let fields = crate::data::source::collect_source(matrix_columns(array)?.into_iter().map(
+            |column| {
+                Ok(BindingField::new(
+                    None,
+                    column.name().to_owned(),
+                    true,
+                    BindingObject::numeric(column),
+                ))
+            },
+        ))?;
+        Ok(BindingObject::table(array.shape()[0], fields))
+    }
+
     /// Retain a native estimate status declaration as a binding input.
     #[doc(hidden)]
     pub fn estimate_status(values: crate::data::EstimateStatusBinding) -> Result<Self> {

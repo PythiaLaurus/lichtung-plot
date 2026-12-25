@@ -249,6 +249,9 @@ impl PlotDescription {
         match target {
             AlphaTarget::Point => match self.kind {
                 K::Scatter
+                | K::Strip
+                | K::Dotplot
+                | K::Errorbar
                 | K::Qq
                 | K::PointInterval
                 | K::Line
@@ -269,6 +272,7 @@ impl PlotDescription {
                         AlphaRoleOwnership::SingleRole(R::RawPoint)
                     }
                 },
+                K::Boxenplot => AlphaRoleOwnership::SingleRole(R::Outlier),
                 K::Violin => AlphaRoleOwnership::SingleRole(R::RawPoint),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::StripPoint),
                 K::Stem => AlphaRoleOwnership::SingleRole(R::StemHead),
@@ -276,6 +280,9 @@ impl PlotDescription {
                 K::Histogram
                 | K::Density
                 | K::Ecdf
+                | K::Rugplot
+                | K::Eventplot
+                | K::Timeline
                 | K::Stairs
                 | K::Heatmap
                 | K::Bar
@@ -285,6 +292,10 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
+                | K::Area
+                | K::Ribbon
+                | K::FillBetween
+                | K::Ridgeline
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Line => match self.kind {
@@ -300,15 +311,22 @@ impl PlotDescription {
                 K::Coefficient | K::Forest => AlphaRoleOwnership::SingleRole(R::ErrorBar),
                 K::Dumbbell => AlphaRoleOwnership::SingleRole(R::Connector),
                 K::Stem => AlphaRoleOwnership::SingleRole(R::Stem),
+                K::Rugplot => AlphaRoleOwnership::SingleRole(R::Rug),
+                K::Eventplot => AlphaRoleOwnership::SingleRole(R::Event),
+                K::Timeline => AlphaRoleOwnership::SingleRole(R::TimelineSpan),
                 K::Regression => AlphaRoleOwnership::SingleRole(R::FitLine),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::Median),
                 K::PointInterval
+                | K::Errorbar
                 | K::Interaction
                 | K::Bar
                 | K::HorizontalBar
                 | K::Boxplot
+                | K::Boxenplot
                 | K::Violin => AlphaRoleOwnership::JointRoot,
                 K::Scatter
+                | K::Strip
+                | K::Dotplot
                 | K::Heatmap
                 | K::StackedBar
                 | K::StackedHorizontalBar
@@ -318,6 +336,10 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
+                | K::Area
+                | K::Ribbon
+                | K::FillBetween
+                | K::Ridgeline
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Fill => self.fill_role_ownership(),
@@ -329,19 +351,29 @@ impl PlotDescription {
         use crate::spec::PlotKind as K;
         match self.kind {
             K::Histogram => AlphaRoleOwnership::SingleRole(R::Bin),
-            K::Density | K::Marginal | K::Matrix => AlphaRoleOwnership::SingleRole(R::DensityFill),
-            K::Line | K::SummaryLine | K::Regression => AlphaRoleOwnership::SingleRole(R::Band),
-            K::Stairs => AlphaRoleOwnership::SingleRole(R::Area),
+            K::Density | K::Marginal | K::Matrix | K::Ridgeline => {
+                AlphaRoleOwnership::SingleRole(R::DensityFill)
+            }
+            K::Line | K::SummaryLine | K::Regression | K::Ribbon => {
+                AlphaRoleOwnership::SingleRole(R::Band)
+            }
+            K::Stairs | K::Area | K::FillBetween => AlphaRoleOwnership::SingleRole(R::Area),
             K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
             K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
                 AlphaRoleOwnership::SingleRole(R::Bar)
             }
-            K::Boxplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
+            K::Timeline => AlphaRoleOwnership::SingleRole(R::TimelineSpan),
+            K::Boxplot | K::Boxenplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
             K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
             K::Scatter
+            | K::Strip
             | K::Qq
             | K::Ecdf
+            | K::Rugplot
+            | K::Eventplot
+            | K::Dotplot
             | K::PointInterval
+            | K::Errorbar
             | K::Step
             | K::Stem
             | K::Trajectory
@@ -359,6 +391,10 @@ impl PlotDescription {
 
     /// Return the exact `(AlphaUnitKind, required_selector_fields)` contract for `target`
     /// matching the family's native preparation path.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches alpha binding contracts across all closed plot families"
+    )]
     pub(crate) fn alpha_binding_contract(
         &self,
         target: AlphaTarget,
@@ -403,9 +439,15 @@ impl PlotDescription {
                 K::Histogram | K::Qq | K::Regression | K::Stairs => {
                     Some((AlphaUnitKind::Single, Vec::new()))
                 }
-                K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell | K::Stem => {
-                    Some((AlphaUnitKind::Observation, Vec::new()))
-                }
+                K::PointInterval
+                | K::Errorbar
+                | K::Coefficient
+                | K::Forest
+                | K::Dumbbell
+                | K::Stem
+                | K::Rugplot
+                | K::Eventplot
+                | K::Timeline => Some((AlphaUnitKind::Observation, Vec::new())),
                 K::Density | K::Ecdf | K::Line | K::SummaryLine | K::Step | K::Interaction => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
@@ -414,10 +456,16 @@ impl PlotDescription {
                     AlphaUnitKind::Series,
                     collective(self.line_path_style == LinePathStyle::Hue),
                 )),
-                K::Bar | K::HorizontalBar | K::Boxplot | K::Violin | K::Raincloud => {
-                    Some((AlphaUnitKind::Aggregate, aggregate()))
-                }
+                K::Bar
+                | K::HorizontalBar
+                | K::Boxplot
+                | K::Boxenplot
+                | K::Violin
+                | K::Ridgeline
+                | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
+                | K::Strip
+                | K::Dotplot
                 | K::Heatmap
                 | K::StackedBar
                 | K::StackedHorizontalBar
@@ -427,25 +475,42 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
+                | K::Area
+                | K::Ribbon
+                | K::FillBetween
                 | K::Table => None,
             },
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
                 K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
-                K::Heatmap | K::Waterfall => Some((AlphaUnitKind::Observation, Vec::new())),
-                K::Density | K::Line | K::SummaryLine | K::Marginal | K::Matrix => {
-                    Some((AlphaUnitKind::Series, collective(true)))
+                K::Heatmap | K::Waterfall | K::Timeline => {
+                    Some((AlphaUnitKind::Observation, Vec::new()))
                 }
+                K::Density
+                | K::Area
+                | K::Ribbon
+                | K::FillBetween
+                | K::Line
+                | K::SummaryLine
+                | K::Marginal
+                | K::Matrix => Some((AlphaUnitKind::Series, collective(true))),
                 K::Bar
                 | K::HorizontalBar
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Boxplot
+                | K::Boxenplot
                 | K::Violin
+                | K::Ridgeline
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
+                | K::Strip
+                | K::Dotplot
+                | K::Errorbar
                 | K::Qq
                 | K::Ecdf
+                | K::Rugplot
+                | K::Eventplot
                 | K::PointInterval
                 | K::Step
                 | K::Trajectory
@@ -500,6 +565,10 @@ impl PlotDescription {
         }
         let original_len = if let Some(geometry) = self.raincloud_geometry_input() {
             geometry.data.point_y.len()
+        } else if let Some(summary) = self.boxplot_summary_input() {
+            summary.get_outliers().map_or(0, |o| o.values().len())
+        } else if let Some(summary) = self.boxenplot_summary_input() {
+            summary.get_outliers().map_or(0, |o| o.values().len())
         } else {
             self.row_count()
         };
@@ -647,6 +716,10 @@ impl PlotDescription {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive per-family validity check for alpha observation rows"
+    )]
     fn alpha_row_values_valid(&self, row: usize, target: AlphaTarget) -> bool {
         use crate::data::AxisValues;
         use crate::input::PlotInput;
@@ -667,26 +740,57 @@ impl PlotDescription {
             PlotInput::Line { x, y } => {
                 if target == AlphaTarget::Fill {
                     axis_ok(x)
-                        && self
-                            .payload
-                            .line_band
-                            .as_ref()
-                            .is_some_and(|b| num_ok(b.lower()) && num_ok(b.upper()))
+                        && axis_ok(y)
+                        && self.payload.line_band.as_ref().is_some_and(|b| match b {
+                            crate::input::SuppliedIntervals::Single(b) => {
+                                num_ok(b.lower()) && num_ok(b.upper())
+                            }
+                            crate::input::SuppliedIntervals::Levels(bands) => (0..bands
+                                .level_count())
+                                .any(|li| bands.bounds_at(li, row).flatten().is_some()),
+                        })
                 } else {
                     axis_ok(x) && axis_ok(y)
                 }
             }
+            PlotInput::LineFunction(_) | PlotInput::LinePathFunction(_) => false,
             PlotInput::Step { x, y } => axis_ok(x) && num_ok(y),
-            PlotInput::Trajectory { x, y, .. } | PlotInput::LinePath { x, y, .. } => {
-                axis_ok(x) && axis_ok(y)
-            }
+            PlotInput::Trajectory { x, y, .. }
+            | PlotInput::LinePath { x, y, .. }
+            | PlotInput::Errorbar { x, y, .. } => axis_ok(x) && axis_ok(y),
             PlotInput::Stem {
                 position, value, ..
             } => axis_ok(position) && num_ok(value),
-            PlotInput::SummaryLine { x, value, .. } => axis_ok(x) && num_ok(value),
+            PlotInput::Strip {
+                category, value, ..
+            } => axis_ok(category.values()) && num_ok(value),
+            PlotInput::SummaryLine { x, value, .. } | PlotInput::Area { x, value } => {
+                axis_ok(x) && num_ok(value)
+            }
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
+            PlotInput::Rugplot { values, .. } => axis_ok(values),
+            PlotInput::Eventplot { times, .. } => axis_ok(times),
+            PlotInput::Dotplot(input) => dotplot_row_present(input, row),
+            PlotInput::Timeline {
+                start,
+                span,
+                lane_extent,
+                ..
+            } => {
+                axis_ok(start)
+                    && axis_ok(span.values())
+                    && lane_extent
+                        .as_ref()
+                        .is_none_or(|extent| axis_ok(&extent.lower) && axis_ok(&extent.height))
+            }
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
+            PlotInput::Ribbon {
+                x, lower, upper, ..
+            } => axis_ok(x) && num_ok(lower) && num_ok(upper),
+            PlotInput::FillBetween {
+                x, first, second, ..
+            } => axis_ok(x) && num_ok(first) && num_ok(second),
             PlotInput::Interaction {
                 condition,
                 estimate,
@@ -727,7 +831,9 @@ impl PlotDescription {
             PlotInput::StackedBar { value, .. }
             | PlotInput::StackedHorizontalBar { value, .. }
             | PlotInput::Boxplot { value, .. }
-            | PlotInput::Violin { value, .. } => num_ok(value),
+            | PlotInput::Boxenplot { value, .. }
+            | PlotInput::Violin { value, .. }
+            | PlotInput::Ridgeline { value, .. } => num_ok(value),
             PlotInput::Raincloud { input } => {
                 input.samples_input().is_none_or(|(_, value)| num_ok(value))
             }
@@ -775,6 +881,10 @@ impl PlotDescription {
         }
         let original_len = if let Some(geometry) = self.raincloud_geometry_input() {
             geometry.data.point_y.len()
+        } else if let Some(summary) = self.boxplot_summary_input() {
+            summary.get_outliers().map_or(0, |o| o.values().len())
+        } else if let Some(summary) = self.boxenplot_summary_input() {
+            summary.get_outliers().map_or(0, |o| o.values().len())
         } else {
             self.row_count()
         };
@@ -808,7 +918,28 @@ impl PlotDescription {
         }
         Ok(ScopedAlpha { prepared, facets })
     }
+}
 
+fn dotplot_row_present(input: &crate::input::dotplot::DotplotInput, row: usize) -> bool {
+    let num_ok = |values: &crate::NumericValues| values.get(row).flatten().is_some();
+    match input {
+        crate::input::dotplot::DotplotInput::Samples { values, .. } => num_ok(values),
+        crate::input::dotplot::DotplotInput::BinCenters { centers, counts } => {
+            num_ok(centers) && counts.get(row).flatten().is_some()
+        }
+        crate::input::dotplot::DotplotInput::BinEdges { edges, counts } => {
+            edges.get(row).flatten().is_some()
+                && edges.get(row + 1).flatten().is_some()
+                && counts.get(row).flatten().is_some()
+        }
+        crate::input::dotplot::DotplotInput::Quantiles {
+            probabilities,
+            values,
+        } => num_ok(probabilities) && num_ok(values),
+    }
+}
+
+impl PlotDescription {
     pub(crate) fn prepare_collective_alpha(
         &self,
         target: AlphaTarget,

@@ -3,6 +3,36 @@
 use crate::{Error, Result};
 use num_bigint::{BigInt, BigUint, Sign};
 
+pub(crate) fn ensure_finite_polygon(points: &[[f64; 2]]) -> crate::Result<()> {
+    for &[x, y] in points {
+        crate::operation::check()?;
+        if !x.is_finite() || !y.is_finite() {
+            return Err(crate::Error::Data(
+                "clipped polygon has non-finite coordinates".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A clipped face touching the window at a point or line has no area.
+/// Sum signed products exactly to preserve thin faces far from the origin.
+pub(crate) fn has_nonzero_area(points: &[[f64; 2]]) -> crate::Result<bool> {
+    ensure_finite_polygon(points)?;
+    if points.len() < 3 {
+        return Ok(false);
+    }
+    let mut twice_area = BinarySum::new();
+    let mut a = points[points.len() - 1];
+    for &b in points {
+        crate::operation::check()?;
+        twice_area.add_product(a[0], b[1]);
+        twice_area.add_product(-b[0], a[1]);
+        a = b;
+    }
+    Ok(twice_area.finish() != BigInt::ZERO)
+}
+
 /// Integer units of the least positive binary64 subnormal, with no float arithmetic.
 pub(crate) fn units(value: f64) -> Result<BigInt> {
     if !value.is_finite() {
@@ -51,6 +81,16 @@ impl SegmentParameter {
     pub(crate) fn interpolate(&self, first: &BigInt, delta: &BigInt) -> Result<f64> {
         let numerator = first * &self.denominator + delta * &self.numerator;
         signed_ratio(numerator, self.denominator.magnitude() << 1074_usize)
+    }
+
+    pub(crate) fn interpolate_scaled(
+        &self,
+        first: &BigInt,
+        delta: &BigInt,
+        divisor: &BigUint,
+    ) -> Result<f64> {
+        let numerator = first * &self.denominator + delta * &self.numerator;
+        signed_ratio(numerator, self.denominator.magnitude() * divisor)
     }
 }
 
@@ -156,6 +196,19 @@ fn arithmetic_error() -> Error {
     Error::Render("binary rational scratch arithmetic overflow".into())
 }
 
+/// Exact binary64 arithmetic mean without cancellation or overflow.
+pub(crate) fn exact_mean(values: &[f64]) -> Result<f64> {
+    let mut sum = BinarySum::new();
+    for (idx, &v) in values.iter().enumerate() {
+        if idx % 1024 == 0 {
+            crate::operation::checkpoint()?;
+        }
+        sum.add_value(v);
+    }
+    signed_ratio(sum.finish(), BigUint::from(values.len()) << 1074)
+        .map_err(|_| Error::Data("group mean exceeds finite binary64 representation".into()))
+}
+
 /// Accumulator for finite binary64 values or products, in a common binary
 /// unit. Each of the 66 base-2^64 digits has room for the carried sum of
 /// every term in an addressable slice of f64 (fewer than 2^61 entries).
@@ -196,6 +249,32 @@ impl BinarySum {
             .into_iter()
             .rev()
             .fold(BigInt::ZERO, |sum, digit| (sum << 64) + digit)
+    }
+
+    /// Exact sign of the accumulated sum without heap allocation.
+    pub(crate) fn cmp_zero(&self) -> std::cmp::Ordering {
+        let mut carry = 0_i128;
+        let mut non_zero_low = false;
+        let mask = i128::from(u64::MAX);
+        for &limb in &self.0[..65] {
+            let total = limb + carry;
+            if (total & mask) != 0 {
+                non_zero_low = true;
+            }
+            carry = total >> 64;
+        }
+        let top = self.0[65] + carry;
+        match top.cmp(&0) {
+            std::cmp::Ordering::Less => std::cmp::Ordering::Less,
+            std::cmp::Ordering::Greater => std::cmp::Ordering::Greater,
+            std::cmp::Ordering::Equal => {
+                if non_zero_low {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            }
+        }
     }
 }
 

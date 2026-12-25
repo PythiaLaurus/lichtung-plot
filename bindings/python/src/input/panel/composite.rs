@@ -32,6 +32,7 @@ struct Region {
 pub(crate) struct Composite {
     active: bool,
     pub(crate) columns: Option<super::PreparedColumns>,
+    pub(crate) x_columns: Option<super::PreparedColumns>,
     positions: HashMap<BindingSelector, Vec<(Type, usize)>>,
     fields: HashMap<String, usize>,
     x: Vec<usize>,
@@ -53,6 +54,17 @@ impl Composite {
 
     pub(crate) fn position(&self, name: &str) -> Option<usize> {
         self.fields.get(name).copied()
+    }
+
+    fn keep_schema(&mut self, x: bool, schema: super::binding::Y) {
+        if !self.active {
+            let slot = if x {
+                &mut self.x_columns
+            } else {
+                &mut self.columns
+            };
+            *slot = Some(super::PreparedColumns(Some(schema)));
+        }
     }
 
     fn role_recipe(
@@ -94,12 +106,18 @@ impl Composite {
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<bool> {
         if collection::is_collection(kind) {
-            let (bound, schema) =
-                collection::prepare(std::mem::take(inputs), source, value, kind, roots, aliases)?;
+            let x = matches!(name, "x_columns" | "x_cells");
+            let (bound, schema) = collection::prepare(
+                std::mem::take(inputs),
+                source,
+                value,
+                kind,
+                x,
+                roots,
+                aliases,
+            )?;
             *inputs = bound;
-            if !self.active {
-                self.columns = Some(super::PreparedColumns(Some(schema)));
-            }
+            self.keep_schema(x, schema);
             return Ok(true);
         }
         let Some(source) = source else {

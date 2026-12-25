@@ -1131,6 +1131,29 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.payload.estimate_status.as_ref()
     }
 
+    /// Choose how missing observations affect connectivity within each group.
+    ///
+    /// A null or NaN y ends a run under [`crate::plots::GapPolicy::Break`].
+    /// Sorted lines and trajectories always require x so the gap can be placed.
+    /// Source-ordered paths can also use a missing x as a separator.
+    #[must_use]
+    pub fn gaps(mut self, policy: crate::plots::GapPolicy) -> Self
+    where
+        K: crate::kind::Gaps,
+    {
+        self.description.gaps = policy;
+        self
+    }
+
+    /// Read the declared missing-observation policy.
+    #[must_use]
+    pub fn get_gaps(&self) -> crate::plots::GapPolicy
+    where
+        K: crate::kind::Gaps,
+    {
+        self.description.gaps
+    }
+
     /// Set whether line-like plot families draw markers at estimates.
     #[must_use]
     pub fn show_markers(mut self, visible: bool) -> Self
@@ -2662,17 +2685,6 @@ impl<K: crate::kind::Positioned> Plot<K> {
 }
 
 impl Plot<crate::kind::Scatter> {
-    /// Bind labels to the original scatter observations, before filtering or faceting.
-    /// Missing labels leave the corresponding points intact.
-    pub fn labels_at(
-        mut self,
-        values: impl crate::data::IntoLabelValues,
-        options: crate::elements::PointLabels,
-    ) -> crate::Result<Self> {
-        self.description.bind_point_labels(values, options)?;
-        Ok(self)
-    }
-
     /// Construct a scatter plot by unpacking arbitrary domain point objects into owned numeric columns.
     pub fn scatter_points<T, F>(
         points: impl IntoIterator<Item = T>,
@@ -2692,6 +2704,19 @@ impl Plot<crate::kind::Scatter> {
             crate::NumericValues::new("x", xs),
             crate::NumericValues::new("y", ys),
         ))
+    }
+}
+
+impl<K: crate::kind::ObservationPoints> Plot<K> {
+    /// Bind labels to the original observations, before filtering or faceting.
+    /// Missing labels leave the corresponding points intact.
+    pub fn labels_at(
+        mut self,
+        values: impl crate::data::IntoLabelValues,
+        options: crate::elements::PointLabels,
+    ) -> crate::Result<Self> {
+        self.description.bind_point_labels(values, options)?;
+        Ok(self)
     }
 
     /// Encode point marker sizes using numeric observation values and a [`crate::scales::SizeScale`].
@@ -2732,7 +2757,7 @@ impl Plot<crate::kind::Scatter> {
         self.with_numeric_format(NumericTarget::POINT_SIZE_LABEL, format.into())
     }
 
-    /// Encode scatter point colors (`Fixed`, per-row `Literal`, `Numeric`, or `Categorical`).
+    /// Encode observation point colors (`Fixed`, per-row `Literal`, `Numeric`, or `Categorical`).
     ///
     /// Accepts [`crate::scales::ColorChannel`], [`crate::Color`] (fixed paint),
     /// `Vec<Color>` (per-row literal paints), [`NumericValues`] (continuous numeric mapping),
@@ -2741,6 +2766,27 @@ impl Plot<crate::kind::Scatter> {
     pub fn point_color(mut self, channel: impl Into<crate::scales::ColorChannel>) -> Self {
         self.description.set_point_color(Some(channel.into()));
         self
+    }
+}
+
+impl Plot<crate::kind::Strip> {
+    /// Select strip orientation (`Vertical` by default, `Horizontal` swaps displayed axes).
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        if let PlotInput::Strip {
+            orientation: current,
+            ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = orientation;
+        }
+        self
+    }
+
+    /// Read the authored strip orientation without preparing the plot.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.strip_orientation_spec()
     }
 }
 
@@ -3030,6 +3076,23 @@ impl Plot<crate::kind::Raincloud> {
     /// Borrow the original supplied raincloud geometry, if present.
     pub fn get_geometry(&self) -> Option<&crate::plots::RaincloudGeometry> {
         self.description.raincloud_geometry_input()
+    }
+}
+
+impl Plot<crate::kind::Histogram> {
+    /// Set each sample set's mass vector, matching original keys regardless of order.
+    pub fn sample_weights<K: Into<crate::data::RawKey>>(
+        mut self,
+        weights: impl IntoIterator<Item = (K, crate::NumericValues)>,
+    ) -> crate::Result<Self> {
+        let PlotInput::Histogram { input } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        else {
+            unreachable!("histogram")
+        };
+        input.bind_sample_weights(weights)?;
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
     }
 }
 
@@ -3588,13 +3651,62 @@ impl Plot<crate::kind::Line> {
         self
     }
 
-    /// Add a drawable band to the line series.
+    /// Set single bounds for the line, replacing any previous band.
     #[must_use]
     pub fn band(mut self, bounds: Bounds) -> Self {
-        self.description.payload_mut().line_band = Some(bounds);
+        self.description.payload_mut().line_band =
+            Some(crate::input::SuppliedIntervals::Single(bounds));
         self.description.renew_role(DataRole::Lower);
         self.description.renew_role(DataRole::Upper);
         self
+    }
+
+    /// Attach supplied multi-level interval bands to the line series.
+    ///
+    /// Fails if the line already has a single [`Bounds`] band.
+    pub fn band_levels(mut self, bands: crate::data::IntervalBands) -> crate::Result<Self> {
+        if matches!(
+            self.description.payload.line_band,
+            Some(crate::input::SuppliedIntervals::Single(_))
+        ) {
+            return Err(crate::Error::Data(
+                "line: band_levels conflicts with an existing single band; use either band() or band_levels()"
+                    .into(),
+            ));
+        }
+        if bands.has_long_center_keys() {
+            let keys = self.description.supplied_interval_center_keys()?;
+            let axes: Vec<crate::data::AxisValues> = keys.into_iter().map(|(_, ax)| ax).collect();
+            bands.validate_center_keys(&axes)?;
+        }
+        self.description.payload_mut().line_band =
+            Some(crate::input::SuppliedIntervals::Levels(bands));
+        self.description.renew_role(DataRole::Intervals);
+        Ok(self)
+    }
+
+    /// Join independent interval records to this line's current primary observations.
+    /// Supply key columns in predictor, group, hue, facet row, facet column, facet wrap
+    /// order, omitting roles absent from the line. The table may be shuffled or sparse.
+    pub fn band_levels_long(
+        self,
+        keys: Vec<crate::data::AxisValues>,
+        levels: crate::NumericValues,
+        lower: crate::NumericValues,
+        upper: crate::NumericValues,
+    ) -> crate::Result<Self> {
+        let centers = self.description.supplied_interval_center_keys()?;
+        let axes =
+            crate::data::source::collect_source(centers.into_iter().map(|(_, axis)| Ok(axis)))?;
+        self.band_levels(crate::data::IntervalBands::join_long_table(
+            &axes, keys, levels, lower, upper,
+        )?)
+    }
+
+    /// Borrow the supplied multi-level interval bands, if attached.
+    #[must_use]
+    pub fn get_band_levels(&self) -> Option<&crate::data::IntervalBands> {
+        self.description.line_band_levels()
     }
 }
 
@@ -3621,6 +3733,66 @@ impl Plot<crate::kind::Line> {
     #[must_use]
     pub fn get_connection(&self) -> Option<&crate::plots::ConnectionTemplate> {
         self.description.line_connection_spec()
+    }
+
+    /// Configure the curve sampling policy for a function-backed line (`§19`).
+    ///
+    /// Does not invoke the function. Calling this on a supplied `(x, y)` line
+    /// is rejected during preparation.
+    #[must_use]
+    pub fn sampling(mut self, sampling: crate::stats::CurveSampling) -> Self {
+        if let PlotInput::LineFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.sampling = sampling;
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("sampling");
+        }
+        self
+    }
+
+    /// Replace the evaluation domain or explicit nodes for a function-backed line.
+    ///
+    /// Does not invoke the function or mutate any previously frozen output.
+    #[must_use]
+    pub fn domain(mut self, domain: impl Into<crate::stats::CurveDomain>) -> Self {
+        let domain = domain.into();
+        if let PlotInput::LineFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.domain = domain;
+            self.description
+                .renew_role(crate::data::DataRole::EvaluationGrid);
+            self.description
+                .renew_domain(crate::data::DomainSlot::EvaluationGrid);
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("domain");
+        }
+        self
+    }
+
+    /// Read the declared curve domain without evaluating the function.
+    #[must_use]
+    pub fn get_domain(&self) -> Option<&crate::stats::CurveDomain> {
+        self.description
+            .line_function_input()
+            .map(|input| &input.domain)
+    }
+
+    /// Read the declared curve sampling policy without evaluating the function.
+    #[must_use]
+    pub fn get_sampling(&self) -> Option<&crate::stats::CurveSampling> {
+        self.description
+            .line_function_input()
+            .map(|input| &input.sampling)
+    }
+
+    /// Read the declared univariate function without evaluating it.
+    #[must_use]
+    pub fn get_function(&self) -> Option<&crate::stats::Function> {
+        self.description
+            .line_function_input()
+            .map(|input| &input.function)
     }
 }
 
@@ -3940,6 +4112,100 @@ impl Plot<crate::kind::LinePath> {
         }
         self
     }
+
+    /// Configure the curve sampling policy for a parametric function path (`§19`).
+    ///
+    /// Does not invoke the function. Calling this on a supplied coordinate path
+    /// is rejected during preparation.
+    #[must_use]
+    pub fn sampling(mut self, sampling: crate::stats::CurveSampling) -> Self {
+        if let PlotInput::LinePathFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.sampling = sampling;
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("sampling");
+        }
+        self
+    }
+
+    /// Replace the parameter interval or explicit parameter nodes for a parametric curve.
+    #[must_use]
+    pub fn parameter(mut self, domain: impl Into<crate::stats::CurveDomain>) -> Self {
+        let domain = domain.into();
+        if let PlotInput::LinePathFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.domain = domain;
+            self.description
+                .renew_role(crate::data::DataRole::EvaluationGrid);
+            self.description
+                .renew_domain(crate::data::DomainSlot::EvaluationGrid);
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("parameter");
+        }
+        self
+    }
+
+    /// Enable or disable periodic half-open sampling and seam closure on a parametric curve.
+    #[must_use]
+    pub fn periodic(mut self, enabled: bool) -> Self {
+        if let PlotInput::LinePathFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.domain = input.domain.clone().periodic(enabled);
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("periodic");
+        }
+        self
+    }
+
+    /// Declare the physical unit of the parameter `t` in source space.
+    pub fn parameter_unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        let unit = unit.into_unit()?;
+        if let PlotInput::LinePathFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.domain = input.domain.clone().with_unit(unit)?;
+            Ok(self)
+        } else {
+            Err(crate::Error::Data(
+                "line_path: parameter_unit applies only to parametric function curves".into(),
+            ))
+        }
+    }
+
+    /// Read the declared parameter domain without evaluating the function.
+    #[must_use]
+    pub fn get_domain(&self) -> Option<&crate::stats::CurveDomain> {
+        self.description
+            .line_path_function_input()
+            .map(|input| &input.domain)
+    }
+
+    /// Read the declared curve sampling policy without evaluating the function.
+    #[must_use]
+    pub fn get_sampling(&self) -> Option<&crate::stats::CurveSampling> {
+        self.description
+            .line_path_function_input()
+            .map(|input| &input.sampling)
+    }
+
+    /// Read the declared 2D parametric function without evaluating it.
+    #[must_use]
+    pub fn get_function(&self) -> Option<&crate::stats::ParametricFunction> {
+        self.description
+            .line_path_function_input()
+            .map(|input| &input.function)
+    }
+
+    /// Whether periodic half-open sampling and seam closure is enabled.
+    #[must_use]
+    pub fn get_periodic(&self) -> Option<bool> {
+        self.description
+            .line_path_function_input()
+            .map(|input| input.domain.is_periodic())
+    }
 }
 
 impl Plot<crate::kind::Stem> {
@@ -3993,6 +4259,645 @@ impl Plot<crate::kind::Stem> {
     #[must_use]
     pub fn get_orientation(&self) -> crate::coordinates::Orientation {
         self.description.stem_orientation_spec()
+    }
+}
+
+impl Plot<crate::kind::Rugplot> {
+    /// Select which panel edge hosts the rug ticks (`Bottom` by default).
+    #[must_use]
+    pub fn side(mut self, side: crate::coordinates::AxisSide) -> Self {
+        if let PlotInput::Rugplot { side: current, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = side;
+        }
+        self
+    }
+
+    /// Read the authored rug edge without preparing the plot.
+    #[must_use]
+    pub fn get_side(&self) -> crate::coordinates::AxisSide {
+        self.description.rug_side_spec()
+    }
+
+    /// Set the tick length as a fraction of the perpendicular panel extent.
+    ///
+    /// Pass `None` (or call [`Self::clear_length`]) to use the active theme's
+    /// `marks.extents.sampled_rug_height` fraction.
+    #[must_use]
+    pub fn length(mut self, length: impl Into<Option<crate::theme::RelativeSpacing>>) -> Self {
+        self.description.payload_mut().rug_length = length.into();
+        self
+    }
+
+    /// Read the explicit tick length fraction, or `None` when using the theme default.
+    #[must_use]
+    pub fn get_length(&self) -> Option<&crate::theme::RelativeSpacing> {
+        self.description.rug_length_spec()
+    }
+
+    /// Restore the theme default tick length (`marks.extents.sampled_rug_height`).
+    #[must_use]
+    pub fn clear_length(mut self) -> Self {
+        self.description.payload_mut().rug_length = None;
+        self
+    }
+
+    /// Set the perpendicular baseline anchor (`RugBaseline::Edge` by default).
+    #[must_use]
+    pub fn baseline(mut self, baseline: crate::plots::RugBaseline) -> Self {
+        self.description.payload_mut().rug_baseline = baseline;
+        self
+    }
+
+    /// Read the authored rug baseline without preparing the plot.
+    #[must_use]
+    pub fn get_baseline(&self) -> crate::plots::RugBaseline {
+        self.description.rug_baseline_spec()
+    }
+
+    /// Restore the default panel-edge baseline (`RugBaseline::Edge`).
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.description.payload_mut().rug_baseline = crate::plots::RugBaseline::Edge;
+        self
+    }
+}
+
+impl Plot<crate::kind::Errorbar> {
+    /// Select how observation centers are rendered (`Point` by default).
+    #[must_use]
+    pub fn center(mut self, center: crate::plots::ErrorbarCenter) -> Self {
+        self.description.payload_mut().errorbar.center = center;
+        self
+    }
+
+    /// Read the declared center rendering mode.
+    #[must_use]
+    pub fn get_center(&self) -> crate::plots::ErrorbarCenter {
+        self.description.payload.errorbar.center
+    }
+
+    /// Configure endpoint caps for normal (non-limit) error arms (`Theme` by default).
+    pub fn caps(mut self, caps: crate::plots::ErrorbarCaps) -> crate::Result<Self> {
+        caps.validate()?;
+        self.description.payload_mut().errorbar.caps = caps;
+        Ok(self)
+    }
+
+    /// Read the declared endpoint cap policy.
+    #[must_use]
+    pub fn get_caps(&self) -> crate::plots::ErrorbarCaps {
+        self.description.payload.errorbar.caps
+    }
+
+    /// Set whether error arms and caps are drawn below or above center marks.
+    #[must_use]
+    pub fn arm_order(mut self, order: crate::plots::ErrorbarArmOrder) -> Self {
+        self.description.payload_mut().errorbar.arm_order = order;
+        self
+    }
+
+    /// Read the declared draw order of error arms relative to center marks.
+    #[must_use]
+    pub fn get_arm_order(&self) -> crate::plots::ErrorbarArmOrder {
+        self.description.payload.errorbar.arm_order
+    }
+
+    /// Set an explicit stroke color for error arms, caps, and limit markers.
+    #[must_use]
+    pub fn arm_color(mut self, color: crate::Color) -> Self {
+        self.description.payload_mut().errorbar.arm_color = Some(color);
+        self
+    }
+
+    /// Restore theme/group-derived stroke color for error arms.
+    #[must_use]
+    pub fn clear_arm_color(mut self) -> Self {
+        self.description.payload_mut().errorbar.arm_color = None;
+        self
+    }
+
+    /// Read the explicit error arm color override, if configured.
+    #[must_use]
+    pub fn get_arm_color(&self) -> Option<crate::Color> {
+        self.description.payload.errorbar.arm_color
+    }
+
+    /// Set an explicit error arm stroke width in CSS pixels.
+    pub fn arm_width(mut self, width_px: f64) -> crate::Result<Self> {
+        let width = crate::spec::ErrorbarSpec::validate_stroke_width("arm_width", width_px)?;
+        self.description.payload_mut().errorbar.arm_width = Some(width);
+        Ok(self)
+    }
+
+    /// Restore the theme error arm stroke width.
+    #[must_use]
+    pub fn clear_arm_width(mut self) -> Self {
+        self.description.payload_mut().errorbar.arm_width = None;
+        self
+    }
+
+    /// Read the explicit error arm stroke width in CSS pixels, if configured.
+    #[must_use]
+    pub fn get_arm_width(&self) -> Option<f64> {
+        self.description.payload.errorbar.arm_width
+    }
+
+    /// Set an explicit dash pattern for error arm strokes.
+    #[must_use]
+    pub fn arm_pattern(mut self, pattern: crate::style::LinePattern) -> Self {
+        self.description.payload_mut().errorbar.arm_pattern = Some(pattern);
+        self
+    }
+
+    /// Restore the theme stroke pattern for error arms.
+    #[must_use]
+    pub fn clear_arm_pattern(mut self) -> Self {
+        self.description.payload_mut().errorbar.arm_pattern = None;
+        self
+    }
+
+    /// Read the explicit error arm dash pattern, if configured.
+    #[must_use]
+    pub fn get_arm_pattern(&self) -> Option<&crate::style::LinePattern> {
+        self.description.payload.errorbar.arm_pattern.as_ref()
+    }
+
+    /// Set an explicit stroke width in CSS pixels for endpoint caps and limit markers.
+    pub fn cap_width(mut self, width_px: f64) -> crate::Result<Self> {
+        let width = crate::spec::ErrorbarSpec::validate_stroke_width("cap_width", width_px)?;
+        self.description.payload_mut().errorbar.cap_width = Some(width);
+        Ok(self)
+    }
+
+    /// Restore cap stroke width to inherit the arm stroke width.
+    #[must_use]
+    pub fn clear_cap_width(mut self) -> Self {
+        self.description.payload_mut().errorbar.cap_width = None;
+        self
+    }
+
+    /// Read the explicit cap stroke width in CSS pixels, if configured.
+    #[must_use]
+    pub fn get_cap_width(&self) -> Option<f64> {
+        self.description.payload.errorbar.cap_width
+    }
+
+    /// Read the authored reusable [`crate::data::ErrorArms`] declaration.
+    #[must_use]
+    pub fn get_arms(&self) -> &crate::data::ErrorArms {
+        match self.description.input_ref() {
+            PlotInput::Errorbar { arms, .. } => arms,
+            _ => unreachable!("Errorbar marker guarantees Errorbar input"),
+        }
+    }
+}
+
+impl Plot<crate::kind::Eventplot> {
+    /// Bind categorical lane identities on a flat `Plot::eventplot(time)` input.
+    ///
+    /// Rejects `Plot::eventplot_sets(...)`, which already carries independent lanes.
+    pub fn lane(mut self, lanes: CategoryValues) -> crate::Result<Self> {
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Eventplot {
+            times,
+            layout,
+            line_offsets,
+            line_lengths,
+            ..
+        } = input
+        else {
+            unreachable!("Eventplot marker guarantees Eventplot input");
+        };
+        let crate::input::events::EventLayout::Rows { lanes: slot } = layout else {
+            return Err(crate::Error::Data(
+                "eventplot_sets already defines its own lanes; do not also call .lane(...)".into(),
+            ));
+        };
+        if lanes.len() != times.len() {
+            return Err(crate::Error::Data(
+                format!(
+                    "eventplot lane has {} rows for {} events",
+                    lanes.len(),
+                    times.len()
+                )
+                .into(),
+            ));
+        }
+        let next_layout = crate::input::events::EventLayout::Rows {
+            lanes: Some(lanes.clone()),
+        };
+        let expected_lanes = next_layout.lane_count()?;
+        if let Some(offsets) = line_offsets {
+            crate::input::events::validate_line_offsets(offsets, expected_lanes)?;
+        }
+        if let Some(lengths) = line_lengths {
+            crate::input::events::validate_line_lengths(lengths, expected_lanes)?;
+        }
+        *slot = Some(lanes);
+        Ok(self)
+    }
+
+    /// Clear the optional categorical lane column on a flat `Plot::eventplot(time)` input.
+    #[must_use]
+    pub fn clear_lane(mut self) -> Self {
+        if let PlotInput::Eventplot {
+            layout: crate::input::events::EventLayout::Rows { lanes },
+            ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *lanes = None;
+        }
+        self
+    }
+
+    /// Set per-lane center coordinates (`DataRole::LineOffsets`), aligned to the lane domain.
+    pub fn line_offsets(
+        mut self,
+        offsets: impl Into<crate::input::AxisValues>,
+    ) -> crate::Result<Self> {
+        let offsets = offsets.into();
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Eventplot {
+            layout,
+            line_offsets,
+            ..
+        } = input
+        else {
+            unreachable!("Eventplot marker guarantees Eventplot input");
+        };
+        let expected_lanes = layout.lane_count()?;
+        crate::input::events::validate_line_offsets(&offsets, expected_lanes)?;
+        *line_offsets = Some(offsets);
+        Ok(self)
+    }
+
+    /// Clear per-lane center coordinates, restoring categorical/default lane placement.
+    #[must_use]
+    pub fn clear_line_offsets(mut self) -> Self {
+        if let PlotInput::Eventplot { line_offsets, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *line_offsets = None;
+        }
+        self
+    }
+
+    /// Set per-lane full tick lengths (`DataRole::LineLengths`), aligned to the lane domain.
+    pub fn line_lengths(
+        mut self,
+        lengths: impl Into<crate::input::AxisValues>,
+    ) -> crate::Result<Self> {
+        let lengths = lengths.into();
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Eventplot {
+            layout,
+            line_lengths,
+            ..
+        } = input
+        else {
+            unreachable!("Eventplot marker guarantees Eventplot input");
+        };
+        let expected_lanes = layout.lane_count()?;
+        crate::input::events::validate_line_lengths(&lengths, expected_lanes)?;
+        *line_lengths = Some(lengths);
+        Ok(self)
+    }
+
+    /// Clear per-lane full tick lengths, restoring fixed style length.
+    #[must_use]
+    pub fn clear_line_lengths(mut self) -> Self {
+        if let PlotInput::Eventplot { line_lengths, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *line_lengths = None;
+        }
+        self
+    }
+
+    /// Select the eventplot orientation (`Horizontal` by default: time on X, lanes on Y).
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        if let PlotInput::Eventplot {
+            orientation: current,
+            ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = orientation;
+        }
+        self
+    }
+
+    /// Read the authored eventplot orientation without preparing the plot.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.event_orientation_spec()
+    }
+
+    /// Set the fixed style tick length fraction (`[0, 1]`), used when `line_lengths` is not set.
+    #[must_use]
+    pub fn length(mut self, length: impl Into<Option<crate::theme::RelativeSpacing>>) -> Self {
+        self.description.payload_mut().event_length = length.into();
+        self
+    }
+
+    /// Read the explicit fixed style tick length fraction, or `None` when using the default.
+    #[must_use]
+    pub fn get_length(&self) -> Option<&crate::theme::RelativeSpacing> {
+        self.description.event_length_spec()
+    }
+
+    /// Restore the default style tick length.
+    #[must_use]
+    pub fn clear_length(mut self) -> Self {
+        self.description.payload_mut().event_length = None;
+        self
+    }
+}
+
+impl Plot<crate::kind::Dotplot> {
+    /// Select the sample binning strategy (`dotdensity` by default, or `histodot`).
+    #[must_use]
+    pub fn binning(mut self, spec: crate::plots::DotplotBinning) -> Self {
+        let dotplot = &mut self.description.payload_mut().dotplot;
+        dotplot.binning = spec;
+        dotplot.explicit_binning = true;
+        self
+    }
+
+    /// Read the configured sample binning specification.
+    #[must_use]
+    pub fn get_binning(&self) -> &crate::plots::DotplotBinning {
+        &self.description.payload.dotplot.binning
+    }
+
+    /// Select which observed groups share a binning scope (`Group` by default).
+    #[must_use]
+    pub fn bin_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        let dotplot = &mut self.description.payload_mut().dotplot;
+        dotplot.bin_scope = scope;
+        dotplot.explicit_bin_scope = true;
+        self
+    }
+
+    /// Read the configured binning scope.
+    #[must_use]
+    pub fn get_bin_scope(&self) -> &crate::stats::DistributionScope {
+        &self.description.payload.dotplot.bin_scope
+    }
+
+    /// Select equal-probability quantile dot mode with `count` representative dots
+    /// at `(i + 0.5) / count`. Mutually exclusive with explicit binning and supplied bins/quantiles.
+    pub fn quantiles(mut self, count: usize) -> crate::Result<Self> {
+        crate::input::dotplot::validate_quantile_count(count)?;
+        if !matches!(
+            self.description.input_ref(),
+            PlotInput::Dotplot(crate::input::dotplot::DotplotInput::Samples { .. })
+        ) {
+            return Err(crate::Error::Data(
+                "dotplot: quantiles(k) applies only to sample observations, not supplied bins or supplied quantiles"
+                    .into(),
+            ));
+        }
+        if self.description.payload.dotplot.explicit_binning {
+            return Err(crate::Error::Data(
+                "dotplot: quantiles(k) is mutually exclusive with explicit binning (dotdensity/histodot/bin_width)"
+                    .into(),
+            ));
+        }
+        if self.description.payload.dotplot.explicit_bin_scope {
+            return Err(crate::Error::Data(
+                "dotplot: quantiles(k) is mutually exclusive with bin_scope".into(),
+            ));
+        }
+        self.description.payload_mut().dotplot.quantiles = Some(count);
+        Ok(self)
+    }
+
+    /// Read the configured equal-probability quantile dot count, if in sample quantile mode.
+    #[must_use]
+    pub fn get_quantiles(&self) -> Option<usize> {
+        self.description.payload.dotplot.quantiles
+    }
+
+    /// Select the stacking layout for equal-probability quantile dotplots (`Stack` by default).
+    #[must_use]
+    pub fn layout(mut self, layout: crate::plots::QuantileDotLayout) -> Self {
+        let dotplot = &mut self.description.payload_mut().dotplot;
+        dotplot.layout = layout;
+        dotplot.explicit_layout = true;
+        self
+    }
+
+    /// Read the configured quantile dot layout.
+    #[must_use]
+    pub fn get_layout(&self) -> crate::plots::QuantileDotLayout {
+        self.description.payload.dotplot.layout
+    }
+
+    /// Select the stacking direction (`Up` by default).
+    #[must_use]
+    pub fn stack_direction(mut self, direction: crate::plots::StackDirection) -> Self {
+        self.description.payload_mut().dotplot.stack_direction = direction;
+        self
+    }
+
+    /// Read the configured stacking direction.
+    #[must_use]
+    pub fn get_stack_direction(&self) -> crate::plots::StackDirection {
+        self.description.payload.dotplot.stack_direction
+    }
+
+    /// Set the positive finite dot diameter scale multiplier (default `1.0`).
+    pub fn dot_size(mut self, size: f64) -> crate::Result<Self> {
+        crate::input::dotplot::validate_positive_finite(size, "dotplot dot_size")?;
+        self.description.payload_mut().dotplot.dot_size = size;
+        Ok(self)
+    }
+
+    /// Read the configured dot diameter scale multiplier.
+    #[must_use]
+    pub fn get_dot_size(&self) -> f64 {
+        self.description.payload.dotplot.dot_size
+    }
+
+    /// Set the positive finite vertical spacing ratio between stacked dots (default `1.0`).
+    pub fn stack_ratio(mut self, ratio: f64) -> crate::Result<Self> {
+        crate::input::dotplot::validate_positive_finite(ratio, "dotplot stack_ratio")?;
+        self.description.payload_mut().dotplot.stack_ratio = ratio;
+        Ok(self)
+    }
+
+    /// Read the configured stack spacing ratio.
+    #[must_use]
+    pub fn get_stack_ratio(&self) -> f64 {
+        self.description.payload.dotplot.stack_ratio
+    }
+
+    /// Select the dotplot orientation (`Horizontal` by default: value on X, stack on Y).
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().dotplot.orientation = orientation;
+        self
+    }
+
+    /// Read the configured dotplot orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.payload.dotplot.orientation
+    }
+
+    /// Bind exact integer frequencies (for binned or quantile dotplots) or nonnegative case mass weights
+    /// (for equal-probability quantile dotplots; binned dotplots require exact nonnegative integer values).
+    pub fn weights(
+        mut self,
+        values: impl Into<crate::stats::FitWeights>,
+        kind: crate::stats::WeightKind,
+    ) -> crate::Result<Self> {
+        let rows = self.description.configured_source_rows()?.cloned();
+        let quantile_mode = self.description.payload.dotplot.quantiles.is_some();
+        let payload = self.description.payload_mut();
+        let PlotInput::Dotplot(input) = std::sync::Arc::make_mut(&mut payload.input) else {
+            unreachable!("dotplot input")
+        };
+        input.set_weights(Some((values.into(), kind)), rows.as_ref(), quantile_mode)?;
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Clear bound sample weights, returning to unweighted observations.
+    pub fn clear_weights(mut self) -> crate::Result<Self> {
+        let payload = self.description.payload_mut();
+        let PlotInput::Dotplot(input) = std::sync::Arc::make_mut(&mut payload.input) else {
+            unreachable!("dotplot input")
+        };
+        input.set_weights(None, None, true)?;
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Read bound sample weights, if any.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
+        let PlotInput::Dotplot(input) = self.description.input_ref() else {
+            return None;
+        };
+        input.weights()
+    }
+
+    /// Interpretation of the bound sample weights, if any.
+    #[must_use]
+    pub fn get_weight_kind(&self) -> Option<crate::stats::WeightKind> {
+        self.get_weights()
+            .map(crate::stats::FitWeights::sample_kind)
+    }
+}
+
+impl Plot<crate::kind::Timeline> {
+    /// Bind categorical lane identities (`DataRole::Lane`), mutually exclusive with `lane_extent`.
+    pub fn lane(mut self, lanes: CategoryValues) -> crate::Result<Self> {
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Timeline {
+            start,
+            lanes: slot,
+            lane_extent,
+            overlap,
+            ..
+        } = input
+        else {
+            unreachable!("Timeline marker guarantees Timeline input");
+        };
+        crate::input::timeline::validate_lane_placement(
+            start.len(),
+            Some(&lanes),
+            lane_extent.as_ref(),
+            *overlap,
+        )?;
+        *slot = Some(lanes);
+        Ok(self)
+    }
+
+    /// Clear the optional categorical lane column, returning to a single implicit lane.
+    #[must_use]
+    pub fn clear_lane(mut self) -> Self {
+        if let PlotInput::Timeline { lanes, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *lanes = None;
+        }
+        self
+    }
+
+    /// Bind paired per-entity vertical lower bounds and positive full heights
+    /// (`DataRole::LaneLower` and `DataRole::LaneHeight`), mutually exclusive with
+    /// categorical `.lane(...)` and `TimelineOverlap::Pack`.
+    pub fn lane_extent(
+        mut self,
+        lane_lower: impl Into<crate::input::AxisValues>,
+        lane_height: impl Into<crate::input::AxisValues>,
+    ) -> crate::Result<Self> {
+        let extent = crate::input::timeline::TimelineLaneExtent {
+            lower: lane_lower.into(),
+            height: lane_height.into(),
+        };
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Timeline {
+            start,
+            lanes,
+            lane_extent,
+            overlap,
+            ..
+        } = input
+        else {
+            unreachable!("Timeline marker guarantees Timeline input");
+        };
+        crate::input::timeline::validate_lane_placement(
+            start.len(),
+            lanes.as_ref(),
+            Some(&extent),
+            *overlap,
+        )?;
+        *lane_extent = Some(extent);
+        Ok(self)
+    }
+
+    /// Clear per-entity `lane_lower`/`lane_height`, returning to categorical lane placement.
+    #[must_use]
+    pub fn clear_lane_extent(mut self) -> Self {
+        if let PlotInput::Timeline { lane_extent, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *lane_extent = None;
+        }
+        self
+    }
+
+    /// Select categorical overlap placement (`TimelineOverlap::Overlay` by default, or `Pack`).
+    ///
+    /// Packing applies only to categorical lanes and is rejected during preflight if paired with
+    /// per-entity `lane_extent`.
+    #[must_use]
+    pub fn overlap(mut self, overlap: crate::plots::TimelineOverlap) -> Self {
+        if let PlotInput::Timeline {
+            overlap: current, ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = overlap;
+        }
+        self
+    }
+
+    /// Read the authored timeline overlap policy without preparing the plot.
+    #[must_use]
+    pub fn get_overlap(&self) -> crate::plots::TimelineOverlap {
+        self.description.timeline_overlap_spec()
+    }
+
+    /// Restore the default `TimelineOverlap::Overlay` placement policy.
+    #[must_use]
+    pub fn clear_overlap(self) -> Self {
+        self.overlap(crate::plots::TimelineOverlap::Overlay)
     }
 }
 
@@ -4244,6 +5149,182 @@ impl Plot<crate::kind::Stackplot> {
     }
 }
 
+impl Plot<crate::kind::Area> {
+    /// Set a constant scalar or per-observation baseline on the value axis (default constant `0.0`).
+    #[must_use]
+    pub fn baseline(mut self, baseline: impl Into<Option<crate::plots::Baseline>>) -> Self {
+        self.description.payload_mut().bar_baseline = baseline.into();
+        self.description.capture_area_baseline_pending();
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Read the authored baseline declaration without preparing the plot.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&crate::plots::Baseline> {
+        self.description.bar_baseline_spec()
+    }
+
+    /// Restore the default constant zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.description.payload_mut().bar_baseline = None;
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Choose how adjacent observations are joined along the predictor axis (default `Linear`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: crate::plots::FillInterpolate) -> Self {
+        self.description.payload_mut().fill_interpolate = interpolate;
+        self
+    }
+
+    /// Read the authored interpolation rule without preparing the plot.
+    #[must_use]
+    pub fn get_interpolate(&self) -> crate::plots::FillInterpolate {
+        self.description.fill_interpolate_spec()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().fill_orientation = orientation;
+        self.description.capture_area_baseline_pending();
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.fill_orientation_spec()
+    }
+}
+
+impl Plot<crate::kind::Ribbon> {
+    /// Bind an observation-aligned boolean mask selecting active adjacent spans (no zero-crossing extrapolation).
+    #[must_use]
+    pub fn where_true(mut self, mask: impl Into<Option<BooleanValues>>) -> Self {
+        if let PlotInput::Ribbon { mask: current, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = mask.into();
+        }
+        self.description.renew_role(DataRole::Where);
+        self
+    }
+
+    /// Borrow the authored boolean mask, if set.
+    #[must_use]
+    pub fn get_where(&self) -> Option<&BooleanValues> {
+        match self.description.input_ref() {
+            PlotInput::Ribbon { mask, .. } => mask.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Clear any boolean mask, filling all valid adjacent spans.
+    #[must_use]
+    pub fn clear_where(self) -> Self {
+        self.where_true(None)
+    }
+
+    /// Choose how adjacent observations are joined along the predictor axis (default `Linear`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: crate::plots::FillInterpolate) -> Self {
+        self.description.payload_mut().fill_interpolate = interpolate;
+        self
+    }
+
+    /// Read the authored interpolation rule without preparing the plot.
+    #[must_use]
+    pub fn get_interpolate(&self) -> crate::plots::FillInterpolate {
+        self.description.fill_interpolate_spec()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().fill_orientation = orientation;
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.fill_orientation_spec()
+    }
+}
+
+impl Plot<crate::kind::FillBetween> {
+    /// Select a fill condition (`Above`, `Below`, or `Mask`), or `None` to fill all valid regions.
+    #[must_use]
+    pub fn condition(mut self, condition: impl Into<Option<crate::plots::FillCondition>>) -> Self {
+        if let PlotInput::FillBetween {
+            condition: current, ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = condition.into();
+        }
+        self.description.renew_role(DataRole::Where);
+        self
+    }
+
+    /// Borrow the authored fill condition, if any (`None` means fill everywhere both curves are valid).
+    #[must_use]
+    pub fn get_condition(&self) -> Option<&crate::plots::FillCondition> {
+        match self.description.input_ref() {
+            PlotInput::FillBetween { condition, .. } => condition.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Clear any fill condition, returning to filling all valid regions between `first` and `second`.
+    #[must_use]
+    pub fn clear_condition(self) -> Self {
+        self.condition(None)
+    }
+
+    /// Bind an observation-aligned boolean mask (`FillCondition::Mask`), or `None` to clear.
+    #[must_use]
+    pub fn where_true(self, mask: impl Into<Option<BooleanValues>>) -> Self {
+        self.condition(mask.into().map(crate::plots::FillCondition::Mask))
+    }
+
+    /// Borrow the bound boolean mask when `FillCondition::Mask` is active.
+    #[must_use]
+    pub fn get_where(&self) -> Option<&BooleanValues> {
+        self.get_condition()
+            .and_then(crate::plots::FillCondition::mask)
+    }
+
+    /// Choose how adjacent observations are joined along the predictor axis (default `Linear`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: crate::plots::FillInterpolate) -> Self {
+        self.description.payload_mut().fill_interpolate = interpolate;
+        self
+    }
+
+    /// Read the authored interpolation rule without preparing the plot.
+    #[must_use]
+    pub fn get_interpolate(&self) -> crate::plots::FillInterpolate {
+        self.description.fill_interpolate_spec()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().fill_orientation = orientation;
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.fill_orientation_spec()
+    }
+}
+
 impl Plot<crate::kind::Violin> {
     /// Select whether violins are painted mirrored, on one center-spined half, or split across series.
     #[must_use]
@@ -4422,21 +5503,7 @@ impl Plot<crate::kind::Violin> {
         mut self,
         probabilities: impl IntoIterator<Item = f64>,
     ) -> crate::Result<Self> {
-        let mut probs = Vec::new();
-        for p in probabilities {
-            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
-                return Err(crate::Error::Data(
-                    format!("violin quantiles: probability {p} must be finite and in [0, 1]")
-                        .into(),
-                ));
-            }
-            if !probs
-                .iter()
-                .any(|existing: &f64| existing.to_bits() == p.to_bits())
-            {
-                probs.push(p);
-            }
-        }
+        let probs = crate::spec::ViolinSpec::quantile_levels(probabilities)?;
         self.description.payload_mut().violin.quantiles = probs;
         Ok(self)
     }
@@ -4460,9 +5527,337 @@ impl Plot<crate::kind::Violin> {
                 "violin: with_profiles requires a supplied-curves violin plot".into(),
             ));
         }
-        let category = crate::input::Positions::new(profiles.groups().columns()[0].clone());
         self.description.payload_mut().input =
-            std::sync::Arc::new(crate::input::PlotInput::ViolinCurves { profiles, category });
+            std::sync::Arc::new(crate::input::PlotInput::violin_curves(profiles));
+        Ok(self)
+    }
+}
+
+impl Plot<crate::kind::Ridgeline> {
+    /// Set the vertical overlap fraction between adjacent ridgeline baselines (`0 <= overlap < 1`).
+    ///
+    /// Preserves `baseline_spacing / peak_height == 1 - overlap` without altering densities,
+    /// evaluation grids, normalization divisors, or observation counts.
+    pub fn overlap(mut self, overlap: f64) -> crate::Result<Self> {
+        let overlap = crate::spec::ridgeline::validate_overlap(overlap)?;
+        self.description.payload_mut().ridgeline.overlap = overlap;
+        Ok(self)
+    }
+
+    /// Inspect the declared vertical overlap fraction.
+    #[must_use]
+    pub fn get_overlap(&self) -> f64 {
+        self.description.payload.ridgeline.overlap
+    }
+
+    /// Select profile height scaling (`area`, `width`, or `count`). Defaults to `area`.
+    #[must_use]
+    pub fn normalization(mut self, normalization: crate::plots::ViolinNormalization) -> Self {
+        self.description.payload_mut().ridgeline.normalization = normalization;
+        self
+    }
+
+    /// Inspect the declared ridgeline normalization mode.
+    #[must_use]
+    pub fn get_normalization(&self) -> crate::plots::ViolinNormalization {
+        self.description.payload.ridgeline.normalization
+    }
+
+    /// Select the comparison scope for `area` and `count` normalization.
+    #[must_use]
+    pub fn profile_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.description.payload_mut().ridgeline.profile_scope = scope;
+        self
+    }
+
+    /// Inspect the declared profile comparison scope.
+    #[must_use]
+    pub fn get_profile_scope(&self) -> &crate::stats::DistributionScope {
+        &self.description.payload.ridgeline.profile_scope
+    }
+
+    /// Select the shared KDE evaluation-grid scope for sampled ridgeline plots.
+    #[must_use]
+    pub fn grid_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.description.payload_mut().ridgeline.grid_scope = Some(scope);
+        self
+    }
+
+    /// Clear an explicit `grid_scope` and restore the default panel-shared KDE grid.
+    #[must_use]
+    pub fn clear_grid_scope(mut self) -> Self {
+        self.description.payload_mut().ridgeline.grid_scope = None;
+        self
+    }
+
+    /// Inspect the explicitly configured `grid_scope`, if any.
+    #[must_use]
+    pub fn get_grid_scope(&self) -> Option<&crate::stats::DistributionScope> {
+        self.description.payload.ridgeline.grid_scope.as_ref()
+    }
+
+    /// Set an explicit full series order used for color and rendering order.
+    pub fn series_order(
+        mut self,
+        order: impl IntoIterator<Item = impl Into<String>>,
+    ) -> crate::Result<Self> {
+        let mut levels = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for level in order {
+            let level = level.into();
+            if !seen.insert(level.clone()) {
+                return Err(crate::Error::Data(
+                    format!("ridgeline series_order: duplicate series level {level:?}").into(),
+                ));
+            }
+            levels.push(level);
+        }
+        if levels.is_empty() {
+            return Err(crate::Error::Data(
+                "ridgeline series_order requires at least one level".into(),
+            ));
+        }
+        self.description.payload_mut().ridgeline.series_order = Some(levels);
+        Ok(self)
+    }
+
+    /// Clear an explicit series order and restore first-seen order.
+    #[must_use]
+    pub fn clear_series_order(mut self) -> Self {
+        self.description.payload_mut().ridgeline.series_order = None;
+        self
+    }
+
+    /// Inspect the explicit series order, if any.
+    #[must_use]
+    pub fn get_series_order(&self) -> Option<&[String]> {
+        self.description.payload.ridgeline.series_order.as_deref()
+    }
+
+    /// Borrow the caller-supplied density profiles when constructed via [`Plot::ridgeline_curves`].
+    #[must_use]
+    pub fn get_profiles(&self) -> Option<&crate::plots::DensityProfiles> {
+        self.description.ridgeline_curves_input()
+    }
+
+    /// Replace the caller-supplied density profiles on a curves ridgeline plot.
+    pub fn with_profiles(mut self, profiles: crate::plots::DensityProfiles) -> crate::Result<Self> {
+        if self.description.ridgeline_curves_input().is_none() {
+            return Err(crate::Error::Data(
+                "ridgeline: with_profiles requires a supplied-curves ridgeline plot".into(),
+            ));
+        }
+        self.description.payload_mut().input =
+            std::sync::Arc::new(crate::input::PlotInput::ridgeline_curves(profiles));
+        Ok(self)
+    }
+}
+
+impl Plot<crate::kind::Boxplot> {
+    /// Select the sample quartile estimation algorithm.
+    #[must_use]
+    pub fn quartile_method(mut self, method: crate::plots::QuartileMethod) -> Self {
+        self.description.payload_mut().boxplot.quartile_method = Some(method);
+        self
+    }
+
+    /// Inspect the effective sample quartile estimation algorithm.
+    #[must_use]
+    pub fn get_quartile_method(&self) -> crate::plots::QuartileMethod {
+        self.description.payload.boxplot.effective_quartile_method()
+    }
+
+    /// Configure the whisker extent policy for sampled boxplots.
+    pub fn whiskers(mut self, whiskers: crate::plots::BoxWhiskers) -> crate::Result<Self> {
+        whiskers.validate()?;
+        self.description.payload_mut().boxplot.whiskers = Some(whiskers);
+        Ok(self)
+    }
+
+    /// Inspect the effective whisker extent policy.
+    #[must_use]
+    pub fn get_whiskers(&self) -> crate::plots::BoxWhiskers {
+        self.description.payload.boxplot.effective_whiskers()
+    }
+
+    /// Extend observed IQR whiskers across the full data range when `IQR == 0`.
+    #[must_use]
+    pub fn auto_range(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().boxplot.auto_range = Some(enabled);
+        self
+    }
+
+    /// Inspect whether zero-IQR `auto_range` is enabled.
+    #[must_use]
+    pub fn get_auto_range(&self) -> bool {
+        self.description.payload.boxplot.effective_auto_range()
+    }
+
+    /// Configure the median confidence-interval notch policy.
+    pub fn notch(mut self, notch: crate::plots::BoxNotch) -> crate::Result<Self> {
+        notch.validate()?;
+        self.description.payload_mut().boxplot.notch = Some(notch);
+        Ok(self)
+    }
+
+    /// Inspect the effective notch policy.
+    #[must_use]
+    pub fn get_notch(&self) -> crate::plots::BoxNotch {
+        self.description.payload.boxplot.notch.unwrap_or_else(|| {
+            if self
+                .description
+                .boxplot_summary_input()
+                .is_some_and(|s| s.get_notches().is_some())
+            {
+                crate::plots::BoxNotch::Supplied
+            } else {
+                crate::plots::BoxNotch::None
+            }
+        })
+    }
+
+    /// Toggle the independent group mean mark.
+    #[must_use]
+    pub fn show_means(mut self, show: bool) -> Self {
+        self.description.payload_mut().boxplot.show_means = show;
+        self
+    }
+
+    /// Inspect whether the independent group mean mark is enabled.
+    #[must_use]
+    pub fn get_show_means(&self) -> bool {
+        self.description.payload.boxplot.show_means
+    }
+
+    /// Select whether the independent group mean mark is rendered as a point or a line.
+    #[must_use]
+    pub fn mean_style(mut self, style: crate::plots::BoxMeanStyle) -> Self {
+        self.description.payload_mut().boxplot.mean_style = style;
+        self
+    }
+
+    /// Inspect the independent group mean mark style.
+    #[must_use]
+    pub fn get_mean_style(&self) -> crate::plots::BoxMeanStyle {
+        self.description.payload.boxplot.mean_style
+    }
+
+    /// Toggle display of outlier markers independently of `raw_overlay`.
+    #[must_use]
+    pub fn show_fliers(mut self, show: bool) -> Self {
+        let fliers = &mut self.description.payload_mut().boxplot.fliers;
+        if !show {
+            *fliers = crate::plots::BoxFliers::None;
+        } else if matches!(*fliers, crate::plots::BoxFliers::None) {
+            *fliers = crate::plots::BoxFliers::All;
+        }
+        self
+    }
+
+    /// Inspect whether outlier markers are displayed.
+    #[must_use]
+    pub fn get_show_fliers(&self) -> bool {
+        self.description.payload.boxplot.show_fliers()
+    }
+
+    /// Configure outlier display and severity classification.
+    #[must_use]
+    pub fn fliers(mut self, fliers: crate::plots::BoxFliers) -> Self {
+        self.description.payload_mut().boxplot.fliers = fliers;
+        self
+    }
+
+    /// Inspect the declared outlier display and severity classification mode.
+    #[must_use]
+    pub fn get_fliers(&self) -> crate::plots::BoxFliers {
+        self.description.payload.boxplot.fliers
+    }
+
+    /// Borrow the caller-supplied box summary when constructed via [`Plot::boxplot_summary`].
+    #[must_use]
+    pub fn get_summary(&self) -> Option<&crate::plots::BoxSummary> {
+        self.description.boxplot_summary_input()
+    }
+
+    /// Replace the caller-supplied box summary on a supplied-summary boxplot.
+    pub fn with_summary(mut self, summary: crate::plots::BoxSummary) -> crate::Result<Self> {
+        if self.description.boxplot_summary_input().is_none() {
+            return Err(crate::Error::Data(
+                "boxplot: with_summary requires a supplied-summary boxplot".into(),
+            ));
+        }
+        self.description.payload_mut().input =
+            std::sync::Arc::new(crate::input::PlotInput::boxplot_summary(summary));
+        self.description
+            .renew_domain(crate::data::DomainSlot::BoxSummary);
+        self.description
+            .renew_domain(crate::data::DomainSlot::BoxSummaryOutliers);
+        Ok(self)
+    }
+}
+
+impl Plot<crate::kind::Boxenplot> {
+    /// Select the sample letter-value depth rule for sampled boxenplots.
+    pub fn k_depth(mut self, k_depth: crate::plots::KDepth) -> crate::Result<Self> {
+        k_depth.validate()?;
+        self.description.payload_mut().boxenplot.k_depth = Some(k_depth);
+        Ok(self)
+    }
+
+    /// Inspect the effective sample letter-value depth rule.
+    #[must_use]
+    pub fn get_k_depth(&self) -> crate::plots::KDepth {
+        self.description.payload.boxenplot.effective_k_depth()
+    }
+
+    /// Select the nested box width scaling rule.
+    #[must_use]
+    pub fn width_method(mut self, method: crate::plots::BoxenWidthMethod) -> Self {
+        self.description.payload_mut().boxenplot.width_method = method;
+        self
+    }
+
+    /// Inspect the active nested box width scaling rule.
+    #[must_use]
+    pub fn get_width_method(&self) -> crate::plots::BoxenWidthMethod {
+        self.description.payload.boxenplot.width_method
+    }
+
+    /// Show or hide outlier markers outside the outermost letter-value layer.
+    #[must_use]
+    pub fn show_fliers(mut self, show: bool) -> Self {
+        self.description.payload_mut().boxenplot.show_fliers = show;
+        self
+    }
+
+    /// Whether outlier markers are drawn outside the outermost letter-value layer.
+    #[must_use]
+    pub fn get_show_fliers(&self) -> bool {
+        self.description.payload.boxenplot.show_fliers
+    }
+
+    /// Borrow the caller-supplied letter values when constructed via [`Plot::boxenplot_summary`].
+    #[must_use]
+    pub fn get_summary(&self) -> Option<&crate::plots::LetterValues> {
+        self.description.boxenplot_summary_input()
+    }
+
+    /// Replace the caller-supplied letter values on a supplied-summary boxenplot.
+    pub fn with_summary(mut self, summary: crate::plots::LetterValues) -> crate::Result<Self> {
+        if self.description.boxenplot_summary_input().is_none() {
+            return Err(crate::Error::Data(
+                "boxenplot: with_summary requires a supplied-summary boxenplot".into(),
+            ));
+        }
+        self.description.payload_mut().input =
+            std::sync::Arc::new(crate::input::PlotInput::boxenplot_summary(summary));
+        self.description.renew_role(crate::data::DataRole::Summary);
+        self.description
+            .renew_domain(crate::data::DomainSlot::LetterValueCenters);
+        self.description
+            .renew_domain(crate::data::DomainSlot::LetterValueLayers);
+        self.description
+            .renew_domain(crate::data::DomainSlot::LetterValueOutliers);
         Ok(self)
     }
 }

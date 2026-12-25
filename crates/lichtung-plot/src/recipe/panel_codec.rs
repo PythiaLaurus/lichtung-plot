@@ -133,16 +133,19 @@ const DRAW: &[grammar::Field] = &[
         )
     }),
     grammar::custom("collection", false, DataReference::collection_schema),
-    grammar::custom("region_collections", false, |ctx| {
-        grammar::with(
-            grammar::dictionary(DataReference::collection_schema(ctx)),
-            json!({
-                "minProperties":1,
-                "propertyNames":{"pattern":r"^(joint|top|right|diagonal|off_diagonal|lower|upper|pairs\[[0-9]+\])$"}
-            }),
-        )
-    }),
+    grammar::custom("x_collection", false, DataReference::collection_schema),
+    grammar::custom("region_collections", false, regional_schema),
+    grammar::custom("region_x_collections", false, regional_schema),
 ];
+fn regional_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::with(
+        grammar::dictionary(DataReference::collection_schema(ctx)),
+        json!({
+            "minProperties":1,
+            "propertyNames":{"pattern":r"^(joint|top|right|diagonal|off_diagonal|lower|upper|pairs\[[0-9]+\])$"}
+        }),
+    )
+}
 const COMPONENT: &[grammar::Field] = &[grammar::custom(
     "values",
     true,
@@ -318,7 +321,8 @@ enum DrawSource {
         fields: Vec<Scalar>,
         region_plots: Vec<(String, DrawBlueprint)>,
         collection: Option<Box<BindingRequirement>>,
-        region_collections: Vec<(String, BindingRequirement)>,
+        x_collection: Option<Box<BindingRequirement>>,
+        region_collections: Vec<(String, bool, BindingRequirement)>,
     },
 }
 
@@ -437,6 +441,9 @@ impl DrawBlueprint {
         {
             group = group.rectangular(&format!("{path}.collection"));
         }
+        let x_collection = group
+            .optional("x_collection", BindingValueType::NumericVariables)?
+            .map(Box::new);
         let collection = group
             .optional("collection", BindingValueType::NumericVariables)?
             .map(Box::new);
@@ -462,10 +469,14 @@ impl DrawBlueprint {
         let draw = read_draw(fields, path, inputs).map_err(|e| super::codec::at_owner(e, path))?;
         draw.requirements(super::panel::Collection::Projected {
             primary: collection.is_some(),
-            regions: region_collections
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .collect(),
+            paired_x: x_collection.is_some(),
+            regions: [false, true].map(|axis| {
+                region_collections
+                    .iter()
+                    .filter(|(_, x, _)| *x == axis)
+                    .map(|(name, _, _)| name.as_str())
+                    .collect()
+            }),
         })
         .map_err(|e| e.with_prefix(path))?;
         let regions = fields.get("region_plots");
@@ -498,6 +509,7 @@ impl DrawBlueprint {
             draw,
             fields,
             collection,
+            x_collection,
             region_plots,
             region_collections,
         }))
@@ -539,6 +551,7 @@ impl DrawBlueprint {
                 draw,
                 fields,
                 collection,
+                x_collection,
                 region_plots,
                 region_collections,
             } => {
@@ -560,13 +573,15 @@ impl DrawBlueprint {
                     independent,
                     region_plots: Vec::new(),
                 });
+                if let Some(binding) = x_collection {
+                    draw.collections.paired_x = resolver.draw_collection(*binding)?;
+                }
                 if let Some(binding) = collection {
                     draw.collections.primary = resolver.draw_collection(*binding)?;
                 }
-                for (name, binding) in region_collections {
-                    draw.collections
-                        .regions
-                        .insert(name, resolver.draw_collection(binding)?);
+                for (name, x, binding) in region_collections {
+                    draw.collections.regions.entry(name).or_default()[usize::from(x)] =
+                        resolver.draw_collection(binding)?;
                 }
                 for (name, plot) in region_plots {
                     draw = draw.region_plot(&name, plot.build(resolver)?)?;
@@ -626,19 +641,30 @@ impl DrawBlueprint {
             capture_inner(&recipe.recipe, &bind).map_err(|e| e.with_prefix(path))?,
         );
         table.insert("bind", bind.into());
+        if !draw.collections.paired_x.columns.is_empty() {
+            table.insert(
+                "x_collection",
+                ctx.panel_collection(&draw.collections.paired_x, &format!("{path}.x_collection"))?,
+            );
+        }
         if !draw.collections.primary.columns.is_empty() {
             table.insert(
                 "collection",
                 ctx.panel_collection(&draw.collections.primary, &format!("{path}.collection"))?,
             );
         }
-        if !draw.collections.regions.is_empty() {
+        for (key, x) in [
+            ("region_collections", false),
+            ("region_x_collections", true),
+        ] {
             let mut collections = InlineTable::new();
-            for (name, columns) in &draw.collections.regions {
-                let field = format!("{path}.region_collections.{}", toml_edit::Key::new(name));
+            for (name, columns) in draw.collections.regional_axes(x) {
+                let field = format!("{path}.{key}.{}", toml_edit::Key::new(name));
                 collections.insert(name, ctx.panel_collection(columns, &field)?);
             }
-            table.insert("region_collections", collections.into());
+            if !collections.is_empty() {
+                table.insert(key, collections.into());
+            }
         }
         capture_fields(&mut table, draw.fields(), path, ctx, None)?;
         let mut regions = InlineTable::new();
@@ -689,33 +715,38 @@ fn read_region_collections(
     fallback: Option<&str>,
     inputs: &mut Inputs,
     domain: PanelDomain<'_>,
-) -> Result<Vec<(String, BindingRequirement)>> {
-    let Some(item) = fields.get("region_collections") else {
-        return Ok(Vec::new());
-    };
-    let scope = format!("{path}.region_collections");
-    let entries = item
-        .as_table_like()
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| invalid(format!("{scope} requires a nonempty table")))?;
-    let names: Vec<_> = entries.iter().map(|(name, _)| name).collect();
-    let mut group = Group::new(
-        item,
-        &names,
-        scope,
-        domain.collection_rows(),
-        fallback,
-        &mut inputs.bindings,
-    )?;
-    names
-        .into_iter()
-        .map(|name| {
-            Ok((
+) -> Result<Vec<(String, bool, BindingRequirement)>> {
+    let mut axes = Vec::new();
+    for (key, x) in [
+        ("region_collections", false),
+        ("region_x_collections", true),
+    ] {
+        let Some(item) = fields.get(key) else {
+            continue;
+        };
+        let scope = format!("{path}.{key}");
+        let entries = item
+            .as_table_like()
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| invalid(format!("{scope} requires a nonempty table")))?;
+        let names: Vec<_> = entries.iter().map(|(name, _)| name).collect();
+        let mut group = Group::new(
+            item,
+            &names,
+            scope,
+            domain.collection_rows(),
+            fallback,
+            &mut inputs.bindings,
+        )?;
+        for name in names {
+            axes.push((
                 name.to_owned(),
+                x,
                 group.required(name, BindingValueType::NumericVariables)?,
-            ))
-        })
-        .collect()
+            ));
+        }
+    }
+    Ok(axes)
 }
 
 fn read_draw(

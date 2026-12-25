@@ -61,7 +61,15 @@ records!(Histogram,new,from_data,samples_input,(samples:NumericInput=>bind_numer
 records!(Density,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::density(value));
 records!(Density,curve,curve_from_data,curve_input,(x:NumericInput=>bind_numeric,density:NumericInput=>bind_numeric),(),Plot::density_curve(x,density));
 records!(Ecdf,new,from_data,samples_input,(samples:NumericInput=>bind_numeric),(),Plot::ecdf(samples));
+records!(Rugplot,new,from_data,rugplot_input,(value:AxisInput=>bind_axis),(),Plot::rugplot(value));
+records!(Eventplot,new,from_data,eventplot_input,(time:AxisInput=>bind_axis),(),Plot::eventplot(time));
+records!(Dotplot,new,from_data,dotplot_input,(value:NumericInput=>bind_numeric),(),Plot::dotplot(value));
+records!(Timeline,new,from_data,timeline_endpoints_input,(start:AxisInput=>bind_axis,end:AxisInput=>bind_axis),(),Plot::timeline(start,end));
+records!(Timeline,durations,durations_from_data,timeline_durations_input,(start:AxisInput=>bind_axis,duration:AxisInput=>bind_axis),(),Plot::timeline_durations(start,duration));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
+records!(Area,new,from_data,area_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::area(x,value));
+records!(Ribbon,new,from_data,ribbon_input,(x:AxisInput=>bind_axis,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::ribbon(x,lower,upper));
+records!(FillBetween,new,from_data,fill_between_input,(x:AxisInput=>bind_axis,first:NumericInput=>bind_numeric,second:NumericInput=>bind_numeric),(),Plot::fill_between(x,first,second));
 records!(Qq,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::qq(value));
 records!(PointInterval,new,from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::point_interval(category,estimate,Bounds::new(lower,upper)));
 records!(Step,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:NumericInput=>bind_numeric),(),Plot::step(x,y));
@@ -135,6 +143,8 @@ impl<'source> PlotAdapter<'source, kind::Stairs> {
 }
 records!(LinePath,grouped,grouped_from_data,grouped_coordinates,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis,group:CategoryInput=>bind_category),(),Plot::line_path_grouped(x,y,group));
 records!(Stem,new,from_data,stem_input,(position:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::stem(position,value));
+records!(Strip,new,from_data,strip_input,(category:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::strip(category,value));
+records!(Ridgeline,new,from_data,ridgeline_input,(category:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::ridgeline(category,value));
 records!(Interaction,new,from_data,estimates_input,(condition:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,group:CategoryInput=>bind_category,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::interaction(condition,estimate,group,Bounds::new(lower,upper)));
 records!(Coefficient,new,from_data,estimates_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric),(),Plot::coefficient(term,CoefficientInput::estimates(estimate)));
 records!(Coefficient,with_intervals,with_intervals_from_data,interval_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::coefficient(term,CoefficientInput::estimates_with_intervals(estimate,Bounds::new(lower,upper))));
@@ -277,10 +287,10 @@ impl PlotAdapter<'_, kind::Bar> {
     ) -> BindingResult<Self> {
         let capture = Capture::new(None);
         let category = capture.bind(category, 1, |input, source| {
-            input.bind_matrix_axis(source, "category", false)
+            input.bind_key_axis(source, "category", false)
         })?;
         let series_keys = capture.bind(series_keys, 1, |input, source| {
-            input.bind_matrix_axis(source, "series_keys", true)
+            input.bind_key_axis(source, "series_keys", true)
         })?;
         category
             .validate_unique_keys("categories (category)")
@@ -361,7 +371,274 @@ impl PlotAdapter<'_, kind::Line> {
         self.plot = self.plot.band(Bounds::new(lower, upper));
         Ok(self)
     }
+
+    /// Attach supplied multi-level [`crate::data::IntervalBands`] directly.
+    pub fn band_levels(
+        mut self,
+        bands: crate::data::IntervalBands,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.aligned("intervals", "intervals", bands.len())?;
+        self.plot = self.plot.band_levels(bands)?;
+        Ok(self)
+    }
+
+    /// Bind wide per-level lower and upper columns into [`crate::data::IntervalBands`].
+    pub fn band_levels_columns<L: NumericInput, U: NumericInput>(
+        self,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> std::result::Result<Self, AdapterError> {
+        let bands = interval_columns(&self.capture(), levels, lowers, uppers)?;
+        self.band_levels(bands)
+    }
+
+    /// Bind one pair of columns per probability from an independent observation table.
+    /// The columns must follow the line's original row order.
+    pub fn band_levels_from_data<L: NumericInput, U: NumericInput>(
+        self,
+        source: impl ArraySource,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(&source));
+        let bands = interval_columns(&capture, levels, lowers, uppers)?;
+        self.band_levels(bands)
+    }
+
+    /// Bind `[k]` levels and `[k, n]` 2D ndarray views into [`crate::data::IntervalBands`].
+    pub fn band_levels_arrays(
+        mut self,
+        levels: impl NumericInput,
+        lower: ndarray::ArrayView2<'_, f64>,
+        upper: ndarray::ArrayView2<'_, f64>,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = self.capture();
+        let levels = capture.bind(levels, 1, |i, s| i.bind_numeric(s, "levels"))?;
+        let (lk, ln) = lower.dim();
+        let (uk, un) = upper.dim();
+        let lo_arr = crate::data::NdArray::new([lk, ln], lower.iter().copied().collect())?;
+        let hi_arr = crate::data::NdArray::new([uk, un], upper.iter().copied().collect())?;
+        let bands = crate::data::IntervalBands::new(levels, lo_arr, hi_arr)?;
+        self.aligned("intervals", "intervals", bands.len())?;
+        self.plot = self.plot.band_levels(bands)?;
+        Ok(self)
+    }
+
+    /// Bind a separate table by predictor, group, hue and facet keys in that order,
+    /// omitting absent roles. Records may be shuffled; missing levels remain absent.
+    pub fn band_levels_long(
+        mut self,
+        table: impl ArraySource,
+        key_cols: &[usize],
+        level_col: usize,
+        lower_col: usize,
+        upper_col: usize,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(&table));
+        let keys = key_cols
+            .iter()
+            .map(|&key| capture.bind(key, 1, |i, s| i.bind_axis(s, "key")))
+            .collect::<BindingResult<Vec<_>>>()?;
+        self.plot = self.plot.band_levels_long(
+            keys,
+            capture.bind(level_col, 1, |i, s| i.bind_numeric(s, "level"))?,
+            capture.bind(lower_col, 1, |i, s| i.bind_numeric(s, "lower"))?,
+            capture.bind(upper_col, 1, |i, s| i.bind_numeric(s, "upper"))?,
+        )?;
+        Ok(self)
+    }
+
+    /// Construct a univariate function line without an array data source.
+    #[must_use]
+    pub fn function<M>(
+        domain: impl Into<crate::stats::CurveDomain>,
+        function: impl crate::stats::IntoFunction<M>,
+    ) -> Self {
+        Self::bound(Plot::line_function(domain, function), None, None, None)
+    }
+
+    /// Construct a univariate function line evaluated at explicit ndarray/native nodes.
+    pub fn function_nodes<M>(
+        nodes: impl NumericInput,
+        function: impl crate::stats::IntoFunction<M>,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(None);
+        let nodes = capture.bind(nodes, 1, |i, s| i.bind_numeric(s, "nodes"))?;
+        Ok(Self::bound(
+            Plot::line_function(crate::stats::CurveDomain::nodes(nodes), function),
+            None,
+            None,
+            None,
+        ))
+    }
+
+    /// Construct a univariate function line evaluated at a column selected from `source`.
+    pub fn function_nodes_from_data<M>(
+        source: impl ArraySource,
+        nodes: impl NumericInput,
+        function: impl crate::stats::IntoFunction<M>,
+    ) -> BindingResult<Self> {
+        let data = context(source)?;
+        let capture = Capture::new(data.as_deref());
+        let nodes = capture.bind(nodes, 1, |i, s| i.bind_numeric(s, "nodes"))?;
+        Ok(Self::bound(
+            Plot::line_function(crate::stats::CurveDomain::nodes(nodes), function),
+            None,
+            None,
+            None,
+        ))
+    }
 }
+
+fn interval_columns<L: NumericInput, U: NumericInput>(
+    capture: &Capture<'_>,
+    levels: impl NumericInput,
+    lowers: impl IntoIterator<Item = L>,
+    uppers: impl IntoIterator<Item = U>,
+) -> BindingResult<crate::data::IntervalBands> {
+    let levels = capture.bind(levels, 1, |i, s| i.bind_numeric(s, "levels"))?;
+    let lower = lowers
+        .into_iter()
+        .map(|v| capture.bind(v, 1, |i, s| i.bind_numeric(s, "lower")))
+        .collect::<BindingResult<Vec<_>>>()?;
+    let upper = uppers
+        .into_iter()
+        .map(|v| capture.bind(v, 1, |i, s| i.bind_numeric(s, "upper")))
+        .collect::<BindingResult<Vec<_>>>()?;
+    Ok(crate::data::IntervalBands::from_level_columns(
+        levels, &lower, &upper,
+    )?)
+}
+
+impl<'source> PlotAdapter<'source, kind::PointInterval> {
+    /// Construct a point-interval plot with supplied multi-level [`crate::data::IntervalBands`].
+    pub fn levels(
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        intervals: crate::data::IntervalBands,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::levels_input(None, category, estimate, intervals)
+    }
+
+    /// Construct a point-interval plot from `source` with supplied multi-level [`crate::data::IntervalBands`].
+    pub fn levels_from_data(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        intervals: crate::data::IntervalBands,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::levels_input(context(source)?, category, estimate, intervals)
+    }
+
+    fn levels_input(
+        source: Context<'source>,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        intervals: crate::data::IntervalBands,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let category = capture.bind(category, 1, |i, s| i.bind_axis(s, "category"))?;
+        let len = category.slots();
+        let estimate = capture.bind(estimate, 1, |i, s| i.bind_numeric(s, "estimate"))?;
+        length("estimate", estimate.name(), len, estimate.slots())?;
+        length("intervals", "intervals", len, intervals.len())?;
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::point_interval_levels(category, estimate, intervals),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+
+    /// Construct a point-interval plot from wide per-level lower/upper inputs.
+    pub fn levels_columns<L: NumericInput, U: NumericInput>(
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::levels_columns_input(None, category, estimate, levels, lowers, uppers)
+    }
+
+    /// Construct a point-interval plot from `source` and wide per-level lower/upper columns.
+    pub fn levels_columns_from_data<L: NumericInput, U: NumericInput>(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::levels_columns_input(context(source)?, category, estimate, levels, lowers, uppers)
+    }
+
+    fn levels_columns_input<L: NumericInput, U: NumericInput>(
+        source: Context<'source>,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let category = capture.bind(category, 1, |i, s| i.bind_axis(s, "category"))?;
+        let len = category.slots();
+        let estimate = capture.bind(estimate, 1, |i, s| i.bind_numeric(s, "estimate"))?;
+        length("estimate", estimate.name(), len, estimate.slots())?;
+        let bands = interval_columns(&capture, levels, lowers, uppers)?;
+        length("intervals", "intervals", len, bands.len())?;
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::point_interval_levels(category, estimate, bands),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+
+    /// Join a separate interval table on the raw category key and probability.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "two independent tables with explicit center and bound roles"
+    )]
+    pub fn levels_long_from_data(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        intervals_table: impl ArraySource,
+        category_col: usize,
+        level_col: usize,
+        lower_col: usize,
+        upper_col: usize,
+    ) -> std::result::Result<Self, AdapterError> {
+        let source = context(source)?;
+        let capture = Capture::new(source.as_deref());
+        let category = capture.bind(category, 1, |i, s| i.bind_axis(s, "category"))?;
+        let len = category.slots();
+        let estimate = capture.bind(estimate, 1, |i, s| i.bind_numeric(s, "estimate"))?;
+        length("estimate", estimate.name(), len, estimate.slots())?;
+        let records = Capture::new(Some(&intervals_table));
+        let bands = crate::data::IntervalBands::join_long_table(
+            std::slice::from_ref(&category),
+            vec![records.bind(category_col, 1, |i, s| i.bind_axis(s, "category"))?],
+            records.bind(level_col, 1, |i, s| i.bind_numeric(s, "level"))?,
+            records.bind(lower_col, 1, |i, s| i.bind_numeric(s, "lower"))?,
+            records.bind(upper_col, 1, |i, s| i.bind_numeric(s, "upper"))?,
+        )?;
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::point_interval_levels(category, estimate, bands),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+}
+
 struct PairColumnRecord {
     origin: DataSourceInfo,
     source_column: usize,
@@ -604,6 +881,105 @@ fn matrix_axis(capture: &Capture<'_>, variables: impl ColumnsInput) -> BindingRe
     })
 }
 
+impl<'source> PlotAdapter<'source, kind::Dotplot> {
+    /// Construct a dotplot from supplied bin centers and exact integer counts.
+    pub fn bins(
+        centers: impl NumericInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        Self::bins_input(None, centers, counts)
+    }
+
+    /// Construct a dotplot from bin centers and exact integer counts selected from `source`.
+    pub fn bins_from_data(
+        source: impl ArraySource + 'source,
+        centers: impl NumericInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        Self::bins_input(context(source)?, centers, counts)
+    }
+
+    fn bins_input(
+        source: Context<'source>,
+        centers: impl NumericInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let centers = capture.bind(centers, 1, |input, src| input.bind_numeric(src, "centers"))?;
+        let counts = capture.bind(counts, 1, super::weights::WeightInput::frequency)?;
+        length("counts", counts.name(), centers.len(), counts.len())?;
+        let len = counts.len();
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::dotplot_bins(centers, counts),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+
+    /// Construct a dotplot from supplied monotonic edges (`b + 1`) and exact integer counts (`b`).
+    pub fn bin_edges(
+        edges: impl NumericInput,
+        counts: impl super::weights::WeightInput,
+    ) -> BindingResult<Self> {
+        let edges = edges.bind_numeric(None, "edges")?;
+        let counts = counts.frequency(None)?;
+        let len = counts.len();
+        Ok(Self::bound(
+            Plot::dotplot_bin_edges(edges, counts),
+            None,
+            Some(len),
+            None,
+        ))
+    }
+
+    /// Construct an equal-probability quantile dotplot from supplied probabilities and values.
+    pub fn quantile_dots(
+        probabilities: impl NumericInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::quantiles_input(None, probabilities, values)
+    }
+
+    /// Construct an equal-probability quantile dotplot from columns of `source`.
+    pub fn quantiles_from_data(
+        source: impl ArraySource + 'source,
+        probabilities: impl NumericInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::quantiles_input(context(source)?, probabilities, values)
+    }
+
+    fn quantiles_input(
+        source: Context<'source>,
+        probabilities: impl NumericInput,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let probabilities = capture.bind(probabilities, 1, |input, src| {
+            input.bind_numeric(src, "quantile_probabilities")
+        })?;
+        let values = capture.bind(values, 1, |input, src| {
+            input.bind_numeric(src, "quantile_values")
+        })?;
+        length(
+            "quantile_values",
+            values.name(),
+            probabilities.len(),
+            values.len(),
+        )?;
+        let len = values.len();
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::dotplot_quantiles(probabilities, values)?,
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+}
+
 impl<'source> PlotAdapter<'source, kind::Matrix> {
     /// Use direct matrix columns as variables and rows as observations.
     pub fn new(variables: impl ColumnsInput) -> std::result::Result<Self, AdapterError> {
@@ -720,6 +1096,197 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
     }
 }
 
+fn set_vectors<K: Into<RawKey>, V: NumericInput>(
+    sets: impl IntoIterator<Item = (K, V)>,
+    role: &'static str,
+) -> BindingResult<Vec<(RawKey, NumericValues)>> {
+    sets.into_iter()
+        .map(|(key, values)| Ok((key.into(), values.bind_numeric(None, role)?)))
+        .collect()
+}
+
+fn set_fields<K: Into<RawKey>, V: NumericInput, S: ArraySource>(
+    sets: impl IntoIterator<Item = (K, S, V)>,
+    role: &'static str,
+) -> BindingResult<Vec<(RawKey, NumericValues)>> {
+    let mut parts = Vec::new();
+    for (key, data, values) in sets {
+        let data = context(data)?;
+        let capture = Capture::new(data.as_deref());
+        let values = capture.bind(values, 1, |input, source| input.bind_numeric(source, role))?;
+        parts.push((key.into(), values));
+    }
+    Ok(parts)
+}
+
+macro_rules! independent_samples {
+    ($kind:ident, $build:expr) => {
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Bind independent one-dimensional samples by their original keys.
+            pub fn sample_sets<K: Into<RawKey>, V: NumericInput>(
+                sets: impl IntoIterator<Item = (K, V)>,
+            ) -> BindingResult<Self> {
+                Self::sample_parts(set_vectors(sets, "values")?)
+            }
+
+            /// Resolve each sample vector against its own source.
+            pub fn sample_sets_from_data<K: Into<RawKey>, V: NumericInput, S: ArraySource>(
+                sets: impl IntoIterator<Item = (K, S, V)>,
+            ) -> BindingResult<Self> {
+                Self::sample_parts(set_fields(sets, "values")?)
+            }
+
+            fn sample_parts(parts: Vec<(RawKey, NumericValues)>) -> BindingResult<Self> {
+                let n = parts.iter().map(|(_, v)| v.len()).sum();
+                let plot = ($build)(parts)?;
+                Ok(Self::bound(plot, None, Some(n), None))
+            }
+        }
+    };
+}
+independent_samples!(Boxplot, Plot::boxplot_sample_sets);
+independent_samples!(Violin, Plot::violin_sample_sets);
+independent_samples!(Histogram, |parts| HistogramInput::sample_sets(parts)
+    .map(Plot::histogram));
+
+impl PlotAdapter<'_, kind::Histogram> {
+    /// Bind mass vectors by sample-set key.
+    pub fn sample_weights<K: Into<RawKey>, V: NumericInput>(
+        mut self,
+        sets: impl IntoIterator<Item = (K, V)>,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.sample_weights(set_vectors(sets, "weights")?)?;
+        Ok(self)
+    }
+    /// Resolve each group's mass vector against its own source.
+    pub fn sample_weights_from_data<K: Into<RawKey>, V: NumericInput, S: ArraySource>(
+        mut self,
+        sets: impl IntoIterator<Item = (K, S, V)>,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.sample_weights(set_fields(sets, "weights")?)?;
+        Ok(self)
+    }
+}
+
+impl PlotAdapter<'_, kind::LinePath, kind::LinePath> {
+    /// Bind independent coordinate pairs in declared series order.
+    pub fn series<K: Into<RawKey>, X: AxisInput, Y: AxisInput>(
+        series: impl IntoIterator<Item = (K, X, Y)>,
+    ) -> BindingResult<Self> {
+        let parts = series
+            .into_iter()
+            .map(|(key, x, y)| Ok((key.into(), x.bind_axis(None, "x")?, y.bind_axis(None, "y")?)))
+            .collect::<BindingResult<Vec<_>>>()?;
+        Self::path_parts(parts)
+    }
+    /// Resolve each x/y pair against its own source and retain the original fields.
+    pub fn series_from_data<K: Into<RawKey>, X: AxisInput, Y: AxisInput, S: ArraySource>(
+        series: impl IntoIterator<Item = (K, S, X, Y)>,
+    ) -> BindingResult<Self> {
+        let mut parts = Vec::new();
+        for (key, data, x, y) in series {
+            let data = context(data)?;
+            let capture = Capture::new(data.as_deref());
+            let x = capture.bind(x, 1, |input, source| input.bind_axis(source, "x"))?;
+            let y = capture.bind(y, 1, |input, source| input.bind_axis(source, "y"))?;
+            parts.push((key.into(), x, y));
+        }
+        Self::path_parts(parts)
+    }
+    fn path_parts(parts: Vec<(RawKey, AxisValues, AxisValues)>) -> BindingResult<Self> {
+        let n = parts.iter().map(|(_, x, _)| x.len()).sum();
+        Ok(Self::bound(
+            Plot::line_path_series(parts)?,
+            None,
+            Some(n),
+            None,
+        ))
+    }
+
+    /// Construct a 2D parametric curve without an array data source.
+    #[must_use]
+    pub fn function<M>(
+        parameter: impl Into<crate::stats::CurveDomain>,
+        function: impl crate::stats::IntoParametricFunction<M>,
+    ) -> Self {
+        Self::bound(
+            Plot::line_path_function(parameter, function),
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// Construct a 2D parametric curve evaluated at explicit ndarray/native parameter nodes.
+    pub fn function_nodes<M>(
+        nodes: impl NumericInput,
+        function: impl crate::stats::IntoParametricFunction<M>,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(None);
+        let nodes = capture.bind(nodes, 1, |i, s| i.bind_numeric(s, "nodes"))?;
+        Ok(Self::bound(
+            Plot::line_path_function(crate::stats::CurveDomain::nodes(nodes), function),
+            None,
+            None,
+            None,
+        ))
+    }
+
+    /// Construct a 2D parametric curve evaluated at a parameter column selected from `source`.
+    pub fn function_nodes_from_data<M>(
+        source: impl ArraySource,
+        nodes: impl NumericInput,
+        function: impl crate::stats::IntoParametricFunction<M>,
+    ) -> BindingResult<Self> {
+        let data = context(source)?;
+        let capture = Capture::new(data.as_deref());
+        let nodes = capture.bind(nodes, 1, |i, s| i.bind_numeric(s, "nodes"))?;
+        Ok(Self::bound(
+            Plot::line_path_function(crate::stats::CurveDomain::nodes(nodes), function),
+            None,
+            None,
+            None,
+        ))
+    }
+}
+
+impl PlotAdapter<'_, kind::Eventplot> {
+    /// Bind independent ragged event lanes in declared order, preserving empty lanes and original keys.
+    pub fn sets<K: Into<RawKey>, T: AxisInput>(
+        sets: impl IntoIterator<Item = (K, T)>,
+    ) -> BindingResult<Self> {
+        let parts = sets
+            .into_iter()
+            .map(|(key, times)| Ok((key.into(), times.bind_axis(None, "time")?)))
+            .collect::<BindingResult<Vec<_>>>()?;
+        Self::event_parts(parts)
+    }
+
+    /// Resolve each event lane against its own source, preserving empty lanes and original keys.
+    pub fn sets_from_data<K: Into<RawKey>, T: AxisInput, S: ArraySource>(
+        sets: impl IntoIterator<Item = (K, S, T)>,
+    ) -> BindingResult<Self> {
+        let mut parts = Vec::new();
+        for (key, data, times) in sets {
+            let data = context(data)?;
+            let capture = Capture::new(data.as_deref());
+            let times = capture.bind(times, 1, |input, source| input.bind_axis(source, "time"))?;
+            parts.push((key.into(), times));
+        }
+        Self::event_parts(parts)
+    }
+
+    fn event_parts(parts: Vec<(RawKey, AxisValues)>) -> BindingResult<Self> {
+        let n = parts.iter().map(|(_, t)| t.len()).sum();
+        Ok(Self::bound(
+            Plot::eventplot_sets(parts)?,
+            None,
+            Some(n),
+            None,
+        ))
+    }
+}
+
 impl PlotAdapter<'_, kind::Stackplot, kind::Stackplot> {
     /// Bind independent quantitative vectors in declared series order.
     pub fn series<K: Into<RawKey>, X: AxisInput, V: NumericInput>(
@@ -784,5 +1351,132 @@ impl PlotAdapter<'_, kind::Stackplot, kind::Stackplot> {
         let size = values.len();
         let plot = Plot::captured_stackplot_matrix(x.bind_axis(None, "x")?, keys, values, false)?;
         Ok(Self::bound(plot, None, Some(size), None))
+    }
+}
+
+impl<'source> PlotAdapter<'source, kind::Errorbar> {
+    /// Construct a two-dimensional errorbar plot with reusable horizontal, vertical, or dual-axis
+    /// error arms.
+    pub fn new(
+        x: impl AxisInput,
+        y: impl AxisInput,
+        arms: impl crate::binding::ErrorArmsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(None, x, y, arms)
+    }
+
+    /// Construct a two-dimensional errorbar plot bound to `source`.
+    pub fn from_data(
+        source: impl ArraySource + 'source,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        arms: impl crate::binding::ErrorArmsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(context(source)?, x, y, arms)
+    }
+
+    /// Construct a horizontal-arm errorbar plot.
+    pub fn horizontal(
+        x: impl AxisInput,
+        y: impl AxisInput,
+        x_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            None,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::horizontal(x_error),
+        )
+    }
+
+    /// Construct a horizontal-arm errorbar plot bound to `source`.
+    pub fn horizontal_from_data(
+        source: impl ArraySource + 'source,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        x_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            context(source)?,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::horizontal(x_error),
+        )
+    }
+
+    /// Construct a vertical-arm errorbar plot.
+    pub fn vertical(
+        x: impl AxisInput,
+        y: impl AxisInput,
+        y_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(None, x, y, crate::binding::ErrorArmsSpec::vertical(y_error))
+    }
+
+    /// Construct a vertical-arm errorbar plot bound to `source`.
+    pub fn vertical_from_data(
+        source: impl ArraySource + 'source,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        y_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            context(source)?,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::vertical(y_error),
+        )
+    }
+
+    /// Construct a dual-axis errorbar plot.
+    pub fn both(
+        x: impl AxisInput,
+        y: impl AxisInput,
+        x_error: impl crate::binding::RangeErrorsInput,
+        y_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            None,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::both(x_error, y_error),
+        )
+    }
+
+    /// Construct a dual-axis errorbar plot bound to `source`.
+    pub fn both_from_data(
+        source: impl ArraySource + 'source,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        x_error: impl crate::binding::RangeErrorsInput,
+        y_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            context(source)?,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::both(x_error, y_error),
+        )
+    }
+
+    fn errorbar_input(
+        source: Context<'source>,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        arms: impl crate::binding::ErrorArmsInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let x = capture.bind(x, 1, |i, s| i.bind_axis(s, "x"))?;
+        let len = x.slots();
+        let y = capture.bind(y, 1, |i, s| i.bind_axis(s, "y"))?;
+        length("y", y.name(), len, y.slots())?;
+        let reference = capture.reference();
+        let arms = arms.bind_error_arms(source.as_deref(), reference.as_ref(), len)?;
+        Ok(Self::bound(
+            Plot::errorbar(x, y, arms),
+            source,
+            Some(len),
+            reference,
+        ))
     }
 }

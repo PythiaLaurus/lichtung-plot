@@ -94,6 +94,11 @@ choice!(line_path_style, core::plots::LinePathStyle, {
     "neutral" => core::plots::LinePathStyle::Neutral,
     "hue" => core::plots::LinePathStyle::Hue,
 });
+choice!(gaps, core::plots::GapPolicy, {
+    "family_default" => core::plots::GapPolicy::FamilyDefault,
+    "break" => core::plots::GapPolicy::Break,
+    "connect" => core::plots::GapPolicy::Connect,
+});
 choice!(step_where, core::plots::StepWhere, {
     "pre" => core::plots::StepWhere::Pre,
     "post" => core::plots::StepWhere::Post,
@@ -103,6 +108,22 @@ choice!(orientation, core::coordinates::Orientation, {
     "vertical" => core::coordinates::Orientation::Vertical,
     "horizontal" => core::coordinates::Orientation::Horizontal,
 });
+choice!(fill_interpolate, core::plots::FillInterpolate, {
+    "linear" => core::plots::FillInterpolate::Linear,
+    "step_pre" => core::plots::FillInterpolate::StepPre,
+    "step_post" => core::plots::FillInterpolate::StepPost,
+    "step_mid" => core::plots::FillInterpolate::StepMid,
+});
+
+pub(super) fn fill_condition(value: &str) -> PyResult<core::plots::FillCondition> {
+    match value {
+        "above" => Ok(core::plots::FillCondition::Above),
+        "below" => Ok(core::plots::FillCondition::Below),
+        _ => Err(PyValueError::new_err(format!(
+            "fill_between condition must be 'above' or 'below', got {value:?}"
+        ))),
+    }
+}
 choice!(endpoints, core::plots::LabelEndpoints, {
     "none" => core::plots::LabelEndpoints::None,
     "first" => core::plots::LabelEndpoints::First,

@@ -27,7 +27,11 @@ use super::{
 
 mod cf_time;
 mod collection;
+pub(crate) mod errorbar;
+mod function;
 pub(crate) mod position;
+mod profile_keys;
+use profile_keys::{capture_profile_keys, ProfileKeyRefs};
 mod stackplot;
 use position::Position;
 pub(super) mod modes;
@@ -149,9 +153,11 @@ pub(crate) fn read(
     if matches!(
         (kind, mode),
         (PlotKind::Heatmap, "grid")
+            | (PlotKind::Scatter, "cells")
+            | (PlotKind::LinePath, "columns")
             | (PlotKind::Line | PlotKind::Scatter, "wide" | "indexed")
             | (
-                PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
+                PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud,
                 "wide" | "columns"
             )
     ) {
@@ -181,6 +187,7 @@ pub(crate) fn read(
             let y = group.required("y", y_bt)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Scatter {
+                    cells: false,
                     x: resolve_axis(&x, &x_type, x_dur, resolver)?,
                     y: resolve_axis(&y, &y_type, y_dur, resolver)?,
                 })
@@ -293,7 +300,14 @@ pub(crate) fn read(
                 })
             }))
         }
-        (PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud, "samples") => {
+        (
+            PlotKind::Boxplot
+            | PlotKind::Boxenplot
+            | PlotKind::Violin
+            | PlotKind::Ridgeline
+            | PlotKind::Raincloud,
+            "samples",
+        ) => {
             let mut group = group!()?;
             let positions = Position::read(&mut group, false)?;
             let value = group.required(
@@ -309,10 +323,20 @@ pub(crate) fn read(
                 let value = value.numeric(resolver)?;
                 Ok(match kind {
                     PlotKind::Boxplot => PlotInput::Boxplot {
+                        sets: None,
+                        category: crate::input::Positions::new(category),
+                        value,
+                    },
+                    PlotKind::Boxenplot => PlotInput::Boxenplot {
                         category: crate::input::Positions::new(category),
                         value,
                     },
                     PlotKind::Violin => PlotInput::Violin {
+                        sets: None,
+                        category: crate::input::Positions::new(category),
+                        value,
+                    },
+                    PlotKind::Ridgeline => PlotInput::Ridgeline {
                         category: crate::input::Positions::new(category),
                         value,
                     },
@@ -350,6 +374,22 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Line, "indexed_vector") => {
+            let mut group = group!()?;
+            let y = group.required("y", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::line_indexed(y.numeric(resolver)?))
+            }))
+        }
+        (PlotKind::Line, "function") => function::read_line(
+            item,
+            &allowed,
+            &prefix,
+            &domain,
+            fallback,
+            requirements,
+            axes,
+        ),
         (PlotKind::Line | PlotKind::Trajectory, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -384,6 +424,61 @@ pub(crate) fn read(
         }
         (PlotKind::Stackplot, _) => {
             stackplot::read(item, mode, &allowed, &prefix, fallback, requirements, axes)
+        }
+        (PlotKind::Area, "records") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let value = group.required("value", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Area {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    value: value.numeric(resolver)?,
+                })
+            }))
+        }
+        (PlotKind::Ribbon, "records") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let lower = group.required("lower", Numeric)?;
+            let upper = group.required("upper", Numeric)?;
+            let mask = group.optional("where", BindingValueType::Boolean)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Ribbon {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    lower: lower.numeric(resolver)?,
+                    upper: upper.numeric(resolver)?,
+                    mask: mask.as_ref().map(|r| r.boolean(resolver)).transpose()?,
+                })
+            }))
+        }
+        (PlotKind::FillBetween, "records") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let first = group.required("first", Numeric)?;
+            let second = group.required("second", Numeric)?;
+            let mask = group.optional("where", BindingValueType::Boolean)?;
+            Ok(Box::new(move |resolver| {
+                let condition = mask
+                    .as_ref()
+                    .map(|r| r.boolean(resolver))
+                    .transpose()?
+                    .map(crate::plots::FillCondition::Mask);
+                Ok(PlotInput::FillBetween {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    first: first.numeric(resolver)?,
+                    second: second.numeric(resolver)?,
+                    condition,
+                })
+            }))
         }
         (PlotKind::Step, "xy") => {
             let mut group = group!()?;
@@ -459,6 +554,76 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Histogram | PlotKind::Boxplot | PlotKind::Violin, "sample_sets") => {
+            let mut rows = Vec::new();
+            for (i, entry) in crate::recipe::codec::array_items(item)?.enumerate() {
+                let p = format!("{prefix}[{i}]");
+                let mut group = Group::new(entry, &allowed, &p, &p, fallback, requirements)?
+                    .input_axes(kind, axes);
+                let key = field::<crate::data::RawKey>(group.fields, "level", None)?;
+                let values = group.required("values", Numeric)?;
+                let weight = group.optional("weights", Numeric)?;
+                crate::data::source::push_source(&mut rows, (key, values, weight))?;
+            }
+            if rows.is_empty() {
+                return Err(invalid("sample_sets requires at least one group"));
+            }
+            Ok(Box::new(move |resolver| {
+                let mut weights = Vec::new();
+                let parts = crate::data::source::collect_source(rows.into_iter().map(
+                    |(key, values, w)| {
+                        resolver.with_nested_layer(|r| {
+                            let values = values.numeric(r)?;
+                            if let Some(w) = w {
+                                crate::data::source::push_source(
+                                    &mut weights,
+                                    (key.clone(), w.numeric(r)?),
+                                )?;
+                            }
+                            Ok((key, values))
+                        })
+                    },
+                ))?;
+                if kind == PlotKind::Histogram {
+                    let mut input = HistogramInput::sample_sets(parts)?;
+                    if !weights.is_empty() {
+                        input = input.sample_weights(weights)?;
+                    }
+                    Ok(PlotInput::Histogram { input })
+                } else {
+                    PlotInput::distribution_sets(parts, kind)
+                }
+            }))
+        }
+        (PlotKind::LinePath, "series") => {
+            let mut series = Vec::new();
+            for (i, entry) in crate::recipe::codec::array_items(item)?.enumerate() {
+                let p = format!("{prefix}[{i}]");
+                let mut group = Group::new(entry, &allowed, &p, &p, fallback, requirements)?
+                    .input_axes(kind, axes);
+                let key = field::<crate::data::RawKey>(group.fields, "level", None)?;
+                let x = read_axis_role(&mut group, "x", false)?;
+                let y = read_axis_role(&mut group, "y", false)?;
+                crate::data::source::push_source(&mut series, (key, x, y))?;
+            }
+            if series.is_empty() {
+                return Err(invalid("line_path requires at least one series"));
+            }
+            Ok(Box::new(move |resolver| {
+                let parts = crate::data::source::collect_source(series.into_iter().map(
+                    |(key, (x, xt, xu), (y, yt, yu))| {
+                        resolver.with_nested_layer(|r| {
+                            Ok((
+                                key,
+                                resolve_axis(&x, &xt, xu, r)?,
+                                resolve_axis(&y, &yt, yu, r)?,
+                            ))
+                        })
+                    },
+                ))?;
+                PlotInput::path_series(parts.into_iter())
+            }))
+        }
         (PlotKind::LinePath, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -472,6 +637,7 @@ pub(crate) fn read(
             let group = group.optional("group", Category)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::LinePath {
+                    layout: crate::input::series::PathLayout::Rows,
                     x: resolve_axis(&x, &x_type, x_dur, resolver)?,
                     y: resolve_axis(&y, &y_type, y_dur, resolver)?,
                     group: group
@@ -481,6 +647,15 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::LinePath, "function") => function::read_line_path(
+            item,
+            &allowed,
+            &prefix,
+            &domain,
+            fallback,
+            requirements,
+            axes,
+        ),
         (PlotKind::Stem, "records") => {
             let mut group = group!()?;
             let pos_type: String =
@@ -494,6 +669,307 @@ pub(crate) fn read(
                     position: resolve_axis(&position, &pos_type, pos_dur, resolver)?,
                     value: value.numeric(resolver)?,
                     orientation: crate::coordinates::Orientation::Vertical,
+                })
+            }))
+        }
+        (PlotKind::Errorbar, "records") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
+            let y_dur = read_duration_unit(group.fields, "y_duration_unit", &y_type)?;
+            let y_bt = axis_binding_type(&y_type, true)?;
+            let y = group.required("y", y_bt)?;
+            let x_err = errorbar::read_range_errors(&mut group, "x_error", &x_type)?;
+            let y_err = errorbar::read_range_errors(&mut group, "y_error", &y_type)?;
+            if x_err.is_none() && y_err.is_none() {
+                return Err(invalid(
+                    "errorbar input requires at least one of x_error or y_error",
+                ));
+            }
+            Ok(Box::new(move |resolver| {
+                let x = resolve_axis(&x, &x_type, x_dur, resolver)?;
+                let y = resolve_axis(&y, &y_type, y_dur, resolver)?;
+                let mut arms = errorbar::build_error_arms(x_err, y_err, resolver)?;
+                arms.bind_scalar_units(
+                    x.as_numeric().and_then(crate::NumericValues::get_unit),
+                    y.as_numeric().and_then(crate::NumericValues::get_unit),
+                );
+                Ok(PlotInput::Errorbar {
+                    x,
+                    y,
+                    arms: Box::new(arms),
+                })
+            }))
+        }
+        (PlotKind::Rugplot, "values") => {
+            let mut group = group!()?;
+            let val_type: String = field(group.fields, "value_type", Some("numeric".to_owned()))?;
+            let val_dur = read_duration_unit(group.fields, "value_duration_unit", &val_type)?;
+            let val_bt = axis_binding_type(&val_type, true)?;
+            let value = group.required("value", val_bt)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Rugplot {
+                    values: resolve_axis(&value, &val_type, val_dur, resolver)?,
+                    side: crate::coordinates::AxisSide::Bottom,
+                })
+            }))
+        }
+        (PlotKind::Dotplot, "samples") => {
+            let mut group = group!()?;
+            let value = group.required("value", Numeric)?;
+            let weight_kind =
+                match field::<String>(group.fields, "weight_kind", Some("frequency".into()))?
+                    .as_str()
+                {
+                    "case" => crate::stats::WeightKind::Case,
+                    "frequency" => crate::stats::WeightKind::Frequency,
+                    _ => {
+                        return Err(invalid("dotplot weight_kind must be case or frequency"));
+                    }
+                };
+            let weights = group.optional(
+                "weights",
+                if weight_kind == crate::stats::WeightKind::Frequency {
+                    BindingValueType::Frequency
+                } else {
+                    Numeric
+                },
+            )?;
+            if weights.is_none() && group.fields.contains_key("weight_kind") {
+                return Err(invalid("dotplot weight_kind requires weights"));
+            }
+            Ok(Box::new(move |resolver| {
+                let values = value.numeric(resolver)?;
+                let weights = weights
+                    .as_ref()
+                    .map(|w| {
+                        Ok::<_, crate::Error>(
+                            if weight_kind == crate::stats::WeightKind::Frequency {
+                                crate::stats::FitWeights::Frequency(
+                                    resolver
+                                        .integer(&w.reference)
+                                        .map_err(|error| w.context(error))?,
+                                )
+                            } else {
+                                crate::stats::FitWeights::Numeric(w.numeric(resolver)?)
+                            },
+                        )
+                    })
+                    .transpose()?;
+                Ok(PlotInput::Dotplot(
+                    crate::input::dotplot::DotplotInput::Samples { values, weights },
+                ))
+            }))
+        }
+        (PlotKind::Dotplot, "bins") => {
+            let mut group = group!()?;
+            let centers = group.required("centers", Numeric)?;
+            let counts = group.required("counts", BindingValueType::Frequency)?;
+            Ok(Box::new(move |resolver| {
+                let centers = centers.numeric(resolver)?;
+                let counts = resolver
+                    .integer(&counts.reference)
+                    .map_err(|error| counts.context(error))?;
+                Ok(PlotInput::Dotplot(
+                    crate::input::dotplot::DotplotInput::BinCenters { centers, counts },
+                ))
+            }))
+        }
+        (PlotKind::Dotplot, "bin_edges") => {
+            let mut group = group!()?;
+            let edges = group.required("edges", Numeric)?;
+            let counts = group.required("counts", BindingValueType::Frequency)?;
+            Ok(Box::new(move |resolver| {
+                let edges = edges.numeric(resolver)?;
+                let counts = resolver
+                    .integer(&counts.reference)
+                    .map_err(|error| counts.context(error))?;
+                Ok(PlotInput::Dotplot(
+                    crate::input::dotplot::DotplotInput::BinEdges { edges, counts },
+                ))
+            }))
+        }
+        (PlotKind::Dotplot, "quantiles") => {
+            let mut group = group!()?;
+            let probs = group.required("quantile_probabilities", Numeric)?;
+            let values = group.required("quantile_values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let probabilities = probs.numeric(resolver)?;
+                let values = values.numeric(resolver)?;
+                crate::input::dotplot::validate_supplied_quantiles_basic(&probabilities, &values)?;
+                Ok(PlotInput::Dotplot(
+                    crate::input::dotplot::DotplotInput::Quantiles {
+                        probabilities,
+                        values,
+                    },
+                ))
+            }))
+        }
+        (PlotKind::Strip, "records") => {
+            let mut group = group!()?;
+            let cat_type: String =
+                field(group.fields, "category_type", Some("category".to_owned()))?;
+            let cat_dur = read_duration_unit(group.fields, "category_duration_unit", &cat_type)?;
+            let cat_bt = axis_binding_type(&cat_type, true)?;
+            let category = group.required("category", cat_bt)?;
+            let value = group.required("value", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Strip {
+                    category: crate::input::Positions::new(resolve_axis(
+                        &category, &cat_type, cat_dur, resolver,
+                    )?),
+                    value: value.numeric(resolver)?,
+                    orientation: crate::coordinates::Orientation::Vertical,
+                })
+            }))
+        }
+        (PlotKind::Eventplot, "events" | "sets") => {
+            let mut group = Group::new(
+                item,
+                &allowed,
+                &prefix,
+                format!("{path}.lanes"),
+                fallback,
+                requirements,
+            )?
+            .input_axes(kind, axes);
+            let offsets = EventAxis::optional(&mut group, "line_offsets")?;
+            let lengths = EventAxis::optional(&mut group, "line_lengths")?;
+            let parent_binding = group.binding().map(str::to_owned);
+            let build: BuildInput = if mode == "events" {
+                let mut rows = group!()?;
+                let (time, time_type, time_dur) = read_axis_role(&mut rows, "time", true)?;
+                let lane = rows.optional("lane", Category)?;
+                Box::new(move |resolver| {
+                    let times = resolve_axis(&time, &time_type, time_dur, resolver)?;
+                    let lanes = lane.map(|l| l.category(resolver)).transpose()?;
+                    Ok(PlotInput::Eventplot {
+                        times,
+                        layout: crate::input::events::EventLayout::Rows { lanes },
+                        line_offsets: None,
+                        line_lengths: None,
+                        orientation: crate::coordinates::Orientation::Horizontal,
+                    })
+                })
+            } else {
+                let lanes = required(group.fields, "lanes")?;
+                let allowed = grammar::names(modes::EVENTPLOT_LANE);
+                let mut specs = Vec::new();
+                for (i, entry) in crate::recipe::codec::array_items(lanes)?.enumerate() {
+                    let p = format!("{prefix}.lanes[{i}]");
+                    let mut lane = Group::new(
+                        entry,
+                        &allowed,
+                        &p,
+                        &p,
+                        parent_binding.as_deref(),
+                        requirements,
+                    )?
+                    .input_axes(kind, axes);
+                    let key = field::<crate::data::RawKey>(lane.fields, "level", None)?;
+                    let time = read_axis_role(&mut lane, "time", true)?;
+                    crate::data::source::push_source(&mut specs, (key, time))?;
+                }
+                if specs.is_empty() {
+                    return Err(invalid("eventplot_sets requires at least one lane"));
+                }
+                Box::new(move |resolver| {
+                    let parts = crate::data::source::collect_source(specs.into_iter().map(
+                        |(key, (time, kind, duration))| {
+                            resolver.with_nested_layer(|r| {
+                                Ok((key, resolve_axis(&time, &kind, duration, r)?))
+                            })
+                        },
+                    ))?;
+                    PlotInput::eventplot_sets(parts)
+                })
+            };
+            Ok(Box::new(move |resolver| {
+                let mut input = build(resolver)?;
+                let PlotInput::Eventplot {
+                    layout,
+                    line_offsets,
+                    line_lengths,
+                    ..
+                } = &mut input
+                else {
+                    return Err(invalid("expected eventplot input"));
+                };
+                let count = layout.lane_count()?;
+                if let Some(axis) = offsets {
+                    let values = axis.resolve(resolver)?;
+                    crate::input::events::validate_line_offsets(&values, count)?;
+                    *line_offsets = Some(values);
+                }
+                if let Some(axis) = lengths {
+                    let values = axis.resolve(resolver)?;
+                    crate::input::events::validate_line_lengths(&values, count)?;
+                    *line_lengths = Some(values);
+                }
+                Ok(input)
+            }))
+        }
+        (PlotKind::Timeline, "endpoints" | "durations") => {
+            let mut rows = group!()?;
+            let (start, start_type, start_dur) = read_axis_role(&mut rows, "start", false)?;
+            let second_name = if mode == "endpoints" {
+                "end"
+            } else {
+                "duration"
+            };
+            let (second, second_type, second_dur) = read_axis_role(&mut rows, second_name, false)?;
+            if mode == "durations" && !matches!(second_type.as_str(), "numeric" | "duration") {
+                return Err(invalid(
+                    "timeline duration requires numeric or duration values",
+                ));
+            }
+            let lane = rows.optional("lane", Category)?;
+            let lane_lower = optional_axis_role(&mut rows, "lane_lower", false)?;
+            let lane_height = optional_axis_role(&mut rows, "lane_height", true)?;
+            if lane_lower.is_some() != lane_height.is_some() {
+                return Err(invalid(
+                    "timeline lane_lower and lane_height must be supplied together as a pair",
+                ));
+            }
+            if lane.is_some() && lane_lower.is_some() {
+                return Err(invalid(
+                    "timeline categorical lane and per-span lane_lower/lane_height are mutually exclusive",
+                ));
+            }
+            let is_endpoints = mode == "endpoints";
+            Ok(Box::new(move |resolver| {
+                let start = resolve_axis(&start, &start_type, start_dur, resolver)?;
+                let second = resolve_axis(&second, &second_type, second_dur, resolver)?;
+                let span = if is_endpoints {
+                    crate::input::timeline::TimelineSpanInput::End(second)
+                } else {
+                    crate::input::timeline::TimelineSpanInput::Duration(second)
+                };
+                crate::input::timeline::validate_span_input(&start, &span)?;
+                let lanes = lane.map(|l| l.category(resolver)).transpose()?;
+                let lane_extent = match (lane_lower, lane_height) {
+                    (Some((lo_req, lo_kind, lo_dur)), Some((ht_req, ht_kind, ht_dur))) => {
+                        let lower = resolve_axis(&lo_req, &lo_kind, lo_dur, resolver)?;
+                        let height = resolve_axis(&ht_req, &ht_kind, ht_dur, resolver)?;
+                        Some(crate::input::timeline::TimelineLaneExtent { lower, height })
+                    }
+                    _ => None,
+                };
+                crate::input::timeline::validate_lane_placement(
+                    start.len(),
+                    lanes.as_ref(),
+                    lane_extent.as_ref(),
+                    crate::plots::TimelineOverlap::Overlay,
+                )?;
+                Ok(PlotInput::Timeline {
+                    start,
+                    span,
+                    lanes,
+                    lane_extent,
+                    overlap: crate::plots::TimelineOverlap::Overlay,
                 })
             }))
         }
@@ -567,7 +1043,38 @@ pub(crate) fn read(
                 Ok(PlotInput::PointInterval {
                     category: category.bind(resolver)?,
                     estimate: estimate.numeric(resolver)?,
-                    bounds: numeric_bounds(&lower, &upper, resolver)?,
+                    bounds: crate::input::SuppliedIntervals::Single(numeric_bounds(
+                        &lower, &upper, resolver,
+                    )?),
+                })
+            }))
+        }
+        (PlotKind::PointInterval, "interval_levels") => {
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let estimate = group.required("estimate", Numeric)?;
+            let iv_item = group
+                .fields
+                .get("intervals")
+                .ok_or_else(|| invalid(format!("{prefix}.intervals: required table")))?
+                .clone();
+            let group_binding = group.binding().map(str::to_owned);
+            drop(group);
+            let intervals = crate::recipe::interval_bands::parse(
+                &iv_item,
+                &format!("{prefix}.intervals"),
+                &domain,
+                group_binding.as_deref(),
+                requirements,
+            )?;
+            Ok(Box::new(move |resolver| {
+                let cat = category.bind(resolver)?;
+                let est = estimate.numeric(resolver)?;
+                let bands = intervals.resolve(resolver, &[("category", cat.values().clone())])?;
+                Ok(PlotInput::PointInterval {
+                    category: cat,
+                    estimate: est,
+                    bounds: crate::input::SuppliedIntervals::Levels(bands),
                 })
             }))
         }
@@ -842,7 +1349,19 @@ pub(crate) fn read(
         (PlotKind::Histogram, "geometry") => {
             read_histogram_geometry(item, &prefix, fallback, requirements)
         }
-        (PlotKind::Violin, "curves") => read_violin_curves(item, &prefix, fallback, requirements),
+        (PlotKind::Boxplot, "summary") => {
+            read_boxplot_summary(item, &prefix, fallback, requirements)
+        }
+        (PlotKind::Boxenplot, "summary") => {
+            read_boxenplot_summary(item, &prefix, fallback, requirements)
+        }
+        (PlotKind::Boxenplot, "flat") => read_boxenplot_flat(item, &prefix, fallback, requirements),
+        (PlotKind::Violin, "curves") => {
+            read_density_profiles(item, &prefix, fallback, requirements, false)
+        }
+        (PlotKind::Ridgeline, "curves") => {
+            read_density_profiles(item, &prefix, fallback, requirements, true)
+        }
         (PlotKind::Raincloud, "geometry") => {
             read_raincloud_geometry(item, &prefix, fallback, requirements)
         }
@@ -1406,7 +1925,35 @@ fn read_raincloud_components(
     clippy::too_many_lines,
     reason = "exhaustively extract the native input variants without a second input model"
 )]
-pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> Result<Value> {
+pub(crate) fn capture(
+    input: &PlotInput,
+    context: &mut Capture,
+    path: &str,
+    errorbar_source_units: [Option<&crate::units::Unit>; 2],
+) -> Result<Value> {
+    if let Some(sets) = input.sample_sets() {
+        let mut entries = toml_edit::Array::new();
+        for (i, set) in sets.iter().enumerate() {
+            crate::recipe::capture::check_portable_key(&set.key)?;
+            let mut row = InlineTable::new();
+            let prefix = format!("{path}.input.sample_sets[{i}]");
+            row.insert("level", set.key.encode());
+            row.insert(
+                "values",
+                context.numeric(&set.values, "values", &format!("{prefix}.values"))?,
+            );
+            if let Some(w) = &set.weights {
+                row.insert(
+                    "weights",
+                    context.numeric(w, "weights", &format!("{prefix}.weights"))?,
+                );
+            }
+            entries.push(row);
+        }
+        let mut outer = InlineTable::new();
+        outer.insert("sample_sets", entries.into());
+        return Ok(outer.into());
+    }
     if let Some(value) = collection::capture(input, context, path)? {
         return Ok(value);
     }
@@ -1457,7 +2004,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         };
     }
     match input {
-        PlotInput::Scatter { x, y } => {
+        PlotInput::Scatter { x, y, .. } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
             capture_axis(y, "y", "y_type", &mut fields, context, path)?;
             Ok(group_record("xy", fields))
@@ -1508,12 +2055,27 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 Ok(group_record("edges", fields))
             }
         }
-        PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
+        PlotInput::Boxplot {
+            category, value, ..
+        }
+        | PlotInput::Boxenplot { category, value }
+        | PlotInput::Violin {
+            category, value, ..
+        }
+        | PlotInput::Ridgeline { category, value } => {
             put_position!("samples", category);
             put!("samples", "value", value, numeric);
             Ok(group_record("samples", fields))
         }
-        PlotInput::ViolinCurves { profiles, .. } => capture_violin_curves(profiles, context, path),
+        PlotInput::BoxplotSummary { summary, .. } => {
+            capture_boxplot_summary(summary, context, path)
+        }
+        PlotInput::BoxenplotSummary { summary, .. } => {
+            capture_boxenplot_summary(summary, context, path)
+        }
+        PlotInput::ViolinCurves { profiles, .. } | PlotInput::RidgelineCurves { profiles, .. } => {
+            capture_density_profiles(profiles, context, path)
+        }
         PlotInput::Heatmap { x, y, fill } => {
             group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
         }
@@ -1531,6 +2093,15 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             put!("estimates", "value", value, numeric);
             put!("estimates", "series", series, category);
             Ok(group_record("estimates", fields))
+        }
+        PlotInput::Line {
+            x: AxisValues::Numeric(x),
+            y: AxisValues::Numeric(y),
+        } if x.get_source().generation() == Some(crate::data::BindingGeneration::RowPosition)
+            && x.vector_source().is_identity()
+            && x.len() == y.len() =>
+        {
+            group!("indexed_vector", y:y=>numeric)
         }
         PlotInput::Line { x, y } | PlotInput::Trajectory { x, y, .. } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
@@ -1570,7 +2141,24 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
             Ok(group_record("samples", fields))
         }
-        PlotInput::LinePath { x, y, group } => {
+        PlotInput::LinePath {
+            layout: crate::input::series::PathLayout::Series(parts),
+            ..
+        } => {
+            let mut entries = toml_edit::Array::new();
+            for (i, (key, x, y)) in parts.iter().enumerate() {
+                crate::recipe::capture::check_portable_key(key)?;
+                let prefix = format!("{path}.input.series[{i}]");
+                let mut row = InlineTable::new();
+                row.insert("level", key.encode());
+                capture_axis_at(x, "x", "x_type", &format!("{prefix}.x"), &mut row, context)?;
+                capture_axis_at(y, "y", "y_type", &format!("{prefix}.y"), &mut row, context)?;
+                entries.push(row);
+            }
+            fields.insert("series", entries.into());
+            Ok(fields.into())
+        }
+        PlotInput::LinePath { x, y, group, .. } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
             capture_axis(y, "y", "y_type", &mut fields, context, path)?;
             if let Some(group) = group {
@@ -1593,16 +2181,284 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             put!("records", "value", value, numeric);
             Ok(group_record("records", fields))
         }
+        PlotInput::Area { x, value } => {
+            let field_path = format!("{path}.input.records.x");
+            capture_axis_at(x, "x", "x_type", &field_path, &mut fields, context)?;
+            put!("records", "value", value, numeric);
+            Ok(group_record("records", fields))
+        }
+        PlotInput::Ribbon {
+            x,
+            lower,
+            upper,
+            mask,
+        } => {
+            let field_path = format!("{path}.input.records.x");
+            capture_axis_at(x, "x", "x_type", &field_path, &mut fields, context)?;
+            put!("records", "lower", lower, numeric);
+            put!("records", "upper", upper, numeric);
+            if let Some(mask) = mask {
+                put!("records", "where", mask, boolean);
+            }
+            Ok(group_record("records", fields))
+        }
+        PlotInput::FillBetween {
+            x,
+            first,
+            second,
+            condition,
+        } => {
+            let field_path = format!("{path}.input.records.x");
+            capture_axis_at(x, "x", "x_type", &field_path, &mut fields, context)?;
+            put!("records", "first", first, numeric);
+            put!("records", "second", second, numeric);
+            if let Some(crate::plots::FillCondition::Mask(mask)) = condition {
+                put!("records", "where", mask, boolean);
+            }
+            Ok(group_record("records", fields))
+        }
+        PlotInput::Errorbar { x, y, arms } => {
+            let base = format!("{path}.input.records");
+            capture_axis_at(x, "x", "x_type", &format!("{base}.x"), &mut fields, context)?;
+            capture_axis_at(y, "y", "y_type", &format!("{base}.y"), &mut fields, context)?;
+            if let Some(x_err) = arms.get_x() {
+                fields.insert(
+                    "x_error",
+                    errorbar::capture_range_errors(
+                        x_err,
+                        "x_error",
+                        &base,
+                        errorbar_source_units[0],
+                        context,
+                    )?,
+                );
+            }
+            if let Some(y_err) = arms.get_y() {
+                fields.insert(
+                    "y_error",
+                    errorbar::capture_range_errors(
+                        y_err,
+                        "y_error",
+                        &base,
+                        errorbar_source_units[1],
+                        context,
+                    )?,
+                );
+            }
+            Ok(group_record("records", fields))
+        }
+        PlotInput::Strip {
+            category, value, ..
+        } => {
+            let field_path = format!("{path}.input.records.category");
+            capture_axis_at(
+                category.values(),
+                "category",
+                "category_type",
+                &field_path,
+                &mut fields,
+                context,
+            )?;
+            put!("records", "value", value, numeric);
+            Ok(group_record("records", fields))
+        }
+        PlotInput::Rugplot { values, .. } => {
+            let field_path = format!("{path}.input.values.value");
+            capture_axis_at(
+                values,
+                "value",
+                "value_type",
+                &field_path,
+                &mut fields,
+                context,
+            )?;
+            Ok(group_record("values", fields))
+        }
+        PlotInput::Dotplot(input) => match input {
+            crate::input::dotplot::DotplotInput::Samples { values, weights } => {
+                put!("samples", "value", values, numeric);
+                if let Some(w) = weights {
+                    match w {
+                        crate::stats::FitWeights::Numeric(v) => {
+                            put!("samples", "weights", v, numeric);
+                            fields.insert("weight_kind", Value::from("case"));
+                        }
+                        crate::stats::FitWeights::Frequency(v) => {
+                            put!("samples", "weights", v, integer);
+                            fields.insert("weight_kind", Value::from("frequency"));
+                        }
+                    }
+                }
+                Ok(group_record("samples", fields))
+            }
+            crate::input::dotplot::DotplotInput::BinCenters { centers, counts } => {
+                put!("bins", "centers", centers, numeric);
+                put!("bins", "counts", counts, integer);
+                Ok(group_record("bins", fields))
+            }
+            crate::input::dotplot::DotplotInput::BinEdges { edges, counts } => {
+                put!("bin_edges", "edges", edges, numeric);
+                put!("bin_edges", "counts", counts, integer);
+                Ok(group_record("bin_edges", fields))
+            }
+            crate::input::dotplot::DotplotInput::Quantiles {
+                probabilities,
+                values,
+            } => {
+                put!(
+                    "quantiles",
+                    "quantile_probabilities",
+                    probabilities,
+                    numeric
+                );
+                put!("quantiles", "quantile_values", values, numeric);
+                Ok(group_record("quantiles", fields))
+            }
+        },
+        PlotInput::Eventplot {
+            times,
+            layout,
+            line_offsets,
+            line_lengths,
+            ..
+        } => {
+            let mode = match layout {
+                crate::input::events::EventLayout::Rows { lanes } => {
+                    let time_path = format!("{path}.input.events.time");
+                    capture_axis_at(times, "time", "time_type", &time_path, &mut fields, context)?;
+                    if let Some(lanes) = lanes {
+                        put!("events", "lane", lanes, category);
+                    }
+                    "events"
+                }
+                crate::input::events::EventLayout::Sets { sets, .. } => {
+                    let mut lanes = toml_edit::Array::new();
+                    for (i, set) in sets.iter().enumerate() {
+                        crate::recipe::capture::check_portable_key(&set.key)?;
+                        let mut row = InlineTable::new();
+                        row.insert("level", set.key.encode());
+                        let time_path = format!("{path}.input.sets.lanes[{i}].time");
+                        capture_axis_at(
+                            &set.times,
+                            "time",
+                            "time_type",
+                            &time_path,
+                            &mut row,
+                            context,
+                        )?;
+                        lanes.push(row);
+                    }
+                    fields.insert("lanes", lanes.into());
+                    "sets"
+                }
+            };
+            for (name, axis) in [
+                ("line_offsets", line_offsets),
+                ("line_lengths", line_lengths),
+            ] {
+                if let Some(values) = axis {
+                    let input_path = format!("{path}.input.{mode}.{name}");
+                    capture_axis_at(
+                        values,
+                        name,
+                        &format!("{name}_type"),
+                        &input_path,
+                        &mut fields,
+                        context,
+                    )?;
+                }
+            }
+            Ok(group_record(mode, fields))
+        }
+        PlotInput::Timeline {
+            start,
+            span,
+            lanes,
+            lane_extent,
+            ..
+        } => {
+            let mode = match span {
+                crate::input::timeline::TimelineSpanInput::End(_) => "endpoints",
+                crate::input::timeline::TimelineSpanInput::Duration(_) => "durations",
+            };
+            let start_path = format!("{path}.input.{mode}.start");
+            capture_axis_at(
+                start,
+                "start",
+                "start_type",
+                &start_path,
+                &mut fields,
+                context,
+            )?;
+            match span {
+                crate::input::timeline::TimelineSpanInput::End(end) => {
+                    let end_path = format!("{path}.input.{mode}.end");
+                    capture_axis_at(end, "end", "end_type", &end_path, &mut fields, context)?;
+                }
+                crate::input::timeline::TimelineSpanInput::Duration(duration) => {
+                    let dur_path = format!("{path}.input.{mode}.duration");
+                    capture_axis_at(
+                        duration,
+                        "duration",
+                        "duration_type",
+                        &dur_path,
+                        &mut fields,
+                        context,
+                    )?;
+                }
+            }
+            if let Some(lanes) = lanes {
+                put!(mode, "lane", lanes, category);
+            }
+            if let Some(extent) = lane_extent {
+                let lo_path = format!("{path}.input.{mode}.lane_lower");
+                capture_axis_at(
+                    &extent.lower,
+                    "lane_lower",
+                    "lane_lower_type",
+                    &lo_path,
+                    &mut fields,
+                    context,
+                )?;
+                let ht_path = format!("{path}.input.{mode}.lane_height");
+                capture_axis_at(
+                    &extent.height,
+                    "lane_height",
+                    "lane_height_type",
+                    &ht_path,
+                    &mut fields,
+                    context,
+                )?;
+            }
+            Ok(group_record(mode, fields))
+        }
         PlotInput::PointInterval {
             category,
             estimate,
             bounds,
-        } => {
-            put_position!("intervals", category);
-            put!("intervals", "estimate", estimate, numeric);
-            put_bounds!("intervals", bounds);
-            Ok(group_record("intervals", fields))
-        }
+        } => match bounds {
+            crate::input::SuppliedIntervals::Single(bounds) => {
+                put_position!("intervals", category);
+                put!("intervals", "estimate", estimate, numeric);
+                put_bounds!("intervals", bounds);
+                Ok(group_record("intervals", fields))
+            }
+            crate::input::SuppliedIntervals::Levels(bands) => {
+                bands.validate_center_keys(std::slice::from_ref(category.values()))?;
+                put_position!("interval_levels", category);
+                put!("interval_levels", "estimate", estimate, numeric);
+                fields.insert(
+                    "intervals",
+                    crate::recipe::interval_bands::capture(
+                        bands,
+                        &["category"],
+                        &format!("{path}.input.interval_levels.intervals"),
+                        context,
+                    )?,
+                );
+                Ok(group_record("interval_levels", fields))
+            }
+        },
         PlotInput::Forest {
             term,
             estimate,
@@ -1879,6 +2735,8 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
         },
         PlotInput::Table(data) => super::table::capture_input(data, context, path),
+        PlotInput::LineFunction(input) => function::capture_line(input, context, path),
+        PlotInput::LinePathFunction(input) => function::capture_line_path(input, context, path),
         PlotInput::Drawing => Ok(group_record("blank", fields)),
     }
 }
@@ -2100,6 +2958,61 @@ pub(crate) fn read_duration_unit(
     }
 }
 
+// The track table is independent of the observation rows even when k == n.
+struct EventAxis {
+    binding: BindingRequirement,
+    kind: String,
+    duration: crate::data::DurationUnit,
+}
+
+impl EventAxis {
+    fn optional(group: &mut Group<'_, '_>, name: &str) -> Result<Option<Self>> {
+        if !group.fields.contains_key(name) {
+            for suffix in ["type", "duration_unit", "cf_time"] {
+                if group.fields.contains_key(&format!("{name}_{suffix}")) {
+                    return Err(invalid(format!("{name}_{suffix} requires {name}")));
+                }
+            }
+            return Ok(None);
+        }
+        let (binding, kind, duration) = read_axis_role(group, name, false)?;
+        if name == "line_lengths" && !matches!(kind.as_str(), "numeric" | "duration") {
+            return Err(invalid("line_lengths requires numeric or duration values"));
+        }
+        Ok(Some(Self {
+            binding,
+            kind,
+            duration,
+        }))
+    }
+
+    fn resolve(self, resolver: &mut Resolver<'_>) -> Result<AxisValues> {
+        resolver.with_nested_layer(|r| resolve_axis(&self.binding, &self.kind, self.duration, r))
+    }
+}
+
+fn optional_axis_role(
+    group: &mut Group<'_, '_>,
+    name: &str,
+    delta_only: bool,
+) -> Result<Option<(BindingRequirement, String, crate::data::DurationUnit)>> {
+    if !group.fields.contains_key(name) {
+        for suffix in ["type", "duration_unit", "cf_time"] {
+            if group.fields.contains_key(&format!("{name}_{suffix}")) {
+                return Err(invalid(format!("{name}_{suffix} requires {name}")));
+            }
+        }
+        return Ok(None);
+    }
+    let (binding, kind, duration) = read_axis_role(group, name, false)?;
+    if delta_only && !matches!(kind.as_str(), "numeric" | "duration") {
+        return Err(invalid(format!(
+            "{name} requires numeric or duration values"
+        )));
+    }
+    Ok(Some((binding, kind, duration)))
+}
+
 fn read_axis_role(
     group: &mut Group<'_, '_>,
     name: &str,
@@ -2246,82 +3159,604 @@ fn capture_axis(
     capture_axis_at(axis, name, type_field, &field_path, fields, context)
 }
 
-struct ProfileKeyRefs {
-    category: position::Position,
-    series: Option<BindingRequirement>,
-    facet_row: Option<BindingRequirement>,
-    facet_column: Option<BindingRequirement>,
+/// Observations and outliers have their own keys, values and optional original row IDs.
+struct ObservationRefs {
+    keys: ProfileKeyRefs,
+    values: BindingRequirement,
+    ids: Option<BindingRequirement>,
 }
 
-impl ProfileKeyRefs {
-    fn read(group: &mut Group<'_, '_>) -> Result<Self> {
-        let category = position::Position::read(group, false)?;
-        let series = group.optional("series", BindingValueType::Category)?;
-        let facet_row = group.optional("facet_row", BindingValueType::Category)?;
-        let facet_column = group.optional("facet_column", BindingValueType::Category)?;
-        Ok(Self {
-            category,
-            series,
-            facet_row,
-            facet_column,
-        })
+impl ObservationRefs {
+    fn read(
+        name: &str,
+        fields: &dyn toml_edit::TableLike,
+        path: &str,
+        fallback: Option<&str>,
+        requirements: &mut Vec<BindingRequirement>,
+    ) -> Result<Option<Self>> {
+        let Some(sub) = fields.get(name) else {
+            return Ok(None);
+        };
+
+        let mut og = Group::new(
+            sub,
+            &grammar::names(modes::GROUPED_OBSERVATIONS),
+            format!("{path}.{name}"),
+            format!("{path}.{name}.rows"),
+            fallback,
+            requirements,
+        )?;
+        Ok(Some(Self {
+            keys: ProfileKeyRefs::read(&mut og)?,
+            values: og.required("value", Numeric)?,
+            ids: og.optional("source_rows", BindingValueType::RecordId)?,
+        }))
     }
 
-    fn resolve(&self, resolver: &mut Resolver<'_>) -> Result<(AxisValues, crate::data::GroupKeys)> {
-        let cat = self.category.resolve(resolver)?;
-        let ser = self
-            .series
+    fn resolve(
+        &self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<(
+        crate::data::GroupKeys,
+        crate::NumericValues,
+        Option<crate::data::SourceRows>,
+    )> {
+        let keys = self.keys.resolve(resolver)?;
+        let values = self.values.numeric(resolver)?;
+        let ids = self
+            .ids
             .as_ref()
-            .map(|r| r.category(resolver))
+            .map(|r| r.source_rows(resolver))
             .transpose()?;
-        let fr = self
-            .facet_row
-            .as_ref()
-            .map(|r| r.category(resolver))
-            .transpose()?;
-        let fc = self
-            .facet_column
-            .as_ref()
-            .map(|r| r.category(resolver))
-            .transpose()?;
-        let keys = build_profile_group_keys(cat.clone(), ser, fr, fc)?;
-        Ok((cat, keys))
+        Ok((keys, values, ids))
     }
 }
 
-fn build_profile_group_keys(
-    category: AxisValues,
-    series: Option<crate::CategoryValues>,
-    facet_row: Option<crate::CategoryValues>,
-    facet_column: Option<crate::CategoryValues>,
-) -> Result<crate::data::GroupKeys> {
-    let cat_dim = crate::data::GroupDimensionRef::Named(crate::data::RawKey::from(category.name()));
-    let mut dims = vec![cat_dim];
-    let mut cols = vec![category];
-    if let Some(s) = series {
-        dims.push(crate::data::GroupDimension::Series.into());
-        cols.push(AxisValues::Category(s));
+fn capture_observations(
+    name: &str,
+    obs: &crate::data::GroupedObservations,
+    prefix: &str,
+    outer: &mut InlineTable,
+    context: &mut Capture,
+) -> Result<()> {
+    let path = format!("{prefix}.{name}");
+    let mut fields = InlineTable::new();
+    capture_profile_keys(obs.groups(), &path, &mut fields, context)?;
+    fields.insert(
+        "value",
+        context.numeric(obs.values(), "value", &format!("{path}.value"))?,
+    );
+    if let Some(rows) = obs.source_rows() {
+        fields.insert(
+            "source_rows",
+            context.rows(
+                rows,
+                if name == "outliers" {
+                    "outlier_ids"
+                } else {
+                    "observation_ids"
+                },
+                &format!("{path}.source_rows"),
+            )?,
+        );
     }
-    if let Some(r) = facet_row {
-        dims.push(crate::data::GroupDimension::FacetRow.into());
-        cols.push(AxisValues::Category(r));
-    }
-    if let Some(c) = facet_column {
-        dims.push(crate::data::GroupDimension::FacetColumn.into());
-        cols.push(AxisValues::Category(c));
-    }
-    crate::data::GroupKeys::new(dims, cols)
+    outer.insert(name, Value::InlineTable(fields));
+    Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "reads independent curve and auxiliary domains in one declarative pass"
-)]
-fn read_violin_curves(
+fn read_summary_columns(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
+    outliers_spec: Option<ObservationRefs>,
+) -> Result<impl Fn(&mut Resolver<'_>) -> Result<crate::plots::BoxSummary> + 'static> {
+    use BindingValueType::Numeric;
+    let mut g = Group::new(
+        item,
+        &grammar::names(modes::BOXPLOT_SUMMARY_GROUPS),
+        path.to_owned(),
+        format!("{path}.rows"),
+        fallback,
+        requirements,
+    )?;
+    let summary_keys = ProfileKeyRefs::read(&mut g)?;
+    let q1 = g.required("q1", Numeric)?;
+    let median = g.required("median", Numeric)?;
+    let q3 = g.required("q3", Numeric)?;
+    let low = g.required("low", Numeric)?;
+    let high = g.required("high", Numeric)?;
+    let mean = g.optional("mean", Numeric)?;
+    let notch_lo = g.optional("notch_lower", Numeric)?;
+    let notch_hi = g.optional("notch_upper", Numeric)?;
+    if notch_lo.is_some() != notch_hi.is_some() {
+        return Err(invalid(
+            "notch_lower and notch_upper must be supplied together",
+        ));
+    }
+    let fence_lo = g.optional("lower_fence", Numeric)?;
+    let fence_hi = g.optional("upper_fence", Numeric)?;
+    if fence_lo.is_some() != fence_hi.is_some() {
+        return Err(invalid(
+            "lower_fence and upper_fence must be supplied together",
+        ));
+    }
+
+    Ok(move |resolver: &mut Resolver<'_>| {
+        let keys = summary_keys.resolve(resolver)?;
+        let mut summary = crate::plots::BoxSummary::from_groups(
+            keys,
+            q1.numeric(resolver)?,
+            median.numeric(resolver)?,
+            q3.numeric(resolver)?,
+            low.numeric(resolver)?,
+            high.numeric(resolver)?,
+        )?;
+        if let Some(m) = &mean {
+            summary = summary.means(m.numeric(resolver)?)?;
+        }
+        if let (Some(nlo), Some(nhi)) = (&notch_lo, &notch_hi) {
+            summary = summary.notches(nlo.numeric(resolver)?, nhi.numeric(resolver)?)?;
+        }
+        if let (Some(flo), Some(fhi)) = (&fence_lo, &fence_hi) {
+            summary = summary.fences(flo.numeric(resolver)?, fhi.numeric(resolver)?)?;
+        }
+        if let Some(outliers) = &outliers_spec {
+            let (keys, values, ids) = outliers.resolve(resolver)?;
+            summary = summary.outliers_with_source_rows(keys, values, ids)?;
+        }
+        Ok(summary)
+    })
+}
+
+fn read_boxplot_summary(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    let fields = grammar::record_fields(item, modes::BOXPLOT_SUMMARY)?;
+    let outliers = ObservationRefs::read("outliers", fields, path, fallback, requirements)?;
+    let summary = read_summary_columns(
+        required(fields, "summary")?,
+        &format!("{path}.summary"),
+        fallback,
+        requirements,
+        outliers,
+    )?;
+    Ok(Box::new(move |resolver| {
+        Ok(PlotInput::boxplot_summary(summary(resolver)?))
+    }))
+}
+
+fn capture_summary_columns(
+    summary: &crate::plots::BoxSummary,
+    context: &mut Capture,
+    prefix: &str,
+    name: &str,
+    outer: &mut InlineTable,
+) -> Result<()> {
+    let mut sub = InlineTable::new();
+    let p = format!("{prefix}.{name}");
+    capture_profile_keys(summary.groups(), &p, &mut sub, context)?;
+    for (name, col) in [
+        ("q1", summary.q1()),
+        ("median", summary.median()),
+        ("q3", summary.q3()),
+        ("low", summary.low()),
+        ("high", summary.high()),
+    ] {
+        sub.insert(name, context.numeric(col, name, &format!("{p}.{name}"))?);
+    }
+    if let Some(mean) = summary.get_means() {
+        sub.insert("mean", context.numeric(mean, "mean", &format!("{p}.mean"))?);
+    }
+    if let Some(notches) = summary.get_notches() {
+        sub.insert(
+            "notch_lower",
+            context.numeric(notches.lower(), "notch_lower", &format!("{p}.notch_lower"))?,
+        );
+        sub.insert(
+            "notch_upper",
+            context.numeric(notches.upper(), "notch_upper", &format!("{p}.notch_upper"))?,
+        );
+    }
+    if let Some(fences) = summary.get_fences() {
+        sub.insert(
+            "lower_fence",
+            context.numeric(fences.lower(), "lower_fence", &format!("{p}.lower_fence"))?,
+        );
+        sub.insert(
+            "upper_fence",
+            context.numeric(fences.upper(), "upper_fence", &format!("{p}.upper_fence"))?,
+        );
+    }
+    outer.insert(name, Value::InlineTable(sub));
+
+    if let Some(obs) = summary.get_outliers() {
+        capture_observations("outliers", obs, prefix, outer, context)?;
+    }
+
+    Ok(())
+}
+
+fn capture_boxplot_summary(
+    summary: &crate::plots::BoxSummary,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let mut outer = InlineTable::new();
+    capture_summary_columns(
+        summary,
+        context,
+        &format!("{path}.input.summary"),
+        "summary",
+        &mut outer,
+    )?;
+    Ok(group_record("summary", outer))
+}
+
+fn parse_boxenplot_levels(
+    expected_len: usize,
+    lp_col: &crate::NumericValues,
+    up_col: &crate::NumericValues,
+    lower_col: &crate::NumericValues,
+    upper_col: &crate::NumericValues,
+    level_key_col: Option<&crate::CategoryValues>,
+    context: &str,
+) -> Result<Vec<crate::plots::LetterLevel>> {
+    lp_col.check_probability_unit(&format!("{context}: lower_probability"))?;
+    up_col.check_probability_unit(&format!("{context}: upper_probability"))?;
+
+    if lp_col.len() != expected_len
+        || up_col.len() != expected_len
+        || lower_col.len() != expected_len
+        || upper_col.len() != expected_len
+    {
+        return Err(crate::Error::Data(
+            format!(
+                "{context}: layer column lengths must match group count ({expected_len}): \
+                 lower_probability={}, upper_probability={}, lower={}, upper={}",
+                lp_col.len(),
+                up_col.len(),
+                lower_col.len(),
+                upper_col.len()
+            )
+            .into(),
+        ));
+    }
+    if let Some(lk) = level_key_col {
+        if lk.len() != expected_len {
+            return Err(crate::Error::Data(
+                format!(
+                    "{context}: level_key length ({}) differs from layer row count ({expected_len})",
+                    lk.len()
+                )
+                .into(),
+            ));
+        }
+    }
+
+    let mut levels = Vec::new();
+    crate::data::source::reserve_source(&mut levels, expected_len)?;
+    for idx in 0..expected_len {
+        if idx % 1024 == 0 {
+            crate::operation::checkpoint()?;
+        }
+        let p_lo = lp_col.get(idx).flatten().ok_or_else(|| {
+            crate::Error::Data(format!("{context}: missing lower_probability at row {idx}").into())
+        })?;
+        let p_hi = up_col.get(idx).flatten().ok_or_else(|| {
+            crate::Error::Data(format!("{context}: missing upper_probability at row {idx}").into())
+        })?;
+        let lv = if let Some(raw_key) = level_key_col.and_then(|lk| lk.key_at(idx)) {
+            crate::plots::LetterLevel::keyed(raw_key, p_lo, p_hi)?
+        } else {
+            crate::plots::LetterLevel::probabilities(p_lo, p_hi)?
+        };
+        levels.push(lv);
+    }
+    Ok(levels)
+}
+
+fn capture_boxenplot_levels(
+    layers: &crate::plots::LetterValueLayers,
+    prefix: &str,
+    fields: &mut InlineTable,
+    context: &mut Capture,
+) -> Result<()> {
+    let is_default_prob_key = |lv: &crate::plots::LetterLevel| {
+        lv.key()
+            == &crate::data::RawKey::Tuple(vec![
+                crate::data::RawKey::Float(lv.lower_probability()),
+                crate::data::RawKey::Float(lv.upper_probability()),
+            ])
+    };
+    let has_custom_keys = layers.levels().iter().any(|lv| !is_default_prob_key(lv));
+    if has_custom_keys {
+        let key_opts: Vec<Option<String>> = layers
+            .levels()
+            .iter()
+            .map(|lv| {
+                (!is_default_prob_key(lv)).then(|| crate::labels::format_raw_key_display(lv.key()))
+            })
+            .collect();
+        let lk_cat = crate::CategoryValues::nullable("level_key", key_opts)?;
+        fields.insert(
+            "level_key",
+            context.category(&lk_cat, "level_key", &format!("{prefix}.level_key"))?,
+        );
+    }
+    let lp_col = crate::NumericValues::new(
+        "lower_probability",
+        layers
+            .levels()
+            .iter()
+            .map(crate::plots::LetterLevel::lower_probability),
+    );
+    let up_col = crate::NumericValues::new(
+        "upper_probability",
+        layers
+            .levels()
+            .iter()
+            .map(crate::plots::LetterLevel::upper_probability),
+    );
+    fields.insert(
+        "lower_probability",
+        context.numeric(
+            &lp_col,
+            "lower_probability",
+            &format!("{prefix}.lower_probability"),
+        )?,
+    );
+    fields.insert(
+        "upper_probability",
+        context.numeric(
+            &up_col,
+            "upper_probability",
+            &format!("{prefix}.upper_probability"),
+        )?,
+    );
+    fields.insert(
+        "lower",
+        context.numeric(layers.lower(), "lower", &format!("{prefix}.lower"))?,
+    );
+    fields.insert(
+        "upper",
+        context.numeric(layers.upper(), "upper", &format!("{prefix}.upper"))?,
+    );
+    Ok(())
+}
+
+fn read_boxenplot_summary(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    use BindingValueType::{Category, Numeric};
+    let fields = grammar::record_fields(item, modes::BOXENPLOT_SUMMARY)?;
+
+    let mut cg = Group::new(
+        required(fields, "centers")?,
+        &grammar::names(modes::BOXENPLOT_SUMMARY_CENTERS),
+        format!("{path}.centers"),
+        format!("{path}.centers.rows"),
+        fallback,
+        requirements,
+    )?;
+    let center_keys = ProfileKeyRefs::read(&mut cg)?;
+    let median = cg.required("median", Numeric)?;
+
+    let mut lg = Group::new(
+        required(fields, "layers")?,
+        &grammar::names(modes::BOXENPLOT_SUMMARY_LAYERS),
+        format!("{path}.layers"),
+        format!("{path}.layers.rows"),
+        fallback,
+        requirements,
+    )?;
+    let layer_keys = ProfileKeyRefs::read(&mut lg)?;
+    let level_key = lg.optional("level_key", Category)?;
+    let lower_prob = lg.required("lower_probability", Numeric)?;
+    let upper_prob = lg.required("upper_probability", Numeric)?;
+    let lower = lg.required("lower", Numeric)?;
+    let upper = lg.required("upper", Numeric)?;
+
+    let outliers_spec = ObservationRefs::read("outliers", fields, path, fallback, requirements)?;
+
+    Ok(Box::new(move |resolver| {
+        let c_keys = center_keys.resolve(resolver)?;
+        let med_col = median.numeric(resolver)?;
+        let l_keys = layer_keys.resolve(resolver)?;
+        let lp_col = lower_prob.numeric(resolver)?;
+        let up_col = upper_prob.numeric(resolver)?;
+        let lower_col = lower.numeric(resolver)?;
+        let upper_col = upper.numeric(resolver)?;
+        let level_key_col = level_key
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+
+        let levels = parse_boxenplot_levels(
+            l_keys.len(),
+            &lp_col,
+            &up_col,
+            &lower_col,
+            &upper_col,
+            level_key_col.as_ref(),
+            "boxenplot summary recipe",
+        )?;
+
+        let mut summary = crate::plots::LetterValues::from_layers(
+            c_keys, med_col, l_keys, levels, lower_col, upper_col,
+        )?;
+        if let Some(outliers) = &outliers_spec {
+            let (keys, values, ids) = outliers.resolve(resolver)?;
+            summary = summary.outliers_with_source_rows(keys, values, ids)?;
+        }
+        Ok(PlotInput::boxenplot_summary(summary))
+    }))
+}
+
+fn read_boxenplot_flat(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    use BindingValueType::{Category, Numeric};
+    let fields = grammar::record_fields(item, modes::BOXENPLOT_FLAT)?;
+
+    let mut lg = Group::new(
+        required(fields, "layers")?,
+        &grammar::names(modes::BOXENPLOT_FLAT_LAYERS),
+        format!("{path}.layers"),
+        format!("{path}.layers.rows"),
+        fallback,
+        requirements,
+    )?;
+    let category_ref = position::Position::read(&mut lg, false)?;
+    let level_key = lg.optional("level_key", Category)?;
+    let lower_prob = lg.required("lower_probability", Numeric)?;
+    let upper_prob = lg.required("upper_probability", Numeric)?;
+    let lower = lg.required("lower", Numeric)?;
+    let upper = lg.required("upper", Numeric)?;
+    let median = lg.required("median", Numeric)?;
+
+    let outliers_spec = ObservationRefs::read("outliers", fields, path, fallback, requirements)?;
+
+    Ok(Box::new(move |resolver| {
+        let cat_col = category_ref.resolve(resolver)?;
+        let lp_col = lower_prob.numeric(resolver)?;
+        let up_col = upper_prob.numeric(resolver)?;
+        let lower_col = lower.numeric(resolver)?;
+        let upper_col = upper.numeric(resolver)?;
+        let med_col = median.numeric(resolver)?;
+        let level_key_col = level_key
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+
+        let expected_len = cat_col.len();
+        if med_col.len() != expected_len {
+            return Err(crate::Error::Data(
+                format!(
+                    "boxenplot flat recipe: median length ({}) differs from layer row count ({expected_len})",
+                    med_col.len()
+                )
+                .into(),
+            ));
+        }
+        let levels = parse_boxenplot_levels(
+            expected_len,
+            &lp_col,
+            &up_col,
+            &lower_col,
+            &upper_col,
+            level_key_col.as_ref(),
+            "boxenplot flat recipe",
+        )?;
+
+        let mut summary =
+            crate::plots::LetterValues::new(cat_col, levels, lower_col, upper_col, med_col)?;
+        if let Some(outliers) = &outliers_spec {
+            let (keys, values, ids) = outliers.resolve(resolver)?;
+            summary = summary.outliers_with_source_rows(keys, values, ids)?;
+        }
+        Ok(PlotInput::boxenplot_summary(summary))
+    }))
+}
+
+fn capture_boxenplot_summary(
+    summary: &crate::plots::LetterValues,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let layers = summary.get_layers();
+    if let Some(flat_median) = summary.flat_median() {
+        let prefix = format!("{path}.input.flat");
+        let mut outer = InlineTable::new();
+        let mut lsub = InlineTable::new();
+        let lp = format!("{prefix}.layers");
+        let pos = crate::input::Positions::new(layers.groups().columns()[0].clone());
+        position::capture(&pos, &lp, &mut lsub, context)?;
+        capture_boxenplot_levels(layers, &lp, &mut lsub, context)?;
+        lsub.insert(
+            "median",
+            context.numeric(flat_median, "median", &format!("{lp}.median"))?,
+        );
+        outer.insert("layers", Value::InlineTable(lsub));
+
+        if let Some(obs) = summary.get_outliers() {
+            capture_observations("outliers", obs, &prefix, &mut outer, context)?;
+        }
+
+        return Ok(group_record("flat", outer));
+    }
+
+    let prefix = format!("{path}.input.summary");
+    let mut outer = InlineTable::new();
+
+    let centers = summary.get_centers();
+    let mut csub = InlineTable::new();
+    let cp = format!("{prefix}.centers");
+    capture_profile_keys(centers.groups(), &cp, &mut csub, context)?;
+    csub.insert(
+        "median",
+        context.numeric(centers.median(), "median", &format!("{cp}.median"))?,
+    );
+    outer.insert("centers", Value::InlineTable(csub));
+
+    let mut lsub = InlineTable::new();
+    let lp = format!("{prefix}.layers");
+    capture_profile_keys(layers.groups(), &lp, &mut lsub, context)?;
+    capture_boxenplot_levels(layers, &lp, &mut lsub, context)?;
+    outer.insert("layers", Value::InlineTable(lsub));
+
+    if let Some(obs) = summary.get_outliers() {
+        capture_observations("outliers", obs, &prefix, &mut outer, context)?;
+    }
+
+    Ok(group_record("summary", outer))
+}
+
+struct ProfileTables<'a, 'r> {
+    fields: &'a dyn toml_edit::TableLike,
+    path: &'a str,
+    fallback: Option<&'a str>,
+    requirements: &'r mut Vec<BindingRequirement>,
+}
+
+impl ProfileTables<'_, '_> {
+    fn optional<T>(
+        &mut self,
+        name: &str,
+        fields: &[grammar::Field],
+        read: impl FnOnce(&mut Group<'_, '_>) -> Result<T>,
+    ) -> Result<Option<(ProfileKeyRefs, T)>> {
+        let Some(table) = self.fields.get(name) else {
+            return Ok(None);
+        };
+        let path = format!("{}.{name}", self.path);
+        let mut group = Group::new(
+            table,
+            &grammar::names(fields),
+            &path,
+            format!("{path}.rows"),
+            self.fallback,
+            self.requirements,
+        )?;
+        Ok(Some((ProfileKeyRefs::read(&mut group)?, read(&mut group)?)))
+    }
+}
+
+fn read_density_profiles(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+    is_ridgeline: bool,
 ) -> Result<BuildInput> {
     use BindingValueType::{Numeric, RecordId};
     let fields = grammar::record_fields(item, modes::VIOLIN_CURVES)?;
@@ -2337,362 +3772,174 @@ fn read_violin_curves(
     let coordinate = curves.required("coordinate", Numeric)?;
     let density = curves.required("density", Numeric)?;
 
-    let summaries_spec = if let Some(sub) = fields.get("summaries") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_SUMMARIES),
-            format!("{path}.summaries"),
-            format!("{path}.summaries.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let q1 = g.required("q1", Numeric)?;
-        let median = g.required("median", Numeric)?;
-        let q3 = g.required("q3", Numeric)?;
-        let low = g.required("low", Numeric)?;
-        let high = g.required("high", Numeric)?;
-        let lo_fence = g.optional("lower_fence", Numeric)?;
-        let hi_fence = g.optional("upper_fence", Numeric)?;
-        if lo_fence.is_some() != hi_fence.is_some() {
-            return Err(invalid(
-                "lower_fence and upper_fence must be supplied together",
-            ));
-        }
-        Some((keys, q1, median, q3, low, high, lo_fence, hi_fence))
-    } else {
-        None
-    };
-
-    let mut observations = |name: &str| -> Result<Option<(ProfileKeyRefs, BindingRequirement)>> {
-        let Some(sub) = fields.get(name) else {
-            return Ok(None);
-        };
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_OBSERVATIONS),
-            format!("{path}.{name}"),
-            format!("{path}.{name}.rows"),
-            fallback,
-            requirements,
-        )?;
-        Ok(Some((
-            ProfileKeyRefs::read(&mut g)?,
-            g.required("value", Numeric)?,
-        )))
-    };
-    let obs_spec = observations("observations")?;
-    let outliers = observations("outliers")?;
-    if outliers.is_some() && summaries_spec.is_none() {
-        return Err(invalid("violin outliers require summaries"));
+    let outliers = ObservationRefs::read("outliers", fields, path, fallback, requirements)?;
+    if outliers.is_some() && !fields.contains_key("summaries") {
+        return Err(invalid("profile outliers require summaries"));
     }
+    let summaries_spec = fields
+        .get("summaries")
+        .map(|sub| {
+            read_summary_columns(
+                sub,
+                &format!("{path}.summaries"),
+                fallback,
+                requirements,
+                outliers,
+            )
+        })
+        .transpose()?;
+    let obs_spec = ObservationRefs::read("observations", fields, path, fallback, requirements)?;
 
-    let counts_spec = if let Some(sub) = fields.get("counts") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_COUNTS),
-            format!("{path}.counts"),
-            format!("{path}.counts.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let cnt = g.required("count", RecordId)?;
-        Some((keys, cnt))
-    } else {
-        None
+    let mut aux = ProfileTables {
+        fields,
+        path,
+        fallback,
+        requirements,
     };
-
-    let means_spec = if let Some(sub) = fields.get("means") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_MEANS),
-            format!("{path}.means"),
-            format!("{path}.means.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let mean = g.required("mean", Numeric)?;
-        Some((keys, mean))
-    } else {
-        None
-    };
-
-    let extrema_spec = if let Some(sub) = fields.get("extrema") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_EXTREMA),
-            format!("{path}.extrema"),
-            format!("{path}.extrema.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let low = g.required("low", Numeric)?;
-        let high = g.required("high", Numeric)?;
-        Some((keys, low, high))
-    } else {
-        None
-    };
-
-    let quantiles_spec = if let Some(sub) = fields.get("quantiles") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_QUANTILES),
-            format!("{path}.quantiles"),
-            format!("{path}.quantiles.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let prob = g.required("probability", Numeric)?;
-        let val = g.required("value", Numeric)?;
-        Some((keys, prob, val))
-    } else {
-        None
-    };
+    let counts_spec = aux.optional("counts", modes::VIOLIN_CURVE_COUNTS, |g| {
+        g.required("count", RecordId)
+    })?;
+    let means_spec = aux.optional("means", modes::VIOLIN_CURVE_MEANS, |g| {
+        g.required("mean", Numeric)
+    })?;
+    let extrema_spec = aux.optional("extrema", modes::VIOLIN_CURVE_EXTREMA, |g| {
+        Ok((g.required("low", Numeric)?, g.required("high", Numeric)?))
+    })?;
+    let quantiles_spec = aux.optional("quantiles", modes::VIOLIN_CURVE_QUANTILES, |g| {
+        Ok((
+            g.required("probability", Numeric)?,
+            g.required("value", Numeric)?,
+        ))
+    })?;
 
     Ok(Box::new(move |resolver| {
-        let (cat, keys) = curve_keys.resolve(resolver)?;
+        let keys = curve_keys.resolve(resolver)?;
         let coord = coordinate.numeric(resolver)?;
         let dens = density.numeric(resolver)?;
         let mut profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
 
-        if let Some((k, q1, med, q3, lo, hi, lf, hf)) = &summaries_spec {
-            let (_, sk) = k.resolve(resolver)?;
-            let mut summary = crate::plots::BoxSummary::from_groups(
-                sk,
-                q1.numeric(resolver)?,
-                med.numeric(resolver)?,
-                q3.numeric(resolver)?,
-                lo.numeric(resolver)?,
-                hi.numeric(resolver)?,
-            )?;
-            if let (Some(lf), Some(hf)) = (lf, hf) {
-                summary = summary.fences(lf.numeric(resolver)?, hf.numeric(resolver)?)?;
-            }
-            if let Some((keys, values)) = &outliers {
-                let (_, keys) = keys.resolve(resolver)?;
-                summary = summary.outliers(keys, values.numeric(resolver)?)?;
-            }
-            profiles = profiles.summaries(summary)?;
+        if let Some(summary) = &summaries_spec {
+            profiles = profiles.summaries(summary(resolver)?)?;
         }
-        if let Some((k, val)) = &obs_spec {
-            let (_, ok) = k.resolve(resolver)?;
-            profiles = profiles.observations(ok, val.numeric(resolver)?)?;
+        if let Some(obs) = &obs_spec {
+            let (keys, values, ids) = obs.resolve(resolver)?;
+            profiles = match ids {
+                Some(rows) => profiles.observations_with_rows(keys, values, rows)?,
+                None => profiles.observations(keys, values)?,
+            };
         }
         if let Some((k, cnt)) = &counts_spec {
-            let (_, ck) = k.resolve(resolver)?;
+            let ck = k.resolve(resolver)?;
             let counts = resolver
                 .integer(&cnt.reference)
                 .map_err(|e| cnt.context(e))?;
             profiles = profiles.counts(ck, counts)?;
         }
         if let Some((k, mean)) = &means_spec {
-            let (_, mk) = k.resolve(resolver)?;
+            let mk = k.resolve(resolver)?;
             profiles = profiles.means(mk, mean.numeric(resolver)?)?;
         }
-        if let Some((k, lo, hi)) = &extrema_spec {
-            let (_, ek) = k.resolve(resolver)?;
+        if let Some((k, (lo, hi))) = &extrema_spec {
+            let ek = k.resolve(resolver)?;
             profiles = profiles.extrema(ek, lo.numeric(resolver)?, hi.numeric(resolver)?)?;
         }
-        if let Some((k, prob, val)) = &quantiles_spec {
-            let (_, qk) = k.resolve(resolver)?;
+        if let Some((k, (prob, val))) = &quantiles_spec {
+            let qk = k.resolve(resolver)?;
             profiles = profiles.quantiles(qk, prob.numeric(resolver)?, val.numeric(resolver)?)?;
         }
 
-        let category = crate::input::Positions::new(cat);
-        Ok(PlotInput::ViolinCurves { profiles, category })
+        if is_ridgeline {
+            Ok(PlotInput::ridgeline_curves(profiles))
+        } else {
+            Ok(PlotInput::violin_curves(profiles))
+        }
     }))
 }
 
-fn capture_profile_keys(
-    keys: &crate::data::GroupKeys,
-    prefix: &str,
-    fields: &mut InlineTable,
-    context: &mut Capture,
-) -> Result<()> {
-    use crate::data::{GroupDimension, GroupDimensionRef};
-    let pos = crate::input::Positions::new(keys.columns()[0].clone());
-    position::capture(&pos, prefix, fields, context)?;
-    for (dim, col) in keys.dimensions().iter().zip(keys.columns()).skip(1) {
-        let field_name = match dim {
-            GroupDimensionRef::Role(GroupDimension::Series) => "series",
-            GroupDimensionRef::Role(GroupDimension::FacetRow) => "facet_row",
-            GroupDimensionRef::Role(GroupDimension::FacetColumn) => "facet_column",
-            other => {
-                return Err(crate::Error::Data(
-                    format!(
-                        "violin curves recipe: unsupported extra group dimension {other:?}; expected Series, FacetRow, or FacetColumn"
-                    )
-                    .into(),
-                ));
-            }
-        };
-        if fields.contains_key(field_name) {
-            return Err(crate::Error::Data(
-                format!("violin curves recipe: duplicate group dimension role {field_name:?}")
-                    .into(),
-            ));
-        }
-        if let Some(cat) = col.as_category() {
-            fields.insert(
-                field_name,
-                context.category(cat, field_name, &format!("{prefix}.{field_name}"))?,
-            );
-        } else if let AxisValues::Keys(rk) = col {
-            let cat = rk.to_categories()?;
-            fields.insert(
-                field_name,
-                context.category(&cat, field_name, &format!("{prefix}.{field_name}"))?,
-            );
-        } else {
-            return Err(crate::Error::Data(
-                format!(
-                    "violin curves recipe: group dimension {field_name:?} requires categorical or raw-key values"
-                )
-                .into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "captures independent curve and auxiliary domains in one pass"
-)]
-fn capture_violin_curves(
+fn capture_density_profiles(
     profiles: &crate::plots::DensityProfiles,
     context: &mut Capture,
     path: &str,
 ) -> Result<Value> {
     let prefix = format!("{path}.input.curves");
     let mut outer = InlineTable::new();
-
-    let mut curves = InlineTable::new();
-    let curves_prefix = format!("{prefix}.curves");
-    capture_profile_keys(profiles.groups(), &curves_prefix, &mut curves, context)?;
-    curves.insert(
-        "coordinate",
-        context.numeric(
-            profiles.coordinate(),
-            "coordinate",
-            &format!("{curves_prefix}.coordinate"),
-        )?,
-    );
-    curves.insert(
-        "density",
-        context.numeric(
-            profiles.density(),
-            "density",
-            &format!("{curves_prefix}.density"),
-        )?,
-    );
-    outer.insert("curves", Value::InlineTable(curves));
-
-    if let Some(summary) = profiles.get_summaries() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.summaries");
-        capture_profile_keys(summary.groups(), &p, &mut sub, context)?;
-        for (name, col) in [
-            ("q1", summary.q1()),
-            ("median", summary.median()),
-            ("q3", summary.q3()),
-            ("low", summary.low()),
-            ("high", summary.high()),
-        ] {
-            sub.insert(name, context.numeric(col, name, &format!("{p}.{name}"))?);
-        }
-        if let Some(fences) = summary.get_fences() {
-            sub.insert(
-                "lower_fence",
-                context.numeric(fences.lower(), "lower_fence", &format!("{p}.lower_fence"))?,
-            );
-            sub.insert(
-                "upper_fence",
-                context.numeric(fences.upper(), "upper_fence", &format!("{p}.upper_fence"))?,
-            );
-        }
-        outer.insert("summaries", Value::InlineTable(sub));
-    }
-
-    for (name, obs) in [
-        ("observations", profiles.get_observations()),
-        (
-            "outliers",
-            profiles
-                .get_summaries()
-                .and_then(crate::plots::BoxSummary::get_outliers),
-        ),
-    ] {
-        let Some(obs) = obs else { continue };
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.{name}");
-        capture_profile_keys(obs.groups(), &p, &mut sub, context)?;
-        sub.insert(
-            "value",
-            context.numeric(obs.values(), "value", &format!("{p}.value"))?,
-        );
-        outer.insert(name, Value::InlineTable(sub));
-    }
-
-    if let Some(counts) = profiles.get_counts() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.counts");
-        capture_profile_keys(counts.groups(), &p, &mut sub, context)?;
-        sub.insert(
-            "count",
-            context.integer(counts.counts(), "count", &format!("{p}.count"))?,
-        );
-        outer.insert("counts", Value::InlineTable(sub));
-    }
-
+    let mut numeric_table = |name: &str,
+                             groups: &crate::data::GroupKeys,
+                             domains: &[crate::data::DataDomainInfo],
+                             columns: &[(&str, &crate::NumericValues)]|
+     -> Result<()> {
+        context.with_result_columns(!domains.is_empty(), |context| {
+            let mut sub = InlineTable::new();
+            let p = format!("{prefix}.{name}");
+            capture_profile_keys(groups, &p, &mut sub, context)?;
+            for &(field, values) in columns {
+                sub.insert(
+                    field,
+                    context.numeric(values, field, &format!("{p}.{field}"))?,
+                );
+            }
+            outer.insert(name, Value::InlineTable(sub));
+            Ok(())
+        })
+    };
+    numeric_table(
+        "curves",
+        profiles.groups(),
+        profiles.domains(),
+        &[
+            ("coordinate", profiles.coordinate()),
+            ("density", profiles.density()),
+        ],
+    )?;
     if let Some(means) = profiles.get_means() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.means");
-        capture_profile_keys(means.groups(), &p, &mut sub, context)?;
-        sub.insert(
-            "mean",
-            context.numeric(means.means(), "mean", &format!("{p}.mean"))?,
-        );
-        outer.insert("means", Value::InlineTable(sub));
+        numeric_table(
+            "means",
+            means.groups(),
+            means.domains(),
+            &[("mean", means.means())],
+        )?;
     }
-
     if let Some(extrema) = profiles.get_extrema() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.extrema");
-        capture_profile_keys(extrema.groups(), &p, &mut sub, context)?;
-        sub.insert(
-            "low",
-            context.numeric(extrema.low(), "low", &format!("{p}.low"))?,
-        );
-        sub.insert(
-            "high",
-            context.numeric(extrema.high(), "high", &format!("{p}.high"))?,
-        );
-        outer.insert("extrema", Value::InlineTable(sub));
+        numeric_table(
+            "extrema",
+            extrema.groups(),
+            extrema.domains(),
+            &[("low", extrema.low()), ("high", extrema.high())],
+        )?;
     }
-
     if let Some(quantiles) = profiles.get_quantiles() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.quantiles");
-        capture_profile_keys(quantiles.groups(), &p, &mut sub, context)?;
-        sub.insert(
-            "probability",
-            context.numeric(
-                quantiles.probabilities(),
-                "probability",
-                &format!("{p}.probability"),
-            )?,
-        );
-        sub.insert(
-            "value",
-            context.numeric(quantiles.values(), "value", &format!("{p}.value"))?,
-        );
-        outer.insert("quantiles", Value::InlineTable(sub));
+        numeric_table(
+            "quantiles",
+            quantiles.groups(),
+            quantiles.domains(),
+            &[
+                ("probability", quantiles.probabilities()),
+                ("value", quantiles.values()),
+            ],
+        )?;
     }
-
+    if let Some(summary) = profiles.get_summaries() {
+        context.with_result_columns(!summary.domains().is_empty(), |context| {
+            capture_summary_columns(summary, context, &prefix, "summaries", &mut outer)
+        })?;
+    }
+    if let Some(obs) = profiles.get_observations() {
+        context.with_result_columns(!obs.domains().is_empty(), |context| {
+            capture_observations("observations", obs, &prefix, &mut outer, context)
+        })?;
+    }
+    if let Some(counts) = profiles.get_counts() {
+        context.with_result_columns(!counts.domains().is_empty(), |context| {
+            let mut sub = InlineTable::new();
+            let p = format!("{prefix}.counts");
+            capture_profile_keys(counts.groups(), &p, &mut sub, context)?;
+            sub.insert(
+                "count",
+                context.integer(counts.counts(), "count", &format!("{p}.count"))?,
+            );
+            outer.insert("counts", Value::InlineTable(sub));
+            Ok(())
+        })?;
+    }
     Ok(group_record("curves", outer))
 }

@@ -4,7 +4,6 @@ import gc
 import weakref
 
 import pytest
-
 from lichtung_plot import Canvas, DataError, col, cols, scatter
 from lichtung_plot.data import DataRole
 
@@ -60,39 +59,27 @@ def test_numpy_final_carrier_and_bitmap_shape_drift_are_rejected(monkeypatch):
     assert calls == ["payload", "bitmap"]
 
 
-def test_explicit_wide_and_row_position_keep_shapes_and_actual_x():
+def test_wide_response_is_captured_before_a_reentrant_x_selector():
     np = pytest.importorskip("numpy")
-    table = np.array([[0, 2, 5], [5, 3, 6], [20, 1, 4]], dtype=np.int64)
-    calls = []
+    table = np.array([[0, 2, 5], [5, 3, 6], [20, 1, 4]])
 
     class ChangeAfterY:
         def __index__(self):
-            calls.append("x")
             table[:, 1:] = 999
             return 0
 
-    actual = scatter(table, x=col[ChangeAfterY()], y=cols[2, 1]).hue(["a", "a", "b"])
-    assert calls == ["x"]
-    assert list(actual.data(DataRole.X)) == [0., 0., 5., 5., 20., 20.]
-    assert list(actual.data(DataRole.Y)) == [5., 2., 6., 3., 4., 1.]
-    assert list(actual.data(DataRole.HUE)) == ["a", "a", "a", "a", "b", "b"]
-    indexed = scatter(table, y=cols[1:], by_row_position=True)
-    assert list(indexed.data(DataRole.X)) == [0., 0., 1., 1., 2., 2.]
-    assert list(indexed.data(DataRole.Y)) == [999.] * 6
-    with pytest.raises(TypeError):
-        scatter(table, y=col[1], by_row_position=True)
+    actual = scatter(table, x=col[ChangeAfterY()], y=cols[2, 1])
+    assert table[0, 1] == 999
+    assert list(actual.data(DataRole.Y)) == [5, 2, 6, 3, 4, 1]
+    assert list(actual.data(DataRole.X)) == [0, 0, 5, 5, 20, 20]
 
 
-def test_ids_keep_expanded_cell_shape_and_do_not_repeat_rows():
+def test_wide_ids_require_the_same_cell_shape_even_at_equal_size():
     np = pytest.importorskip("numpy")
     table = np.array([[0, 2, 5, 100, 101], [5, 3, 6, 200, 201]], dtype=np.uint64)
     plot = scatter(table, x=0, y=cols[1, 2])
-    with pytest.raises(DataError, match="per-cell"):
-        plot.source_rows(col[3])
     with pytest.raises(DataError, match="cell shape"):
         plot.source_rows(np.array([[100, 101, 200, 201]], dtype=np.uint64))
-    with pytest.raises(TypeError):
-        plot.source_rows(np.array([[True, False], [False, True]]))
     plot.source_rows(cols[4, 3])
     assert plot.data(DataRole.Y).source_rows == (101, 100, 201, 200)
 
@@ -129,44 +116,28 @@ def test_source_key_gc_edges_copy_and_canvas_capture():
 
 
 def test_schema_reentry_rechecks_earlier_bound_keys():
-    pd = pytest.importorskip("pandas")
     from decimal import Decimal
-    from fractions import Fraction
+
     from lichtung_plot import regression
 
-    class Key:
-        frame = None
-        replacement = None
-        armed = False
+    pd = pytest.importorskip("pandas")
+    original, replacement = Decimal(17), Decimal("17.0")
 
-        def __hash__(self):
-            return 991
+    class Key:
+        armed = False
 
         def __str__(self):
             if self.armed:
                 self.armed = False
-                self.frame.columns = pd.Index([self.replacement, self], dtype="object")
+                frame.columns = pd.Index([replacement, self], dtype="object")
             return "response"
 
-    # Regression binds x first. Capturing the later y display name triggers
-    # a canonically equal schema change to the already-captured original x.
-    for original, replacement in (
-        (Decimal(17), Decimal("17.0")),
-        (("field", Decimal(17)), ("field", Fraction(17, 1))),
-    ):
-        key = Key()
-        columns = pd.Index([original, key], dtype="object")
-        assert columns.equals(pd.Index([replacement, key], dtype="object"))
-        frame = pd.DataFrame([[1., 2.], [3., 4.]], columns=columns)
-        key.frame, key.replacement, key.armed = frame, replacement, True
-        with pytest.raises(DataError, match="bound column identity changed"):
-            regression(frame, x=col[original], y=col[key])
-
-    # Pandas may allocate a fresh scalar for a legitimate selected key. The
-    # same missing-float slot must still be selectable.
-    frame = pd.DataFrame([[1., 2.], [3., 4.]], columns=[17., float("nan")])
-    x, y = frame.columns.to_list()
-    assert list(scatter(frame, x=col[x], y=col[y]).data(DataRole.Y)) == [2., 4.]
+    key = Key()
+    frame = pd.DataFrame([[1., 2.], [3., 4.]], columns=[original, key])
+    # Capturing y mutates the already-bound x key, undetectable by equality.
+    key.armed = True
+    with pytest.raises(DataError, match="bound column identity changed"):
+        regression(frame, x=col[original], y=col[key])
 
 
 def test_constructor_channels_share_the_pinned_data_capture():

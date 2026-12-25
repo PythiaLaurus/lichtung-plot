@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[31 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[42 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -331,6 +331,44 @@ output = profiles.render()
 `at_or_above` 左连续，不添加 jitter；`complementary` 与 `tail` 不能同时声明。
 非缺省分母范围会写入自动统计轴标题，显式 `y_label` 优先。
 
+`rugplot(data=None, *, value=..., side="bottom", length=None, baseline="edge", hue=None, group=None)`
+在每个原始观测位置（`DataRole.VALUE`）绘制一条边缘短线（`ElementRole.RUG`），
+不聚合、不抖动并保留重复观测与原行号。`value` 接受数值、时间、分类或原键列；
+`side`（`"bottom"`、`"top"`、`"left"`、`"right"`）决定承载边缘与值轴方向，
+`length` 为主题默认 `sampled_rug_height`（`None`/`"theme"`）或 `[0, 1]` 区间内
+的显式相对长度（独立于线宽 `line_width`），`baseline` 取 `"edge"` 或另一轴上的有限坐标。
+把 `lp.rugplot(value=x)` 叠加到散点图上，y 轴范围保持不变。短线在底边或顶边时，
+数值基线使用 y 轴的单位和刻度变换。
+可通过 `.get_side()`、`.get_length()` 与 `.get_baseline()` 读回配置。
+
+`eventplot(data=None, *, time=None, lane=None, event_sets=None, line_offsets=None, line_lengths=None, orientation="horizontal", length=None, hue=None, group=None)`
+按原始观测时刻绘制事件刻痕（`ElementRole.EVENT`），保留重复时刻、空轨、原始键与逐轨
+`DataRole.TIME` 独立域；单轨 `eventplot(time=...)` 不添加伪 `DataRole.LANE` 列。
+`orientation` 默认 `"horizontal"`（时间在 X、轨在 Y），也支持 `"vertical"`；
+固定 `length` 仅作样式，而 `line_offsets`（`DataRole.LINE_OFFSETS`）与
+`line_lengths`（`DataRole.LINE_LENGTHS`）为独立逐轨原量（位置与差量单位），
+先求端点 `[center - length/2, center + length/2]` 再转换到显示单位。
+
+`dotplot(data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, binning=None, bin_width=None, bin_edges=None, bin_closure=None, bin_scope=None, quantiles=None, layout=None, stack_direction=None, dot_size=None, stack_ratio=None, orientation=None, weights=None, weight_kind=None, hue=None, group=None)`
+构造独立 `Dotplot` 图族（`ElementRole.POINT`），四种互斥输入模式覆盖分箱点图与
+等概率分位点图：样本分箱点图（`value=...`，默认按组 `dotdensity` 向上堆叠，支持
+固定边 `histodot`、`bin_closure`、共享 `bin_scope`、独立 `position` 及精确非负整数
+频数权重），给定箱计数点图（`centers=..., counts=...` 或 `edges=..., counts=...`，
+不伪造边/中心/观测行，使用 `MemberKey.repeat(...)`），样本等概率分位点图
+（`value=..., quantiles=k`，与分箱选项互斥，复用既有无权 type-7 或加权质量广义逆，
+支持 `layout="stack" | "weave" | "swarm"` 与 `MemberKey.level(p)`），以及给定等概率
+中点集（`quantile_values=..., quantile_probabilities=...`）。`render_with_results()`
+返回 `DotplotResult` 或 `QuantileDotResult`。
+
+`timeline(data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None)`
+按互斥的 `end`（`DataRole.END`）或非负 `duration`（`DataRole.DURATION`，不捏造
+`End`）绘制水平区间（`ElementRole.TIMELINE_SPAN`）。零时长保留为可见可拾取的瞬时
+刻线，负值或反向区间报原始行号。省略 `lane` 时所有区间位于单轨；`overlap="pack"`
+只在各自类别轨内按稳定顺序无重叠分配子行，不修改时间也不影响其他轨。成对逐段的
+`lane_lower` 与正值 `lane_height`（`DataRole.LANE_LOWER`、`DataRole.LANE_HEIGHT`）
+按实际纵域 `[lo, lo + ht]` 绘制横道，与分类 `lane` 及 `pack` 互斥，其纵轴单位来自
+纵向定位而非时间轴。
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
 逐点 `DataRole.BASELINE` 数据角色。`position` 接受分类、原键、数值、日期、时刻
@@ -339,6 +377,33 @@ output = profiles.render()
 对数等非线性值轴必须显式指定域内基线。`head="none"` 仅绘制杆段（`ElementRole.STEM`）
 而不生成 `ElementRole.STEM_HEAD`；`orientation="horizontal"` 交换显示轴方向。
 可通过 `.get_baseline()`、`.get_head()` 与 `.get_orientation()` 读回配置。
+
+`area(data=None, *, x=..., value=..., baseline=None, interpolate="linear", orientation="vertical", hue=None, group=None)`、
+`ribbon(data=None, *, x=..., lower=..., upper=..., where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+与 `fill_between(data=None, *, x=..., first=..., second=..., condition=None, where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+共享同一套原生填面准备与几何引擎，支持数值、时间与分类／原键 `x`。`area`
+在 `value` 与常量或逐行 `baseline` 之间填面（默认常量 `0.0`，对数等非线性值轴须
+显式指定域内基线），产出 `ElementRole.AREA`；`ribbon` 绘制无中心线的有序区间带
+（原单位下强制 `lower <= upper`，产出 `ElementRole.BAND`），可选布尔掩码 `where`
+决定相邻两端有效；`fill_between` 在两条可交叉曲线间填面（产出 `ElementRole.AREA`），
+默认全部填面，也可选互斥的 `condition="above"`／`"below"` 或 `where=...` 掩码。
+线性交点与 `step_mid` 中点均先在原量空间精确求值后再转换到显示单位与投影；
+`step_mid` 在分类轴报错，拒收 `±inf`，缺值分段不插值，提供 `.get_baseline()`、
+`.get_where()`、`.get_condition()`、`.get_interpolate()` 与 `.get_orientation()` 读回。
+
+`errorbar(data=None, *, x=..., y=..., arms=None, xerr=None, x_minus=None, x_plus=None, x_lower=None, x_upper=None, x_lower_only=None, x_upper_only=None, x_error_unit=None, yerr=None, y_minus=None, y_plus=None, y_lower=None, y_upper=None, y_lower_only=None, y_upper_only=None, y_error_unit=None, hue=None, group=None, center="point", caps="theme", arm_order="below_center", arm_color=None, arm_width=None, arm_pattern=None, cap_width=None)`
+绘制独立的二维直角坐标误差棒图，暴露 `DataRole.X`、`DataRole.Y` 与单个复合
+`DataRole.ERROR_ARMS`（`ErrorArms` / `RangeErrors` / `BooleanBinding`）。每轴在对称
+（`*err`）、非对称偏移（`*_minus` + `*_plus`）与显式端点（`*_lower` + `*_upper`）
+之间三选一，且至少声明一轴；只有显式标量大小才广播，长度为 1 的序列仍按观测数校验。
+时间偏移采用 `Duration`，端点采用日期、时刻或时长；数值偏移先在原单位下求端点
+（区分绝对量与温度差量单位），再做目标单位换算与非线性刻度变换。
+`.interval_selection(..., axis=...)` 支持整图或 X/Y 独立逐轴区间选择（区分
+`domain="full"` 与 `"drawn"`），并在选择前校验全部源行。窗口与断轴裁切只绘制可见段，
+绝不伪造中心点、假帽或限界箭头；`ElementRole.POINT`、`LINE`、`ERROR_BAR`、`ERROR_CAP`
+与 `LIMIT_MARKER` 在检查、编辑与拾取中区分所属轴与上下侧。
+共用的 `center` 或 `intersects` 范围只约束带误差臂的轴。配方换绑数据列时，
+各轴分别保留选择范围的原单位。
 
 `summary_line(data, x=..., value=...)` 复用 `Stat.summary` 的归约与区间引擎，
 在每个实际 `(group, hue, x)` 单元处汇总重复观测，不改变普通 `line` 的唯一 x
@@ -361,6 +426,59 @@ plot = summary_line(
     interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile"),
 )
 ```
+
+已有多级区间时，将 `(0, 1]` 内互不重复的概率依次传给 `IntervalBands`。
+上下界矩阵的每一行对应一个概率，每一列对应一条原始观测。将一对端点
+同时设为 `None`，即可略去该区间。折线只在这一级断开，中心和其他级别仍保留。
+
+`line(...).band_levels(bands)` 和 `point_interval(..., intervals=bands)`
+先绘制概率较大的区间，保留非嵌套的真实边界。通过 `DataRole.INTERVALS`
+读回供值，用 `MemberKey.level(...)` 拾取或编辑指定级别：
+
+```python
+from lichtung_plot import IntervalBands, line, point_interval
+
+bands = IntervalBands(
+    [0.5, 0.95],
+    [[1.5, 2.4, 3.2], [1.0, 1.8, 2.5]],
+    [[2.5, 3.6, 4.8], [3.0, 4.2, 5.5]],
+)
+p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
+p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
+```
+
+`strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
+绘制分类轴或原尺度轴上的单个原始观测点，保留 `DataRole.CATEGORY`、`DataRole.VALUE`
+角色与原始行 ID（`source_rows`）。`position` 默认为 `identity`（`None`），
+支持通用 `Position` 声明或 `"identity"`、`"jitter"`、`"dodge"`、`"jitter_dodge"`
+简写，直接复用公共位置与散点投影、颜色、点大小、标签、编辑（`ElementRole.POINT`）
+与拾取通道。`orientation="horizontal"` 仅交换显示的类别轴与量值轴，不改变数据含义；
+默认 jitter 与 dodge 沿类别轴位移。可用 `.get_position()`、`.get_orientation()`、
+`.get_native_scale()` 读回声明。
+
+`ridgeline(category=..., value=...)` 沿 x 轴绘制各组的密度。
+设置 `native_scale=True` 后，剂量 2、4、10 对应的相邻基线间距之比为 1:3。
+最高山脊的高度等于最小正间距除以 `1 - overlap`。默认 `overlap=0.5`，
+峰高为该间距的两倍。调整重叠比例不会改变密度或网格。窗口或任一轴的开区间
+断轴将山脊切成多片时，各片的 `ElementRole.DENSITY_FILL` 都保留原组和来源行。
+
+`violin` 和 `ridgeline` 共用 KDE 网格设置 `grid_scope` 与密度归一范围
+`profile_scope`。山脊图默认采用 `normalization="area"`。可用
+`ridgeline(curves=profiles)` 重用 `DensityProfiles` 结果，或用
+`ridgeline(data, category="dose", coordinate="x", density="f")` 直接绑定表。
+按人数归一时，用 `profiles.counts(...)` 提供各组实际样本数。
+用 `profiles.observations(..., source_rows=...)` 单独标识观测行，与曲线节点分开。
+
+供值小提琴图中，`inner="points"` 和 `inner="stick"` 分别使用
+`INNER_POINT` 和 `INNER_STICK`，行 ID 来自观测表。独立叠加的原始点使用
+`RAW_POINT`，均值标记使用 `MEAN`。用 `MemberKey.level(p).group(key)`
+选择指定组的分位线。辅助列可以使用兼容单位。例如，曲线坐标以毫秒计时，
+观测可以用秒；未单独注明单位的均值 1000 在目标单位为秒时显示为 1。
+
+`DataRole.CURVES` 分别列出曲线节点表和各张已提供的辅助表的成员域。
+配方用 `category_dimension` 保存原类别维度，用有序的 `group_columns` 保存
+其余维度及列类型。例如，`dimension="hue"` 指名为 hue 的变量，
+`dimension={role="hue"}` 指分组角色。
 
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、

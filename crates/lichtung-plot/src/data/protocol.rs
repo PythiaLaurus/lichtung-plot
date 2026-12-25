@@ -65,6 +65,23 @@ pub(crate) enum DomainSlot {
     RaincloudSummary,
     RaincloudDensity,
     RaincloudPoints,
+    IntervalLevels,
+    IntervalCells,
+    IntervalWide,
+    IntervalRecords,
+    BoxSummary,
+    BoxSummaryOutliers,
+    LetterValueCenters,
+    LetterValueLayers,
+    LetterValueOutliers,
+    ProfileCurves,
+    ProfileSummaries,
+    ProfileOutliers,
+    ProfileObservations,
+    ProfileCounts,
+    ProfileMeans,
+    ProfileExtrema,
+    ProfileQuantiles,
     Cells(DataRole),
     Alpha(DataRole),
     Variable(DataRole, usize),
@@ -79,6 +96,7 @@ enum DomainIdentity {
     Bound {
         owner: ElementRef,
         slot: DomainSlot,
+        group: Option<Arc<super::GroupKey>>,
         revision: InstanceId,
     },
     Scientific {
@@ -91,6 +109,7 @@ enum DomainIdentity {
         coordinate: SourceCoordinate,
         row_identity: Option<InstanceId>,
     },
+    Standalone(InstanceId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -116,6 +135,7 @@ impl DataDomainRef {
         Self(DomainIdentity::Bound {
             owner: owner.clone(),
             slot,
+            group: None,
             revision: revision.clone(),
         })
     }
@@ -128,9 +148,21 @@ impl DataDomainRef {
         })
     }
 
-    /// Actual group associated with this independent result domain.
+    pub(crate) fn in_group(mut self, key: &super::RawKey) -> Self {
+        if let DomainIdentity::Bound { group, .. } = &mut self.0 {
+            *group = Some(Arc::new(super::GroupKey::single(key.clone())));
+        }
+        self
+    }
+
+    pub(crate) fn standalone(identity: InstanceId) -> Self {
+        Self(DomainIdentity::Standalone(identity))
+    }
+
+    /// Actual group associated with an independent input or result domain.
     pub fn group_key(&self) -> Option<&super::GroupKey> {
         match &self.0 {
+            DomainIdentity::Bound { group, .. } => group.as_deref(),
             DomainIdentity::Scientific { group, .. } => group.as_ref(),
             _ => None,
         }
@@ -145,7 +177,9 @@ impl DataDomainRef {
                     slot: other_slot,
                     ..
                 },
-            ) => owner == other_owner && slot == other_slot,
+            ) => {
+                owner == other_owner && slot == other_slot && self.group_key() == other.group_key()
+            }
             _ => self == other,
         }
     }
@@ -156,7 +190,9 @@ impl DataDomainRef {
             DomainIdentity::Bound { owner, .. } | DomainIdentity::Scientific { owner, .. } => {
                 Some(owner)
             }
-            DomainIdentity::Source { .. } | DomainIdentity::Panel { .. } => None,
+            DomainIdentity::Source { .. }
+            | DomainIdentity::Panel { .. }
+            | DomainIdentity::Standalone(_) => None,
         }
     }
 }
@@ -194,6 +230,7 @@ impl DataRoleRef {
     pub(crate) fn same_binding(&self, other: &Self) -> bool {
         self.binding == other.binding
             && self.role == other.role
+            && self.group_key() == other.group_key()
             && self.owner().map(ElementRef::instance) == other.owner().map(ElementRef::instance)
     }
 
@@ -283,6 +320,11 @@ impl DataRoleRef {
             context = context.with_panel(path.clone());
         }
         context
+    }
+
+    /// Original group key of a role bound in an independent series.
+    pub fn group_key(&self) -> Option<&super::GroupKey> {
+        self.domain()?.group_key()
     }
 
     /// Its unique domain, if there is one.
@@ -419,6 +461,68 @@ impl DataComponentInfo {
         self.unit.as_deref()
     }
 
+    pub(crate) fn with_unit(mut self, unit: Option<crate::units::Unit>) -> Self {
+        self.unit = unit.map(Arc::new);
+        self
+    }
+
+    pub(crate) fn axis_scalar(
+        path: Vec<ComponentPathPart>,
+        value: &crate::coordinates::AxisValue,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        let (value_type, axis_type) = match value {
+            crate::coordinates::AxisValue::Numeric(_) => {
+                (DataValueType::Numeric, Some(AxisValueType::Numeric))
+            }
+            crate::coordinates::AxisValue::Date(_) => {
+                (DataValueType::Date, Some(AxisValueType::Date))
+            }
+            crate::coordinates::AxisValue::Instant(_) => {
+                (DataValueType::Instant, Some(AxisValueType::Instant))
+            }
+            crate::coordinates::AxisValue::Duration(_) => {
+                (DataValueType::Duration, Some(AxisValueType::Duration))
+            }
+        };
+        Self {
+            path: path.into(),
+            name: None,
+            value_type,
+            array_type: None,
+            axis_type,
+            cf_reference: None,
+            shape: Arc::from([]),
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: unit.cloned().map(Arc::new),
+        }
+    }
+
+    pub(crate) fn boolean_scalar(path: Vec<ComponentPathPart>) -> Self {
+        Self {
+            path: path.into(),
+            name: None,
+            value_type: DataValueType::Boolean,
+            array_type: None,
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from([]),
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: None,
+        }
+    }
+
+    pub(super) fn group_column(path: Vec<ComponentPathPart>, values: &AxisValues) -> Self {
+        let mut info = Self::position(path, values);
+        info.value_type = DataValueType::Axis;
+        info.axis_type = payload_axis_type(&DataPayload::Axis(values.clone()));
+        info
+    }
+
     pub(crate) fn position(path: Vec<ComponentPathPart>, values: &AxisValues) -> Self {
         match values {
             AxisValues::Numeric(values) => Self::numeric(path, values),
@@ -446,6 +550,58 @@ impl DataComponentInfo {
         );
         info.unit = values.get_unit().cloned().map(Arc::new);
         info
+    }
+
+    pub(crate) fn wide_bound(
+        path: Vec<ComponentPathPart>,
+        name: &str,
+        field: Option<&RawKey>,
+        source: &VectorSource,
+        length: usize,
+        has_nulls: bool,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        let mut info = Self::vector(
+            path,
+            Some(name),
+            DataValueType::Numeric,
+            source,
+            field,
+            length,
+            true,
+            has_nulls,
+        );
+        info.unit = unit.cloned().map(Arc::new);
+        info
+    }
+
+    pub(crate) fn ndarray_2d(
+        path: Vec<ComponentPathPart>,
+        name: Option<&str>,
+        array: &super::NdArray<f64, 2>,
+        source: &VectorSource,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        let shape = array.shape();
+        let has_nulls = array.has_nulls();
+        let source = source.clone();
+        Self {
+            path: path.into(),
+            name: name.map(str::to_owned),
+            value_type: DataValueType::Array,
+            array_type: Some(array.array_type()),
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from(shape),
+            nullable: true,
+            has_nulls,
+            unit: unit.cloned().map(Arc::new),
+            relation: Some(SourceRelation {
+                source,
+                field: None,
+                length: array.len(),
+            }),
+        }
     }
 
     pub(crate) fn text_values(values: &super::TextValues) -> Self {
@@ -682,6 +838,34 @@ impl DataComponentInfo {
                 relation: None,
                 unit: None,
             },
+            DataPayload::IntervalBands(bands) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::IntervalBands,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: Arc::from([bands.level_count(), bands.len()]),
+                nullable: true,
+                has_nulls: bands.has_nulls(),
+                relation: None,
+                unit: bands.get_unit().cloned().map(Arc::new),
+            },
+            DataPayload::ErrorArms(arms) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::ErrorArms,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: arms
+                    .first_vector_len()
+                    .map_or_else(|| Arc::from([]), |len| Arc::from([len])),
+                nullable: true,
+                has_nulls: false,
+                relation: None,
+                unit: arms.unique_unit().cloned().map(Arc::new),
+            },
             _ => return Err(Error::Render("unsupported scientific field payload".into())),
         };
         component.value_type = value.value_type();
@@ -787,6 +971,20 @@ impl DataDomainInfo {
             shape: Arc::from([length]),
             keys: None,
             source_rows: rows.filter(|rows| rows.len() == length).cloned(),
+            components: components.into(),
+        }
+    }
+
+    pub(crate) fn standalone(
+        identity: InstanceId,
+        shape: Vec<usize>,
+        components: Vec<DataComponentInfo>,
+    ) -> Self {
+        Self {
+            reference: DataDomainRef::standalone(identity),
+            shape: shape.into(),
+            keys: None,
+            source_rows: None,
             components: components.into(),
         }
     }
@@ -1059,6 +1257,17 @@ impl DataRoleInfo {
     pub fn domains(&self) -> &[DataDomainInfo] {
         &self.domains
     }
+    pub(crate) fn bound_domain(&self, slot: DomainSlot) -> Result<&DataDomainInfo> {
+        let mut matches = self.domains.iter().filter(|domain| {
+            matches!(&domain.reference.0, DomainIdentity::Bound { slot: actual, .. } if *actual==slot)
+        });
+        match (matches.next(), matches.next()) {
+            (Some(domain), None) => Ok(domain),
+            _ => Err(Error::Render(
+                format!("expected a unique input domain for {slot:?}").into(),
+            )),
+        }
+    }
     /// Declared alias for a named input, otherwise the native value name.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
@@ -1219,6 +1428,30 @@ impl DataValue {
         self.value()
             .as_axis()
             .ok_or_else(|| self.incompatible(DataValueType::Axis))
+    }
+
+    /// Read a caller-supplied [`crate::plots::BoxSummary`] payload.
+    pub fn box_summary(&self) -> Result<&crate::plots::BoxSummary> {
+        match self.value() {
+            DataPayload::BoxSummary(summary) => Ok(summary),
+            _ => Err(self.incompatible(DataValueType::BoxSummary)),
+        }
+    }
+
+    /// Read a caller-supplied [`crate::plots::LetterValues`] payload.
+    pub fn letter_values(&self) -> Result<&crate::plots::LetterValues> {
+        match self.value() {
+            DataPayload::LetterValues(summary) => Ok(summary),
+            _ => Err(self.incompatible(DataValueType::LetterValues)),
+        }
+    }
+
+    /// Read a caller-supplied [`crate::plots::DensityProfiles`] payload.
+    pub fn density_profiles(&self) -> Result<&crate::plots::DensityProfiles> {
+        match self.value() {
+            DataPayload::DensityProfiles(profiles) => Ok(profiles),
+            _ => Err(self.incompatible(DataValueType::DensityProfiles)),
+        }
     }
 
     fn context(&self) -> ErrorContext {
@@ -1480,6 +1713,100 @@ pub struct SourceMembers {
     entries: Arc<[SourceMembersEntry]>,
 }
 
+/// The actual center-key and interval domains of one installed declaration.
+/// A projected face may be cut into many pieces, all sharing this relation.
+pub(crate) struct IntervalSources<'a> {
+    observations: Vec<DataDomainInfo>,
+    levels: DataDomainInfo,
+    bounds: DataDomainInfo,
+    bands: &'a super::IntervalBands,
+}
+
+impl<'a> IntervalSources<'a> {
+    pub(crate) fn new(inputs: &[DataValue], bands: &'a super::IntervalBands) -> Result<Self> {
+        let mut observations = Vec::new();
+        let mut intervals = None;
+        for value in inputs {
+            let info = value.info();
+            match info.role() {
+                Some(DataRole::Intervals) => intervals = Some(info.domains()),
+                Some(
+                    DataRole::X
+                    | DataRole::Category
+                    | DataRole::Series
+                    | DataRole::Group
+                    | DataRole::Hue
+                    | DataRole::FacetRow
+                    | DataRole::FacetColumn
+                    | DataRole::FacetWrap,
+                ) => {
+                    let [domain] = info.domains() else {
+                        return Err(Error::Render(
+                            "expected a single interval key domain".into(),
+                        ));
+                    };
+                    super::source::push_source(&mut observations, domain.clone())?;
+                }
+                _ => {}
+            }
+        }
+        let Some([levels, bounds]) = intervals else {
+            return Err(Error::Render(
+                "missing interval probability or bounds domain".into(),
+            ));
+        };
+        Ok(Self {
+            observations,
+            levels: levels.clone(),
+            bounds: bounds.clone(),
+            bands,
+        })
+    }
+
+    pub(crate) fn members(&self, level: usize, slots: &[usize]) -> Result<SourceMembers> {
+        use super::interval_bands::IntervalBandsProvenance;
+        let mut out = MemberAccumulator::default();
+        let provenance = self.bands.provenance();
+        for (i, &slot) in slots.iter().enumerate() {
+            crate::operation::check()?;
+            out.begin_observation();
+            for domain in &self.observations {
+                out.append(domain, slot)?;
+            }
+            if i == 0 && !matches!(provenance, IntervalBandsProvenance::Long(_)) {
+                out.append(&self.levels, level)?;
+            }
+            match provenance {
+                IntervalBandsProvenance::Matrix(_) => {
+                    out.append_address(&self.bounds, &MemberAddress::Index(vec![level, slot]))?;
+                }
+                IntervalBandsProvenance::Wide(_) => {
+                    let columns = self
+                        .bounds
+                        .components()
+                        .get(2 * level..2 * level + 2)
+                        .ok_or_else(|| Error::Render("missing wide interval bounds".into()))?;
+                    out.append_components(&self.bounds, slot, columns.iter())?;
+                }
+                IntervalBandsProvenance::Long(table) => {
+                    let row = table
+                        .row_map
+                        .get([level, slot])
+                        .flatten()
+                        .copied()
+                        .ok_or_else(|| Error::Render("missing original interval row".into()))?;
+                    out.append(&self.bounds, row)?;
+                }
+            }
+        }
+        out.finish()
+    }
+
+    pub(crate) fn shared(&self, level: usize, slots: &[usize]) -> Result<Arc<SourceMembers>> {
+        super::source::source_arc(self.members(level, slots)?)
+    }
+}
+
 struct PendingMembers {
     entry: SourceMembersEntry,
     members: Vec<SourceMember>,
@@ -1504,6 +1831,18 @@ impl MemberAccumulator {
         self.append_components(domain, slot, domain.components().iter())
     }
 
+    fn append_address(&mut self, domain: &DataDomainInfo, address: &MemberAddress) -> Result<()> {
+        let slot = domain.resolve(address)?;
+        for component in domain.components() {
+            crate::operation::check()?;
+            let Some(entry) = component.origin(domain, slot) else {
+                continue;
+            };
+            self.append_entry(&entry)?;
+        }
+        Ok(())
+    }
+
     fn append_components<'a>(
         &mut self,
         domain: &DataDomainInfo,
@@ -1522,12 +1861,32 @@ impl MemberAccumulator {
     }
 
     fn append_entry(&mut self, entry: &SourceMembersEntry) -> Result<()> {
-        let index = self.entries.iter().position(|pending| {
-            let current = &pending.entry;
-            current.source == entry.source
-                && current.domain.reference == entry.domain.reference
-                && current.field_key == entry.field_key
-        });
+        // A column may also be selected through a different rectangle. Compare
+        // the actual captured domain, field and address within this observation;
+        // keep separate projection metadata for distinct contributions.
+        if let Some(member) = entry
+            .storage
+            .as_ref()
+            .and_then(MemberStorage::single_member)
+        {
+            if self.entries.iter().any(|pending| {
+                pending.entry.domain.reference == entry.domain.reference
+                    && pending.entry.field_key == entry.field_key
+                    && pending.members[pending.observation_start..]
+                        .iter()
+                        .any(|prior| {
+                            prior.address == member.address
+                                && prior.key == member.key
+                                && prior.row_id == member.row_id
+                        })
+            }) {
+                return Ok(());
+            }
+        }
+        let index = self
+            .entries
+            .iter()
+            .position(|pending| pending.entry.same_origin(entry));
         let index = if let Some(index) = index {
             index
         } else {
@@ -1543,15 +1902,6 @@ impl MemberAccumulator {
         if let Some(members) = entry.members() {
             let pending = &mut self.entries[index];
             let retained = &mut pending.members;
-            if let [member] = members {
-                if retained[pending.observation_start..].iter().any(|prior| {
-                    prior.address == member.address
-                        && prior.key == member.key
-                        && prior.row_id == member.row_id
-                }) {
-                    return Ok(());
-                }
-            }
             if retained.capacity() - retained.len() < members.len() {
                 super::source::reserve_source(retained, retained.len().max(members.len()))?;
             }

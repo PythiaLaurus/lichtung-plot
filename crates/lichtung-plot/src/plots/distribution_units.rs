@@ -205,7 +205,15 @@ pub(crate) struct Measure {
 
 impl Measure {
     pub fn new(chart: &PlotDescription, logical: usize) -> Result<Option<Box<Self>>> {
+        let supplied_profile_height = chart
+            .supplied_profiles_input()
+            .and_then(|p| p.density().get_unit());
         let Some(position) = chart.distribution_position(logical)? else {
+            if supplied_profile_height.is_some() {
+                return Err(Error::Data(
+                    "density profiles: a measured density requires a coordinate unit".into(),
+                ));
+            }
             return Ok(None);
         };
         let [x, y] = chart.payload.axis_order.pair([0, 1]);
@@ -227,7 +235,12 @@ impl Measure {
             // The axis target belongs to probability. The measured
             // statistic itself follows the displayed position unit.
             None
-        } else if logical == 0 {
+        } else if logical == 0
+            && !matches!(
+                chart.kind(),
+                PlotKind::Violin | PlotKind::Ridgeline | PlotKind::Raincloud
+            )
+        {
             if let Some(declared) = chart.source_unit(y) {
                 if chart.histogram_geometry_input().is_none()
                     && !chart.is_supplied_density()
@@ -254,7 +267,7 @@ impl Measure {
                 .and_then(|(_, density)| density.get_unit())
                 .or_else(|| chart.source_unit(y))
         } else {
-            None
+            supplied_profile_height
         };
         Self::for_measure(
             position,

@@ -66,6 +66,10 @@ pub enum ElementRole {
     DensityFill,
     /// Observation rug tick marks.
     Rug,
+    /// Event raster tick marks (`eventplot`).
+    Event,
+    /// Timeline interval span bar or instantaneous tick (`timeline`).
+    TimelineSpan,
     /// Boxplot interquartile box body.
     BoxBody,
     /// Boxplot whisker stem.
@@ -74,10 +78,20 @@ pub enum ElementRole {
     WhiskerCap,
     /// Boxplot or violin median mark.
     Median,
+    /// Mean of a group, drawn as a point or line.
+    Mean,
     /// Boxplot outlier marker.
     Outlier,
     /// Violin or raincloud kernel body.
     ViolinBody,
+    /// A real observation shown inside a violin.
+    InnerPoint,
+    /// A cross-section at a real violin observation.
+    InnerStick,
+    /// A requested quantile or inner quartile mark.
+    Quantile,
+    /// The minimum and maximum extent of a distribution.
+    Extrema,
     /// Raw observation overlay points on distributions or estimates.
     RawPoint,
     /// Mandatory observation or supplied strip points on raincloud plots.
@@ -88,6 +102,8 @@ pub enum ElementRole {
     ErrorBar,
     /// Uncertainty error bar cap.
     ErrorCap,
+    /// Directional scientific limit marker (e.g. lower/upper limit arrow).
+    LimitMarker,
     /// Infinite or segment reference guide line.
     ReferenceLine,
     /// Shaded reference band guide.
@@ -145,17 +161,25 @@ impl ElementRole {
             Self::DensityCurve => "density_curve",
             Self::DensityFill => "density_fill",
             Self::Rug => "rug",
+            Self::Event => "event",
+            Self::TimelineSpan => "timeline_span",
             Self::BoxBody => "box_body",
             Self::Whisker => "whisker",
             Self::WhiskerCap => "whisker_cap",
             Self::Median => "median",
+            Self::Mean => "mean",
             Self::Outlier => "outlier",
             Self::ViolinBody => "violin_body",
+            Self::InnerPoint => "inner_point",
+            Self::InnerStick => "inner_stick",
+            Self::Quantile => "quantile",
+            Self::Extrema => "extrema",
             Self::RawPoint => "raw_point",
             Self::StripPoint => "strip_point",
             Self::Bar => "bar",
             Self::ErrorBar => "error_bar",
             Self::ErrorCap => "error_cap",
+            Self::LimitMarker => "limit_marker",
             Self::ReferenceLine => "reference_line",
             Self::ReferenceBand => "reference_band",
             Self::ScaleBar => "scale_bar",
@@ -200,17 +224,25 @@ impl ElementRole {
             "density_curve" => Self::DensityCurve,
             "density_fill" => Self::DensityFill,
             "rug" => Self::Rug,
+            "event" => Self::Event,
+            "timeline_span" => Self::TimelineSpan,
             "box_body" => Self::BoxBody,
             "whisker" => Self::Whisker,
             "whisker_cap" => Self::WhiskerCap,
             "median" => Self::Median,
+            "mean" => Self::Mean,
             "outlier" => Self::Outlier,
             "violin_body" => Self::ViolinBody,
+            "inner_point" => Self::InnerPoint,
+            "inner_stick" => Self::InnerStick,
+            "quantile" => Self::Quantile,
+            "extrema" => Self::Extrema,
             "raw_point" => Self::RawPoint,
             "strip_point" => Self::StripPoint,
             "bar" => Self::Bar,
             "error_bar" => Self::ErrorBar,
             "error_cap" => Self::ErrorCap,
+            "limit_marker" => Self::LimitMarker,
             "reference_line" => Self::ReferenceLine,
             "reference_band" => Self::ReferenceBand,
             "scale_bar" => Self::ScaleBar,
@@ -354,6 +386,8 @@ pub enum MemberKind {
     Stage,
     /// Numeric quantile or guide level key.
     Level,
+    /// Repeated mark ordinal for an integer frequency row or supplied bin/category key.
+    Repeat,
 }
 
 impl MemberKind {
@@ -370,7 +404,30 @@ impl MemberKind {
             Self::Path => "path",
             Self::Stage => "stage",
             Self::Level => "level",
+            Self::Repeat => "repeat",
         }
+    }
+}
+
+/// Base scientific identity for a [`MemberKeyValue::Repeat`] mark.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RepeatBase {
+    /// Explicit stable source row identity (`SourceRows`).
+    RowId(usize),
+    /// Another scientific member key (for example a supplied bin or index key).
+    Member(Box<MemberKey>),
+}
+
+impl From<usize> for RepeatBase {
+    fn from(id: usize) -> Self {
+        Self::RowId(id)
+    }
+}
+
+impl From<MemberKey> for RepeatBase {
+    fn from(member: MemberKey) -> Self {
+        Self::Member(Box::new(member))
     }
 }
 
@@ -396,6 +453,8 @@ pub enum MemberKeyValue {
     Stage(RawKey),
     /// Level / reference value.
     Level(RawKey),
+    /// Repeated mark `(base, ordinal)` for integer frequency rows or supplied bin counts.
+    Repeat(RepeatBase, usize),
 }
 
 /// Strongly typed scientific member key (`02`).
@@ -489,6 +548,14 @@ impl MemberKey {
         })
     }
 
+    /// Repeated mark key `(base, ordinal)` for integer frequency observations or supplied bin counts.
+    pub fn repeat(base: impl Into<RepeatBase>, ordinal: usize) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Repeat(base.into(), ordinal),
+            group: None,
+        })
+    }
+
     /// Attach an explicit owning group key qualifier.
     #[must_use]
     pub fn group(mut self, group_key: impl Into<GroupKey>) -> Self {
@@ -509,6 +576,7 @@ impl MemberKey {
             MemberKeyValue::Path(_) => MemberKind::Path,
             MemberKeyValue::Stage(_) => MemberKind::Stage,
             MemberKeyValue::Level(_) => MemberKind::Level,
+            MemberKeyValue::Repeat(_, _) => MemberKind::Repeat,
         }
     }
 
@@ -2158,6 +2226,14 @@ impl PrimaryChildIds {
             .map(|(&(role, side, _), id)| (role, side, id))
     }
 
+    pub(crate) fn iter_all_entries(
+        &self,
+    ) -> impl Iterator<Item = (ElementRole, Option<ElementSide>, usize, &InstanceId)> {
+        self.ids
+            .iter()
+            .map(|(&(role, side, ord), id)| (role, side, ord, id))
+    }
+
     pub(crate) fn ensure_role(
         &mut self,
         role: ElementRole,
@@ -2205,6 +2281,49 @@ impl PrimaryChildIds {
     }
 }
 
+/// Resolve the logical coordinate axis for an ordinal-disambiguated primary child slot.
+pub(crate) const fn primary_child_axis(
+    kind: crate::spec::PlotKind,
+    role: ElementRole,
+    ordinal: usize,
+) -> Option<AxisRef> {
+    if matches!(kind, crate::spec::PlotKind::Errorbar)
+        && matches!(
+            role,
+            ElementRole::ErrorBar | ElementRole::ErrorCap | ElementRole::LimitMarker
+        )
+    {
+        match ordinal {
+            0 => Some(AxisRef::X),
+            1 => Some(AxisRef::Y),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Map a logical coordinate axis onto its `PrimaryChildIds` ordinal for `kind`.
+pub(crate) const fn primary_child_ordinal(
+    kind: crate::spec::PlotKind,
+    role: ElementRole,
+    axis: Option<&AxisRef>,
+) -> usize {
+    if matches!(kind, crate::spec::PlotKind::Errorbar)
+        && matches!(
+            role,
+            ElementRole::ErrorBar | ElementRole::ErrorCap | ElementRole::LimitMarker
+        )
+    {
+        match axis {
+            Some(AxisRef::Y) => 1,
+            _ => 0,
+        }
+    } else {
+        0
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "maps every active 0.4.0 PlotKind to its seeded declaration child role slots"
@@ -2216,7 +2335,7 @@ pub(crate) fn primary_role_slots_for_kind(
     use ElementRole as R;
     use ElementSide as S;
     match kind {
-        K::Scatter => &[(R::Point, None, 0), (R::DataLabel, None, 0)],
+        K::Scatter | K::Strip => &[(R::Point, None, 0), (R::DataLabel, None, 0)],
         K::Beeswarm | K::Qq => &[(R::Point, None, 0), (R::ReferenceLine, None, 0)],
         K::Histogram => &[
             (R::Bin, None, 0),
@@ -2225,6 +2344,10 @@ pub(crate) fn primary_role_slots_for_kind(
         ],
         K::Density => &[(R::DensityCurve, None, 0), (R::DensityFill, None, 0)],
         K::Ecdf => &[(R::Line, None, 0)],
+        K::Rugplot => &[(R::Rug, None, 0)],
+        K::Eventplot => &[(R::Event, None, 0)],
+        K::Dotplot => &[(R::Point, None, 0)],
+        K::Timeline => &[(R::TimelineSpan, None, 0)],
         K::PointInterval => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),
@@ -2232,7 +2355,22 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ReferenceLine, None, 0),
             (R::StatusLabel, None, 0),
         ],
-        K::Stackplot => &[(R::Area, None, 0)],
+        K::Errorbar => &[
+            (R::Point, None, 0),
+            (R::Line, None, 0),
+            (R::ErrorBar, None, 0),
+            (R::ErrorBar, None, 1),
+            (R::ErrorCap, Some(S::Lower), 0),
+            (R::ErrorCap, Some(S::Upper), 0),
+            (R::ErrorCap, Some(S::Lower), 1),
+            (R::ErrorCap, Some(S::Upper), 1),
+            (R::LimitMarker, Some(S::Lower), 0),
+            (R::LimitMarker, Some(S::Upper), 0),
+            (R::LimitMarker, Some(S::Lower), 1),
+            (R::LimitMarker, Some(S::Upper), 1),
+        ],
+        K::Stackplot | K::Area | K::FillBetween => &[(R::Area, None, 0)],
+        K::Ribbon => &[(R::Band, None, 0)],
         K::Line | K::SummaryLine => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
         K::Step | K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
         K::Stairs => &[(R::Line, None, 0), (R::Area, None, 0)],
@@ -2297,11 +2435,25 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::WhiskerCap, Some(S::Lower), 0),
             (R::WhiskerCap, Some(S::Upper), 0),
             (R::Median, None, 0),
+            (R::Mean, None, 0),
             (R::Outlier, None, 0),
             (R::RawPoint, None, 0),
             (R::Significance, None, 0),
         ],
+        K::Boxenplot => &[
+            (R::BoxBody, None, 0),
+            (R::Median, None, 0),
+            (R::Outlier, None, 0),
+            (R::Significance, None, 0),
+        ],
         K::Violin => &[
+            (R::Mean, None, 0),
+            (R::InnerPoint, None, 0),
+            (R::InnerStick, None, 0),
+            (R::Quantile, None, 0),
+            (R::Extrema, None, 0),
+            (R::Extrema, Some(S::Lower), 0),
+            (R::Extrema, Some(S::Upper), 0),
             (R::ViolinBody, None, 0),
             (R::Whisker, None, 0),
             (R::WhiskerCap, Some(S::Lower), 0),
@@ -2311,6 +2463,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::RawPoint, None, 0),
             (R::Significance, None, 0),
         ],
+        K::Ridgeline => &[(R::DensityFill, None, 0)],
         K::Raincloud => &[
             (R::ViolinBody, None, 0),
             (R::BoxBody, None, 0),

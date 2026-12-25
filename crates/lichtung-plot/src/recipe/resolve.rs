@@ -554,11 +554,20 @@ impl<'a> Resolver<'a> {
         reference: &DataReference,
         rectangle: bool,
     ) -> Result<(Selection<'a>, DataSourceInfo)> {
+        self.select_input(reference, rectangle, false)
+    }
+
+    fn select_input(
+        &mut self,
+        reference: &DataReference,
+        rectangle: bool,
+        paired_x: bool,
+    ) -> Result<(Selection<'a>, DataSourceInfo)> {
         if selector_pending(&reference.selector) {
             return Err(invalid("original key is still required"));
         }
         if rectangle && reference.selector == BindingSelector::Whole {
-            if let Some((table, source)) = self.inputs.selected_panel_columns() {
+            if let Some((table, source)) = self.inputs.selected_panel_columns(paired_x) {
                 return Ok((table.select(&BindingSelector::Whole)?, source));
             }
         }
@@ -628,7 +637,7 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             let (selection, _) = self
-                .selected(reference, rectangle)
+                .select_input(reference, rectangle, requirement.paired_x())
                 .map_err(|error| requirement.context(error))?;
             if let Some(name) = selection.name() {
                 self.projection.reserve(name);
@@ -776,13 +785,23 @@ impl<'a> Resolver<'a> {
         reference: &DataReference,
         default_name: &str,
         generated: Option<crate::data::GeneratedColumns>,
+        paired_x: bool,
     ) -> Result<NumericValues> {
-        let (mut rectangle, object) = self.selected_rectangle(reference, true)?;
+        let (selection, info) = self.select_input(reference, true, paired_x)?;
+        let mut rectangle =
+            Rectangle::new(&selection, info)?.with_measurements(reference.measurements.clone());
+        let object = selection.value;
         let wide = generated.is_some();
         if let Some(policy) = generated {
             rectangle = rectangle.with_generated_columns(policy, &mut self.projection)?;
         }
-        let columns = self.panel_columns();
+        let columns = if paired_x {
+            self.inputs
+                .panel_data
+                .map_or(&[][..], crate::data::PanelData::paired_x)
+        } else {
+            self.panel_columns()
+        };
         if let Some(column) = columns.first() {
             if let Some(rows) = column.vector_source().panel() {
                 rectangle.cells = Some(if wide {
@@ -919,6 +938,62 @@ impl<'a> Resolver<'a> {
             values = values.with_field_key(column.into(), name);
         }
         self.project_rows(reference, values)
+    }
+
+    /// Resolve a two-dimensional `[rows, cols]` numeric matrix binding
+    /// (rejecting 1D vectors, non-numeric columns, or ragged tables) while
+    /// retaining its bound `DataSourceInfo`.
+    pub(crate) fn numeric_matrix_2d(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(crate::data::NdArray<f64, 2>, Option<crate::units::Unit>)> {
+        let (selection, info) = self.selected(reference, true)?;
+        let (rows, fields) = selection.value.table_fields()?;
+        let cols = fields.len();
+        let mut columns = Vec::new();
+        crate::data::source::reserve_source(&mut columns, cols)?;
+        let mut unit: Option<crate::units::Unit> = None;
+        for field in fields {
+            crate::operation::check()?;
+            let col = field.object().numeric_values(field.name(), false)?;
+            if col.len() != rows {
+                return Err(invalid(format!(
+                    "matrix column {:?} has length {}, expected {rows}",
+                    field.name(),
+                    col.len()
+                )));
+            }
+            if columns.is_empty() {
+                unit = col.get_unit().cloned();
+            } else {
+                match (&unit, col.get_unit()) {
+                    (Some(a), Some(b)) if a.same_representation(b) => {}
+                    (None, None) => {}
+                    _ => {
+                        return Err(invalid(format!(
+                            "interval matrix column {:?} has a conflicting unit",
+                            field.name()
+                        )))
+                    }
+                }
+            }
+            columns.push(col);
+        }
+        let total = rows
+            .checked_mul(cols)
+            .ok_or_else(|| invalid("matrix size overflow"))?;
+        let mut flat = Vec::new();
+        crate::data::source::reserve_source(&mut flat, total)?;
+        for r in 0..rows {
+            for col in &columns {
+                crate::operation::check()?;
+                flat.push(col.get(r).flatten());
+            }
+        }
+        Ok((
+            crate::data::NdArray::nullable([rows, cols], flat)?.with_source(info),
+            unit,
+        ))
     }
 
     pub(crate) fn category(&mut self, reference: &DataReference) -> Result<CategoryValues> {

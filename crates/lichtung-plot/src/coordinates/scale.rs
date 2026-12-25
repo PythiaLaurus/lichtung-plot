@@ -1204,6 +1204,40 @@ pub(crate) fn clip_polygon_axis(
     out
 }
 
+/// Cut a source polygon at each open strip before projecting its vertices.
+pub(crate) fn split_polygon_by_breaks(
+    points: Vec<[f64; 2]>,
+    x_breaks: &[AxisInterval],
+    y_breaks: &[AxisInterval],
+) -> Result<Vec<Vec<[f64; 2]>>> {
+    use crate::data::source::push_source;
+    let mut pieces = vec![points];
+    for (axis, breaks) in [x_breaks, y_breaks].into_iter().enumerate() {
+        if breaks.is_empty() {
+            continue;
+        }
+        let mut next = Vec::new();
+        for face in pieces {
+            let range = face
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                    (lo.min(p[axis]), hi.max(p[axis]))
+                });
+            for (lo, hi) in crate::coordinates::FloatingAxis::sample_varying_segments(range, breaks)
+            {
+                crate::operation::check()?;
+                let piece =
+                    clip_polygon_axis(&clip_polygon_axis(&face, axis, lo, true), axis, hi, false);
+                if piece.len() >= 3 {
+                    push_source(&mut next, piece)?;
+                }
+            }
+        }
+        pieces = next;
+    }
+    Ok(pieces)
+}
+
 struct BreakCrossing {
     parameter: SegmentParameter,
     axis: usize,

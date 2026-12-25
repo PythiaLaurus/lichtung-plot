@@ -361,15 +361,24 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Trajectory
         | PlotKind::LinePath
         | PlotKind::Stem
+        | PlotKind::Errorbar
         | PlotKind::Interaction
-        | PlotKind::Ecdf => ScaleChannel::LineColor,
+        | PlotKind::Ecdf
+        | PlotKind::Rugplot
+        | PlotKind::Eventplot => ScaleChannel::LineColor,
         PlotKind::Bar
+        | PlotKind::Timeline
         | PlotKind::Stackplot
+        | PlotKind::Area
+        | PlotKind::Ribbon
+        | PlotKind::FillBetween
         | PlotKind::StackedBar
         | PlotKind::HorizontalBar
         | PlotKind::StackedHorizontalBar
         | PlotKind::Boxplot
+        | PlotKind::Boxenplot
         | PlotKind::Violin
+        | PlotKind::Ridgeline
         | PlotKind::Raincloud
         | PlotKind::Histogram
         | PlotKind::Density

@@ -73,6 +73,16 @@ const FIELDS: &[&str] = &[
     "stairs_orientation",
     "stairs_fill",
     "stairs_close_chord",
+    "interpolate",
+    "rug_side",
+    "rug_length",
+    "rug_baseline",
+    "event_length",
+    "stack_direction",
+    "dot_size",
+    "stack_ratio",
+    "layout",
+    "overlap",
     "interaction_connectors",
     "waterfall_connectors",
     "waterfall_terminal_total",
@@ -186,6 +196,60 @@ fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
         &payload.stairs_close_chord,
         &false,
     );
+    if matches!(
+        description.kind(),
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+    ) {
+        authored(
+            fields,
+            "interpolate",
+            &payload.fill_interpolate,
+            &crate::plots::FillInterpolate::default(),
+        );
+        authored(
+            fields,
+            "orientation",
+            &payload.fill_orientation,
+            &crate::coordinates::Orientation::Vertical,
+        );
+    }
+    if description.kind() == PlotKind::Rugplot {
+        authored(
+            fields,
+            "rug_side",
+            &description.rug_side_spec(),
+            &crate::coordinates::AxisSide::Bottom,
+        );
+        if let Some(length) = &payload.rug_length {
+            fields.insert("rug_length", length.encode());
+        }
+        authored(
+            fields,
+            "rug_baseline",
+            &payload.rug_baseline,
+            &crate::plots::RugBaseline::default(),
+        );
+    }
+    if description.kind() == PlotKind::Eventplot {
+        authored(
+            fields,
+            "orientation",
+            &description.event_orientation_spec(),
+            &crate::coordinates::Orientation::Horizontal,
+        );
+        if let Some(length) = &payload.event_length {
+            fields.insert("event_length", length.encode());
+        }
+    }
+    capture_dotplot(description, fields);
+    if description.kind() == PlotKind::Timeline {
+        authored(
+            fields,
+            "overlap",
+            &description.timeline_overlap_spec(),
+            &crate::plots::TimelineOverlap::default(),
+        );
+    }
 }
 
 fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
@@ -199,14 +263,146 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
     )?;
     let stairs_fill = field(fields, "stairs_fill", Some(false))?;
     let stairs_close_chord = field(fields, "stairs_close_chord", Some(false))?;
+    let fill_interpolate = field(
+        fields,
+        "interpolate",
+        Some(crate::plots::FillInterpolate::default()),
+    )?;
+    let rug_side = field(
+        fields,
+        "rug_side",
+        Some(crate::coordinates::AxisSide::Bottom),
+    )?;
+    let rug_length: Option<crate::theme::RelativeSpacing> =
+        field(fields, "rug_length", Some(None))?;
+    let rug_baseline = field(
+        fields,
+        "rug_baseline",
+        Some(crate::plots::RugBaseline::default()),
+    )?;
+    let event_orientation: Option<crate::coordinates::Orientation> =
+        field(fields, "orientation", Some(None))?;
+    let event_length: Option<crate::theme::RelativeSpacing> =
+        field(fields, "event_length", Some(None))?;
+    let dots = read_dotplot(fields, event_orientation)?;
+    let timeline_overlap: Option<crate::plots::TimelineOverlap> =
+        field(fields, "overlap", Some(None))?;
     Ok(Box::new(move |description| {
         description.line_path_style = line_path_style;
         description.line_connection = connection.map(Box::new);
         description.step_where = step_where;
+        let kind = description.kind();
         let payload = description.payload_mut();
         payload.stairs_orientation = stairs_orientation;
         payload.stairs_fill = stairs_fill;
         payload.stairs_close_chord = stairs_close_chord;
+        if matches!(
+            kind,
+            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+        ) {
+            payload.fill_interpolate = fill_interpolate;
+            if let Some(orient) = event_orientation {
+                payload.fill_orientation = orient;
+            }
+        }
+        if let PlotInput::Rugplot { side, .. } = Arc::make_mut(&mut payload.input) {
+            crate::plots::rugplot::validate_rug_length(rug_length.as_ref())?;
+            rug_baseline.validate()?;
+            *side = rug_side;
+            payload.rug_length = rug_length;
+            payload.rug_baseline = rug_baseline;
+        }
+        if let PlotInput::Eventplot { orientation, .. } = Arc::make_mut(&mut payload.input) {
+            crate::plots::eventplot::validate_event_length(event_length.as_ref())?;
+            if let Some(orient) = event_orientation {
+                *orientation = orient;
+            }
+            payload.event_length = event_length;
+        }
+        if let PlotInput::Timeline {
+            start,
+            lanes,
+            lane_extent,
+            overlap,
+            ..
+        } = Arc::make_mut(&mut payload.input)
+        {
+            if let Some(next_overlap) = timeline_overlap {
+                crate::input::timeline::validate_lane_placement(
+                    start.len(),
+                    lanes.as_ref(),
+                    lane_extent.as_ref(),
+                    next_overlap,
+                )?;
+                *overlap = next_overlap;
+            }
+        }
+        dots(description)
+    }))
+}
+
+fn capture_dotplot(description: &PlotDescription, fields: &mut InlineTable) {
+    if description.kind() == PlotKind::Dotplot {
+        let dp = &description.payload.dotplot;
+        authored(
+            fields,
+            "orientation",
+            &dp.orientation,
+            &crate::coordinates::Orientation::Horizontal,
+        );
+        authored(
+            fields,
+            "stack_direction",
+            &dp.stack_direction,
+            &crate::plots::StackDirection::Up,
+        );
+        if dp.explicit_layout || dp.layout != crate::plots::QuantileDotLayout::Stack {
+            fields.insert("layout", dp.layout.encode());
+        }
+        if dp.dot_size.to_bits() != 1.0_f64.to_bits() {
+            fields.insert("dot_size", dp.dot_size.encode());
+        }
+        if dp.stack_ratio.to_bits() != 1.0_f64.to_bits() {
+            fields.insert("stack_ratio", dp.stack_ratio.encode());
+        }
+    }
+}
+
+fn read_dotplot(
+    fields: &dyn TableLike,
+    orientation: Option<crate::coordinates::Orientation>,
+) -> Result<StyleEdit> {
+    let dotplot_stack_direction: Option<crate::plots::StackDirection> =
+        field(fields, "stack_direction", Some(None))?;
+    let dotplot_layout: Option<crate::plots::QuantileDotLayout> =
+        field(fields, "layout", Some(None))?;
+    let dotplot_size: Option<f64> = field(fields, "dot_size", Some(None))?;
+    let dotplot_stack_ratio: Option<f64> = field(fields, "stack_ratio", Some(None))?;
+    Ok(Box::new(move |description| {
+        let payload = description.payload_mut();
+        if let PlotInput::Dotplot(input) = payload.input.as_ref() {
+            if let Some(orient) = orientation {
+                payload.dotplot.orientation = orient;
+            }
+            if let Some(dir) = dotplot_stack_direction {
+                payload.dotplot.stack_direction = dir;
+            }
+            if let Some(lay) = dotplot_layout {
+                payload.dotplot.layout = lay;
+                payload.dotplot.explicit_layout = true;
+            }
+            if let Some(size) = dotplot_size {
+                crate::input::dotplot::validate_positive_finite(size, "dotplot dot_size")?;
+                payload.dotplot.dot_size = size;
+            }
+            if let Some(ratio) = dotplot_stack_ratio {
+                crate::input::dotplot::validate_positive_finite(ratio, "dotplot stack_ratio")?;
+                payload.dotplot.stack_ratio = ratio;
+            }
+            payload
+                .dotplot
+                .validate(input, payload.source_rows.as_ref())?;
+        }
         Ok(())
     }))
 }
@@ -298,7 +494,7 @@ fn capture_v04_style(description: &PlotDescription, fields: &mut InlineTable) ->
     if let Some(vis) = payload.primary_visible {
         fields.insert("primary_visible", Value::from(vis));
     }
-    if description.kind() == PlotKind::Scatter {
+    if matches!(description.kind(), PlotKind::Scatter | PlotKind::Strip) {
         if let Some(crate::scales::ColorChannel::Fixed(c)) = &payload.point_color {
             let mut pc = InlineTable::new();
             pc.insert("kind", Value::from("fixed"));
@@ -504,7 +700,7 @@ fn apply_v04_channels(
     line_width: Option<ScalarStyle<crate::scales::WidthScale>>,
 ) -> Result<()> {
     use crate::builder::description::{LineWidthDeclaration, PointSizeDeclaration};
-    if kind == PlotKind::Scatter {
+    if matches!(kind, PlotKind::Scatter | PlotKind::Strip) {
         let target_color_mapped = description
             .payload
             .point_color
@@ -579,8 +775,10 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
     let point_color: Option<crate::Color> = fields
         .get("point_color")
         .map(|it| {
-            if kind != PlotKind::Scatter {
-                return Err(invalid("point_color style requires Scatter content"));
+            if !matches!(kind, PlotKind::Scatter | PlotKind::Strip) {
+                return Err(invalid(
+                    "point_color style requires Scatter or Strip content",
+                ));
             }
             let t = table(it, &["kind", "color"])?;
             let k: String = field(t, "kind", None)?;
@@ -596,7 +794,11 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
         super::overrides::decode_size_scale,
         fields,
         "point_size",
-        PlotKind::Scatter,
+        if kind == PlotKind::Strip {
+            PlotKind::Strip
+        } else {
+            PlotKind::Scatter
+        },
         kind,
     )?;
     let line_width = decode_scalar(
@@ -880,7 +1082,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                             || (*field == "endpoints" && *kind != PlotKind::Dumbbell)
                             || (*field == "fixed_color" && *kind != PlotKind::Beeswarm)
                             || ((*field == "point_color" || *field == "point_size")
-                                && *kind != PlotKind::Scatter)
+                                && !matches!(*kind, PlotKind::Scatter | PlotKind::Strip))
                             || (*field == "line_width" && *kind != PlotKind::Line)
                     })
                     .collect::<Vec<_>>();
@@ -1036,7 +1238,7 @@ pub(crate) fn apply_plot_recipe<K: Marker>(
 
 fn project_channels(source: &dyn TableLike, kind: PlotKind, style: &mut InlineTable) -> Result<()> {
     use crate::recipe::style::copy_fields;
-    if kind == PlotKind::Scatter {
+    if matches!(kind, PlotKind::Scatter | PlotKind::Strip) {
         if let Some(pc) = source.get("point_color") {
             if pc
                 .as_table_like()
@@ -1049,7 +1251,7 @@ fn project_channels(source: &dyn TableLike, kind: PlotKind, style: &mut InlineTa
         }
     }
     let name = match kind {
-        PlotKind::Scatter => "point_size",
+        PlotKind::Scatter | PlotKind::Strip => "point_size",
         PlotKind::Line => "line_width",
         _ => return Ok(()),
     };
@@ -1108,6 +1310,15 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "stairs_orientation",
             "stairs_fill",
             "stairs_close_chord",
+            "interpolate",
+            "rug_side",
+            "rug_length",
+            "rug_baseline",
+            "event_length",
+            "stack_direction",
+            "dot_size",
+            "stack_ratio",
+            "layout",
             "interaction_connectors",
             "waterfall_connectors",
             "waterfall_terminal_total",

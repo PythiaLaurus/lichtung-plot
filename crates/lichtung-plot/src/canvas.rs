@@ -6368,7 +6368,7 @@ impl Canvas {
             }
             panel.scope.set_render_name(scope)?;
             crate::orchestrator::scientific_overlay::sync_overlay_render_name(panel)?;
-            crate::plots::shared_x::prepare_panel_axes(panel, has_labels(level))?;
+            crate::plots::shared_x::prepare_panel_axes(panel, has_labels(level), resources)?;
         }
         Ok(())
     }
@@ -10690,6 +10690,10 @@ impl Backend for FreePanelBackend<'_> {
         path: &crate::render::vector::CanonicalVectorPath,
     ) -> Result<(), Error> {
         self.inner.draw_vector_path(path)
+    }
+
+    fn canvas_height(&self) -> Option<f64> {
+        self.inner.canvas_height()
     }
 
     fn draw_inline_image(

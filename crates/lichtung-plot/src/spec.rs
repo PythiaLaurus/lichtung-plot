@@ -6,10 +6,14 @@ use crate::NumericValues;
 
 mod bar;
 mod bar_extent;
+mod boxenplot;
+mod boxplot;
 mod categorical;
+mod errorbar;
 mod estimate;
 mod facet;
 mod output;
+pub(crate) mod ridgeline;
 pub(crate) mod ticks;
 mod violin;
 
@@ -19,7 +23,13 @@ pub use bar::{
     PercentileInterval, StandardDeviation, StandardError,
 };
 pub use bar_extent::{BarAlign, Baseline, GapUnit, MarkWidth, WidthUnit};
+pub use boxenplot::{BoxenWidthMethod, KDepth, DEFAULT_OUTLIER_PROPORTION, DEFAULT_TRUST_ALPHA};
+pub(crate) use boxenplot::{BoxenplotSpec, MAX_BOXEN_DEPTH};
+pub(crate) use boxplot::BoxplotSpec;
+pub use boxplot::{BoxFliers, BoxMeanStyle, BoxNotch, BoxWhiskers, QuartileMethod};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
+pub(crate) use errorbar::ErrorbarSpec;
+pub use errorbar::{ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter};
 pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,
     PointShape, QqLine, RegressionBand, SignificanceMarkStyle, TextWeight,
@@ -31,6 +41,7 @@ pub use facet::{
     FacetVars,
 };
 pub use output::{PngCompression, PngOptions, PngSizing};
+pub(crate) use ridgeline::RidgelineSpec;
 pub use ticks::{
     TickContext, TickGeneration, TickPositions, TickRequirement, TickSingleton, TickSpace,
 };
@@ -38,6 +49,39 @@ pub(crate) use violin::ViolinSpec;
 pub use violin::{Side, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine};
 mod category_labels;
 pub use category_labels::{CategoryLabelSelection, LabelEndpoints};
+
+/// Overlap placement policy for categorical timeline lanes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TimelineOverlap {
+    /// Draw all spans in a lane on the same band in source order (default).
+    #[default]
+    Overlay,
+    /// Assign non-overlapping sub-rows independently within each categorical lane without altering times.
+    Pack,
+}
+
+impl TimelineOverlap {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Overlay => "overlay",
+            Self::Pack => "pack",
+        }
+    }
+
+    /// Parse a canonical overlap placement spelling.
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "overlay" => Ok(Self::Overlay),
+            "pack" => Ok(Self::Pack),
+            _ => Err(crate::Error::Data(
+                format!("unknown timeline overlap mode {name:?}; expected \"overlay\" or \"pack\"")
+                    .into(),
+            )),
+        }
+    }
+}
 
 /// Endpoint marker rendered at each stem value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -47,6 +91,35 @@ pub enum StemHead {
     Circle,
     /// Render only the stem segment, without an endpoint marker.
     None,
+}
+
+/// Baseline anchor along the perpendicular axis for a standalone rugplot.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum RugBaseline {
+    /// Anchor each tick on the chosen panel edge (`side`), extending inward by `length`.
+    #[default]
+    Edge,
+    /// Anchor each tick at an explicit coordinate on the perpendicular axis, extending inward
+    /// from `side` by `length`.
+    Coordinate(f64),
+}
+
+impl RugBaseline {
+    /// Validate that an explicit coordinate baseline is finite.
+    pub fn validate(self) -> crate::Result<()> {
+        match self {
+            Self::Edge => Ok(()),
+            Self::Coordinate(value) => {
+                if value.is_finite() {
+                    Ok(())
+                } else {
+                    Err(crate::Error::Data(
+                        "rugplot baseline coordinate must be finite".into(),
+                    ))
+                }
+            }
+        }
+    }
 }
 
 impl StemHead {
@@ -409,6 +482,29 @@ impl HistogramStat {
             Self::Percent => "percent",
             Self::Probability => "probability",
             Self::Density => "density",
+        }
+    }
+}
+
+/// Treatment of missing observations within a line, trajectory or path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GapPolicy {
+    /// Require complete coordinates, preserving the family's original validation.
+    #[default]
+    FamilyDefault,
+    /// End the current run at a missing observation.
+    Break,
+    /// Connect the retained observations on either side of a missing observation.
+    Connect,
+}
+
+impl GapPolicy {
+    /// Canonical spelling in plot declarations and recipes.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::FamilyDefault => "family_default",
+            Self::Break => "break",
+            Self::Connect => "connect",
         }
     }
 }
@@ -1282,16 +1378,25 @@ define_plot_kinds! {
     Histogram => "Single-series numeric histogram with an optional KDE-and-rug density composite.",
     Density => "One-dimensional kernel density estimate.",
     Ecdf => "One-dimensional empirical cumulative distribution function.",
+    Rugplot => "One-dimensional marginal tick marks placed at each original observation.",
+    Eventplot => "Event raster tick marks placed at observed times across one or more lanes.",
+    Dotplot => "Binned dot-stack and equal-probability quantile dotplot.",
+    Timeline => "Interval spans across categorical lanes or per-entity horizontal bar extents.",
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
+    Errorbar => "Two-dimensional Cartesian errorbar plot with horizontal, vertical, or dual-axis error arms.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
     Step => "Ordered observation step plot with pre, post, or mid transitions.",
     Stairs => "Stepped interval plot defined by n+1 monotonic edges and n supplied values.",
     SummaryLine => "Grouped repeated-observation summary series with optional interval bands.",
     Trajectory => "Explicit-group repeated trajectories with neutral connectors.",
     Stackplot => "Stacked areas on ordered quantitative support.",
+    Area => "Filled area between a curve and a constant or per-observation baseline.",
+    Ribbon => "Ordered lower-to-upper filled band with optional endpoint mask and orientation.",
+    FillBetween => "Filled region between two potentially crossing curves with optional condition or mask.",
     LinePath => "Numeric paths in source-row order with optional group keys.",
     Stem => "Two-dimensional stem/lollipop plot with explicit baseline, segment stems, and optional point heads.",
+    Strip => "Individual observation strip plot on a categorical or native-scale axis with composable position adjustments.",
     Interaction => "Precomputed interaction profiles with explicit bounds and optional closed trace styles.",
     Coefficient => "Named model coefficients with optional drawable bounds.",
     Forest => "Complete interval estimates with an explicit scientific null.",
@@ -1302,7 +1407,9 @@ define_plot_kinds! {
     StackedBar => "Stacked vertical bar plot using one categorical series.",
     StackedHorizontalBar => "Stacked horizontal bar plot using one categorical series.",
     Boxplot => "Box-and-whisker plot.",
+    Boxenplot => "Deep-quantile letter-value plot (boxenplot).",
     Violin => "Sample or supplied violin profiles with mirrored, single-sided or split bodies.",
+    Ridgeline => "Stacked density profiles along horizontal measurement x and vertical category baselines.",
     Raincloud => "One-sided KDE clouds with separated summaries and complete observation strips.",
     Regression => "Regression plot (scatter + fit line).",
     Marginal => "Marginal plot (marginal histograms + central scatter).",
@@ -1321,16 +1428,25 @@ impl PlotKind {
             Self::Histogram => "histogram",
             Self::Density => "density",
             Self::Ecdf => "ecdf",
+            Self::Rugplot => "rugplot",
+            Self::Eventplot => "eventplot",
+            Self::Dotplot => "dotplot",
+            Self::Timeline => "timeline",
             Self::Qq => "qq",
             Self::PointInterval => "point_interval",
+            Self::Errorbar => "errorbar",
             Self::Line => "line",
             Self::Step => "step",
             Self::Stairs => "stairs",
             Self::SummaryLine => "summary_line",
             Self::Trajectory => "trajectory",
             Self::Stackplot => "stackplot",
+            Self::Area => "area",
+            Self::Ribbon => "ribbon",
+            Self::FillBetween => "fill_between",
             Self::LinePath => "line_path",
             Self::Stem => "stem",
+            Self::Strip => "strip",
             Self::Interaction => "interaction",
             Self::Coefficient => "coefficient",
             Self::Forest => "forest",
@@ -1341,7 +1457,9 @@ impl PlotKind {
             Self::StackedBar => "stacked_bar",
             Self::StackedHorizontalBar => "stacked_horizontal_bar",
             Self::Boxplot => "boxplot",
+            Self::Boxenplot => "boxenplot",
             Self::Violin => "violin",
+            Self::Ridgeline => "ridgeline",
             Self::Raincloud => "raincloud",
             Self::Regression => "regression",
             Self::Marginal => "marginal",
@@ -1362,7 +1480,9 @@ impl PlotKind {
                 | Self::StackedBar
                 | Self::StackedHorizontalBar
                 | Self::Boxplot
+                | Self::Boxenplot
                 | Self::Violin
+                | Self::Ridgeline
                 | Self::Raincloud
                 | Self::Waterfall
         )

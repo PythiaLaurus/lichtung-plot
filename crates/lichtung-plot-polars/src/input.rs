@@ -467,48 +467,16 @@ pub(crate) fn multiple(
         Some((rows, labels, local)),
     ))
 }
-impl NumericSeriesInput for &[&str] {
+impl<T: ColumnsInput> NumericSeriesInput for T {
     fn bind_series(
         self,
         source: Option<&DataFrame>,
         role: &'static str,
     ) -> BindingResult<SeriesBinding> {
-        multiple(&self.bind_columns(source)?, false, role)
+        let local = self.local_identities();
+        multiple(&self.bind_columns(source)?, local, role)
     }
 }
-impl<const N: usize> NumericSeriesInput for [&str; N] {
-    fn bind_series(
-        self,
-        source: Option<&DataFrame>,
-        role: &'static str,
-    ) -> BindingResult<SeriesBinding> {
-        multiple(&self.bind_columns(source)?, false, role)
-    }
-}
-macro_rules! many_series {
-    ($ty:ty) => {
-        impl NumericSeriesInput for &[$ty] {
-            fn bind_series(
-                self,
-                source: Option<&DataFrame>,
-                role: &'static str,
-            ) -> BindingResult<SeriesBinding> {
-                multiple(&self.bind_columns(source)?, true, role)
-            }
-        }
-        impl<const N: usize> NumericSeriesInput for [$ty; N] {
-            fn bind_series(
-                self,
-                source: Option<&DataFrame>,
-                role: &'static str,
-            ) -> BindingResult<SeriesBinding> {
-                multiple(&self.bind_columns(source)?, true, role)
-            }
-        }
-    };
-}
-many_series!(&Column);
-many_series!(&Series);
 
 pub(crate) fn boolean_cells(columns: &[Column]) -> BindingResult<BooleanValues> {
     let rows = columns[0].len();
@@ -650,8 +618,9 @@ pub trait AxisInput: sealed::Sealed {
             .repeat_rows(copies)
             .map_err(|error| binding(role, error.to_string()))
     }
-    /// Bind one bar-matrix axis while preserving exact original keys.
-    fn bind_matrix_axis(
+    /// Preserve original keys on a grouping axis. When `keys_only` is false,
+    /// primitive floats can also serve as physical positions.
+    fn bind_key_axis(
         self,
         source: Option<&DataFrame>,
         role: &'static str,
@@ -664,7 +633,7 @@ pub trait AxisInput: sealed::Sealed {
     }
 }
 
-fn matrix_column_axis(
+fn key_column_axis(
     column: &Column,
     source: Option<&DataFrame>,
     role: &'static str,
@@ -707,13 +676,13 @@ impl AxisInput for &Column {
             _ => self.bind_numeric(source, role).map(AxisValues::Numeric),
         }
     }
-    fn bind_matrix_axis(
+    fn bind_key_axis(
         self,
         source: Option<&DataFrame>,
         role: &'static str,
         keys_only: bool,
     ) -> BindingResult<AxisValues> {
-        matrix_column_axis(self, source, role, keys_only)
+        key_column_axis(self, source, role, keys_only)
     }
 }
 impl AxisInput for &Series {
@@ -724,13 +693,13 @@ impl AxisInput for &Series {
     ) -> BindingResult<AxisValues> {
         (&self.clone().into_column()).bind_axis(source, role)
     }
-    fn bind_matrix_axis(
+    fn bind_key_axis(
         self,
         source: Option<&DataFrame>,
         role: &'static str,
         keys_only: bool,
     ) -> BindingResult<AxisValues> {
-        matrix_column_axis(&self.clone().into_column(), source, role, keys_only)
+        key_column_axis(&self.clone().into_column(), source, role, keys_only)
     }
 }
 impl AxisInput for &str {
@@ -741,13 +710,13 @@ impl AxisInput for &str {
     ) -> BindingResult<AxisValues> {
         lookup(source, self, role)?.bind_axis(source, role)
     }
-    fn bind_matrix_axis(
+    fn bind_key_axis(
         self,
         source: Option<&DataFrame>,
         role: &'static str,
         keys_only: bool,
     ) -> BindingResult<AxisValues> {
-        matrix_column_axis(lookup(source, self, role)?, source, role, keys_only)
+        key_column_axis(lookup(source, self, role)?, source, role, keys_only)
     }
 }
 impl AxisInput for &String {
@@ -758,13 +727,13 @@ impl AxisInput for &String {
     ) -> BindingResult<AxisValues> {
         self.as_str().bind_axis(source, role)
     }
-    fn bind_matrix_axis(
+    fn bind_key_axis(
         self,
         source: Option<&DataFrame>,
         role: &'static str,
         keys_only: bool,
     ) -> BindingResult<AxisValues> {
-        self.as_str().bind_matrix_axis(source, role, keys_only)
+        self.as_str().bind_key_axis(source, role, keys_only)
     }
 }
 impl AxisInput for AxisValues {
@@ -815,14 +784,6 @@ impl AxisInput for crate::data::RawKeyValues {
         _: Option<&DataFrame>,
         _: &'static str,
         _: usize,
-    ) -> BindingResult<AxisValues> {
-        Ok(AxisValues::Keys(self))
-    }
-    fn bind_matrix_axis(
-        self,
-        _: Option<&DataFrame>,
-        _: &'static str,
-        _: bool,
     ) -> BindingResult<AxisValues> {
         Ok(AxisValues::Keys(self))
     }

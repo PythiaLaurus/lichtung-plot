@@ -1041,6 +1041,49 @@ directly as y on an ordinary grouped line.
 
 ### Connect adjacent observations with a template
 
+When each row is one sample, `line(y=[4, 7, 5], by_row_position=True)`
+uses x = 0, 1, 2. In Rust, call `Plot::line_indexed(y)` with `NumericValues`.
+The positions follow input order, including missing samples. A pandas
+index has no effect. If a recipe receives five samples, the new x runs
+from 0 through 4. Supply x explicitly for irregular sampling times.
+
+For two rows of measurements from three sensors, arrange both coordinates
+as two-by-three matrices. `line_path(x_columns=X, y_columns=Y)` connects the
+two readings of each sensor. `scatter(x_cells=X, y_cells=Y)` draws six points.
+The Rust calls are `Plot::line_path_columns(x, y)?` and `Plot::scatter_cells(x, y)?`.
+When all sensors share the same two times, pass a two-element vector for
+the path's x coordinate. A one-column matrix still represents one sensor.
+
+Two instruments may record different numbers of observations. Use
+`line_path(series=[("A", xa, ya), ("B", xb, yb)])` or Rust
+`Plot::line_path_series([("A", xa, ya), ("B", xb, yb)])`. Supply x and y
+of equal length within each pair. Paths follow the input order of each
+instrument. You can replace either pair with a longer record in a recipe.
+To read a single x vector, find the matching `reference.group_key` in
+`p.data_roles(role=DataRole.X)` and pass the reference to `p.data`.
+
+To compare the distributions, pass `s = [("A", ya), ("B", yb)]` to
+`histogram(sample_sets=s)`, `boxplot(sample_sets=s)` or `violin(sample_sets=s)`.
+The histogram uses shared bin edges within each panel. For weighted counts,
+supply `weights=[("B", wb), ("A", wa)]`. The keys match each weight vector
+to its samples even when the order changes. Each weight vector must match
+the length of its own sample. In Rust use `Plot::histogram(HistogramInput::sample_sets(s)?)`,
+`Plot::boxplot_sample_sets(s)?` or `Plot::violin_sample_sets(s)?`.
+
+Suppose you recorded `x=[3, 1, 2, 4, 5]` and `y=[30, 10, None, 40, 50]`.
+With `line(x=x, y=y, gaps="break")` the missing response falls at x = 2
+after sorting. The first point stands alone, and the line runs from 3
+through 4 to 5. With `gaps="connect"` the first point connects to x = 3.
+`trajectory` makes this choice independently for each subject. `line_path`
+uses input order, so the two runs for `break` go from 3 to 1 and from 4
+to 5. It can also split at a missing x. Sorted series require x on every
+row. A NaN has the same effect as a null here; infinity is invalid.
+
+The default `gaps="family_default"` requires complete observations.
+Rust and both adapters use `.gaps(GapPolicy::Break)` or
+`.gaps(GapPolicy::Connect)` from `plots`. Read the selection with
+`.get_gaps()`. Full recipes preserve it when you replace the data.
+
 By default, `line` sorts by x and `line_path` follows the input order.
 Both draw straight segments between projected observations. Choose
 `linear`, `hv`, `vh`, `mid` or `smoothstep` to interpolate before
@@ -1142,6 +1185,70 @@ let bump = pl::Line::from_data(&frame, "year", "rank")?
     .connection(pl::plots::ConnectionTemplate::smoothstep())?;
 bump.render()?;
 ```
+
+### Univariate function lines and 2D parametric curves
+
+`line` and `line_path` also accept direct mathematical functions as a mutually
+exclusive alternative to coordinate columns. Construction never calls the
+function; `sample_result()` performs one fresh evaluation, `render_with_results()`
+evaluates once and shares the `SampleResult` across both `output` and `results`,
+and replaying a frozen `Output` invokes the function zero times.
+
+```python
+import math
+from lichtung_plot import line, line_path
+from lichtung_plot.stats import CurveSampling, Function
+
+parabola = line(function=lambda x: x * x, domain=(0.0, 2.0), samples=3)
+sample = parabola.sample_result()
+assert list(sample.x) == [0.0, 1.0, 2.0]
+assert list(sample.y) == [0.0, 1.0, 4.0]
+
+circle = line_path(
+    function=Function.parametric(Function.cos(), Function.sin()),
+    parameter=(0.0, math.tau),
+    periodic=True,
+    sampling=CurveSampling.fixed(4),
+)
+```
+
+In Rust, `Plot::line_function` and `Plot::line_path_function` use the same
+`CurveDomain`, `CurveSampling`, `Function`, `ParametricFunction`, and
+`SampleResult` types under `stats`:
+
+```rust
+use std::f64::consts::TAU;
+use lichtung_plot::{Plot, stats::{CurveSampling, Function, ParametricFunction}};
+
+let parabola = Plot::line_function((0.0, 2.0), |x: f64| x * x)
+    .sampling(CurveSampling::fixed(3)?);
+let sample = parabola.sample_result()?;
+
+let circle = Plot::line_path_function(
+    (0.0, TAU),
+    ParametricFunction::components(Function::cos(), Function::sin()),
+)
+.periodic(true)
+.sampling(CurveSampling::fixed(4)?);
+```
+
+Adaptive sampling tests 1/4, 1/2, and 3/4 probes against each chord while
+reusing shared endpoints and interior probes; returning `None` creates an
+explicit curve break without bridging, whereas non-finite outputs fail as
+`InvalidValue`. Evaluation runs in source quantity units before display-unit
+conversion, and `domain="host_axis"` (`CurveDomain::host_axis()`) adopts an
+overlaid host's independent x-axis window. Fixed x axes share the window across
+facets; free x axes sample each panel's own window.
+
+`parameter(...)` replaces the full domain, including its unit and periodicity.
+To reverse the circle, use `circle.parameter((math.tau, 0.0)).periodic()` in
+Python or `circle.parameter((TAU, 0.0)).periodic(true)` in Rust. This evaluates
+four distinct nodes and closes the seam without sampling both ends.
+
+Portable recipes serialize native
+`Function` declarations and composed parametric curves without data bindings
+(or rebind explicit `nodes`), and reject arbitrary closures naming the
+offending `function` field.
 
 ### Compare bin counts and density
 
@@ -1386,3 +1493,91 @@ KDE or fabricating samples. Independent auxiliary domains (`summaries`,
 rebound separately; requesting a mark or `count` normalization without its real
 domain fails cleanly. `normalization("area" | "count")` compares profiles across
 `profile_scope` (`"panel"` by default, or `"group"`, `"plot"`, or `by=[...]`).
+
+### Boxplot Quartiles, Whiskers, Notches, Means And Supplied Summaries
+
+`Plot::boxplot` and `boxplot(...)` keep Type-7 linear quartiles (`linear`),
+observed `1.5 * IQR` whiskers (`iqr`), hidden means, no notches, and uniform
+fliers (`all`) by default. Sampled boxplots can additionally select
+`quartile_method("plotly_linear" | "inclusive" | "exclusive")`,
+`whiskers("theoretical_fences" | ("iqr", k) | ("percentiles", lo, hi))`,
+`auto_range(True)` for zero-IQR groups, `notch("asymptotic")` or
+`notch("bootstrap", resamples=..., seed=...)`, `show_means(True)` with
+`mean_style("point" | "line")`, and `show_fliers(False)` or
+`fliers("classified")` (distinguishing ordinary outliers strictly outside the
+inner fence from far outliers reaching `3 * IQR`).
+
+```python
+from lichtung_plot import boxplot
+from lichtung_plot.plots import BoxSummary
+
+sampled = (
+    boxplot(category=["A"] * 5, value=[0., 1., 2., 3., 100.])
+    .quartile_method("exclusive")
+    .whiskers("theoretical_fences")
+    .notch("asymptotic")
+    .show_means(True)
+    .fliers("classified")
+)
+
+summary = (
+    BoxSummary(["A"], [1.0], [2.0], [3.0], [0.0], [3.0])
+    .fences([-2.0], [6.0])
+    .means([2.2])
+    .notches([1.3], [2.7])
+    .outliers(["A"], [100.0], source_rows=[517])
+)
+supplied = boxplot(summary=summary).show_means(True).fliers("classified")
+```
+
+Supplied `BoxSummary` preserves original keys, actual `low`/`high` whisker
+endpoints, and independent `fences`, `means`, `notches`, and `outliers` without
+estimating from samples. Unclamped notches extending beyond `[q1, q3]` are
+retained as supplied; requesting means, notches, classified fliers, or raw
+overlays without their real domain fails with a role-specific error.
+
+Select a mean point or line with `ElementRole.MEAN`. A series edit applies
+across categories. To edit one box, use its picked `member_key` to select
+that category and series. `outliers(..., source_rows=...)` assigns IDs in
+the outliers’ own row domain. Recipes rebind these IDs with the values.
+
+### Letter values and nested quantiles
+
+For deep-quantile distributions, `boxenplot` is an independent family supporting
+both sampled observations (`k_depth` in `"tukey"`, `"full"`, `"proportion"`,
+`"trustworthy"`, or an explicit positive integer; `width_method` in
+`"exponential"`, `"linear"`, or `"area"`; `show_fliers`) and caller-supplied
+`LetterValues`:
+
+```python
+from lichtung_plot import boxenplot
+from lichtung_plot.plots import LetterLevel, LetterValues
+
+sampled = (
+    boxenplot(category=["A"] * 256, value=list(range(256)))
+    .k_depth("trustworthy", trust_alpha=0.05)
+    .width_method("area")
+)
+
+lv = LetterValues.from_layers(
+    center_keys=["A"],
+    median=[50.0],
+    layer_keys=["A", "A"],
+    levels=[LetterLevel.probabilities(0.25, 0.75), LetterLevel.probabilities(0.125, 0.875)],
+    lower=[25.0, 12.5],
+    upper=[75.0, 87.5],
+).outliers(["A"], [150.0])
+supplied = boxenplot(summary=lv).width_method("linear")
+```
+
+Supplied `LetterValues` retains separate center, nested layer, and optional
+outlier domains under `DataRole.SUMMARY` without running `k_depth` or
+synthesizing missing row identities; crossing layers and conflicting repeated
+medians are rejected.
+
+For a flat table, repeat the median on every layer row of the group. Picking
+the median returns all these rows. To assign center IDs, use `from_layers`
+with separate center rows. Pass outlier IDs to `.outliers(..., source_rows=...)`;
+recipes rebind these IDs with the outlier table. The `area` method divides
+each wing’s probability mass by its displayed height. For example, converting
+periods to frequencies moves the high-period wing to the low-frequency side.

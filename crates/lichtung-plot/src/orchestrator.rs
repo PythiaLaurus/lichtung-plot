@@ -188,7 +188,11 @@ fn finish_selected_interior(
     }
     if matches!(
         source.kind(),
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud
+        PlotKind::Boxplot
+            | PlotKind::Boxenplot
+            | PlotKind::Violin
+            | PlotKind::Ridgeline
+            | PlotKind::Raincloud
     ) {
         if let Some(significance) = result.significance.as_ref().filter(|p| !p.is_outside()) {
             for bracket in &significance.brackets {

@@ -33,6 +33,15 @@ const fn category(name: &'static str, needed: bool) -> Field {
     .example(Example::Column("categorical values"))
 }
 
+const fn boolean(name: &'static str, needed: bool) -> Field {
+    custom(
+        name,
+        needed,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::Column("boolean mask"))
+}
+
 const fn collection(name: &'static str) -> Field {
     custom(
         name,
@@ -104,7 +113,193 @@ const STEM_RECORDS: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const RUGPLOT_VALUES: &[Field] = &[
+    scoped_role("value", true).example(Example::Column("one observation per rug tick")),
+    custom("value_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("value_cf_time"),
+    custom("value_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const STRIP_RECORDS: &[Field] = &[
+    scoped_role("category", true).example(Example::Column("one category per observation")),
+    numeric("value", true),
+    custom("category_type", false, |_| {
+        grammar::choices(&["category", "numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("category_cf_time"),
+    custom("category_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const EVENTPLOT_EVENTS: &[Field] = &[
+    scoped_role("time", true).example(Example::Column("event time")),
+    custom("time_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("time_cf_time"),
+    custom("time_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    category("lane", false),
+    scoped_role("line_offsets", false).example(Example::Column("per-lane center coordinates")),
+    custom("line_offsets_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("line_offsets_cf_time"),
+    custom("line_offsets_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("line_lengths", false).example(Example::Column("per-lane full tick lengths")),
+    custom("line_lengths_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("line_lengths_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const TIMELINE_ENDPOINTS: &[Field] = &[
+    scoped_role("start", true).example(Example::Column("interval start coordinate")),
+    custom("start_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("start_cf_time"),
+    custom("start_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("end", true).example(Example::Column("interval end coordinate")),
+    custom("end_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("end_cf_time"),
+    custom("end_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    category("lane", false),
+    scoped_role("lane_lower", false).example(Example::Column("per-span vertical lower bound")),
+    custom("lane_lower_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("lane_lower_cf_time"),
+    custom("lane_lower_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("lane_height", false).example(Example::Column("per-span positive full height")),
+    custom("lane_height_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("lane_height_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const TIMELINE_DURATIONS: &[Field] = &[
+    scoped_role("start", true).example(Example::Column("interval start coordinate")),
+    custom("start_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("start_cf_time"),
+    custom("start_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("duration", true).example(Example::Column("nonnegative interval duration")),
+    custom("duration_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("duration_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    category("lane", false),
+    scoped_role("lane_lower", false).example(Example::Column("per-span vertical lower bound")),
+    custom("lane_lower_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("lane_lower_cf_time"),
+    custom("lane_lower_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("lane_height", false).example(Example::Column("per-span positive full height")),
+    custom("lane_height_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("lane_height_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+pub(super) const EVENTPLOT_LANE: &[Field] = &[
+    SET_KEY,
+    scoped_role("time", true).example(Example::Column("event times in this lane")),
+    custom("time_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("time_cf_time"),
+    custom("time_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const EVENTPLOT_SETS: &[Field] = &[
+    custom("lanes", true, |ctx| {
+        json!({
+            "type": "array",
+            "minItems": 1,
+            "items": grammar::group(ctx, EVENTPLOT_LANE),
+        })
+    })
+    .example(Example::Literal(
+        r#"[{ level = "A", time = { key = {} } }]"#,
+    )),
+    scoped_role("line_offsets", false).example(Example::Column("per-lane center coordinates")),
+    custom("line_offsets_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("line_offsets_cf_time"),
+    custom("line_offsets_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("line_lengths", false).example(Example::Column("per-lane full tick lengths")),
+    custom("line_lengths_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("line_lengths_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const DOTPLOT_SAMPLES: &[Field] = &[
+    numeric("value", true),
+    numeric("weights", false),
+    custom("weight_kind", false, |_| {
+        grammar::choices(&["case", "frequency"])
+    })
+    .example(Example::Literal(r#""frequency""#)),
+];
+const DOTPLOT_BINS: &[Field] = &[
+    numeric("centers", true),
+    custom(
+        "counts",
+        true,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::Column("nonnegative exact integer dot counts")),
+];
+const DOTPLOT_BIN_EDGES: &[Field] = &[
+    numeric("edges", true).example(Example::IndependentColumn("one more edge than bins")),
+    custom(
+        "counts",
+        true,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::Column("nonnegative exact integer dot counts")),
+];
+const DOTPLOT_QUANTILES: &[Field] = &[
+    numeric("quantile_probabilities", true),
+    numeric("quantile_values", true),
+];
 const SAMPLES: &[Field] = &[numeric("values", true)];
+const SET_KEY: Field =
+    mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#));
+const SAMPLE_SET: &[Field] = &[SET_KEY, numeric("values", true)];
+const WEIGHTED_SET: &[Field] = &[SET_KEY, numeric("values", true), numeric("weights", false)];
 const HISTOGRAM_SAMPLES: &[Field] = &[numeric("values", true), numeric("weights", false)];
 pub(super) const EVALUATION_GRID: &[Field] = &[numeric("points", true)];
 const DENSITY: &[Field] = &[
@@ -140,6 +335,7 @@ const STACKED: &[Field] = &[
     numeric("value", true),
     category("series", true),
 ];
+const INDEXED_VECTOR: &[Field] = &[numeric("y", true)];
 const LINE: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
@@ -193,7 +389,7 @@ const STACK_SERIES: &[Field] = &[
     STACK_LONG[2],
     STACK_LONG[3],
     STACK_LONG[4],
-    mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#)),
+    SET_KEY,
 ];
 const STACK_MATRIX: &[Field] = &[
     STACK_LONG[0],
@@ -215,7 +411,7 @@ const STEP: &[Field] = &[
     }),
 ];
 const STAIRS_EDGES: &[Field] = &[
-    numeric("edges", true),
+    numeric("edges", true).example(Example::IndependentColumn("one more edge than bins")),
     numeric("values", true),
     custom("edges_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
@@ -226,6 +422,43 @@ const STAIRS_EDGES: &[Field] = &[
     }),
 ];
 const STAIRS_INDEXED: &[Field] = &[numeric("values", true)];
+const AREA_RECORDS: &[Field] = &[
+    scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
+    numeric("value", true),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const RIBBON_RECORDS: &[Field] = &[
+    scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
+    numeric("lower", true),
+    numeric("upper", true),
+    boolean("where", false),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const FILL_BETWEEN_RECORDS: &[Field] = &[
+    scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
+    numeric("first", true),
+    numeric("second", true),
+    boolean("where", false),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 const LINE_PATH: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
@@ -245,6 +478,17 @@ const LINE_PATH: &[Field] = &[
     }),
     category("group", false),
 ];
+const PATH_SERIES: &[Field] = &[
+    LINE_PATH[0],
+    LINE_PATH[1],
+    LINE_PATH[2],
+    LINE_PATH[3],
+    LINE_PATH[4],
+    LINE_PATH[5],
+    LINE_PATH[6],
+    LINE_PATH[7],
+    SET_KEY,
+];
 const POINT_INTERVAL: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
@@ -253,6 +497,24 @@ const POINT_INTERVAL: &[Field] = &[
     numeric("estimate", true),
     numeric("lower", true),
     numeric("upper", true),
+];
+const INTERVAL_RECORDS: &[Field] = &[
+    mandatory::<String>("kind").example(Example::Literal(r#""long""#)),
+    mandatory::<String>("keys").example(Example::Literal(
+        r#"[{ role = "category", value = "category", value_type = "category" }]"#,
+    )),
+    numeric("level", true),
+    numeric("lower", true),
+    numeric("upper", true),
+];
+const POINT_INTERVAL_LEVELS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("estimate", true),
+    custom("intervals", true, crate::recipe::interval_bands::schema)
+        .example(Example::Group(INTERVAL_RECORDS)),
 ];
 const COEFFICIENT_ESTIMATES: &[Field] = &[category("term", true), numeric("estimate", true)];
 const COEFFICIENT_INTERVALS: &[Field] = &[
@@ -450,6 +712,16 @@ pub(in crate::recipe) const GRID: &[Field] = &[custom(
     crate::recipe::resolve::DataReference::collection_schema,
 )
 .example(Example::Grid)];
+const PATH_COLUMNS: &[Field] = &[
+    scoped_role("x", true).example(Example::Variables),
+    scoped_role("y", true).example(Example::Variables),
+    optional::<GeneratedColumns>("column_identity"),
+];
+const SCATTER_CELLS: &[Field] = &[
+    collection("x"),
+    collection("y"),
+    optional::<GeneratedColumns>("column_identity"),
+];
 const WIDE_XY: &[Field] = &[
     scoped_role("x", true).example(Example::Column("one numeric value per source row")),
     collection("y"),
@@ -515,22 +787,52 @@ pub(super) const HISTOGRAM_GEOMETRY: &[Field] = &[
     optional::<Option<String>>("height_dimension").example(Example::Literal(r#""height""#)),
 ];
 
+pub(super) const GROUP_COLUMN: &[Field] = &[
+    mandatory::<crate::data::GroupDimensionRef>("dimension"),
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+];
+
+const CATEGORY_DIMENSION: Field = optional::<crate::data::GroupDimensionRef>("category_dimension");
+const GROUP_COLUMNS: Field = custom("group_columns", false, |ctx| {
+    ctx.named("ProfileGroupColumns", |ctx| {
+        let column = super::position::schema(grammar::group(ctx, GROUP_COLUMN));
+        grammar::with(grammar::array(column), json!({"minItems":1}))
+    })
+});
+
+fn profile_group(ctx: &mut Schema, fields: &[Field]) -> Value {
+    grammar::with(
+        super::position::schema(grammar::group(ctx, fields)),
+        json!({
+            "if":grammar::required(&["group_columns"]),
+            "then":grammar::forbidden(&["series","facet_row","facet_column"])
+        }),
+    )
+}
+
 pub(super) const VIOLIN_CURVE_NODES: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
     numeric("coordinate", true),
     numeric("density", true),
 ];
-pub(super) const VIOLIN_CURVE_SUMMARIES: &[Field] = &[
+pub(super) const BOXPLOT_SUMMARY_GROUPS: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -539,24 +841,108 @@ pub(super) const VIOLIN_CURVE_SUMMARIES: &[Field] = &[
     numeric("q3", true),
     numeric("low", true),
     numeric("high", true),
+    numeric("mean", false),
+    numeric("notch_lower", false),
+    numeric("notch_upper", false),
     numeric("lower_fence", false),
     numeric("upper_fence", false),
 ];
-pub(super) const VIOLIN_CURVE_OBSERVATIONS: &[Field] = &[
+pub(super) const GROUPED_OBSERVATIONS: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
     numeric("value", true),
+    scoped_role("source_rows", false),
 ];
+pub(super) const BOXPLOT_SUMMARY: &[Field] = &[
+    custom("summary", true, |ctx| {
+        profile_group(ctx, BOXPLOT_SUMMARY_GROUPS)
+    })
+    .example(Example::Group(BOXPLOT_SUMMARY_GROUPS)),
+    custom("outliers", false, |ctx| {
+        profile_group(ctx, GROUPED_OBSERVATIONS)
+    })
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
+];
+
+pub(super) const BOXENPLOT_SUMMARY_CENTERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("median", true),
+];
+pub(super) const BOXENPLOT_SUMMARY_LAYERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    category("level_key", false),
+    numeric("lower_probability", true),
+    numeric("upper_probability", true),
+    numeric("lower", true),
+    numeric("upper", true),
+];
+pub(super) const BOXENPLOT_SUMMARY: &[Field] = &[
+    custom("centers", true, |ctx| {
+        profile_group(ctx, BOXENPLOT_SUMMARY_CENTERS)
+    })
+    .example(Example::Group(BOXENPLOT_SUMMARY_CENTERS)),
+    custom("layers", true, |ctx| {
+        profile_group(ctx, BOXENPLOT_SUMMARY_LAYERS)
+    })
+    .example(Example::Group(BOXENPLOT_SUMMARY_LAYERS)),
+    custom("outliers", false, |ctx| {
+        profile_group(ctx, GROUPED_OBSERVATIONS)
+    })
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
+];
+pub(super) const BOXENPLOT_FLAT_LAYERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("level_key", false),
+    numeric("lower_probability", true),
+    numeric("upper_probability", true),
+    numeric("lower", true),
+    numeric("upper", true),
+    numeric("median", true),
+];
+pub(super) const BOXENPLOT_FLAT: &[Field] = &[
+    custom("layers", true, |ctx| {
+        super::position::schema(grammar::group(ctx, BOXENPLOT_FLAT_LAYERS))
+    })
+    .example(Example::Group(BOXENPLOT_FLAT_LAYERS)),
+    custom("outliers", false, |ctx| {
+        profile_group(ctx, GROUPED_OBSERVATIONS)
+    })
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
+];
+
 pub(super) const VIOLIN_CURVE_COUNTS: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -567,6 +953,8 @@ pub(super) const VIOLIN_CURVE_MEANS: &[Field] = &[
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -577,6 +965,8 @@ pub(super) const VIOLIN_CURVE_EXTREMA: &[Field] = &[
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -588,6 +978,8 @@ pub(super) const VIOLIN_CURVE_QUANTILES: &[Field] = &[
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -595,36 +987,32 @@ pub(super) const VIOLIN_CURVE_QUANTILES: &[Field] = &[
     numeric("value", true),
 ];
 pub(super) const VIOLIN_CURVES: &[Field] = &[
-    custom("curves", true, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_NODES))
-    })
-    .example(Example::Group(VIOLIN_CURVE_NODES)),
+    custom("curves", true, |ctx| profile_group(ctx, VIOLIN_CURVE_NODES))
+        .example(Example::Group(VIOLIN_CURVE_NODES)),
     custom("summaries", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_SUMMARIES))
+        profile_group(ctx, BOXPLOT_SUMMARY_GROUPS)
     })
-    .example(Example::Group(VIOLIN_CURVE_SUMMARIES)),
+    .example(Example::Group(BOXPLOT_SUMMARY_GROUPS)),
     custom("observations", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+        profile_group(ctx, GROUPED_OBSERVATIONS)
     })
-    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
     custom("outliers", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+        profile_group(ctx, GROUPED_OBSERVATIONS)
     })
-    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
     custom("counts", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_COUNTS))
+        profile_group(ctx, VIOLIN_CURVE_COUNTS)
     })
     .example(Example::Group(VIOLIN_CURVE_COUNTS)),
-    custom("means", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_MEANS))
-    })
-    .example(Example::Group(VIOLIN_CURVE_MEANS)),
+    custom("means", false, |ctx| profile_group(ctx, VIOLIN_CURVE_MEANS))
+        .example(Example::Group(VIOLIN_CURVE_MEANS)),
     custom("extrema", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_EXTREMA))
+        profile_group(ctx, VIOLIN_CURVE_EXTREMA)
     })
     .example(Example::Group(VIOLIN_CURVE_EXTREMA)),
     custom("quantiles", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_QUANTILES))
+        profile_group(ctx, VIOLIN_CURVE_QUANTILES)
     })
     .example(Example::Group(VIOLIN_CURVE_QUANTILES)),
 ];
@@ -681,11 +1069,16 @@ pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
 
 pub(super) const DENSITY_CURVE: &[Field] = &[numeric("x", true), numeric("density", true)];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive PlotKind recipe input mode table"
+)]
 pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     use PlotKind as K;
     match kind {
         K::Scatter => vec![
             group("xy", SCATTER_XY),
+            group("cells", SCATTER_CELLS),
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
         ],
@@ -695,15 +1088,38 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Qq => vec![group("samples", SAMPLES)],
         K::Histogram => vec![
             group("samples", HISTOGRAM_SAMPLES),
+            group("sample_sets", WEIGHTED_SET),
             geometry(HISTOGRAM_GEOMETRY),
         ],
         K::Boxplot => vec![
             group("samples", DISTRIBUTION),
+            group("sample_sets", SAMPLE_SET),
+            Mode {
+                name: "summary",
+                fields: BOXPLOT_SUMMARY,
+                grouped: false,
+            },
+            group("wide", WIDE_DISTRIBUTION),
+            group("columns", COLUMNS),
+        ],
+        K::Boxenplot => vec![
+            group("samples", DISTRIBUTION),
+            Mode {
+                name: "summary",
+                fields: BOXENPLOT_SUMMARY,
+                grouped: false,
+            },
+            Mode {
+                name: "flat",
+                fields: BOXENPLOT_FLAT,
+                grouped: false,
+            },
             group("wide", WIDE_DISTRIBUTION),
             group("columns", COLUMNS),
         ],
         K::Violin => vec![
             group("samples", DISTRIBUTION),
+            group("sample_sets", SAMPLE_SET),
             Mode {
                 name: "curves",
                 fields: VIOLIN_CURVES,
@@ -712,12 +1128,22 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("wide", WIDE_DISTRIBUTION),
             group("columns", COLUMNS),
         ],
+        K::Ridgeline => vec![
+            group("samples", DISTRIBUTION),
+            Mode {
+                name: "curves",
+                fields: VIOLIN_CURVES,
+                grouped: false,
+            },
+        ],
         K::Heatmap => vec![group("cells", CELLS), group("grid", GRID)],
         K::StackedBar | K::StackedHorizontalBar => vec![group("estimates", STACKED)],
         K::Line => vec![
             group("xy", LINE),
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
+            group("indexed_vector", INDEXED_VECTOR),
+            group("function", super::function::LINE_FUNCTION_FIELDS),
         ],
         K::Step => vec![group("xy", STEP)],
         K::Stairs => vec![
@@ -731,9 +1157,37 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("series", STACK_SERIES),
             group("matrix", STACK_MATRIX),
         ],
-        K::LinePath => vec![group("xy", LINE_PATH)],
+        K::Area => vec![group("records", AREA_RECORDS)],
+        K::Ribbon => vec![group("records", RIBBON_RECORDS)],
+        K::FillBetween => vec![group("records", FILL_BETWEEN_RECORDS)],
+        K::LinePath => vec![
+            group("xy", LINE_PATH),
+            group("series", PATH_SERIES),
+            group("columns", PATH_COLUMNS),
+            group("function", super::function::LINE_PATH_FUNCTION_FIELDS),
+        ],
         K::Stem => vec![group("records", STEM_RECORDS)],
-        K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
+        K::Errorbar => vec![group("records", super::errorbar::ERRORBAR_RECORDS)],
+        K::Rugplot => vec![group("values", RUGPLOT_VALUES)],
+        K::Eventplot => vec![
+            group("events", EVENTPLOT_EVENTS),
+            group("sets", EVENTPLOT_SETS),
+        ],
+        K::Dotplot => vec![
+            group("samples", DOTPLOT_SAMPLES),
+            group("bins", DOTPLOT_BINS),
+            group("bin_edges", DOTPLOT_BIN_EDGES),
+            group("quantiles", DOTPLOT_QUANTILES),
+        ],
+        K::Timeline => vec![
+            group("endpoints", TIMELINE_ENDPOINTS),
+            group("durations", TIMELINE_DURATIONS),
+        ],
+        K::Strip => vec![group("records", STRIP_RECORDS)],
+        K::PointInterval => vec![
+            group("intervals", POINT_INTERVAL),
+            group("interval_levels", POINT_INTERVAL_LEVELS),
+        ],
         K::Coefficient => vec![
             group("estimates", COEFFICIENT_ESTIMATES),
             group("intervals", COEFFICIENT_INTERVALS),
@@ -783,6 +1237,9 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         } else {
             grammar::record(ctx,mode.fields)
         };
+        if mode.name == "function" {
+            shape = super::function::domain_schema(shape, kind);
+        }
         if shape["properties"].get("lower").is_some() && shape["properties"].get("upper").is_some(){
             shape=grammar::dependent_pair(shape,"lower","upper");
         }
@@ -806,7 +1263,7 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         if kind==PlotKind::Beeswarm {
             shape=grammar::with(shape,json!({"not":{"required":["color","fixed_color"],"properties":{"fixed_color":{"not":{"const":false}}}}}));
         }
-        if kind == PlotKind::Stackplot && mode.name == "series" {
+        if mode.name == "sample_sets" || matches!(kind,PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series" {
             shape = grammar::with(grammar::array(shape), json!({"minItems":1}));
         }
         grammar::object([(mode.name,shape)],&[mode.name])

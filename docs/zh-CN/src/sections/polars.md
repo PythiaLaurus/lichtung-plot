@@ -67,8 +67,18 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | 显式操作 | 含义 |
 | --- | --- |
 | `Line::from_data(&frame, "time", ["b", "a"])` 及 Scatter、样本分布对应形式 | 保留真实的 x 或类别以及所选变量的顺序；列标签用于原生分组、着色或定位系列。直接多 y 调用接受有序借用的 Series／Column 集合。 |
+| `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | 路径逐列配对，散点逐格配对。用 `_from_data` 从表中选列。 |
+| `Histogram::sample_sets(s)` / `Boxplot::sample_sets(s)` / `Violin::sample_sets(s)` | 每个 `(原键, 样本向量)` 单独保留长度。各组来自不同表时用 `sample_sets_from_data`。 |
+| `LinePath::series(paths)` / `LinePath::series_from_data([("A", &a, "time", "value")])` | 每条路径按原键保留各自的坐标和行顺序。 |
+| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(&frame, "t", f)` / `LinePath::function((0., TAU), g)` | 在区间或 Polars Series／DataFrame 显式求值节点上构造一元函数线与二维参数曲线，并转发 `.sampling(...)`、`.periodic(...)` 与 `.sample_result()`。 |
+| `Line::indexed(&series)` 或 `Line::indexed_from_data(&frame, "a")` | 单个响应按从零开始的行位置排列。若改选 `["a"]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed_from_data(&frame, ["a", "b"])` 及 Scatter 对应方法 | 用行位置作 x；`indexed_numeric_from_data` 按模式顺序发现受支持的数值列。 |
 | `Stairs::from_data(&frame, &edges, "h")?.baseline("b")?.fill(true)` / `Stairs::indexed_from_data(&frame, "h")` | 绑定 `n + 1` 条单调边界（或显式生成 `0..=n` 边）与 `n` 个数据框高度，可选共享 `.baseline(...)`。 |
+| `Area::from_data(&frame, "x", "v")` / `Ribbon::from_data(&frame, "x", "lo", "hi")` / `FillBetween::from_data(&frame, "x", "a", "b")` | 从数据框（或直接通过 `new`）绑定同源填面图族，转发 `.baseline(...)`、`.where_true(...)`、`.condition(...)`、`.interpolate(...)` 与 `.orientation(...)`。 |
+| `Rugplot::from_data(&frame, "value")?.side(AxisSide::Bottom)` | 从数据框列为每个原始观测绘制边缘短线，支持数值、时间与分类轴以及 `.side(...)`、`.length(...)`、`.baseline(...)`。 |
+| `Eventplot::from_data(&frame, "time")?.lane("lane")?` / `Eventplot::sets(sets)?.line_offsets(&o)?.line_lengths(&l)?` | 绑定平表或异长原键事件轨（保留空轨与原键），支持独立逐轨中心 `line_offsets`、全长 `line_lengths`、`orientation` 与样式 `length`。 |
+| `Dotplot::from_data(&frame, "value")` / `Dotplot::bins_from_data(&frame, "c", "n")` / `Dotplot::bin_edges(&e, &n)` / `Dotplot::quantiles_from_data(&frame, "p", "q")` | 绑定样本点图（`dotdensity`/`histodot`、`bin_scope`、`.quantiles(k)?`）、给定精确整数计数箱或给定等概率分位点，支持 `stack`/`weave`/`swarm`、`stack_direction`、`dot_size`、`stack_ratio` 与 `orientation`。 |
+| `Timeline::from_data(&frame, "s", "e")?.lane("lane")?` / `Timeline::durations_from_data(&frame, "s", "dt")?.lane_extent("lo", "ht")?` | 从数据框列绑定 `start`+`end` 或 `start`+`duration` 水平时间区间，支持分类 `.lane(...)`／`.overlap(...)` 或与之互斥的成对逐段 `.lane_extent("lo", "ht")?`。 |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])` 及 Violin、Raincloud 对应方法 | 列标签是类别，单元格是样本；`numeric_columns_from_data` 显式发现数值列。 |
 | `Bar::heights_from_data(&frame, "x", "h")?.baseline("b")?.bar_width((WidthUnit::Data, "w"))?` | 按数据框字段绑定有符号高度／跨度、基线和宽／间隙控制；`heights_matrix_from_data(&frame, "cat", ["u", "v"])` 与 `estimates_matrix_from_data` 绑定有序矩阵列。 |
 | `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | 矩形数据加上独立的行显示标签；`records_from_data` 则绑定分类坐标的单元格记录。 |

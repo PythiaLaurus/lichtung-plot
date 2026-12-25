@@ -9,7 +9,10 @@ use crate::input::bar_controls;
 use crate::native_error;
 use crate::values::data::{enum_member, enum_value};
 
-fn quantity_object(py: Python<'_>, values: &core::data::QuantityValues) -> PyResult<Py<PyAny>> {
+pub(crate) fn quantity_object(
+    py: Python<'_>,
+    values: &core::data::QuantityValues,
+) -> PyResult<Py<PyAny>> {
     use core::data::QuantityValues;
     match values {
         QuantityValues::Scalar(value) => crate::values::data::axis_value_object(py, value),
@@ -227,6 +230,11 @@ pub(crate) struct PyBaseline {
 impl PyBaseline {
     #[staticmethod]
     fn constant(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(quantity) = value.cast::<crate::values::units::PyQuantity>() {
+            return Ok(Self {
+                native: core::plots::Baseline::quantity(&quantity.get().0),
+            });
+        }
         let value = crate::values::data::capture_axis_value(value)?;
         Ok(Self {
             native: core::plots::Baseline::constant(value),
@@ -253,6 +261,10 @@ impl PyBaseline {
             .get_values()
             .map(|values| quantity_object(py, values))
             .transpose()
+    }
+
+    fn get_unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native.get_unit().map(Into::into)
     }
 
     fn __repr__(&self) -> String {

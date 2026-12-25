@@ -9,13 +9,13 @@ use num_bigint::{BigInt, BigUint};
 
 /// The weighted form only stores positions of positive mass. Its cumulative
 /// mass is in the same exact integer units as the bound weights.
-pub(super) struct OrderedSample {
+pub(crate) struct OrderedSample {
     values: Vec<f64>,
     cumulative: Option<Vec<BigUint>>,
 }
 
 impl OrderedSample {
-    pub(super) fn new(values: &[f64], weights: Option<&FitWeights>) -> Result<Self> {
+    pub(crate) fn new(values: &[f64], weights: Option<&FitWeights>) -> Result<Self> {
         let Some(weights) = weights else {
             let mut values = collect_source(values.iter().copied().map(Ok))?;
             sort_numeric_source(&mut values)?;
@@ -95,15 +95,24 @@ impl OrderedSample {
     /// exact index ratio. Unweighted samples keep the integer type-7 rank and
     /// pass only its remainder ratio to the numeric interpolation kernel.
     pub(super) fn percentile_count(&self, index: usize, count: usize) -> Result<f64> {
-        let denominator = count - 1;
+        self.indexed_quantile(index, count - 1)
+    }
+
+    /// Midpoint of the equal-probability cell `index` among `count` cells.
+    /// The dot budget bounds both doubled indices and the denominator.
+    pub(crate) fn equal_probability_quantile(&self, index: usize, count: usize) -> Result<f64> {
+        self.indexed_quantile(2 * index + 1, 2 * count)
+    }
+
+    /// Keep the probability as a ratio through mass lookup or type-7 interpolation.
+    fn indexed_quantile(&self, numerator: usize, denominator: usize) -> Result<f64> {
         if self.cumulative.is_some() {
-            return self.quantile_fraction(&BigUint::from(index), &BigUint::from(denominator));
+            return self.quantile_fraction(&BigUint::from(numerator), &BigUint::from(denominator));
         }
-        let n = self.values.len();
-        let rank = (n - 1) as u128 * index as u128;
+        let rank = (self.values.len() - 1) as u128 * numerator as u128;
         let divisor = denominator as u128;
         let quotient = usize::try_from(rank / divisor)
-            .map_err(|_| Error::Data("percentile rank exceeds the observed sample".into()))?;
+            .map_err(|_| Error::Data("quantile rank exceeds the observed sample".into()))?;
         let remainder = rank % divisor;
         if remainder == 0 {
             return Ok(self.values[quotient]);

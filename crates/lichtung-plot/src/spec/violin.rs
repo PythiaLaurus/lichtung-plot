@@ -271,6 +271,30 @@ pub(crate) struct ViolinSpec {
 }
 
 impl ViolinSpec {
+    pub(crate) fn quantile_levels(levels: impl IntoIterator<Item = f64>) -> Result<Vec<f64>> {
+        let mut seen = HashSet::new();
+        let mut result = Vec::new();
+        for p in levels {
+            crate::operation::check()?;
+            if !(0.0..=1.0).contains(&p) {
+                return Err(Error::Data(
+                    format!("violin quantiles: probability {p} must be finite and in [0, 1]")
+                        .into(),
+                ));
+            }
+            if seen.insert(p.to_bits()) {
+                crate::data::source::reserve_source(&mut result, 1)?;
+                result.push(p);
+            }
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn has_quantile(&self, p: f64) -> bool {
+        self.quantiles.iter().any(|q| q.to_bits() == p.to_bits())
+            || (self.inner == ViolinInner::Quartiles && [0.25, 0.75].contains(&p))
+    }
+
     pub(crate) fn effective_grid_scope(&self) -> &DistributionScope {
         self.grid_scope
             .as_ref()

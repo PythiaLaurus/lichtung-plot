@@ -911,6 +911,42 @@ Rust 导入 `lichtung_plot::elements::LineGrouping` 后可写
 
 ### 用模板连接相邻观测
 
+每行对应一次采样时，`line(y=[4, 7, 5], by_row_position=True)` 取
+x = 0、1、2。Rust 用 `Plot::line_indexed(y)`，其中 y 为 `NumericValues`。
+行位置按输入顺序生成，缺失观测也占一行，pandas 索引不参与计算。
+给同一配方换入五个样本时，新 x 从 0 排到 4。采样间隔不等时请显式给出 x。
+
+三台传感器各测两次，把两种坐标分别排成两行三列。
+`line_path(x_columns=X, y_columns=Y)` 为每台传感器连接两次读数，
+`scatter(x_cells=X, y_cells=Y)` 绘出六个点。Rust 对应
+`Plot::line_path_columns(x, y)?` 和 `Plot::scatter_cells(x, y)?`。
+若三台传感器共用两个时刻，路径的 x 可传长度为二的向量。单列矩阵仍表示一台传感器。
+
+两台仪器的采样次数可以不同。用 `line_path(series=[("A", xa, ya), ("B", xb, yb)])`，
+Rust 用 `Plot::line_path_series([("A", xa, ya), ("B", xb, yb)])`。
+同一仪器内的 x 和 y 必须等长；路径沿各自的输入顺序连接。配方换源时，
+可以只加长其中一台的记录。要读回一列 x，在 `p.data_roles(role=DataRole.X)`
+中按 `reference.group_key` 找到相应引用，传给 `p.data`。
+
+要比较两台仪器的分布，把 `s = [("A", ya), ("B", yb)]` 传给
+`histogram(sample_sets=s)`、`boxplot(sample_sets=s)` 或 `violin(sample_sets=s)`。
+直方图默认在同一面板内共用箱边界。若需要加权计数，可再传
+`weights=[("B", wb), ("A", wa)]`。权重按原键匹配，次序可以不同，
+每组权重须与本组样本等长。Rust 对应 `Plot::histogram(HistogramInput::sample_sets(s)?)`、
+`Plot::boxplot_sample_sets(s)?` 和 `Plot::violin_sample_sets(s)?`。
+
+假设观测为 `x=[3, 1, 2, 4, 5]`、`y=[30, 10, None, 40, 50]`。
+`line(x=x, y=y, gaps="break")` 排序后在 x = 2 断开，首点独立，
+折线从 3 经 4 连到 5。选 `gaps="connect"` 则将首点连到 x = 3。
+`trajectory` 在每个受试者内部独立处理。`line_path` 按原行序连接，
+选 `break` 后两段分别从 3 到 1、从 4 到 5。路径也可以在缺失 x 时断开。
+按 x 排序的系列要求每行都有 x。这里 NaN 与空值的处理相同，无穷值会报错。
+
+默认 `gaps="family_default"` 要求观测完整。Rust 核心与两个适配器都用
+`plots` 下的 `GapPolicy`，调用 `.gaps(GapPolicy::Break)` 或
+`.gaps(GapPolicy::Connect)`。用 `.get_gaps()` 读回设置。
+完整配方更换数据后仍沿用这项选择。
+
 默认情况下，`line` 按 x 排序，`line_path` 保留输入顺序，二者都在投影后直连。
 选用 `linear`、`hv`、`vh`、`mid` 或 `smoothstep` 可在投影前插值。
 `smoothstep` 沿 `v = 3u² − 2u³` 连接，按屏幕上的误差自适应细分。
@@ -1007,6 +1043,65 @@ let bump = pl::Line::from_data(&frame, "year", "rank")?
     .connection(pl::plots::ConnectionTemplate::smoothstep())?;
 bump.render()?;
 ```
+
+### 一元函数线与二维参数曲线
+
+`line` 与 `line_path` 还支持直接传入数学函数，与坐标列供值模式互斥。
+构造阶段不会调用函数；独立 `sample_result()` 执行一次新采样，
+`render_with_results()` 在同一轮内共享本次 `SampleResult`，而回放已冻结的
+`Output` 不再重复求值。
+
+```python
+import math
+from lichtung_plot import line, line_path
+from lichtung_plot.stats import CurveSampling, Function
+
+parabola = line(function=lambda x: x * x, domain=(0.0, 2.0), samples=3)
+sample = parabola.sample_result()
+assert list(sample.x) == [0.0, 1.0, 2.0]
+assert list(sample.y) == [0.0, 1.0, 4.0]
+
+circle = line_path(
+    function=Function.parametric(Function.cos(), Function.sin()),
+    parameter=(0.0, math.tau),
+    periodic=True,
+    sampling=CurveSampling.fixed(4),
+)
+```
+
+Rust 核心通过 `Plot::line_function`、`Plot::line_path_function` 以及 `stats`
+下的 `CurveDomain`、`CurveSampling`、`Function`、`ParametricFunction` 和
+`SampleResult` 提供同一能力：
+
+```rust
+use std::f64::consts::TAU;
+use lichtung_plot::{Plot, stats::{CurveSampling, Function, ParametricFunction}};
+
+let parabola = Plot::line_function((0.0, 2.0), |x: f64| x * x)
+    .sampling(CurveSampling::fixed(3)?);
+let sample = parabola.sample_result()?;
+
+let circle = Plot::line_path_function(
+    (0.0, TAU),
+    ParametricFunction::components(Function::cos(), Function::sin()),
+)
+.periodic(true)
+.sampling(CurveSampling::fixed(4)?);
+```
+
+自适应采样在每段检验 1/4、1/2、3/4 探针与弦的偏差并复用共享节点；返回
+`None` 表示显式间断而不跨缺口连线，非有限值则作为 `InvalidValue` 报错。
+求值始终在源物理量空间进行，随后转换至显示单位；叠加时
+`domain="host_axis"`（`CurveDomain::host_axis()`）沿用宿主的独立 x 轴窗口。
+固定横轴的分面共用采样窗口，自由横轴按各面板自己的窗口采样。
+
+`parameter(...)` 会替换整个参数域，包括单位和周期设置。要反向绘制上面的圆，
+Python 用 `circle.parameter((math.tau, 0.0)).periodic()`，Rust 用
+`circle.parameter((TAU, 0.0)).periodic(true)`。这样只求四个不同节点的值，
+闭合接缝时复用起点。
+
+便携配方可无数据绑定重播原生 `Function` 与组合参数曲线（显式 `nodes` 可按
+常规绑定替换），并明确拒绝任意闭包且指明 `function` 字段。
 
 ### 比较分箱计数与密度
 
@@ -1232,3 +1327,83 @@ supplied = violin(curves=profiles).side("left").inner("stick").normalization("co
 极值（`extrema`）与分位（`quantiles`）各为独立域，可分别绑定或重绑；缺少对应
 真实域而请求相应内标或 `count` 归一时会直接报错。`normalization("area" | "count")`
 按 `profile_scope`（默认 `"panel"`，亦可选 `"group"`、`"plot"` 或 `by=[...]`）比较。
+
+### Boxplot 分位算法、须端、缺口、均值与供值摘要
+
+`Plot::boxplot` 与 `boxplot(...)` 保持既有默认：Type-7 线性分位（`linear`）、
+1.5 IQR 阈内最外观测须（`iqr`）、不画均值、无缺口、统一离群点（`all`）。样本箱
+线图可分别选择 `quartile_method("plotly_linear" | "inclusive" | "exclusive")`、
+`whiskers("theoretical_fences" | ("iqr", k) | ("percentiles", lo, hi))`、零 IQR 时的
+`auto_range(True)`、渐近缺口 `notch("asymptotic")` 或显式带种子的
+`notch("bootstrap", resamples=..., seed=...)`、独立均值 `show_means(True)` 与
+`mean_style("point" | "line")`，以及 `show_fliers(False)` 或分级离群
+`fliers("classified")`（严格区分内部围栏外与达到 3 IQR 外界的远离群，等于内部围栏
+不算越界）。
+
+```python
+from lichtung_plot import boxplot
+from lichtung_plot.plots import BoxSummary
+
+sampled = (
+    boxplot(category=["A"] * 5, value=[0., 1., 2., 3., 100.])
+    .quartile_method("exclusive")
+    .whiskers("theoretical_fences")
+    .notch("asymptotic")
+    .show_means(True)
+    .fliers("classified")
+)
+
+summary = (
+    BoxSummary(["A"], [1.0], [2.0], [3.0], [0.0], [3.0])
+    .fences([-2.0], [6.0])
+    .means([2.2])
+    .notches([1.3], [2.7])
+    .outliers(["A"], [100.0], source_rows=[517])
+)
+supplied = boxplot(summary=summary).show_means(True).fliers("classified")
+```
+
+供值 `BoxSummary` 保留原键、实际 `low`/`high` 须端以及独立的 `fences`、`means`、
+`notches` 与 `outliers`，不从五数倒算均值或重新估计。超出 `[q1, q3]` 的给定缺口
+原样保留而不夹回四分位；缺少对应真实域而请求画均值、缺口、分级离群或原始观测叠加
+时会直接报错。
+
+均值点和均值线都用 `ElementRole.MEAN` 选择。按系列编辑会同时影响多个类别；
+只改其中一个箱体时，可用拾取返回的 `member_key` 选择该类别和系列。
+`outliers(..., source_rows=...)` 为离群点指定独立的行号，配方换源时与离群值一起绑定。
+
+### 深分位箱图与嵌套分位区间
+
+深分位箱图 `boxenplot` 是独立科学图族，支持样本模式（`k_depth` 可选 `"tukey"`、
+`"full"`、`"proportion"`、`"trustworthy"` 或正整数深度；`width_method` 可选
+`"exponential"`、`"linear"` 或 `"area"`；`show_fliers` 控制离群点显示）和供值
+`LetterValues` 模式：
+
+```python
+from lichtung_plot import boxenplot
+from lichtung_plot.plots import LetterLevel, LetterValues
+
+sampled = (
+    boxenplot(category=["A"] * 256, value=list(range(256)))
+    .k_depth("trustworthy", trust_alpha=0.05)
+    .width_method("area")
+)
+
+lv = LetterValues.from_layers(
+    center_keys=["A"],
+    median=[50.0],
+    layer_keys=["A", "A"],
+    levels=[LetterLevel.probabilities(0.25, 0.75), LetterLevel.probabilities(0.125, 0.875)],
+    lower=[25.0, 12.5],
+    upper=[75.0, 87.5],
+).outliers(["A"], [150.0])
+supplied = boxenplot(summary=lv).width_method("linear")
+```
+
+供值 `LetterValues` 在 `DataRole.SUMMARY` 下分别保留中心域、嵌套层域及可选独立离群
+域，不运行 `k_depth` 也不合成缺失源行号；交错分位层与平表重复中位冲突会被直接拒绝。
+
+平表中同组每层都填写同一个中位数，拾取中位线时会返回这些行。要给中心指定行号，
+请用 `from_layers` 传入单独的中心表。离群点的行号通过 `.outliers(..., source_rows=...)`
+指定，配方换源时与离群表一起绑定。`area` 按每翼的概率质量除以显示高度来计算宽度。
+例如周期转成频率时，长周期一翼的概率质量会随之移到低频一侧。

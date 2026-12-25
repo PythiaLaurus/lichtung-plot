@@ -16,7 +16,7 @@ pub(crate) mod alpha;
 mod configuration;
 mod facets;
 mod inset;
-mod intervals;
+pub(crate) mod intervals;
 mod layout;
 mod local_axis;
 mod marginal;
@@ -590,6 +590,15 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Draw one point per logical cell of two equal numeric matrices.
+    /// Cell order is row-major; no column grouping or color is implied.
+    pub fn scatter_cells(
+        x: impl Into<crate::data::QuantityValues>,
+        y: impl Into<crate::data::QuantityValues>,
+    ) -> crate::Result<Plot<crate::kind::Scatter>> {
+        Ok(Self::new(PlotInput::pair(x.into(), y.into(), false)?))
+    }
+
     /// Construct a scatter plot accepting numeric or exact temporal axes.
     #[must_use]
     pub fn scatter(
@@ -597,6 +606,7 @@ impl Plot<crate::kind::Any> {
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::Scatter> {
         Self::new(PlotInput::Scatter {
+            cells: false,
             x: x.into(),
             y: y.into(),
         })
@@ -633,6 +643,112 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a standalone one-dimensional rugplot with one marginal tick per observation.
+    #[must_use]
+    pub fn rugplot(value: impl Into<AxisValues>) -> Plot<crate::kind::Rugplot> {
+        Self::new(PlotInput::Rugplot {
+            values: value.into(),
+            side: crate::coordinates::AxisSide::Bottom,
+        })
+    }
+
+    /// Construct a flat eventplot (single lane by default; call `.lane(...)` for multi-lane tables).
+    #[must_use]
+    pub fn eventplot(time: impl Into<AxisValues>) -> Plot<crate::kind::Eventplot> {
+        Self::new(PlotInput::Eventplot {
+            times: time.into(),
+            layout: crate::input::events::EventLayout::Rows { lanes: None },
+            line_offsets: None,
+            line_lengths: None,
+            orientation: crate::coordinates::Orientation::Horizontal,
+        })
+    }
+
+    /// Construct an eventplot from independent ragged event lanes, preserving empty lanes and original keys.
+    pub fn eventplot_sets<K: Into<crate::data::RawKey>, T: Into<AxisValues>>(
+        sets: impl IntoIterator<Item = (K, T)>,
+    ) -> crate::Result<Plot<crate::kind::Eventplot>> {
+        Ok(Self::new(PlotInput::eventplot_sets(sets)?))
+    }
+
+    /// Construct a sample dotplot (per-group dotdensity by default, upward stacking;
+    /// also supports equal-probability quantile dots via `.quantiles(k)?`).
+    #[must_use]
+    pub fn dotplot(values: NumericValues) -> Plot<crate::kind::Dotplot> {
+        Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::Samples {
+                values,
+                weights: None,
+            },
+        ))
+    }
+
+    /// Construct a dotplot from supplied bin centers and nonnegative exact integer dot counts.
+    #[must_use]
+    pub fn dotplot_bins(
+        centers: NumericValues,
+        counts: crate::data::IntegerValues,
+    ) -> Plot<crate::kind::Dotplot> {
+        Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::BinCenters { centers, counts },
+        ))
+    }
+
+    /// Construct a dotplot from supplied monotonic bin edges (`b + 1`) and exact integer counts (`b`).
+    #[must_use]
+    pub fn dotplot_bin_edges(
+        edges: NumericValues,
+        counts: crate::data::IntegerValues,
+    ) -> Plot<crate::kind::Dotplot> {
+        Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::BinEdges { edges, counts },
+        ))
+    }
+
+    /// Construct an equal-probability quantile dotplot from supplied midpoint probabilities and values.
+    pub fn dotplot_quantiles(
+        probabilities: NumericValues,
+        values: NumericValues,
+    ) -> crate::Result<Plot<crate::kind::Dotplot>> {
+        crate::input::dotplot::validate_supplied_quantiles_basic(&probabilities, &values)?;
+        Ok(Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::Quantiles {
+                probabilities,
+                values,
+            },
+        )))
+    }
+
+    /// Construct a timeline plot from aligned start and end coordinates.
+    #[must_use]
+    pub fn timeline(
+        start: impl Into<AxisValues>,
+        end: impl Into<AxisValues>,
+    ) -> Plot<crate::kind::Timeline> {
+        Self::new(PlotInput::Timeline {
+            start: start.into(),
+            span: crate::input::timeline::TimelineSpanInput::End(end.into()),
+            lanes: None,
+            lane_extent: None,
+            overlap: crate::plots::TimelineOverlap::Overlay,
+        })
+    }
+
+    /// Construct a timeline plot from aligned start coordinates and nonnegative durations.
+    #[must_use]
+    pub fn timeline_durations(
+        start: impl Into<AxisValues>,
+        duration: impl Into<AxisValues>,
+    ) -> Plot<crate::kind::Timeline> {
+        Self::new(PlotInput::Timeline {
+            start: start.into(),
+            span: crate::input::timeline::TimelineSpanInput::Duration(duration.into()),
+            lanes: None,
+            lane_extent: None,
+            overlap: crate::plots::TimelineOverlap::Overlay,
+        })
+    }
+
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {
@@ -649,7 +765,21 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::PointInterval {
             estimate,
             category: crate::input::Positions::new(category),
-            bounds,
+            bounds: crate::input::SuppliedIntervals::Single(bounds),
+        })
+    }
+
+    /// Construct a point-interval plot with supplied multi-level interval bands.
+    #[must_use]
+    pub fn point_interval_levels(
+        category: impl Into<AxisValues>,
+        estimate: NumericValues,
+        intervals: crate::data::IntervalBands,
+    ) -> Plot<crate::kind::PointInterval> {
+        Self::new(PlotInput::PointInterval {
+            estimate,
+            category: crate::input::Positions::new(category),
+            bounds: crate::input::SuppliedIntervals::Levels(intervals),
         })
     }
 
@@ -663,6 +793,42 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Stackplot(Box::new(
             crate::plots::stackplot::StackInput::long(x.into(), value, series),
         )))
+    }
+
+    /// Construct a filled area plot between `value` and a baseline (default constant `0.0`).
+    #[must_use]
+    pub fn area(x: impl Into<AxisValues>, value: NumericValues) -> Plot<crate::kind::Area> {
+        Self::new(PlotInput::Area { x: x.into(), value })
+    }
+
+    /// Construct an ordered ribbon band between `lower` and `upper` (`lower <= upper`).
+    #[must_use]
+    pub fn ribbon(
+        x: impl Into<AxisValues>,
+        lower: NumericValues,
+        upper: NumericValues,
+    ) -> Plot<crate::kind::Ribbon> {
+        Self::new(PlotInput::Ribbon {
+            x: x.into(),
+            lower,
+            upper,
+            mask: None,
+        })
+    }
+
+    /// Construct a filled region between two potentially crossing curves `first` and `second`.
+    #[must_use]
+    pub fn fill_between(
+        x: impl Into<AxisValues>,
+        first: NumericValues,
+        second: NumericValues,
+    ) -> Plot<crate::kind::FillBetween> {
+        Self::new(PlotInput::FillBetween {
+            x: x.into(),
+            first,
+            second,
+            condition: None,
+        })
     }
 
     /// Stack independently sampled series in declaration order.
@@ -717,6 +883,33 @@ impl Plot<crate::kind::Any> {
             x: x.into(),
             y: y.into(),
         })
+    }
+
+    /// Plot a single response against its zero-based input positions.
+    ///
+    /// This does not infer a table index or generate a grouping channel.
+    #[must_use]
+    pub fn line_indexed(y: NumericValues) -> Plot<crate::kind::Line> {
+        Self::new(PlotInput::line_indexed(y))
+    }
+
+    /// Construct a univariate function line (`y = f(x)`) without evaluating `function`.
+    ///
+    /// Accepts a continuous interval `(start, end)`, explicit
+    /// [`crate::stats::CurveDomain::nodes`], or [`crate::stats::CurveDomain::host_axis`]
+    /// when overlaid onto a host plot with an independent x-axis window.
+    #[must_use]
+    pub fn line_function<M>(
+        domain: impl Into<crate::stats::CurveDomain>,
+        function: impl crate::stats::IntoFunction<M>,
+    ) -> Plot<crate::kind::Line> {
+        Self::new(PlotInput::LineFunction(Box::new(
+            crate::input::LineFunctionInput {
+                function: function.into_function(),
+                domain: domain.into(),
+                sampling: crate::stats::CurveSampling::default(),
+            },
+        )))
     }
 
     /// Construct an ordered observation step plot (`pre`, `post`, or `mid`).
@@ -792,6 +985,31 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Pair numeric matrices column by column, following each column's row order.
+    /// Either operand may instead be a vector shared by the other matrix's columns.
+    pub fn line_path_columns(
+        x: impl Into<crate::data::QuantityValues>,
+        y: impl Into<crate::data::QuantityValues>,
+    ) -> crate::Result<Plot<crate::kind::LinePath>> {
+        Ok(Self::new(PlotInput::pair(x.into(), y.into(), true)?))
+    }
+
+    /// Connect each independently supplied pair in its original row order.
+    /// Keys are unique and each pair has its own nonempty observation domain.
+    pub fn line_path_series<
+        K: Into<crate::data::RawKey>,
+        X: crate::data::QuantitativeAxis,
+        Y: crate::data::QuantitativeAxis,
+    >(
+        series: impl IntoIterator<Item = (K, X, Y)>,
+    ) -> crate::Result<Plot<crate::kind::LinePath>> {
+        Ok(Self::new(PlotInput::path_series(
+            series
+                .into_iter()
+                .map(|(key, x, y)| (key.into(), x.into(), y.into())),
+        )?))
+    }
+
     /// Construct a single path in source-row order, with no group key.
     #[must_use]
     pub fn line_path(
@@ -799,6 +1017,7 @@ impl Plot<crate::kind::Any> {
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::LinePath> {
         Self::new(PlotInput::LinePath {
+            layout: crate::input::series::PathLayout::Rows,
             x: x.into(),
             y: y.into(),
             group: None,
@@ -813,9 +1032,50 @@ impl Plot<crate::kind::Any> {
         group: CategoryValues,
     ) -> Plot<crate::kind::LinePath> {
         Self::new(PlotInput::LinePath {
+            layout: crate::input::series::PathLayout::Rows,
             x: x.into(),
             y: y.into(),
             group: Some(group),
+        })
+    }
+
+    /// Construct a 2D parametric curve `(x(t), y(t))` without evaluating `function`.
+    ///
+    /// Connects vertices in parameter `t` order rather than sorting by `x`,
+    /// preserving fold-backs, self-intersections, explicit `None` gaps, and
+    /// optional periodic seam closure.
+    #[must_use]
+    pub fn line_path_function<M>(
+        parameter: impl Into<crate::stats::CurveDomain>,
+        function: impl crate::stats::IntoParametricFunction<M>,
+    ) -> Plot<crate::kind::LinePath> {
+        Self::new(PlotInput::LinePathFunction(Box::new(
+            crate::input::LinePathFunctionInput {
+                function: function.into_parametric_function(),
+                domain: parameter.into(),
+                sampling: crate::stats::CurveSampling::default(),
+            },
+        )))
+    }
+
+    /// Construct a two-dimensional Cartesian errorbar plot with reusable horizontal, vertical, or
+    /// dual-axis error arms.
+    #[must_use]
+    pub fn errorbar(
+        x: impl Into<AxisValues>,
+        y: impl Into<AxisValues>,
+        mut arms: crate::data::ErrorArms,
+    ) -> Plot<crate::kind::Errorbar> {
+        let x = x.into();
+        let y = y.into();
+        arms.bind_scalar_units(
+            x.as_numeric().and_then(NumericValues::get_unit),
+            y.as_numeric().and_then(NumericValues::get_unit),
+        );
+        Self::new(PlotInput::Errorbar {
+            x,
+            y,
+            arms: Box::new(arms),
         })
     }
 
@@ -824,6 +1084,19 @@ impl Plot<crate::kind::Any> {
     pub fn stem(position: impl Into<AxisValues>, value: NumericValues) -> Plot<crate::kind::Stem> {
         Self::new(PlotInput::Stem {
             position: position.into(),
+            value,
+            orientation: crate::coordinates::Orientation::Vertical,
+        })
+    }
+
+    /// Construct an individual-observation strip plot from categories and numeric values.
+    #[must_use]
+    pub fn strip(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Strip> {
+        Self::new(PlotInput::Strip {
+            category: crate::input::Positions::new(category),
             value,
             orientation: crate::coordinates::Orientation::Vertical,
         })
@@ -986,16 +1259,61 @@ impl Plot<crate::kind::Any> {
         })
     }
 
-    /// Construct a box-and-whisker plot.
+    /// Compute one boxplot per original key from independent sample vectors.
+    pub fn boxplot_sample_sets<K: Into<crate::data::RawKey>>(
+        samples: impl IntoIterator<Item = (K, NumericValues)>,
+    ) -> crate::Result<Plot<crate::kind::Boxplot>> {
+        Ok(Self::new(PlotInput::distribution_sets(
+            samples,
+            crate::plots::PlotKind::Boxplot,
+        )?))
+    }
+
+    /// Compute one violin per original key from independent sample vectors.
+    pub fn violin_sample_sets<K: Into<crate::data::RawKey>>(
+        samples: impl IntoIterator<Item = (K, NumericValues)>,
+    ) -> crate::Result<Plot<crate::kind::Violin>> {
+        Ok(Self::new(PlotInput::distribution_sets(
+            samples,
+            crate::plots::PlotKind::Violin,
+        )?))
+    }
+
+    /// Construct a box-and-whisker plot from raw samples.
     #[must_use]
     pub fn boxplot(
         category: impl Into<AxisValues>,
         value: NumericValues,
     ) -> Plot<crate::kind::Boxplot> {
         Self::new(PlotInput::Boxplot {
+            sets: None,
             category: crate::input::Positions::new(category),
             value,
         })
+    }
+
+    /// Construct a box-and-whisker plot from caller-supplied or reused [`crate::plots::BoxSummary`].
+    #[must_use]
+    pub fn boxplot_summary(summary: crate::plots::BoxSummary) -> Plot<crate::kind::Boxplot> {
+        Self::new(PlotInput::boxplot_summary(summary))
+    }
+
+    /// Construct a deep-quantile letter-value plot (boxenplot) from raw samples.
+    #[must_use]
+    pub fn boxenplot(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Boxenplot> {
+        Self::new(PlotInput::Boxenplot {
+            category: crate::input::Positions::new(category),
+            value,
+        })
+    }
+
+    /// Construct a deep-quantile letter-value plot (boxenplot) from caller-supplied or reused [`crate::plots::LetterValues`].
+    #[must_use]
+    pub fn boxenplot_summary(summary: crate::plots::LetterValues) -> Plot<crate::kind::Boxenplot> {
+        Self::new(PlotInput::boxenplot_summary(summary))
     }
 
     /// Construct a violin plot from raw samples.
@@ -1005,6 +1323,7 @@ impl Plot<crate::kind::Any> {
         value: NumericValues,
     ) -> Plot<crate::kind::Violin> {
         Self::new(PlotInput::Violin {
+            sets: None,
             category: crate::input::Positions::new(category),
             value,
         })
@@ -1013,8 +1332,27 @@ impl Plot<crate::kind::Any> {
     /// Construct a violin plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
     #[must_use]
     pub fn violin_curves(profiles: crate::plots::DensityProfiles) -> Plot<crate::kind::Violin> {
-        let category = crate::input::Positions::new(profiles.groups().columns()[0].clone());
-        Self::new(PlotInput::ViolinCurves { profiles, category })
+        Self::new(PlotInput::violin_curves(profiles))
+    }
+
+    /// Construct a ridgeline plot from raw samples, stacking density profiles along y category baselines.
+    #[must_use]
+    pub fn ridgeline(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Ridgeline> {
+        Self::new(PlotInput::Ridgeline {
+            category: crate::input::Positions::new(category),
+            value,
+        })
+    }
+
+    /// Construct a ridgeline plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
+    #[must_use]
+    pub fn ridgeline_curves(
+        profiles: crate::plots::DensityProfiles,
+    ) -> Plot<crate::kind::Ridgeline> {
+        Self::new(PlotInput::ridgeline_curves(profiles))
     }
 
     /// Construct a raincloud plot.

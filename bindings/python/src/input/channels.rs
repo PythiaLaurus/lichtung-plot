@@ -844,23 +844,44 @@ pub(crate) fn direct_numeric(
     name: &str,
     role: &'static str,
 ) -> PyResult<core::NumericValues> {
+    bound_numeric(None, value, name, role)
+}
+
+pub(crate) fn bound_numeric(
+    data: Option<&Bound<'_, PyAny>>,
+    value: &Bound<'_, PyAny>,
+    name: &str,
+    role: &'static str,
+) -> PyResult<core::NumericValues> {
     if value.is_none() {
         return Err(PyTypeError::new_err(format!("{name} cannot be None")));
     }
     reject_dataframe(value, name)?;
+    let source = data.map(binding::Source::new).transpose()?;
     let mut roots = InputRoots::default();
     let mut aliases = Vec::new();
-    let scalar = Scalar::prepare(None, value, Role::Numeric, name, &mut roots, &mut aliases)?;
-    scalar.numeric(role)
+    let scalar = Scalar::prepare(
+        source.as_ref(),
+        value,
+        Role::Numeric,
+        name,
+        &mut roots,
+        &mut aliases,
+    )?;
+    let out = scalar.numeric(role)?;
+    if let Some(src) = &source {
+        src.verify()?;
+    }
+    Ok(out)
 }
 
-pub(crate) fn point_size(
-    config: &Config<kind::Scatter>,
+pub(crate) fn point_size<K: kind::ObservationPoints>(
+    config: &Config<K>,
     roots: &InputRoots,
     values: &Bound<'_, PyAny>,
     scale: core::scales::SizeScale,
     name: &str,
-) -> PyResult<Prepared<kind::Scatter>> {
+) -> PyResult<Prepared<K>> {
     let py = values.py();
     let mut staged = roots.stage(py)?;
     let copies = config.row_copies();
@@ -898,13 +919,13 @@ pub(crate) fn point_size(
     Ok(families::finish(config, staged, aliases))
 }
 
-pub(crate) fn point_color_numeric(
-    config: &Config<kind::Scatter>,
+pub(crate) fn point_color_numeric<K: kind::ObservationPoints>(
+    config: &Config<K>,
     roots: &InputRoots,
     values: &Bound<'_, PyAny>,
     unit: Option<core::units::Unit>,
     name: &str,
-) -> PyResult<Prepared<kind::Scatter>> {
+) -> PyResult<Prepared<K>> {
     let py = values.py();
     let mut staged = roots.stage(py)?;
     let copies = config.row_copies();
@@ -948,12 +969,12 @@ pub(crate) fn point_color_numeric(
     Ok(families::finish(config, staged, aliases))
 }
 
-pub(crate) fn point_color_categorical(
-    config: &Config<kind::Scatter>,
+pub(crate) fn point_color_categorical<K: kind::ObservationPoints>(
+    config: &Config<K>,
     roots: &InputRoots,
     values: &Bound<'_, PyAny>,
     name: &str,
-) -> PyResult<Prepared<kind::Scatter>> {
+) -> PyResult<Prepared<K>> {
     reject_dataframe(values, "point color")?;
     one_category_named(
         config,
@@ -968,14 +989,14 @@ pub(crate) fn point_color_categorical(
     )
 }
 
-pub(crate) fn point_color_components(
-    config: &Config<kind::Scatter>,
+pub(crate) fn point_color_components<K: kind::ObservationPoints>(
+    config: &Config<K>,
     roots: &InputRoots,
     items: &[Bound<'_, PyAny>],
     scale: core::scales::ComponentColorScale,
     units: Option<Vec<Option<core::units::Unit>>>,
     py: Python<'_>,
-) -> PyResult<Prepared<kind::Scatter>> {
+) -> PyResult<Prepared<K>> {
     let mut staged = roots.stage(py)?;
     let copies = config.row_copies();
     let row_scoped = config.has_cell_domain();

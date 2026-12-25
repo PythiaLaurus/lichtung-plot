@@ -47,7 +47,7 @@ pub use drawn::{DrawnElement, DrawnSelector};
 pub use model::{
     ElementAttachment, ElementEdit, ElementEditField, ElementInfo, ElementProperties, ElementRole,
     ElementSelection, ElementSide, GeometryKind, LayerAnchor, LayerOrder, MemberKey,
-    MemberKeyValue, MemberKind,
+    MemberKeyValue, MemberKind, RepeatBase,
 };
 pub use overlay::{DomainUse, LayerKey, Overlay, OverlayAxisTarget, ViewTarget};
 pub use path::{

@@ -42,6 +42,19 @@ pub(crate) struct PreparedScatter {
     ranges: [(f64, f64); 2],
 }
 
+type PreparedRowsResult = (
+    PreparedScatter,
+    [(f64, f64); 2],
+    Vec<crate::data::category::CategoryKey>,
+);
+
+pub(crate) type PreparedStripResult = (
+    PreparedScatter,
+    [(f64, f64); 2],
+    [Option<Vec<String>>; 2],
+    Vec<crate::data::category::CategoryKey>,
+);
+
 #[derive(Debug)]
 struct ScatterGroup {
     label: Option<String>,
@@ -117,7 +130,8 @@ pub(crate) fn intrinsic_body_minimum(
     let prepared = registered
         .map(|registered| registered.family.as_ref())
         .and_then(|family| match family {
-            crate::orchestrator::registration::FamilyRef::Scatter(marks) => Some(marks),
+            crate::orchestrator::registration::FamilyRef::Scatter(marks)
+            | crate::orchestrator::registration::FamilyRef::Strip(marks) => Some(marks),
             _ => None,
         })
         .ok_or_else(|| Error::Render("Scatter intrinsic requires root-prepared marks".into()))?;
@@ -177,7 +191,9 @@ pub(crate) fn label_census(
     let Some(group) = LabelGroup::new(reg) else {
         return Ok(());
     };
-    let crate::orchestrator::registration::PreparedFamily::Scatter(marks) = &reg.family else {
+    let (crate::orchestrator::registration::PreparedFamily::Scatter(marks)
+    | crate::orchestrator::registration::PreparedFamily::Strip(marks)) = &reg.family
+    else {
         return Ok(());
     };
     let contains = super::point_labels::label_windows(host, reg, filter)?;
@@ -302,13 +318,15 @@ impl PreparedScatter {
                 let row_id = chart.source_row_map().and_then(|sr| sr.get(point.row));
                 let row_override = if has_overrides {
                     let gk = crate::elements::ops::primary_row_group_key(chart, point.row);
-                    crate::elements::ops::resolve_primary_observation_override(
+                    crate::elements::ops::resolve_primary_mark_override(
                         chart,
+                        None,
                         crate::elements::ElementRole::Point,
                         None,
-                        point.row,
+                        Some(point.row),
                         row_id,
                         gk.as_ref(),
+                        chart.input_ref().cell_member(point.row)?.as_ref(),
                         None,
                     )
                 } else {
@@ -427,12 +445,112 @@ impl PreparedScatter {
             .filter_map(|group| group.label.as_deref())
     }
 
+    fn from_rows(
+        chart: &crate::builder::PlotDescription,
+        data: crate::data::PlotData<'_, '_>,
+        rows: &[(usize, f64, f64)],
+        family: &str,
+    ) -> Result<PreparedRowsResult, Error> {
+        if let Some(group) = chart.legend_group_values() {
+            if group.len() != chart.row_count() {
+                return Err(Error::Data(
+                    format!(
+                        "{family}: group has {} rows for {} observations",
+                        group.len(),
+                        chart.row_count()
+                    )
+                    .into(),
+                ));
+            }
+            let group_label = format!("{family} group");
+            for row in 0..data.height() {
+                crate::operation::check()?;
+                crate::data::strict_category_at(
+                    group,
+                    data.row_index(row),
+                    data.source_row(row),
+                    &group_label,
+                )?;
+            }
+            crate::data::group_key::StatisticalGroups::new(
+                chart.legend_group_values(),
+                chart.legend_hue_values(),
+            )
+            .validate_alias(
+                chart.payload.overlay_row_mask.as_deref(),
+                chart.source_row_map(),
+            )?;
+        }
+
+        let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
+        let mut moves = Moves::new(&chart.payload.position, chart, data, rows)?;
+        let mut prepare = |index: usize| -> crate::Result<ScatterPoint> {
+            let (row, x, y) = rows[index];
+            let alpha = ObservationAlpha::resolve(data, &alpha, row)?;
+            let placed = moves.place(index, rows[index], data)?;
+            Ok(ScatterPoint {
+                row: alpha.slot,
+                x,
+                y,
+                anchor: placed.anchor,
+                alpha,
+                screen_stops: placed.stops,
+            })
+        };
+
+        let mut groups = Vec::new();
+        let mut hues_out = Vec::new();
+        if let Some(hue_col) = chart.hue_col() {
+            let hue_source = chart.legend_hue_values();
+            let hues = crate::data::strict_strings(data, hue_col, family)?;
+            let by_hue = crate::elements::ops::grouped_indices(rows.len(), None, |i| {
+                Some(hues[rows[i].0].as_str())
+            })?;
+            crate::data::source::reserve_source(&mut groups, by_hue.len())?;
+            if hue_source.is_some() {
+                crate::data::source::reserve_source(&mut hues_out, by_hue.len())?;
+            }
+            for (indices, label) in by_hue {
+                let points =
+                    crate::data::source::collect_source(indices.into_iter().map(&mut prepare))?;
+                let copied = label
+                    .map(crate::data::source::copy_source_string)
+                    .transpose()?;
+                if let (Some(source), Some(name)) = (hue_source, copied.as_deref()) {
+                    hues_out.push(crate::data::category::CategoryKey::from_raw(
+                        source.raw_field(),
+                        source.raw_category(name)?,
+                    ));
+                }
+                groups.push(ScatterGroup {
+                    label: copied,
+                    points,
+                });
+            }
+        } else {
+            crate::data::source::reserve_source(&mut groups, 1)?;
+            groups.push(ScatterGroup {
+                label: None,
+                points: crate::data::source::collect_source((0..rows.len()).map(prepare))?,
+            });
+        }
+        chart.validate_categorical_colors(
+            groups.iter().filter_map(|group| group.label.as_deref()),
+        )?;
+
+        let points = || groups.iter().flat_map(|group| &group.points);
+        let axis_range = |axis: usize| {
+            crate::data::min_max(points().map(|point| point.anchor.data[axis]), family)
+        };
+        let ranges = [axis_range(0)?, axis_range(1)?];
+        Ok((Self { groups, ranges }, ranges, hues_out))
+    }
+
     pub(crate) fn new(
         chart: &crate::builder::PlotDescription,
         data: crate::data::PlotData<'_, '_>,
     ) -> Result<(Self, [(f64, f64); 2]), Error> {
         data.validate_row_source()?;
-        let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
         let x_col = chart
             .x_col()
             .ok_or_else(|| Error::Data("scatter: x column not set".into()))?;
@@ -448,83 +566,196 @@ impl PreparedScatter {
         if rows.is_empty() {
             return Err(Error::Data("scatter: no rows".into()));
         }
+        let (prepared, ranges, _hues) = Self::from_rows(chart, data, &rows, "scatter")?;
+        Ok((prepared, ranges))
+    }
 
-        if let Some(group) = chart.legend_group_values() {
-            if group.len() != chart.row_count() {
+    pub(crate) fn new_strip(
+        chart: &crate::builder::PlotDescription,
+        data: crate::data::PlotData<'_, '_>,
+        facet_conditions: Option<&[String]>,
+    ) -> Result<PreparedStripResult, Error> {
+        use crate::coordinates::Orientation;
+        use crate::data::AxisValues;
+        use crate::input::PlotInput;
+        use std::collections::HashMap;
+
+        data.validate_row_source()?;
+        let PlotInput::Strip {
+            category,
+            value,
+            orientation,
+        } = chart.input_ref()
+        else {
+            return Err(Error::Render("strip: mismatched plot input".into()));
+        };
+        let orientation = *orientation;
+        if category.len() != value.len() {
+            return Err(Error::Data(
+                format!(
+                    "strip: category has {} rows but value has {} rows",
+                    category.len(),
+                    value.len()
+                )
+                .into(),
+            ));
+        }
+        let count = data.height();
+        if count == 0 {
+            return Err(Error::Data("strip: no rows".into()));
+        }
+
+        let category_side = usize::from(orientation == Orientation::Horizontal);
+        let value_side = 1 - category_side;
+        let cat_col = if category_side == 0 {
+            chart.x_col()
+        } else {
+            chart.y_col()
+        }
+        .ok_or_else(|| Error::Data("strip: category column not set".into()))?;
+        let val_col = if value_side == 0 {
+            chart.x_col()
+        } else {
+            chart.y_col()
+        }
+        .ok_or_else(|| Error::Data("strip: value column not set".into()))?;
+
+        let native = chart.payload.native_scale;
+        let is_categorical = !native
+            || matches!(
+                category.values(),
+                AxisValues::Category(_) | AxisValues::Keys(_)
+            );
+
+        let mut categories: Option<Vec<String>> = None;
+        let mut cat_positions = Vec::new();
+        crate::data::source::reserve_source(&mut cat_positions, count)?;
+
+        if is_categorical {
+            let grouped = category.groups(false)?;
+            let mut levels: Vec<String> = Vec::new();
+            let mut index_by_level: HashMap<&str, usize> = HashMap::new();
+            if let Some(shared) = facet_conditions {
+                crate::data::source::reserve_source(&mut levels, shared.len())?;
+                for level in shared {
+                    if !index_by_level.contains_key(level.as_str()) {
+                        let idx = levels.len();
+                        let copied = crate::data::source::copy_source_string(level)?;
+                        index_by_level.insert(level, idx);
+                        levels.push(copied);
+                    }
+                }
+            }
+            for row in 0..count {
+                crate::operation::check()?;
+                let parent_slot = data.row_index(row);
+                let label = crate::data::strict_category_at(
+                    grouped,
+                    parent_slot,
+                    data.source_row(row),
+                    "strip category",
+                )?;
+                let idx = if let Some(&existing) = index_by_level.get(label) {
+                    existing
+                } else {
+                    let idx = levels.len();
+                    let copied = crate::data::source::copy_source_string(label)?;
+                    index_by_level.insert(label, idx);
+                    levels.push(copied);
+                    idx
+                };
+                cat_positions.push(idx as f64 + 0.5);
+            }
+            categories = Some(levels);
+        } else {
+            let raw_positions = crate::data::strict_finite_f64(data, cat_col, "strip category")?;
+            let converter = chart.estimate_converter(category_side)?;
+            let cat_scale = if category_side == 0 {
+                &chart.x_axis_spec().scale
+            } else {
+                &chart.y_axis_spec().scale
+            };
+            for (row, &raw_pos) in raw_positions.iter().enumerate() {
+                crate::operation::check()?;
+                if !raw_pos.is_finite() {
+                    return Err(Error::Data(
+                        format!(
+                            "strip category contains non-finite value at source row {}",
+                            data.source_row(row)
+                        )
+                        .into(),
+                    ));
+                }
+                let pos = converter
+                    .as_ref()
+                    .map_or(Ok(raw_pos), |map| map.convert(raw_pos))?;
+                if cat_scale.forward(pos).is_err() {
+                    return Err(Error::Data(
+                        format!(
+                            "strip: category {pos} is outside the configured axis scale domain"
+                        )
+                        .into(),
+                    ));
+                }
+                cat_positions.push(pos);
+            }
+        }
+
+        let values = crate::data::strict_finite_f64(data, val_col, "strip value")?;
+        let val_scale = if value_side == 0 {
+            &chart.x_axis_spec().scale
+        } else {
+            &chart.y_axis_spec().scale
+        };
+        for (row, &v) in values.iter().enumerate() {
+            crate::operation::check()?;
+            if !v.is_finite() {
                 return Err(Error::Data(
                     format!(
-                        "scatter: group has {} rows for {} observations",
-                        group.len(),
-                        chart.row_count()
+                        "strip value contains non-finite value at source row {}",
+                        data.source_row(row)
                     )
                     .into(),
                 ));
             }
-            for row in 0..data.height() {
-                crate::operation::check()?;
-                crate::data::strict_category_at(
-                    group,
-                    data.row_index(row),
-                    data.source_row(row),
-                    "scatter group",
-                )?;
+            if val_scale.forward(v).is_err() {
+                return Err(Error::Data(
+                    format!("strip: value {v} is outside the configured axis scale domain").into(),
+                ));
             }
-            crate::data::group_key::StatisticalGroups::new(
-                chart.legend_group_values(),
-                chart.legend_hue_values(),
-            )
-            .validate_alias(
-                chart.payload.overlay_row_mask.as_deref(),
-                chart.source_row_map(),
-            )?;
         }
-        let mut moves = Moves::new(&chart.payload.position, chart, data, &rows)?;
-        let mut prepare = |index: usize| -> crate::Result<ScatterPoint> {
-            let (row, x, y) = rows[index];
-            let alpha = ObservationAlpha::resolve(data, &alpha, row)?;
-            let placed = moves.place(index, rows[index], data)?;
-            Ok(ScatterPoint {
-                row: alpha.slot,
-                x,
-                y,
-                anchor: placed.anchor,
-                alpha,
-                screen_stops: placed.stops,
-            })
-        };
-        let mut groups = Vec::new();
-        if let Some(hue_col) = chart.hue_col() {
-            let hues = crate::data::strict_strings(data, hue_col, "scatter")?;
-            let by_hue = crate::elements::ops::grouped_indices(rows.len(), None, |i| {
-                Some(hues[rows[i].0].as_str())
-            })?;
-            crate::data::source::reserve_source(&mut groups, by_hue.len())?;
-            for (indices, label) in by_hue {
-                let points =
-                    crate::data::source::collect_source(indices.into_iter().map(&mut prepare))?;
-                groups.push(ScatterGroup {
-                    label: label
-                        .map(crate::data::source::copy_source_string)
-                        .transpose()?,
-                    points,
-                });
+
+        let mut rows = Vec::new();
+        crate::data::source::reserve_source(&mut rows, count)?;
+        for row in 0..count {
+            let (mut x, mut y) = match orientation {
+                Orientation::Vertical => (cat_positions[row], values[row]),
+                Orientation::Horizontal => (values[row], cat_positions[row]),
+            };
+            if chart.payload.axis_order == crate::builder::AxisOrder::Transposed {
+                std::mem::swap(&mut x, &mut y);
             }
-        } else {
-            crate::data::source::reserve_source(&mut groups, 1)?;
-            groups.push(ScatterGroup {
-                label: None,
-                points: crate::data::source::collect_source((0..rows.len()).map(prepare))?,
-            });
+            rows.push((row, x, y));
         }
-        chart.validate_categorical_colors(
-            groups.iter().filter_map(|group| group.label.as_deref()),
-        )?;
-        let points = || groups.iter().flat_map(|group| &group.points);
-        let axis_range = |axis: usize| {
-            crate::data::min_max(points().map(|point| point.anchor.data[axis]), "scatter")
-        };
-        let ranges = [axis_range(0)?, axis_range(1)?];
-        Ok((Self { groups, ranges }, ranges))
+
+        let (mut prepared, mut ranges, hues_out) = Self::from_rows(chart, data, &rows, "strip")?;
+        let mut cats: [Option<Vec<String>>; 2] = [None, None];
+        if let Some(levels) = categories {
+            let cat_axis = if chart.payload.axis_order == crate::builder::AxisOrder::Transposed {
+                1 - category_side
+            } else {
+                category_side
+            };
+            let span = (0.0, levels.len() as f64);
+            ranges[cat_axis] = (
+                ranges[cat_axis].0.min(span.0),
+                ranges[cat_axis].1.max(span.1),
+            );
+            prepared.ranges = ranges;
+            cats[cat_axis] = Some(levels);
+        }
+
+        Ok((prepared, ranges, cats, hues_out))
     }
 
     fn resolved_colors(
@@ -907,13 +1138,15 @@ impl PreparedScatter {
                 let row_id = chart.source_row_map().and_then(|sr| sr.get(point.row));
                 let row_override = if has_overrides {
                     let gk = crate::elements::ops::primary_row_group_key(chart, point.row);
-                    crate::elements::ops::resolve_primary_observation_override(
+                    crate::elements::ops::resolve_primary_mark_override(
                         chart,
+                        None,
                         crate::elements::ElementRole::Point,
                         None,
-                        point.row,
+                        Some(point.row),
                         row_id,
                         gk.as_ref(),
+                        chart.input_ref().cell_member(point.row)?.as_ref(),
                         facet_panel,
                     )
                 } else {
@@ -1309,6 +1542,7 @@ impl PreparedScatter {
             let row_gk = crate::elements::ops::primary_row_group_key(chart, point.row_slot);
             let meta = ScatterPointMeta::row(point.row_slot, point.row_id)
                 .with_group(row_gk)
+                .with_member(chart.input_ref().cell_member(point.row_slot)?)
                 .with_data_pos(Some((point.data_x, point.data_y)));
             let prev_len = groups.len();
             push_point(&mut groups, Point2D::new(x, y), resolved_style)?;
@@ -1597,7 +1831,8 @@ pub(crate) fn measure_overlay_marks(
 ) -> Result<MeasuredCoordinateMarks, crate::layout::fit::PlanError> {
     let theme = request;
     let prepared = (match context.family()? {
-        crate::orchestrator::registration::FamilyRef::Scatter(marks) => Some(marks),
+        crate::orchestrator::registration::FamilyRef::Scatter(marks)
+        | crate::orchestrator::registration::FamilyRef::Strip(marks) => Some(marks),
         _ => None,
     })
     .ok_or_else(|| {
@@ -1661,6 +1896,16 @@ pub(crate) fn measure_overlay_marks(
             &layout.projection,
             &context.registered.appearance,
         )?;
+    }
+    if let Some(tagged) = &mut payload.vector_override {
+        if chart.input_ref().paired_shape().is_some() {
+            for span in &mut tagged.spans {
+                crate::operation::check()?;
+                if let Some(slot) = span.meta.row_slot {
+                    span.meta.member_key = chart.input_ref().cell_member(slot)?;
+                }
+            }
+        }
     }
     if let Some(labels) = LabelGroup::new(context.registered) {
         let frame =

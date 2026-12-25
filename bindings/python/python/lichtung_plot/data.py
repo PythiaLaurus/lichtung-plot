@@ -30,6 +30,10 @@ from ._native import (
     SourceMembersEntry,
     SourceMember,
     AxisValues,
+    BooleanBinding,
+    ErrorArms,
+    IntervalBands,
+    RangeErrors,
     VariableValues,
     NamedNumericValues,
 
@@ -316,12 +320,17 @@ class DataValueType(_Enum):
     HISTOGRAM_KDE = "histogram_kde"
     HISTOGRAM_GEOMETRY = "histogram_geometry"
     RAINCLOUD_GEOMETRY = "raincloud_geometry"
+    BOX_SUMMARY = "box_summary"
+    LETTER_VALUES = "letter_values"
+    DENSITY_PROFILES = "density_profiles"
     VARIABLES = "variables"
     KEY_COLUMNS = "key_columns"
     ALPHA_ENCODING = "alpha_encoding"
     MARK_WIDTH = "mark_width"
     BASELINE = "baseline"
     BAR_SPACING = "bar_spacing"
+    INTERVAL_BANDS = "interval_bands"
+    ERROR_ARMS = "error_arms"
 
 
 class AxisValueType(_Enum):
@@ -402,7 +411,7 @@ DataSelector: _TypeAlias = DataRole | DataRoleRef | str
 if _TYPE_CHECKING:
     from ._owners import Plot as _Plot
     from .scales import Alpha
-    from .plots import BarSpacing, Baseline, HistogramGeometry, HistogramKde, MarkWidth, RaincloudGeometry
+    from .plots import BarSpacing, Baseline, BoxSummary, DensityProfiles, HistogramGeometry, HistogramKde, LetterValues, MarkWidth, RaincloudGeometry
     from ._native import Color, Text
 
 DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus, WaterfallMeasure]
@@ -410,8 +419,8 @@ NativeDataValue: _TypeAlias = _Union[
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
-    "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "Alpha",
-    "MarkWidth", "Baseline", "BarSpacing",
+    "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "BoxSummary", "LetterValues", "DensityProfiles", "Alpha",
+    "MarkWidth", "Baseline", "BarSpacing", IntervalBands, ErrorArms,
 ]
 
 _UNSET: object = object()
@@ -549,6 +558,10 @@ __all__ = [
     "ArrayElementType",
     "ArrayValueType",
     "Bounds",
+    "BooleanBinding",
+    "ErrorArms",
+    "IntervalBands",
+    "RangeErrors",
     "NamedKeyValues",
     "KeyColumns",
     "Duration",

@@ -195,6 +195,7 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         (Cap::Group, &["group"]),
         (Cap::Series, &["series"]),
         (Cap::SeriesKey, &["series_key"]),
+        (Cap::Gaps, &["gaps"]),
         (
             Cap::ContinuousColor,
             &[
@@ -277,6 +278,14 @@ const WATERFALL_FIELDS: &[&str] = &[
     "total_format",
 ];
 
+const RIDGELINE_FIELDS: &[&str] = &[
+    "ridgeline_overlap",
+    "ridgeline_normalization",
+    "ridgeline_profile_scope",
+    "ridgeline_grid_scope",
+    "ridgeline_series_order",
+];
+
 const VIOLIN_FIELDS: &[&str] = &[
     "violin_side",
     "violin_inner",
@@ -290,6 +299,22 @@ const VIOLIN_FIELDS: &[&str] = &[
     "violin_show_extrema",
     "violin_show_medians",
     "violin_quantiles",
+];
+
+const DENSITY_FIELDS: &[&str] = &[
+    "density_support",
+    "density_boundary",
+    "density_support_norm",
+    "density_cumulative",
+    "density_grid_scope",
+    "density_normalization",
+];
+
+const ECDF_FIELDS: &[&str] = &[
+    "ecdf_complementary",
+    "ecdf_tail",
+    "ecdf_stat",
+    "ecdf_normalization",
 ];
 
 const HISTOGRAM_FIELDS: &[&str] = &[
@@ -306,8 +331,41 @@ const HISTOGRAM_FIELDS: &[&str] = &[
     "histogram_element",
 ];
 
+const DOTPLOT_FIELDS: &[&str] = &[
+    "binning",
+    "bin_scope",
+    "quantiles",
+    "layout",
+    "stack_direction",
+    "dot_size",
+    "stack_ratio",
+];
+
+const SUMMARY_LINE_FIELDS: &[&str] = &[
+    "summary_statistic",
+    "summary_interval",
+    "summary_omit_null",
+    "summary_output_unit",
+];
+
+const ERRORBAR_FIELDS: &[&str] = &[
+    "errorbar_center",
+    "errorbar_caps",
+    "errorbar_arm_order",
+    "errorbar_arm_color",
+    "errorbar_arm_width",
+    "errorbar_arm_pattern",
+    "errorbar_cap_width",
+    "x_interval_selection",
+    "y_interval_selection",
+];
+
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
+    let filled_region = matches!(
+        kind,
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+    );
     let bars = matches!(
         kind,
         PlotKind::Bar
@@ -321,30 +379,12 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["bar_spacing", "bar_width", "bar_align", "bar_point_layers"][..],
         ),
         (
-            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem),
+            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem | PlotKind::Area),
             &["baseline"],
         ),
         (kind == PlotKind::Histogram, HISTOGRAM_FIELDS),
-        (
-            kind == PlotKind::Ecdf,
-            &[
-                "ecdf_complementary",
-                "ecdf_tail",
-                "ecdf_stat",
-                "ecdf_normalization",
-            ],
-        ),
-        (
-            kind == PlotKind::Density,
-            &[
-                "density_support",
-                "density_boundary",
-                "density_support_norm",
-                "density_cumulative",
-                "density_grid_scope",
-                "density_normalization",
-            ],
-        ),
+        (kind == PlotKind::Ecdf, ECDF_FIELDS),
+        (kind == PlotKind::Density, DENSITY_FIELDS),
         (
             kind == PlotKind::Stackplot,
             &["alignment", "normalization", "stack_baseline"],
@@ -356,26 +396,37 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (kind == PlotKind::Raincloud, &["raincloud_hue_label"]),
         (kind == PlotKind::Violin, VIOLIN_FIELDS),
+        (kind == PlotKind::Ridgeline, RIDGELINE_FIELDS),
         (
             kind == PlotKind::Line,
             &["band", "point_layers", "line_width_label"],
         ),
+        (kind == PlotKind::SummaryLine, SUMMARY_LINE_FIELDS),
         (
-            kind == PlotKind::SummaryLine,
-            &[
-                "summary_statistic",
-                "summary_interval",
-                "summary_omit_null",
-                "summary_output_unit",
-            ],
-        ),
-        (
-            kind == PlotKind::Scatter,
+            crate::kind::Capability::ObservationPoints.admits(kind),
             &["labels_at", "point_size_label"],
         ),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
-        (kind == PlotKind::Stem, &["stem_head", "orientation"]),
+        (kind == PlotKind::Stem, &["stem_head"]),
+        (kind == PlotKind::Errorbar, ERRORBAR_FIELDS),
+        (
+            filled_region
+                || matches!(
+                    kind,
+                    PlotKind::Stem | PlotKind::Strip | PlotKind::Eventplot | PlotKind::Dotplot
+                ),
+            &["orientation"],
+        ),
+        (filled_region, &["interpolate"]),
+        (kind == PlotKind::FillBetween, &["condition"]),
+        (
+            kind == PlotKind::Rugplot,
+            &["rug_side", "rug_length", "rug_baseline"],
+        ),
+        (kind == PlotKind::Eventplot, &["event_length"]),
+        (kind == PlotKind::Dotplot, DOTPLOT_FIELDS),
+        (kind == PlotKind::Timeline, &["overlap"]),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],

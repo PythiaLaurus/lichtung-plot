@@ -88,8 +88,13 @@ impl GuideSourceKey {
                     }
                 }
             }
+        } else if matches!(
+            plot.kind(),
+            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+        ) {
+            key = apply_fill_series_swatch(key, plot, theme, rgb, panel);
         }
-        if plot.kind() == PlotKind::Scatter || plot.markers_visible() {
+        if matches!(plot.kind(), PlotKind::Scatter | PlotKind::Strip) || plot.markers_visible() {
             if let Some(point) = series_point(plot, theme, rgb, panel)? {
                 key = key.with_point(point, PointRole::Primary);
             }
@@ -99,6 +104,44 @@ impl GuideSourceKey {
                 .then_some(key),
         )
     }
+}
+
+fn apply_fill_series_swatch(
+    mut key: GuideSourceKey,
+    plot: &PlotDescription,
+    theme: &ResolvedTheme,
+    rgb: (u8, u8, u8),
+    panel: Option<&PanelPath>,
+) -> GuideSourceKey {
+    let (elem_role, fill_role, fill_theme) = if plot.kind() == PlotKind::Ribbon {
+        (
+            ElementRole::Band,
+            FillRole::LineBand,
+            theme.marks.get_fills().get_bands().get_line_band(),
+        )
+    } else {
+        (
+            ElementRole::Area,
+            FillRole::DensityArea,
+            theme.marks.get_fills().get_densities().get_density_area(),
+        )
+    };
+    let edit = resolve_primary_role_override(plot, elem_role, None, panel);
+    if edit.visible != Some(false) && !matches!(edit.fill, StyleOverride::Disabled) {
+        key = key.with_fill(fill_theme, rgb, fill_role);
+        if let Some(color) = edit
+            .fill_color
+            .as_ref()
+            .and_then(crate::scales::ColorChannel::fixed_color)
+            .or_else(|| match &edit.fill {
+                StyleOverride::Set(paint) => paint.as_solid(),
+                _ => None,
+            })
+        {
+            key.key.fill.as_mut().expect("configured fill").color = color;
+        }
+    }
+    key
 }
 
 fn solid(stroke: &crate::style::Stroke) -> Result<crate::Color> {

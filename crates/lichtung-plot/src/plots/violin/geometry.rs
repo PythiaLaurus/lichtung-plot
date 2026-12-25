@@ -316,14 +316,6 @@ pub(crate) fn compute_slot_geometry(
     }
 }
 
-/// Piecewise-linear trapezoidal area under `(grid, densities)`.
-pub(crate) fn profile_area(grid: &[f64], densities: &[f64]) -> f64 {
-    grid.windows(2)
-        .zip(densities.windows(2))
-        .map(|(x, y)| 0.5 * (y[0] + y[1]) * (x[1] - x[0]))
-        .sum()
-}
-
 /// Piecewise-linear interpolation of normalized display width at `value`.
 pub(crate) fn interpolate_width(grid: &[f64], display_widths: &[f64], value: f64) -> f64 {
     if grid.is_empty() || display_widths.len() != grid.len() || !value.is_finite() {

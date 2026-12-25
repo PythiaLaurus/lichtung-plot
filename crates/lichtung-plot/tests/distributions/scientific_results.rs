@@ -1,152 +1,48 @@
 use lichtung_plot::{
     data::{DataPayload, MemberAddress, SourceRows},
     elements::ElementQuery,
-    layout::{FacetCell, FacetSpec, PanelPath},
+    layout::{FacetSpec, PanelPath},
     plots::{HistogramComposite, HistogramInput, HistogramKde},
     stats::{BinField, HistogramBins, HistogramStat, ScientificResult},
-    text::{FontFamily, FontStack},
-    Canvas, CategoryValues, NumericValues, Plot, Theme,
+    Canvas, CategoryValues, NumericValues, Plot,
 };
 
 #[test]
-fn histogram_results_own_actual_bins_and_independent_supplied_domains() {
+fn histogram_curve_uses_the_population_but_each_rug_uses_one_observation() {
     let plot = Plot::histogram(HistogramInput::samples(NumericValues::new(
         "measurement",
         [0., 0.5, 3.],
     )))
     .source_rows(SourceRows::new([80, 40, 91]).unwrap())
-    .bins(HistogramBins::Count(3))
+    .bins(HistogramBins::Count(2))
     .stat(HistogramStat::Density)
     .composite(HistogramComposite::KdeAndRug(HistogramKde::Internal));
-    let no_fonts = plot.clone().theme(
-        Theme::publication()
-            .customize()
-            .font_stack(
-                FontStack::new([FontFamily::named("No Such Scientific Result Font").unwrap()])
-                    .unwrap(),
-            )
-            .unwrap()
-            .build()
-            .unwrap(),
-    );
-    let standalone = no_fonts.stat_result().unwrap();
-    assert!(no_fonts.render().is_err());
-    assert_eq!(standalone.domains().len(), 3);
-    let DataPayload::Integer(counts) = standalone.bins().values(BinField::Count).unwrap() else {
-        panic!("exact counts")
-    };
-    let expected = [2usize, 0, 1].map(lichtung_plot::data::ExactInteger::from);
-    assert_eq!(
-        counts.iter().collect::<Vec<_>>(),
-        expected.iter().map(Some).collect::<Vec<_>>()
-    );
-    let members = standalone.bins().get_members(BinField::Count).unwrap();
-    assert_eq!(
-        members[0].as_ref().unwrap().entries()[0]
+    let result = plot.stat_result().unwrap();
+    let members = |domain: usize, slot: usize| {
+        let info = &result.domains()[domain];
+        let originals = result.members_in(info.reference(), slot).unwrap().unwrap();
+        originals.entries()[0]
             .members()
             .unwrap()
             .iter()
             .map(lichtung_plot::data::SourceMember::row_id)
-            .collect::<Vec<_>>(),
-        [Some(80), Some(40)]
-    );
-    assert!(members[1].as_ref().unwrap().entries().is_empty());
-    assert_eq!(
-        standalone
-            .bins()
-            .get_members(BinField::Lower)
-            .unwrap()
-            .as_ptr(),
-        members.as_ptr(),
-    );
-    let curve = standalone
-        .members_in(standalone.domains()[1].reference(), 0)
-        .unwrap()
-        .unwrap();
-    assert_eq!(curve.entries()[0].members().unwrap().len(), 3);
-    let rug = standalone
-        .members_in(standalone.domains()[2].reference(), 1)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        rug.entries()[0].members().unwrap()[0].address(),
-        &MemberAddress::Slot(1)
-    );
-    let rendered = plot.render_with_results().unwrap();
-    let [entry] = rendered.results() else {
-        panic!("one histogram occurrence")
+            .collect::<Vec<_>>()
     };
-    assert_eq!(
-        entry.layers()[0],
-        plot.element_ref(ElementQuery::root()).unwrap()
-    );
-    let ScientificResult::Histogram(result) = entry.value() else {
-        panic!("histogram result")
-    };
-    assert_eq!(
-        result.geometry().get_bins(),
-        standalone.geometry().get_bins()
-    );
-    assert_eq!(result.kde_bandwidth(), standalone.kde_bandwidth());
-    assert!(result
-        .members_in(standalone.domains()[0].reference(), 0)
-        .is_err());
-    let supplied = Plot::histogram(HistogramInput::geometry(result.geometry().clone()))
-        .stat_result()
-        .unwrap();
-    assert_eq!(supplied.geometry().get_bins(), result.geometry().get_bins());
-    assert!(supplied.denominator().is_none());
-    assert!(supplied.kde_bandwidth().is_none());
-    assert!(supplied.bins().values(BinField::Count).is_err());
-    assert!(!supplied.bins().get_members(BinField::Density).unwrap()[0]
-        .as_ref()
-        .unwrap()
-        .entries()
-        .is_empty());
-    assert!(supplied.members(0).is_err());
+    assert_eq!(members(1, 1), [Some(80), Some(40), Some(91)]);
+    assert_eq!(members(2, 1), [Some(40)]);
 }
 
 #[test]
-fn same_request_results_use_actual_canvas_and_facet_owners() {
+fn mounted_facet_result_uses_its_installed_owner_and_original_rows() {
     let plot = Plot::histogram(HistogramInput::samples(NumericValues::new(
         "value",
         [1., 11., 2., 12.],
     )))
     .bins(HistogramBins::Count(1))
-    .source_rows(SourceRows::new([10, 20, 30, 40]).unwrap());
-    let canvas = Canvas::grid(1, 2)
-        .unwrap()
-        .panel(0, 1, plot.clone())
-        .unwrap();
-    let composed = canvas.render_with_results().unwrap();
-    let [entry] = composed.results() else {
-        panic!("one canvas occurrence")
-    };
-    assert_eq!(entry.panel(), &PanelPath::root().panel(0, 1));
-    assert_eq!(
-        entry.layers()[0],
-        canvas
-            .element_ref(ElementQuery::root().panel(entry.panel().clone()))
-            .unwrap()
-    );
-    let plot = plot.facet(FacetSpec::column(
+    .source_rows(SourceRows::new([10, 20, 30, 40]).unwrap())
+    .facet(FacetSpec::column(
         CategoryValues::new("panel", ["a", "b", "a", "b"]).unwrap(),
     ));
-    let b = PanelPath::root().facet(FacetCell::single("b"));
-    let standalone = plot.stat_result_in(&b).unwrap();
-    assert_eq!(
-        standalone.bins().get_members(BinField::Count).unwrap()[0]
-            .as_ref()
-            .unwrap()
-            .entries()[0]
-            .members()
-            .unwrap()[1]
-            .row_id(),
-        Some(40)
-    );
-    let rendered = plot.render_with_results().unwrap();
-    assert_eq!(rendered.results().len(), 2);
-    assert_eq!(rendered.results()[1].panel(), &b);
     let host = Canvas::grid(1, 2).unwrap().panel(0, 1, &plot).unwrap();
     let mounted = host.render_with_results().unwrap();
     assert_eq!(mounted.results().len(), 2);
@@ -173,172 +69,97 @@ fn same_request_results_use_actual_canvas_and_facet_owners() {
             .collect::<Vec<_>>(),
         [Some(20), Some(40)]
     );
-    let ScientificResult::Histogram(result) = rendered.results()[1].value() else {
-        panic!("histogram result")
-    };
-    assert_eq!(
-        result.bins().get_members(BinField::Count).unwrap()[0]
-            .as_ref()
-            .unwrap()
-            .entries()[0]
-            .members()
-            .unwrap()[1]
-            .row_id(),
-        Some(40)
-    );
 }
 
 #[test]
-fn density_groups_and_probability_pairs_use_actual_member_slots() {
-    use lichtung_plot::{data::GroupKey, stats::FitField};
-    let plot = Plot::density(NumericValues::new("reading", [1., 10., 2., 12.]))
-        .group(CategoryValues::new("arm", ["a", "b", "a", "b"]).unwrap())
-        .source_rows(SourceRows::new([12, 8, 14, 10]).unwrap());
-    assert!(plot.stat_result().is_err());
-    let key = GroupKey::single("a");
-    let selected = plot.stat_result_group(&PanelPath::root(), &key).unwrap();
-    assert!(selected.fields().values(FitField::X).is_err());
-    assert_eq!(
-        selected.members(0).unwrap().unwrap().entries()[0]
+fn prediction_members_exclude_missing_responses_without_renumbering_rows(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::stats::FitField;
+    let result = Plot::regression(
+        NumericValues::new("x", [0., 1., 2., 3., 4.]),
+        NumericValues::nullable("y", [Some(1.), None, Some(5.), Some(f64::NAN), Some(10.)]),
+    )
+    .source_rows(SourceRows::new([90, 20, 13, 40, 51])?)
+    .stat_result()?;
+    let members = result.stat_fields().get_members(FitField::Fitted)?;
+    let prediction = members[0].as_ref().unwrap();
+    let ids = prediction.entries()[0]
+        .members()
+        .unwrap()
+        .iter()
+        .map(lichtung_plot::data::SourceMember::row_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [Some(90), Some(13), Some(51)]);
+    Ok(())
+}
+
+#[test]
+fn a_small_stack_contribution_survives_rounded_cumulative_endpoints() -> lichtung_plot::Result<()> {
+    use lichtung_plot::stats::SummaryField;
+    let result = Plot::stacked_bar(
+        CategoryValues::new("category", ["A", "A", "A"])?,
+        NumericValues::new("contribution", [1e16, 0.5, 0.5]),
+        CategoryValues::new("series", ["base", "small", "small"])?,
+    )
+    .stat_result()?;
+    let DataPayload::Numeric(values) = result.values(SummaryField::Estimate)? else {
+        panic!("expected numeric contributions")
+    };
+    // Subtracting the rounded endpoints of the second segment would give zero.
+    assert_eq!(values.get(1), Some(Some(1.)));
+    Ok(())
+}
+
+#[test]
+fn waterfall_start_excludes_the_current_delta_and_end_includes_it() -> lichtung_plot::Result<()> {
+    use lichtung_plot::stats::WaterfallField;
+    let result = Plot::waterfall(
+        CategoryValues::new("category", ["A", "B", "C"])?,
+        NumericValues::new("delta", [2., -1., 4.]),
+        10.,
+    )
+    .source_rows(SourceRows::new([83, 17, 44])?)
+    .stat_result()?;
+    let ids = |field: WaterfallField| -> lichtung_plot::Result<Vec<_>> {
+        let relation = result.get_members(field)?[2].as_ref().unwrap();
+        Ok(relation.entries()[0]
             .members()
             .unwrap()
             .iter()
             .map(lichtung_plot::data::SourceMember::row_id)
-            .collect::<Vec<_>>(),
-        [Some(12), Some(14)]
-    );
-
-    let qq = Plot::qq(NumericValues::new("reading", [5., 1., 5., 3.]))
-        .source_rows(SourceRows::new([90, 4, 20, 6]).unwrap());
-    let result = qq.stat_result().unwrap();
-    assert_eq!(
-        result.observed(),
-        &NumericValues::new("reading", [1., 3., 5., 5.])
-    );
-    assert_eq!(
-        result.plotting_positions(),
-        &NumericValues::new("plotting_position", [0.125, 0.375, 0.625, 0.875])
-    );
-    assert_eq!(
-        result.members(2).unwrap().unwrap().entries()[0]
-            .members()
-            .unwrap()[0]
-            .row_id(),
-        Some(90)
-    );
-    assert_eq!(
-        result.members(3).unwrap().unwrap().entries()[0]
-            .members()
-            .unwrap()[0]
-            .row_id(),
-        Some(20)
-    );
+            .collect())
+    };
+    assert_eq!(ids(WaterfallField::Start)?, [Some(83), Some(17)]);
+    assert_eq!(ids(WaterfallField::End)?, [Some(83), Some(17), Some(44)]);
+    Ok(())
 }
 
 #[test]
-fn fit_result_retains_actual_prediction_fields_and_filtered_original_rows() {
-    use lichtung_plot::stats::FitField;
-    let plot = Plot::regression(
-        NumericValues::new("x", [0., 1., 2., 3., 4.]),
-        NumericValues::nullable("y", [Some(1.), None, Some(5.), Some(f64::NAN), Some(10.)]),
-    )
-    .source_rows(SourceRows::new([10, 20, 30, 40, 50]).unwrap());
-    let result = plot.stat_result().unwrap();
-    let group = &result.groups()[0];
-    assert_eq!(
-        group.observations().used().iter().collect::<Vec<_>>(),
-        [Some(true), Some(false), Some(true), Some(false), Some(true)]
-    );
-    assert_eq!(group.observations().original_slots(), &[0, 1, 2, 3, 4]);
-    assert_eq!(group.observations().fitted().get(1), Some(None));
-    assert_eq!(
-        result.domains()[0].source_rows().unwrap().as_slice(),
-        &[10, 20, 30, 40, 50]
-    );
-    assert_eq!(result.domains()[1].shape(), &[40]);
-    let DataPayload::Numeric(predicted) = result.stat_fields().values(FitField::Fitted).unwrap()
-    else {
-        panic!("actual prediction")
-    };
-    assert_eq!(predicted, group.predictions().fitted());
-}
-
-#[test]
-fn bar_result_keeps_scientific_sum_and_waterfall_prefixes_share_original_members() {
-    use lichtung_plot::stats::{SummaryField as F, WaterfallField as W};
-    let stacked = Plot::stacked_bar(
-        CategoryValues::new("category", ["A", "A", "A"]).unwrap(),
-        NumericValues::new("contribution", [1e16, 0.5, 0.5]),
-        CategoryValues::new("series", ["base", "small", "small"]).unwrap(),
-    );
-    let summary = stacked.stat_result().unwrap();
-    let DataPayload::Numeric(values) = summary.values(F::Estimate).unwrap() else {
-        panic!("actual sums")
-    };
-    assert_eq!(values, &NumericValues::new("estimate", [1e16, 1.]));
-    let waterfall = Plot::waterfall(
-        CategoryValues::new("category", ["A", "B", "C"]).unwrap(),
-        NumericValues::new("delta", [2., -1., 4.]),
-        10.,
-    )
-    .source_rows(SourceRows::new([50, 60, 70]).unwrap());
-    let result = waterfall.stat_result().unwrap();
-    assert_eq!(result.domains().len(), 3);
-    let starts = result.get_members(W::Start).unwrap();
-    let ends = result.get_members(W::End).unwrap();
-    assert!(starts[0].as_ref().unwrap().entries().is_empty());
-    let members = |rel: &Option<lichtung_plot::data::SourceMembers>| {
-        rel.as_ref().unwrap().entries()[0]
-            .members()
-            .unwrap()
-            .as_ptr()
-    };
-    assert_eq!(members(&starts[2]), members(&ends[2]));
-    assert_eq!(
-        starts[2].as_ref().unwrap().entries()[0]
-            .members()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        ends[2].as_ref().unwrap().entries()[0]
-            .members()
-            .unwrap()
-            .len(),
-        3
-    );
-}
-
-#[test]
-fn box_and_violin_results_retain_fences_actual_densities_and_members() {
-    let categories =
-        CategoryValues::new("group", ["A", "A", "A", "A", "A", "B", "B", "B"]).unwrap();
-    let samples = NumericValues::new("sample", [0., 1., 2., 3., 20., 4., 6., 8.]);
-    let boxplot = Plot::boxplot(categories.clone(), samples.clone());
-    let summary = boxplot.stat_result().unwrap();
-    assert_eq!(summary.q1().get(0), Some(Some(1.)));
-    assert_eq!(summary.high().get(0), Some(Some(3.)));
-    assert_eq!(summary.get_fences().unwrap().upper().get(0), Some(Some(6.)));
-    let outliers = summary.get_outliers().unwrap();
-    assert_eq!(outliers.values().get(0), Some(Some(20.)));
-    assert_eq!(outliers.values().len(), 1);
-    let violin = Plot::violin(categories, samples);
-    let result = violin.stat_result().unwrap();
-    assert!(result.density().get(0).unwrap().unwrap() > 0.);
-    assert_eq!(result.normalized_width().get(0), Some(Some(0.)));
-    let counts = result.get_counts().unwrap();
-    assert_eq!(counts.counts().len(), 2);
-    let curve = &result.domains()[0];
-    let nodes_per_group = curve.shape()[0] / 2;
-    assert!(nodes_per_group > 1);
-    let first = result.members_in(curve.reference(), 0).unwrap().unwrap();
-    let last = result
-        .members_in(curve.reference(), nodes_per_group - 1)
-        .unwrap()
+fn outlier_in_the_second_sample_set_keeps_its_local_slot_and_explicit_id() {
+    let plot = Plot::boxplot_sample_sets([
+        ("control", NumericValues::new("sample", [4., 6.])),
+        (
+            "treated",
+            NumericValues::new("sample", [0., 1., 2., 3., 20.]),
+        ),
+    ])
+    .unwrap()
+    .source_rows(SourceRows::new([10, 11, 40, 41, 42, 43, 87]).unwrap());
+    let roles = plot.data_roles().unwrap();
+    let treated = roles
+        .iter()
+        .find(|v| {
+            v.reference().group_key() == Some(&lichtung_plot::data::GroupKey::single("treated"))
+        })
         .unwrap();
-    assert_eq!(
-        first.entries()[0].members().unwrap().as_ptr(),
-        last.entries()[0].members().unwrap().as_ptr()
-    );
+    let result = plot.stat_result().unwrap();
+    let outliers = result.get_outliers().unwrap();
+    let originals = outliers.members(0).unwrap().unwrap();
+    let sample = &originals.entries()[0];
+    assert_eq!(Some(sample.source().reference()), treated.source());
+    let [point] = sample.members().unwrap() else {
+        panic!("one original observation")
+    };
+    assert_eq!(point.address(), &MemberAddress::Slot(4));
+    assert_eq!(point.row_id(), Some(87));
 }

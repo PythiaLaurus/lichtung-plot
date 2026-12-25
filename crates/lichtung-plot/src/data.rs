@@ -6,6 +6,7 @@ pub use crate::values::SourceRows;
 pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};
 #[doc(hidden)]
 pub use arrow_measurement::ArrowMeasurement;
+pub use interval_bands::IntervalBands;
 #[doc(hidden)]
 /// The actual native collection capture, for source-free adapter restoration.
 #[doc(hidden)]
@@ -34,6 +35,8 @@ pub use binding::{
 #[doc(hidden)]
 pub use binding::{ColumnKeyLookup, ColumnKeySource, GeneratedColumns};
 pub use cf_time::{CfTimeOffset, CfTimeReference};
+mod error_arms;
+pub use error_arms::{BooleanBinding, ErrorArms, IntoBooleanBinding, RangeErrors};
 #[doc(hidden)]
 pub use identity::InstanceId;
 pub use integer::{ExactInteger, IntegerValues};
@@ -44,7 +47,7 @@ pub use key::{
 };
 pub use payload::{DataPayload, DataValueType};
 mod quantity;
-pub(crate) use protocol::{select_value, DomainSlot};
+pub(crate) use protocol::{select_value, DomainSlot, IntervalSources};
 pub use protocol::{
     AxisValueType, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
     DataRoleInfo, DataRoleRef, DataSelector, DataValue, MemberAddress, SourceMember, SourceMembers,
@@ -79,6 +82,7 @@ mod facet_grid;
 pub(crate) mod group_key;
 mod identity;
 mod integer;
+pub(crate) mod interval_bands;
 mod key;
 mod labels;
 pub use labels::{IntoLabelValues, LabelValues, TextValues};
@@ -947,7 +951,7 @@ pub(crate) fn aligned_finite_rows(
     Ok(rows)
 }
 
-fn optional_finite_f64(
+pub(crate) fn optional_finite_f64(
     data: PlotData<'_, '_>,
     column: &str,
     plot: &str,

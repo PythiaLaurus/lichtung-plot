@@ -763,7 +763,7 @@ impl<K: kind::Positioned> PlotAdapter<'_, K> {
     }
 }
 
-impl PlotAdapter<'_, kind::Scatter> {
+impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
     /// Bind original strings or typed text in observation order, before filtering.
     pub fn labels_at(
         mut self,
@@ -1008,6 +1008,14 @@ forward!(continuous_color_scale(scale: impl Into<ContinuousColorScale>) => Conti
 forward!(color_by_sign() => SignedBars);
 forward!(zero_line() => ZeroLine);
 forward!(hide_point_outline() => PointOutline);
+forward!(gaps(policy: lichtung_plot::plots::GapPolicy) => Gaps);
+impl<K: kind::Gaps> PlotAdapter<'_, K> {
+    /// Read the declared missing-observation policy.
+    #[must_use]
+    pub fn get_gaps(&self) -> lichtung_plot::plots::GapPolicy {
+        self.plot.get_gaps()
+    }
+}
 forward!(show_markers(visible: bool) => Markers);
 forward!(series_key(key: impl Into<LayerKey>) => SeriesKey);
 
@@ -1559,6 +1567,645 @@ impl PlotAdapter<'_, kind::Stem> {
     }
 }
 
+impl PlotAdapter<'_, kind::Area> {
+    /// Bind or declare the signed value-axis baseline (default constant `0.0`).
+    pub fn baseline(
+        mut self,
+        baseline: impl crate::binding::BaselineInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let baseline = crate::binding::BaselineInput::bind_baseline(
+            baseline,
+            self.source,
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "baseline",
+        )?;
+        self.plot = self.plot.baseline(baseline);
+        Ok(self)
+    }
+
+    /// Restore the default constant zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+
+    /// Read the authored baseline declaration.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&Baseline> {
+        self.plot.get_baseline()
+    }
+
+    /// Select how adjacent observations are joined (`Linear`, `StepPre`, `StepPost`, or `StepMid`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: lichtung_plot::plots::FillInterpolate) -> Self {
+        self.plot = self.plot.interpolate(interpolate);
+        self
+    }
+
+    /// Read the authored interpolation rule.
+    #[must_use]
+    pub fn get_interpolate(&self) -> lichtung_plot::plots::FillInterpolate {
+        self.plot.get_interpolate()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
+impl PlotAdapter<'_, kind::Ribbon> {
+    /// Bind an observation-aligned boolean mask selecting active adjacent spans.
+    pub fn where_true(
+        mut self,
+        mask: impl crate::binding::BooleanInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        if mask.cell_shape(self.source)?.is_some() {
+            return Err(crate::error::binding(
+                "where",
+                "expected one Boolean variable, not a cell grid",
+            ));
+        }
+        let capture = self.capture();
+        let values = capture.bind(mask, 1, |input, source| input.bind_boolean(source, "where"))?;
+        self.aligned("where", values.name(), values.len())?;
+        self.plot = self.plot.where_true(values);
+        Ok(self)
+    }
+
+    /// Clear any boolean mask, filling all valid adjacent spans.
+    #[must_use]
+    pub fn clear_where(mut self) -> Self {
+        self.plot = self.plot.clear_where();
+        self
+    }
+
+    /// Borrow the authored boolean mask, if set.
+    #[must_use]
+    pub fn get_where(&self) -> Option<&crate::BooleanValues> {
+        self.plot.get_where()
+    }
+
+    /// Select how adjacent observations are joined (`Linear`, `StepPre`, `StepPost`, or `StepMid`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: lichtung_plot::plots::FillInterpolate) -> Self {
+        self.plot = self.plot.interpolate(interpolate);
+        self
+    }
+
+    /// Read the authored interpolation rule.
+    #[must_use]
+    pub fn get_interpolate(&self) -> lichtung_plot::plots::FillInterpolate {
+        self.plot.get_interpolate()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
+impl PlotAdapter<'_, kind::FillBetween> {
+    /// Select a fill condition (`Above`, `Below`, or `Mask`), or `None` to fill all valid regions.
+    #[must_use]
+    pub fn condition(
+        mut self,
+        condition: impl Into<Option<lichtung_plot::plots::FillCondition>>,
+    ) -> Self {
+        self.plot = self.plot.condition(condition);
+        self
+    }
+
+    /// Clear any fill condition, returning to filling all valid regions between `first` and `second`.
+    #[must_use]
+    pub fn clear_condition(mut self) -> Self {
+        self.plot = self.plot.clear_condition();
+        self
+    }
+
+    /// Borrow the authored fill condition, if any.
+    #[must_use]
+    pub fn get_condition(&self) -> Option<&lichtung_plot::plots::FillCondition> {
+        self.plot.get_condition()
+    }
+
+    /// Bind an observation-aligned boolean mask (`FillCondition::Mask`) from the source or directly.
+    pub fn where_true(
+        mut self,
+        mask: impl crate::binding::BooleanInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        if mask.cell_shape(self.source)?.is_some() {
+            return Err(crate::error::binding(
+                "where",
+                "expected one Boolean variable, not a cell grid",
+            ));
+        }
+        let capture = self.capture();
+        let values = capture.bind(mask, 1, |input, source| input.bind_boolean(source, "where"))?;
+        self.aligned("where", values.name(), values.len())?;
+        self.plot = self.plot.where_true(values);
+        Ok(self)
+    }
+
+    /// Borrow the bound boolean mask when `FillCondition::Mask` is active.
+    #[must_use]
+    pub fn get_where(&self) -> Option<&crate::BooleanValues> {
+        self.plot.get_where()
+    }
+
+    /// Select how adjacent observations are joined (`Linear`, `StepPre`, `StepPost`, or `StepMid`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: lichtung_plot::plots::FillInterpolate) -> Self {
+        self.plot = self.plot.interpolate(interpolate);
+        self
+    }
+
+    /// Read the authored interpolation rule.
+    #[must_use]
+    pub fn get_interpolate(&self) -> lichtung_plot::plots::FillInterpolate {
+        self.plot.get_interpolate()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
+impl PlotAdapter<'_, kind::Errorbar> {
+    /// Select the center representation (`Point`, `Line`, `LinePoints`, or `None`).
+    #[must_use]
+    pub fn center(mut self, center: lichtung_plot::plots::ErrorbarCenter) -> Self {
+        self.plot = self.plot.center(center);
+        self
+    }
+
+    /// Read the authored center representation.
+    #[must_use]
+    pub fn get_center(&self) -> lichtung_plot::plots::ErrorbarCenter {
+        self.plot.get_center()
+    }
+
+    /// Select the cap policy (`Theme`, `None`, or `Px(width)`).
+    pub fn caps(mut self, caps: lichtung_plot::plots::ErrorbarCaps) -> lichtung_plot::Result<Self> {
+        self.plot = self.plot.caps(caps)?;
+        Ok(self)
+    }
+
+    /// Read the authored cap policy.
+    #[must_use]
+    pub fn get_caps(&self) -> lichtung_plot::plots::ErrorbarCaps {
+        self.plot.get_caps()
+    }
+
+    /// Control whether arms draw below or above centers.
+    #[must_use]
+    pub fn arm_order(mut self, order: lichtung_plot::plots::ErrorbarArmOrder) -> Self {
+        self.plot = self.plot.arm_order(order);
+        self
+    }
+
+    /// Read the authored arm draw order.
+    #[must_use]
+    pub fn get_arm_order(&self) -> lichtung_plot::plots::ErrorbarArmOrder {
+        self.plot.get_arm_order()
+    }
+
+    /// Override the stroke color of error arms, caps, and limit markers.
+    #[must_use]
+    pub fn arm_color(mut self, color: lichtung_plot::Color) -> Self {
+        self.plot = self.plot.arm_color(color);
+        self
+    }
+
+    /// Restore series/theme-inherited arm color.
+    #[must_use]
+    pub fn clear_arm_color(mut self) -> Self {
+        self.plot = self.plot.clear_arm_color();
+        self
+    }
+
+    /// Read the explicit arm color override, if any.
+    #[must_use]
+    pub fn get_arm_color(&self) -> Option<lichtung_plot::Color> {
+        self.plot.get_arm_color()
+    }
+
+    /// Override the error arm stroke width in CSS pixels.
+    pub fn arm_width(mut self, width_px: f64) -> lichtung_plot::Result<Self> {
+        self.plot = self.plot.arm_width(width_px)?;
+        Ok(self)
+    }
+
+    /// Restore the theme arm stroke width.
+    #[must_use]
+    pub fn clear_arm_width(mut self) -> Self {
+        self.plot = self.plot.clear_arm_width();
+        self
+    }
+
+    /// Read the explicit arm stroke width override in CSS pixels, if any.
+    #[must_use]
+    pub fn get_arm_width(&self) -> Option<f64> {
+        self.plot.get_arm_width()
+    }
+
+    /// Override the error arm dash pattern.
+    #[must_use]
+    pub fn arm_pattern(mut self, pattern: lichtung_plot::style::LinePattern) -> Self {
+        self.plot = self.plot.arm_pattern(pattern);
+        self
+    }
+
+    /// Restore the theme arm dash pattern.
+    #[must_use]
+    pub fn clear_arm_pattern(mut self) -> Self {
+        self.plot = self.plot.clear_arm_pattern();
+        self
+    }
+
+    /// Read the explicit arm dash pattern override, if any.
+    #[must_use]
+    pub fn get_arm_pattern(&self) -> Option<&lichtung_plot::style::LinePattern> {
+        self.plot.get_arm_pattern()
+    }
+
+    /// Override the cap and limit-marker stroke width in CSS pixels.
+    pub fn cap_width(mut self, width_px: f64) -> lichtung_plot::Result<Self> {
+        self.plot = self.plot.cap_width(width_px)?;
+        Ok(self)
+    }
+
+    /// Restore the cap stroke width to inherit the arm width.
+    #[must_use]
+    pub fn clear_cap_width(mut self) -> Self {
+        self.plot = self.plot.clear_cap_width();
+        self
+    }
+
+    /// Read the explicit cap stroke width override in CSS pixels, if any.
+    #[must_use]
+    pub fn get_cap_width(&self) -> Option<f64> {
+        self.plot.get_cap_width()
+    }
+
+    /// Read the original composite [`lichtung_plot::data::ErrorArms`] declaration.
+    #[must_use]
+    pub fn get_arms(&self) -> &lichtung_plot::data::ErrorArms {
+        self.plot.get_arms()
+    }
+}
+
+impl PlotAdapter<'_, kind::Rugplot> {
+    /// Select which panel edge hosts the rug ticks (`Bottom` by default).
+    #[must_use]
+    pub fn side(mut self, side: lichtung_plot::coordinates::AxisSide) -> Self {
+        self.plot = self.plot.side(side);
+        self
+    }
+
+    /// Read the authored rug edge.
+    #[must_use]
+    pub fn get_side(&self) -> lichtung_plot::coordinates::AxisSide {
+        self.plot.get_side()
+    }
+
+    /// Set the tick length as a fraction of the perpendicular panel extent.
+    #[must_use]
+    pub fn length(
+        mut self,
+        length: impl Into<Option<lichtung_plot::layout::RelativeSpacing>>,
+    ) -> Self {
+        self.plot = self.plot.length(length);
+        self
+    }
+
+    /// Read the explicit tick length fraction, or `None` for the theme default.
+    #[must_use]
+    pub fn get_length(&self) -> Option<&lichtung_plot::layout::RelativeSpacing> {
+        self.plot.get_length()
+    }
+
+    /// Restore the theme default tick length.
+    #[must_use]
+    pub fn clear_length(mut self) -> Self {
+        self.plot = self.plot.clear_length();
+        self
+    }
+
+    /// Set the perpendicular baseline anchor (`RugBaseline::Edge` by default).
+    #[must_use]
+    pub fn baseline(mut self, baseline: lichtung_plot::plots::RugBaseline) -> Self {
+        self.plot = self.plot.baseline(baseline);
+        self
+    }
+
+    /// Read the authored rug baseline.
+    #[must_use]
+    pub fn get_baseline(&self) -> lichtung_plot::plots::RugBaseline {
+        self.plot.get_baseline()
+    }
+
+    /// Restore the default panel-edge baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+}
+
+impl PlotAdapter<'_, kind::Eventplot> {
+    /// Bind categorical lane identities on a flat `Eventplot::new` / `from_data` input.
+    pub fn lane(mut self, lanes: impl CategoryInput) -> BindingResult<Self> {
+        let lanes = self.capture().bind(lanes, 1, |input, source| {
+            input.bind_category(source, "lane")
+        })?;
+        self.plot = self.plot.lane(lanes)?;
+        Ok(self)
+    }
+
+    /// Clear the optional categorical lane column.
+    #[must_use]
+    pub fn clear_lane(mut self) -> Self {
+        self.plot = self.plot.clear_lane();
+        self
+    }
+
+    /// Bind per-lane center coordinates (`DataRole::LineOffsets`) in the lane domain.
+    pub fn line_offsets(mut self, offsets: impl crate::input::AxisInput) -> BindingResult<Self> {
+        let offsets = offsets.bind_axis(None, "line_offsets")?;
+        self.plot = self.plot.line_offsets(offsets)?;
+        Ok(self)
+    }
+
+    /// Clear per-lane center coordinates.
+    #[must_use]
+    pub fn clear_line_offsets(mut self) -> Self {
+        self.plot = self.plot.clear_line_offsets();
+        self
+    }
+
+    /// Bind per-lane full tick lengths (`DataRole::LineLengths`) in the lane domain.
+    pub fn line_lengths(mut self, lengths: impl crate::input::AxisInput) -> BindingResult<Self> {
+        let lengths = lengths.bind_axis(None, "line_lengths")?;
+        self.plot = self.plot.line_lengths(lengths)?;
+        Ok(self)
+    }
+
+    /// Clear per-lane full tick lengths.
+    #[must_use]
+    pub fn clear_line_lengths(mut self) -> Self {
+        self.plot = self.plot.clear_line_lengths();
+        self
+    }
+
+    /// Select the eventplot orientation (`Horizontal` by default).
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored eventplot orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+
+    /// Set the fixed style tick length fraction (`[0, 1]`).
+    #[must_use]
+    pub fn length(
+        mut self,
+        length: impl Into<Option<lichtung_plot::layout::RelativeSpacing>>,
+    ) -> Self {
+        self.plot = self.plot.length(length);
+        self
+    }
+
+    /// Read the explicit fixed style tick length fraction, or `None` for the default.
+    #[must_use]
+    pub fn get_length(&self) -> Option<&lichtung_plot::layout::RelativeSpacing> {
+        self.plot.get_length()
+    }
+
+    /// Restore the default style tick length.
+    #[must_use]
+    pub fn clear_length(mut self) -> Self {
+        self.plot = self.plot.clear_length();
+        self
+    }
+}
+
+impl PlotAdapter<'_, kind::Dotplot> {
+    /// Select the sample binning strategy (`dotdensity` by default, or `histodot`).
+    #[must_use]
+    pub fn binning(mut self, spec: lichtung_plot::plots::DotplotBinning) -> Self {
+        self.plot = self.plot.binning(spec);
+        self
+    }
+
+    /// Read the configured sample binning specification.
+    #[must_use]
+    pub fn get_binning(&self) -> &lichtung_plot::plots::DotplotBinning {
+        self.plot.get_binning()
+    }
+
+    /// Select which observed groups share a binning scope (`Group` by default).
+    #[must_use]
+    pub fn bin_scope(mut self, scope: lichtung_plot::stats::DistributionScope) -> Self {
+        self.plot = self.plot.bin_scope(scope);
+        self
+    }
+
+    /// Read the configured binning scope.
+    #[must_use]
+    pub fn get_bin_scope(&self) -> &lichtung_plot::stats::DistributionScope {
+        self.plot.get_bin_scope()
+    }
+
+    /// Select equal-probability quantile dot mode with `count` representative dots.
+    pub fn quantiles(mut self, count: usize) -> BindingResult<Self> {
+        self.plot = self.plot.quantiles(count)?;
+        Ok(self)
+    }
+
+    /// Read the configured equal-probability quantile dot count, if set.
+    #[must_use]
+    pub fn get_quantiles(&self) -> Option<usize> {
+        self.plot.get_quantiles()
+    }
+
+    /// Select the stacking layout for equal-probability quantile dotplots (`Stack` by default).
+    #[must_use]
+    pub fn layout(mut self, layout: lichtung_plot::plots::QuantileDotLayout) -> Self {
+        self.plot = self.plot.layout(layout);
+        self
+    }
+
+    /// Read the configured quantile dot layout.
+    #[must_use]
+    pub fn get_layout(&self) -> lichtung_plot::plots::QuantileDotLayout {
+        self.plot.get_layout()
+    }
+
+    /// Select the stacking direction (`Up` by default).
+    #[must_use]
+    pub fn stack_direction(mut self, direction: lichtung_plot::plots::StackDirection) -> Self {
+        self.plot = self.plot.stack_direction(direction);
+        self
+    }
+
+    /// Read the configured stacking direction.
+    #[must_use]
+    pub fn get_stack_direction(&self) -> lichtung_plot::plots::StackDirection {
+        self.plot.get_stack_direction()
+    }
+
+    /// Set the positive finite dot diameter scale multiplier (default `1.0`).
+    pub fn dot_size(mut self, size: f64) -> BindingResult<Self> {
+        self.plot = self.plot.dot_size(size)?;
+        Ok(self)
+    }
+
+    /// Read the configured dot diameter scale multiplier.
+    #[must_use]
+    pub fn get_dot_size(&self) -> f64 {
+        self.plot.get_dot_size()
+    }
+
+    /// Set the positive finite vertical spacing ratio between stacked dots (default `1.0`).
+    pub fn stack_ratio(mut self, ratio: f64) -> BindingResult<Self> {
+        self.plot = self.plot.stack_ratio(ratio)?;
+        Ok(self)
+    }
+
+    /// Read the configured stack spacing ratio.
+    #[must_use]
+    pub fn get_stack_ratio(&self) -> f64 {
+        self.plot.get_stack_ratio()
+    }
+
+    /// Select the dotplot orientation (`Horizontal` by default).
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the configured dotplot orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
+impl PlotAdapter<'_, kind::Timeline> {
+    /// Bind categorical lane identities (`DataRole::Lane`), mutually exclusive with `lane_extent`.
+    pub fn lane(mut self, lanes: impl CategoryInput) -> BindingResult<Self> {
+        let capture = self.capture();
+        let lanes = capture.bind(lanes, 1, |input, source| {
+            input.bind_category(source, "lane")
+        })?;
+        self.bindings.source_ref = capture.reference();
+        self.plot = self.plot.lane(lanes)?;
+        Ok(self)
+    }
+
+    /// Clear the optional categorical lane column.
+    #[must_use]
+    pub fn clear_lane(mut self) -> Self {
+        self.plot = self.plot.clear_lane();
+        self
+    }
+
+    /// Bind paired per-entity vertical lower bounds and positive full heights
+    /// (`DataRole::LaneLower` and `DataRole::LaneHeight`).
+    pub fn lane_extent(
+        mut self,
+        lane_lower: impl crate::input::AxisInput,
+        lane_height: impl crate::input::AxisInput,
+    ) -> BindingResult<Self> {
+        let capture = self.capture();
+        let lower = capture.bind(lane_lower, 1, |input, source| {
+            input.bind_axis(source, "lane_lower")
+        })?;
+        let height = capture.bind(lane_height, 1, |input, source| {
+            input.bind_axis(source, "lane_height")
+        })?;
+        self.bindings.source_ref = capture.reference();
+        self.plot = self.plot.lane_extent(lower, height)?;
+        Ok(self)
+    }
+
+    /// Clear per-entity `lane_lower`/`lane_height`.
+    #[must_use]
+    pub fn clear_lane_extent(mut self) -> Self {
+        self.plot = self.plot.clear_lane_extent();
+        self
+    }
+
+    /// Select categorical overlap placement (`Overlay` by default, or `Pack`).
+    #[must_use]
+    pub fn overlap(mut self, overlap: lichtung_plot::plots::TimelineOverlap) -> Self {
+        self.plot = self.plot.overlap(overlap);
+        self
+    }
+
+    /// Read the authored timeline overlap placement.
+    #[must_use]
+    pub fn get_overlap(&self) -> lichtung_plot::plots::TimelineOverlap {
+        self.plot.get_overlap()
+    }
+
+    /// Restore the default `Overlay` overlap placement.
+    #[must_use]
+    pub fn clear_overlap(mut self) -> Self {
+        self.plot = self.plot.clear_overlap();
+        self
+    }
+}
+
+impl PlotAdapter<'_, kind::Strip> {
+    /// Select the strip orientation (`Vertical` or `Horizontal`).
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored strip orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
 impl PlotAdapter<'_, kind::SummaryLine> {
     /// Select the per-position summary statistic.
     pub fn statistic(mut self, statistic: lichtung_plot::stats::Summary) -> BindingResult<Self> {
@@ -1736,7 +2383,7 @@ impl<K: kind::ContinuousColor> PlotAdapter<'_, K> {
     text_getter!(get_color_label);
 }
 
-impl PlotAdapter<'_, kind::Scatter> {
+impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
     text_getter!(get_point_size_label);
 }
 
@@ -2355,7 +3002,345 @@ stat_result!(StackedHorizontalBar, crate::stats::StatResult);
 stat_result!(Interaction, crate::stats::StatResult);
 stat_result!(Waterfall, crate::stats::StatResult);
 stat_result!(Boxplot, crate::plots::BoxSummary);
+stat_result!(Boxenplot, crate::plots::LetterValues);
 stat_result!(Violin, crate::plots::DensityProfiles);
+stat_result!(Ridgeline, crate::plots::DensityProfiles);
+
+macro_rules! sample_result {
+    ($kind:ident) => {
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Sample the declared function curve without rendering.
+            pub fn sample_result(&self) -> crate::Result<crate::stats::SampleResult> {
+                self.plot.sample_result()
+            }
+            /// Sample the declared function curve with native operation options.
+            pub fn sample_result_with_operation(
+                &self,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.plot.sample_result_with_operation(options)
+            }
+            /// Sample the declared function curve in the selected panel.
+            pub fn sample_result_in(
+                &self,
+                panel: &crate::layout::PanelPath,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.plot.sample_result_in(panel)
+            }
+            /// Sample the selected panel with explicit operation options.
+            pub fn sample_result_in_with_operation(
+                &self,
+                panel: &crate::layout::PanelPath,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.plot.sample_result_in_with_operation(panel, options)
+            }
+        }
+    };
+}
+sample_result!(Line);
+sample_result!(LinePath);
+
+impl PlotAdapter<'_, kind::Line> {
+    /// Configure the curve sampling policy for a function-backed line.
+    #[must_use]
+    pub fn sampling(mut self, sampling: crate::stats::CurveSampling) -> Self {
+        self.plot = self.plot.sampling(sampling);
+        self
+    }
+    /// Replace the evaluation domain or explicit nodes for a function-backed line.
+    #[must_use]
+    pub fn domain(mut self, domain: impl Into<crate::stats::CurveDomain>) -> Self {
+        self.plot = self.plot.domain(domain);
+        self
+    }
+    /// Read the declared curve domain without evaluating the function.
+    #[must_use]
+    pub fn get_domain(&self) -> Option<&crate::stats::CurveDomain> {
+        self.plot.get_domain()
+    }
+    /// Read the declared curve sampling policy without evaluating the function.
+    #[must_use]
+    pub fn get_sampling(&self) -> Option<&crate::stats::CurveSampling> {
+        self.plot.get_sampling()
+    }
+    /// Read the declared univariate function without evaluating it.
+    #[must_use]
+    pub fn get_function(&self) -> Option<&crate::stats::Function> {
+        self.plot.get_function()
+    }
+}
+
+impl PlotAdapter<'_, kind::LinePath> {
+    /// Configure the curve sampling policy for a parametric function path.
+    #[must_use]
+    pub fn sampling(mut self, sampling: crate::stats::CurveSampling) -> Self {
+        self.plot = self.plot.sampling(sampling);
+        self
+    }
+    /// Replace the parameter interval or explicit parameter nodes.
+    #[must_use]
+    pub fn parameter(mut self, domain: impl Into<crate::stats::CurveDomain>) -> Self {
+        self.plot = self.plot.parameter(domain);
+        self
+    }
+    /// Enable or disable periodic half-open sampling and seam closure.
+    #[must_use]
+    pub fn periodic(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.periodic(enabled);
+        self
+    }
+    /// Declare the physical unit of the parameter `t` in source space.
+    pub fn parameter_unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        self.plot = self.plot.parameter_unit(unit)?;
+        Ok(self)
+    }
+    /// Read the declared parameter domain without evaluating the function.
+    #[must_use]
+    pub fn get_domain(&self) -> Option<&crate::stats::CurveDomain> {
+        self.plot.get_domain()
+    }
+    /// Read the declared curve sampling policy without evaluating the function.
+    #[must_use]
+    pub fn get_sampling(&self) -> Option<&crate::stats::CurveSampling> {
+        self.plot.get_sampling()
+    }
+    /// Read the declared 2D parametric function without evaluating it.
+    #[must_use]
+    pub fn get_function(&self) -> Option<&crate::stats::ParametricFunction> {
+        self.plot.get_function()
+    }
+    /// Whether periodic half-open sampling and seam closure is enabled.
+    #[must_use]
+    pub fn get_periodic(&self) -> Option<bool> {
+        self.plot.get_periodic()
+    }
+}
+
+impl PlotAdapter<'_, kind::Boxplot> {
+    /// Select the sample quartile estimation algorithm.
+    #[must_use]
+    pub fn quartile_method(mut self, method: crate::plots::QuartileMethod) -> Self {
+        self.plot = self.plot.quartile_method(method);
+        self
+    }
+    /// Inspect the effective sample quartile estimation algorithm.
+    #[must_use]
+    pub fn get_quartile_method(&self) -> crate::plots::QuartileMethod {
+        self.plot.get_quartile_method()
+    }
+    /// Configure the whisker extent policy for sampled boxplots.
+    pub fn whiskers(mut self, whiskers: crate::plots::BoxWhiskers) -> crate::Result<Self> {
+        self.plot = self.plot.whiskers(whiskers)?;
+        Ok(self)
+    }
+    /// Inspect the effective whisker extent policy.
+    #[must_use]
+    pub fn get_whiskers(&self) -> crate::plots::BoxWhiskers {
+        self.plot.get_whiskers()
+    }
+    /// Extend observed IQR whiskers across the full data range when `IQR == 0`.
+    #[must_use]
+    pub fn auto_range(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.auto_range(enabled);
+        self
+    }
+    /// Inspect whether zero-IQR `auto_range` is enabled.
+    #[must_use]
+    pub fn get_auto_range(&self) -> bool {
+        self.plot.get_auto_range()
+    }
+    /// Configure the median confidence-interval notch policy.
+    pub fn notch(mut self, notch: crate::plots::BoxNotch) -> crate::Result<Self> {
+        self.plot = self.plot.notch(notch)?;
+        Ok(self)
+    }
+    /// Inspect the effective notch policy.
+    #[must_use]
+    pub fn get_notch(&self) -> crate::plots::BoxNotch {
+        self.plot.get_notch()
+    }
+    /// Toggle the independent group mean mark.
+    #[must_use]
+    pub fn show_means(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_means(enabled);
+        self
+    }
+    /// Inspect whether the independent group mean mark is enabled.
+    #[must_use]
+    pub fn get_show_means(&self) -> bool {
+        self.plot.get_show_means()
+    }
+    /// Select whether the independent group mean mark is rendered as a point or a line.
+    #[must_use]
+    pub fn mean_style(mut self, style: crate::plots::BoxMeanStyle) -> Self {
+        self.plot = self.plot.mean_style(style);
+        self
+    }
+    /// Inspect the independent group mean mark style.
+    #[must_use]
+    pub fn get_mean_style(&self) -> crate::plots::BoxMeanStyle {
+        self.plot.get_mean_style()
+    }
+    /// Toggle display of outlier markers independently of `raw_overlay`.
+    #[must_use]
+    pub fn show_fliers(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_fliers(enabled);
+        self
+    }
+    /// Inspect whether outlier markers are displayed.
+    #[must_use]
+    pub fn get_show_fliers(&self) -> bool {
+        self.plot.get_show_fliers()
+    }
+    /// Configure outlier display and severity classification.
+    #[must_use]
+    pub fn fliers(mut self, fliers: crate::plots::BoxFliers) -> Self {
+        self.plot = self.plot.fliers(fliers);
+        self
+    }
+    /// Inspect the declared outlier display and severity classification mode.
+    #[must_use]
+    pub fn get_fliers(&self) -> crate::plots::BoxFliers {
+        self.plot.get_fliers()
+    }
+    /// Borrow the caller-supplied box summary when constructed via `Boxplot::summary`.
+    #[must_use]
+    pub fn get_summary(&self) -> Option<&crate::plots::BoxSummary> {
+        self.plot.get_summary()
+    }
+    /// Replace the caller-supplied box summary on a supplied-summary boxplot.
+    pub fn with_summary(mut self, summary: crate::plots::BoxSummary) -> crate::Result<Self> {
+        self.plot = self.plot.with_summary(summary)?;
+        Ok(self)
+    }
+}
+
+impl PlotAdapter<'_, kind::Boxenplot> {
+    /// Select the sample letter-value depth rule for sampled boxenplots.
+    pub fn k_depth(mut self, k_depth: crate::plots::KDepth) -> crate::Result<Self> {
+        self.plot = self.plot.k_depth(k_depth)?;
+        Ok(self)
+    }
+    /// Inspect the effective sample letter-value depth rule.
+    #[must_use]
+    pub fn get_k_depth(&self) -> crate::plots::KDepth {
+        self.plot.get_k_depth()
+    }
+    /// Select the nested box width scaling rule.
+    #[must_use]
+    pub fn width_method(mut self, method: crate::plots::BoxenWidthMethod) -> Self {
+        self.plot = self.plot.width_method(method);
+        self
+    }
+    /// Inspect the active nested box width scaling rule.
+    #[must_use]
+    pub fn get_width_method(&self) -> crate::plots::BoxenWidthMethod {
+        self.plot.get_width_method()
+    }
+    /// Show or hide outlier markers outside the outermost letter-value layer.
+    #[must_use]
+    pub fn show_fliers(mut self, show: bool) -> Self {
+        self.plot = self.plot.show_fliers(show);
+        self
+    }
+    /// Inspect whether outlier markers are displayed.
+    #[must_use]
+    pub fn get_show_fliers(&self) -> bool {
+        self.plot.get_show_fliers()
+    }
+    /// Borrow the caller-supplied letter values when constructed via `Boxenplot::summary`.
+    #[must_use]
+    pub fn get_summary(&self) -> Option<&crate::plots::LetterValues> {
+        self.plot.get_summary()
+    }
+    /// Replace the caller-supplied letter values on a supplied-summary boxenplot.
+    pub fn with_summary(mut self, summary: crate::plots::LetterValues) -> crate::Result<Self> {
+        self.plot = self.plot.with_summary(summary)?;
+        Ok(self)
+    }
+}
+
+impl PlotAdapter<'_, kind::Ridgeline> {
+    /// Set the vertical overlap fraction between adjacent ridgeline baselines (`0 <= overlap < 1`).
+    pub fn overlap(mut self, overlap: f64) -> crate::Result<Self> {
+        self.plot = self.plot.overlap(overlap)?;
+        Ok(self)
+    }
+    /// Inspect the declared vertical overlap fraction.
+    #[must_use]
+    pub fn get_overlap(&self) -> f64 {
+        self.plot.get_overlap()
+    }
+    /// Select profile height scaling (`area`, `width`, or `count`). Defaults to `area`.
+    #[must_use]
+    pub fn normalization(mut self, normalization: crate::plots::ViolinNormalization) -> Self {
+        self.plot = self.plot.normalization(normalization);
+        self
+    }
+    /// Inspect the declared ridgeline normalization mode.
+    #[must_use]
+    pub fn get_normalization(&self) -> crate::plots::ViolinNormalization {
+        self.plot.get_normalization()
+    }
+    /// Select the comparison scope for `area` and `count` normalization.
+    #[must_use]
+    pub fn profile_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.plot = self.plot.profile_scope(scope);
+        self
+    }
+    /// Inspect the declared profile comparison scope.
+    #[must_use]
+    pub fn get_profile_scope(&self) -> &crate::stats::DistributionScope {
+        self.plot.get_profile_scope()
+    }
+    /// Select the shared KDE evaluation-grid scope for sampled ridgeline plots.
+    #[must_use]
+    pub fn grid_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.plot = self.plot.grid_scope(scope);
+        self
+    }
+    /// Clear an explicit `grid_scope` and restore the default panel-shared KDE grid.
+    #[must_use]
+    pub fn clear_grid_scope(mut self) -> Self {
+        self.plot = self.plot.clear_grid_scope();
+        self
+    }
+    /// Inspect the explicitly configured `grid_scope`, if any.
+    #[must_use]
+    pub fn get_grid_scope(&self) -> Option<&crate::stats::DistributionScope> {
+        self.plot.get_grid_scope()
+    }
+    /// Set an explicit full series order used for color and rendering order.
+    pub fn series_order(
+        mut self,
+        order: impl IntoIterator<Item = impl Into<String>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.series_order(order)?;
+        Ok(self)
+    }
+    /// Clear an explicit series order and restore first-seen order.
+    #[must_use]
+    pub fn clear_series_order(mut self) -> Self {
+        self.plot = self.plot.clear_series_order();
+        self
+    }
+    /// Inspect the explicit series order, if any.
+    #[must_use]
+    pub fn get_series_order(&self) -> Option<&[String]> {
+        self.plot.get_series_order()
+    }
+    /// Borrow the caller-supplied density profiles when constructed in supplied-curves mode.
+    #[must_use]
+    pub fn get_profiles(&self) -> Option<&crate::plots::DensityProfiles> {
+        self.plot.get_profiles()
+    }
+    /// Replace the caller-supplied density profiles on a curves ridgeline plot.
+    pub fn with_profiles(mut self, profiles: crate::plots::DensityProfiles) -> crate::Result<Self> {
+        self.plot = self.plot.with_profiles(profiles)?;
+        Ok(self)
+    }
+}
 
 impl PlotAdapter<'_, kind::Violin> {
     /// Select whether violins are painted mirrored, on one center-spined half, or split across series.

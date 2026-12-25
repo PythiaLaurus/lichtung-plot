@@ -45,6 +45,7 @@ pub(super) enum CallbackKind {
     Kernel,
     HistogramBins,
     Position,
+    CurveFunction,
 }
 
 pub(super) struct CallbackSite(String);
@@ -60,6 +61,10 @@ impl CallbackSite {
 
     pub(super) fn kernel(role: &str, x: f64) -> Self {
         Self(format!("kernel {role} at {x}"))
+    }
+
+    pub(super) fn curve_function(role: &str, coord: f64) -> Self {
+        Self(format!("{role} at {coord}"))
     }
 
     pub(super) fn bandwidth(view: &core::stats::SampleView<'_>) -> Self {

@@ -153,6 +153,10 @@ fn family_marks<'a, T>(
 
 /// Scientific color membership is independent of guide visibility, display
 /// aliases and eventual section projection. No body probe participates.
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects observed categorical color keys across all native plot families"
+)]
 pub(crate) fn observed_color_levels(
     chart: &crate::builder::PlotDescription,
     panels: &[PlotRegistrationBuild<'_>],
@@ -183,12 +187,12 @@ pub(crate) fn observed_color_levels(
             .expect("prepared family")
             .as_ref()
         {
-            F::Scatter(marks) => {
+            F::Scatter(marks) | F::Strip(marks) => {
                 for value in marks.hue_levels() {
                     include(value)?;
                 }
             }
-            F::Stackplot(_) | F::Line { .. } | F::Matrix(_) => {
+            F::Stackplot(_) | F::Fills { .. } | F::Line { .. } | F::Matrix(_) => {
                 for value in local_values() {
                     include(value)?;
                 }
@@ -229,6 +233,26 @@ pub(crate) fn observed_color_levels(
                 }
             }
             F::Stem(marks) => {
+                for value in marks.color_keys() {
+                    include(value)?;
+                }
+            }
+            F::Errorbar(marks) => {
+                for value in marks.color_keys() {
+                    include(value)?;
+                }
+            }
+            F::Rugplot(marks) => {
+                for value in marks.ticks.color_keys() {
+                    include(value)?;
+                }
+            }
+            F::Eventplot(marks) => {
+                for value in marks.ticks.color_keys() {
+                    include(value)?;
+                }
+            }
+            F::Timeline(marks) => {
                 for value in marks.color_keys() {
                     include(value)?;
                 }
@@ -299,9 +323,21 @@ pub(crate) fn guide_sources(
                 operation,
             )
         }
-        PlotKind::Scatter => {
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             let marks = family_marks(family, scope, kind, |family| match family {
-                F::Scatter(marks) => Some(marks),
+                F::Fills { marks, .. } => Some(marks),
+                _ => None,
+            })?;
+            marks.guides(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
+            )
+        }
+        PlotKind::Scatter | PlotKind::Strip => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Scatter(marks) | F::Strip(marks) => Some(marks),
                 _ => None,
             })?;
             let binding = categorical.expect("prepared color binding");
@@ -311,6 +347,42 @@ pub(crate) fn guide_sources(
         PlotKind::Stem => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Stem(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            let order = marks.group_order(binding)?;
+            marks.guide_entries_in_order(chart, binding, theme, operation, &order)
+        }
+        PlotKind::Errorbar => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Errorbar(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            let order = marks.group_order(binding)?;
+            marks.guide_entries_in_order(chart, binding, theme, operation, &order)
+        }
+        PlotKind::Rugplot | PlotKind::Eventplot => {
+            let ticks = family_marks(family, scope, kind, |family| match family {
+                F::Rugplot(marks) => Some(&marks.ticks),
+                F::Eventplot(marks) => Some(&marks.ticks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            let order = ticks.group_order(binding)?;
+            ticks.guide_entries_in_order(chart, binding, theme, operation, &order)
+        }
+        PlotKind::Dotplot => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Dotplot(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            marks.guide_entries(chart, binding, theme, operation)
+        }
+        PlotKind::Timeline => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Timeline(marks) => Some(marks),
                 _ => None,
             })?;
             let binding = categorical.expect("prepared color binding");
@@ -368,7 +440,11 @@ pub(crate) fn guide_sources(
                 legend_inside,
             )
         }
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Distribution { marks, .. } => Some(marks),
                 _ => None,
@@ -622,7 +698,7 @@ fn append_series_key(
         return Ok(());
     }
     let complete_band = match family {
-        F::Scatter(marks) if marks.checked_primary_mark_count()? > 0 => false,
+        F::Scatter(marks) | F::Strip(marks) if marks.checked_primary_mark_count()? > 0 => false,
         F::Line { marks, .. }
             if source.kind() == PlotKind::Line && marks.checked_primary_mark_count()? > 0 =>
         {
@@ -700,7 +776,11 @@ fn append_added_layer_guide_keys(
                 let reg = match find_overlay_slot(scientific_overlays, entry.slot) {
                     Some(ScientificOverlaySlot::Prepared(ov)) => &ov.registration,
                     Some(ScientificOverlaySlot::Empty { .. }) => continue,
-                    Some(ScientificOverlaySlot::Stat { .. }) | None => {
+                    Some(
+                        ScientificOverlaySlot::Stat { .. }
+                        | ScientificOverlaySlot::DeferredHostAxis { .. },
+                    )
+                    | None => {
                         return Err(Error::Render(
                             format!(
                             "prepared scientific overlay registration missing for guide slot {}",
@@ -795,6 +875,8 @@ fn append_added_layer_guide_keys(
                     | PlotKind::Histogram
                     | PlotKind::Density
                     | PlotKind::Ecdf
+                    | PlotKind::Rugplot
+                    | PlotKind::Eventplot
             ),
             AddedLayerContent::Authored(layer) => layer.elements.iter().any(|el| {
                 matches!(
@@ -1089,17 +1171,33 @@ pub(crate) fn alpha_sources(
         };
     }
     match chart.kind() {
-        PlotKind::Scatter => standard!(F::Scatter(marks) => marks),
+        PlotKind::Scatter | PlotKind::Strip => {
+            standard!(F::Scatter(marks) | F::Strip(marks) => marks);
+        }
         PlotKind::Qq => standard!(F::Qq(marks) => marks),
         PlotKind::Regression => standard!(F::Regression(marks) => marks),
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             standard!(F::Line { marks, .. } => marks);
         }
         PlotKind::Stem => standard!(F::Stem(marks) => marks),
+        PlotKind::Errorbar => standard!(F::Errorbar(marks) => marks),
         PlotKind::SummaryLine => standard!(F::SummaryLine(marks) => marks),
         PlotKind::Density => standard!(F::Density(marks) => marks),
         PlotKind::Ecdf => standard!(F::Ecdf(marks) => marks),
+        PlotKind::Rugplot | PlotKind::Eventplot => {
+            family_marks(family, scope, chart.kind(), |family| match family {
+                F::Rugplot(marks) => Some(&marks.ticks),
+                F::Eventplot(marks) => Some(&marks.ticks),
+                _ => None,
+            })?
+            .alpha_guide(chart, theme, &mut guide)?;
+        }
+        PlotKind::Dotplot => standard!(F::Dotplot(marks) => marks),
+        PlotKind::Timeline => standard!(F::Timeline(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+            standard!(F::Fills { marks, .. } => marks);
+        }
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),
         PlotKind::Dumbbell => standard!(F::Dumbbell(marks) => marks),
         PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {
@@ -1126,7 +1224,11 @@ pub(crate) fn alpha_sources(
                 .raw;
             marks.alpha_guide(chart, categories, &marks.series, theme, &mut guide)?;
         }
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             standard!(F::Distribution { marks, .. } => marks);
         }
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),

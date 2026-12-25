@@ -11,9 +11,15 @@ use crate::Error;
 /// Original source-row identities attached once to a plot's aligned values.
 #[derive(Debug, Clone)]
 pub struct SourceRows {
-    rows: Arc<[usize]>,
-    slots: Arc<HashMap<usize, usize>>,
+    range: std::ops::Range<usize>,
+    storage: Arc<RowStorage>,
     source: VectorSource,
+}
+
+#[derive(Debug)]
+struct RowStorage {
+    rows: Vec<usize>,
+    slots: HashMap<usize, usize>,
 }
 
 pub(crate) enum RowIndex {
@@ -49,19 +55,33 @@ impl SourceRows {
         }
         crate::operation::check()?;
         Ok(RowIndex::Unique(Self {
+            range: 0..rows.len(),
             source: VectorSource::direct(rows.len()),
-            rows: rows.into(),
-            slots: Arc::new(slots),
+            storage: Arc::new(RowStorage { rows, slots }),
         }))
     }
 
     pub(crate) fn slot(&self, id: usize) -> Option<usize> {
-        self.slots.get(&id).copied()
+        let slot = *self.storage.slots.get(&id)?;
+        self.range.contains(&slot).then(|| slot - self.range.start)
+    }
+
+    /// A group borrows a consecutive portion of the aligned identity vector.
+    pub(crate) fn window(&self, offset: usize, length: usize) -> Option<Self> {
+        let start = self.range.start.checked_add(offset)?;
+        let end = start.checked_add(length)?;
+        (end <= self.range.end).then(|| Self {
+            range: start..end,
+            ..self.clone()
+        })
     }
 
     /// Retain the real source of the exact identity column or rectangle.
     #[doc(hidden)]
     pub fn with_source(mut self, source: DataSourceInfo) -> crate::Result<Self> {
+        if self.range.start != 0 {
+            self = Self::new(self.iter())?;
+        }
         self.source = VectorSource::repeated(source, 1, self.len())?;
         Ok(self)
     }
@@ -84,43 +104,48 @@ impl SourceRows {
             })
         }))?;
         let mut selected = Self::new(rows)?;
-        selected.source = self.source.select(indices)?;
+        selected.source = if self.range.start == 0 {
+            self.source.select(indices)?
+        } else {
+            let original = collect_source(indices.iter().map(|&i| Ok(i + self.range.start)))?;
+            self.source.select(&original)?
+        };
         Ok(selected)
     }
 
     /// Number of represented rows.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.rows.len()
+        self.range.len()
     }
 
     /// Whether no rows are represented.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.range.start == self.range.end
     }
 
     /// Borrow the original source identifiers in their supplied order.
     #[must_use]
     pub fn as_slice(&self) -> &[usize] {
-        &self.rows
+        &self.storage.rows[self.range.clone()]
     }
 
     /// Read one source identifier by its logical slot.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<usize> {
-        self.rows.get(index).copied()
+        self.as_slice().get(index).copied()
     }
 
     /// Iterate the actual source identifiers, without substituting row positions.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        self.rows.iter().copied()
+        self.as_slice().iter().copied()
     }
 }
 
 impl PartialEq for SourceRows {
     fn eq(&self, other: &Self) -> bool {
-        self.rows == other.rows
+        self.as_slice() == other.as_slice()
     }
 }
 
@@ -431,6 +456,23 @@ impl NumericValues {
             Measurement::Single(unit) => Some(unit),
             Measurement::Columns(_) => None,
         }
+    }
+
+    /// Probability keys are literal fractions. A scaled representation
+    /// would silently join a different level to the same numeric key.
+    pub(crate) fn check_probability_unit(&self, context: &str) -> crate::Result<()> {
+        if let Some(unit) = self.get_unit() {
+            if !unit.same_representation(&crate::units::Unit::parse("1")?) {
+                return Err(crate::Error::Data(
+                    format!(
+                        "{context} must be dimensionless probability fractions in unit 1, got {:?}",
+                        unit.expression()
+                    )
+                    .into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// A Matrix constructor is shared by cells with distinct physical roles.
@@ -790,6 +832,17 @@ impl NumericValues {
         self.field_key = None;
         self
     }
+    pub(crate) fn row_positions(&self) -> Self {
+        let source = self.source.row_positions(self.len());
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "positions follow the binary64 coordinate convention for indexed series"
+        )]
+        let mut x = Self::new("Row", (0..self.len()).map(|i| source.slot(i) as f64));
+        x.source = source;
+        x
+    }
+
     /// Construct complete numeric values.
     #[must_use]
     pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Self {
@@ -975,6 +1028,11 @@ impl NumericValues {
 
     pub(crate) fn vector_source(&self) -> &VectorSource {
         &self.source
+    }
+
+    pub(crate) fn with_vector_source(mut self, source: VectorSource) -> Self {
+        self.source = source;
+        self
     }
 
     pub(crate) fn has_nulls(&self) -> bool {

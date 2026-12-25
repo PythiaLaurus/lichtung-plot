@@ -84,7 +84,9 @@ pub(super) fn math_tables(target: u16, minimum: u16, extender: u16) -> Vec<([u8;
     for (field, val) in [
         (4, 100u16),
         (5, 250),
+        (36, 100), // FractionNumeratorGapMin
         (38, 50),
+        (39, 150), // FractionDenominatorGapMin
         (43, 100),
         (44, 50),
         (46, 90),
@@ -98,12 +100,15 @@ pub(super) fn math_tables(target: u16, minimum: u16, extender: u16) -> Vec<([u8;
     // Vertical and horizontal coverage both point at gid 1, with disjoint
     // fixed variants and different part records. No cmap for gids 2..7.
     math.extend(words(&[minimum, 14, 14, 1, 1, 20, 68, 1, 1, 1]));
-    for (small, large, part) in [(2, 3, 6), (4, 5, 7)] {
-        math.extend(words(&[
-            12, 2, small, 1000, large, 1400, 75, 0, 3, part, 0, 200, 600, 0, extender, 150, 150,
-            600, 1, part, 200, 0, 600, 0,
-        ]));
-    }
+    math.extend(words(&[
+        12, 2, 2, 1000, 3, 1400, 75, 0, 3, 6, 0, 200, 600, 0, extender, 150, 150, 600, 1, 6, 200,
+        0, 600, 0,
+    ]));
+    // Horizontal brace: the middle piece separates two extender records.
+    math.extend(words(&[
+        12, 2, 4, 1000, 5, 1400, 75, 0, 5, 7, 0, 200, 600, 0, extender, 150, 150, 600, 1, 7, 200,
+        200, 600, 0, extender, 150, 150, 600, 1, 7, 200, 0, 600, 0,
+    ]));
     tables.push((*b"MATH", math));
     tables
 }
@@ -261,96 +266,26 @@ fn missing_capabilities_only_reject_required_constructions() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre"]
-fn installed_stretch_assemblies() -> Result<()> {
-    let env = PreparedFontEnvironment::discover_system()?;
-    for (family, upem, axis, overlap, paren, root, brace) in [
-        (
-            "Cambria Math",
-            2048,
-            585,
-            200,
-            [1737, 1736, 1735],
-            [1763, 3379, 4616],
-            [4585, 4589, 4586, 4589, 4587],
-        ),
-        (
-            "DejaVu Math TeX Gyre",
-            1000,
-            275,
-            40,
-            [3587, 3588, 3589],
-            [4224, 4225, 4226],
-            [3631, 3632, 3633, 3632, 3634],
-        ),
-    ] {
-        let select = |s: &str| selected(&Text::math(s), env.clone(), family);
-        let tall = format!("{}x{}", r"\dfrac{1}{".repeat(12), "}".repeat(12));
-        for (source, symbol, gids, vertical) in [
-            (format!(r"\left({tall}\right."), "(", &paren[..], true),
-            (format!(r"\sqrt[3]{{{tall}}}"), "√", &root[..], true),
-            (
-                r"\overbrace{12345678901234567890}^{x}".to_owned(),
-                "⏞",
-                &brace[..],
-                false,
-            ),
-        ] {
-            let plan = select(&source)?.freeze_selected();
-            let obj = &plan.lines[0].objects[0];
-            let parts: Vec<_> = obj
-                .runs
-                .iter()
-                .filter(|f| f.source.display == symbol)
-                .collect();
-            assert!(parts.len() > gids.len(), "{family} {source}");
-            let mut end = 0;
-            let mut bottom = i64::MAX;
-            let mut top = i64::MIN;
-            let mut counts = vec![0; gids.len()];
-            for (index, p) in parts.iter().enumerate() {
-                let origin = p.construction.unwrap();
-                let Record::Part(k) = origin.record else {
-                    panic!("expected assembly {origin:?}")
-                };
-                let k = usize::from(k);
-                counts[k] += 1;
-                let g = &p.run.glyphs[0];
-                assert_eq!(g.glyph_id, gids[k]);
-                assert_eq!(origin.offset, end - i64::from(origin.overlap));
-                if index != 0 {
-                    assert!(origin.overlap >= overlap);
-                }
-                end = origin.offset + i64::from(origin.length);
-                let first = &parts[0].run.glyphs[0];
-                let delta = if vertical {
-                    g.glyph_origin_y_quanta - first.glyph_origin_y_quanta
-                } else {
-                    g.glyph_origin_x_quanta - first.glyph_origin_x_quanta
-                };
-                assert!((delta - origin.offset * 20 * 1024 / upem).abs() <= 1);
-                let ink = g.ink_quanta.unwrap();
-                bottom = bottom.min(ink.bottom);
-                top = top.max(ink.top);
-            }
-            let origin = parts[0].construction.unwrap();
-            assert!(end >= origin.target);
-            assert_eq!(end, origin.extent);
-            assert_eq!(counts[0], 1);
-            assert_eq!(counts[gids.len() - 1], 1);
-            if symbol == "(" {
-                assert!((top + bottom - 2 * axis * 20 * 1024 / upem).abs() <= 2);
-            }
-            if symbol == "√" {
-                assert_eq!(obj.rules[0].bounds.top, top);
-            }
-            if symbol == "⏞" {
-                assert_eq!(counts[1], counts[3]);
-                assert_eq!(counts[2], 1);
-                assert!(obj.runs.last().unwrap().run.ink_quanta.unwrap().bottom > top);
-            }
-        }
-    }
+fn overbrace_repeats_both_extenders_to_keep_the_middle_in_place() -> Result<()> {
+    let plan = selected(
+        &Text::math(r"\overbrace{11111}"),
+        controlled(1200, 100, 6),
+        "Math",
+    )?;
+    let parts: Vec<_> = plan.lines[0].objects[0]
+        .runs
+        .iter()
+        .filter_map(|run| {
+            run.construction
+                .map(|origin| (origin.record, run.run.glyphs[0].glyph_origin_x_quanta))
+        })
+        .collect();
+    // A single pair spans at most 2600 units; the five digits need 3000.
+    assert_eq!(
+        parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+        [0, 1, 1, 2, 3, 3, 4].map(Record::Part)
+    );
+    assert_eq!(parts[3].1 - parts[0].1, parts[6].1 - parts[3].1);
     Ok(())
 }
 
@@ -382,55 +317,6 @@ fn fit_reselects_for_an_absolute_target_without_changing_the_face() -> Result<()
         assert_eq!(part.run.glyphs[0].glyph_id, 7);
         let origin = part.construction.unwrap();
         assert!(origin.target > 1400 && origin.extent >= origin.target);
-    }
-    Ok(())
-}
-
-#[test]
-#[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre"]
-fn installed_attachments_and_radical_metrics_match_design_units() -> Result<()> {
-    let env = PreparedFontEnvironment::discover_system()?;
-    // HarfBuzz OT reference: top accent positions of mathematical italic
-    // x and combining circumflex; radical gap, rule and degree percentage.
-    for (family, em, x, hat, gaps, thickness, raise) in [
-        ("Cambria Math", 2048, 664, -288, [166, 345], 133, 65),
-        ("DejaVu Math TeX Gyre", 1000, 382, -282, [96, 96], 52, 55),
-    ] {
-        let select = |t: &Text| selected(t, env.clone(), family);
-        let plan = select(&Text::math(r"\hat x"))?;
-        let runs = &plan.lines[0].objects[0].runs;
-        assert_eq!(runs.len(), 2);
-        let dx = runs[1].run.glyphs[0].glyph_origin_x_quanta
-            - runs[0].run.glyphs[0].glyph_origin_x_quanta;
-        assert!((dx - (x - hat) * 20 * 1024 / em).abs() <= 1);
-        for (level, gap) in [MathStyle::Inline, MathStyle::Display]
-            .into_iter()
-            .zip(gaps)
-        {
-            let plan = select(&Text::math(r"\sqrt[3]{x}").math_style(level))?;
-            let obj = &plan.lines[0].objects[0];
-            let [degree, root, base] = obj.runs.as_slice() else {
-                panic!("expected fixed radical")
-            };
-            let rule = obj.rules[0].bounds;
-            let sign = root.run.ink_quanta.unwrap();
-            assert_eq!(rule.top, sign.top);
-            assert_eq!(
-                rule.bottom - base.run.ink_quanta.unwrap().top,
-                (gap * 20 * 1024 + em - 1) / em
-            );
-            assert!((rule.top - rule.bottom - thickness * 20 * 1024 / em).abs() <= 1);
-            let dy = degree.run.ink_quanta.unwrap().bottom - sign.bottom;
-            assert!((dy - (sign.top - sign.bottom) * raise / 100).abs() <= 1);
-        }
-        // The real accent has finite variants: an artificial 1px fit
-        // trial would reject this absolute width even though 20px fits.
-        let fits = Text::math(r"\widehat{\hspace{6bp}}").layout(
-            TextLayout::default()
-                .bounds(TextBounds::new(Some(40.), None, None)?)
-                .fit(TextFit::shrink_to(5.)?),
-        );
-        assert_eq!(select(&fits)?.style.font_size.to_bits(), 20_f64.to_bits());
     }
     Ok(())
 }

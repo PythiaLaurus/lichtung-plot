@@ -35,7 +35,7 @@ impl<'a> WidthFit<'a> {
             source: Some(chart),
             categorical: matches!(
                 chart.kind(),
-                super::PlotKind::Violin | super::PlotKind::Raincloud
+                super::PlotKind::Violin | super::PlotKind::Ridgeline | super::PlotKind::Raincloud
             )
             .then_some(chart),
             unit,

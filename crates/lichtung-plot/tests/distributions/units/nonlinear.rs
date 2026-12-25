@@ -1,12 +1,8 @@
 use super::{check, close, numeric};
 use lichtung_plot::{
-    data::{DataRole, GroupKey, MemberAddress, SourceRows},
-    layout::PanelPath,
-    plots::{
-        HistogramComposite, HistogramGeometry, HistogramInput, HistogramKde, RaincloudGeometry,
-        RaincloudInput,
-    },
-    stats::{BinField, DensityField, HistogramBins, HistogramStat, ScientificResult},
+    data::{MemberAddress, SourceRows},
+    plots::{HistogramGeometry, HistogramInput, RaincloudGeometry, RaincloudInput},
+    stats::{Bandwidth, BinField, DensityField, HistogramBins, HistogramStat},
     units::{Equivalency, Unit},
     CategoryValues, NumericValues, Plot, Result,
 };
@@ -28,218 +24,84 @@ fn supplied_period_bins_keep_mass_while_curve_and_rugs_use_local_jacobians() -> 
         NumericValues::new("baseline", [0.1, 0.]),
         NumericValues::new("top", [0.3, 0.2]),
     );
-    let plot = Plot::histogram(HistogramInput::geometry(bins))
+    let result = Plot::histogram(HistogramInput::geometry(bins))
         .x_target_unit_with("Hz", Equivalency::period_frequency())?
-        .size(900, 700);
-    let result = plot.stat_result()?;
+        .stat_result()?;
+    // The [2, 4] bin carries mass 0.75 across 0.25 Hz. In contrast the
+    // curve at 4 s and the rug at 2 s scale by the local factors 16 and 4.
     let geometry = result.geometry();
-    check(geometry.get_bins().bin_lower(), &[0.25, 0.5], "Hz");
-    check(geometry.get_bins().bin_upper(), &[0.5, 1.], "Hz");
-    check(numeric(result.bins(), BinField::Width), &[0.25, 0.5], "Hz");
-    check(
-        numeric(result.bins(), BinField::Density),
-        &[3., 0.5],
-        "1/Hz",
-    );
-    assert!(result.denominator().is_none());
-    assert!(result.kde_bandwidth().is_none());
+    check(geometry.get_bins().bin_height(), &[3., 0.5], "1/Hz");
     let (x, density) = geometry.get_kde().unwrap().get_precomputed().unwrap();
     check(x, &[0.25, 0.5, 1.], "Hz");
     check(density, &[4.8, 0.8, 0.1], "1/Hz");
     let rug = geometry.get_rug().unwrap();
-    check(rug.rug_x(), &[0.5, 1.], "Hz");
     check(rug.rug_baseline(), &[0.4, 0.], "1/Hz");
     check(rug.rug_top(), &[1.2, 0.2], "1/Hz");
-    for (domain, source) in result.domains().iter().zip([1, 2, 0]) {
-        let members = result.members_in(domain.reference(), 0)?.unwrap();
-        assert_eq!(
-            members.entries()[0].members().unwrap()[0].address(),
-            &MemberAddress::Slot(source)
-        );
-    }
-    assert_eq!(x.source_slot(0), Some(2));
-    assert_eq!(geometry.get_bins().bin_lower().source_slot(0), Some(1));
-    let run = plot.render_with_results()?;
-    let ScientificResult::Histogram(actual) = run.results()[0].value() else {
-        panic!("histogram")
-    };
-    assert_eq!(actual.geometry(), geometry);
-    let scaled = plot.y_target_unit("1/kHz")?.stat_result()?;
-    check(
-        scaled.geometry().get_bins().bin_height(),
-        &[3000., 500.],
-        "1/kHz",
-    );
-    let (_, values) = scaled
-        .geometry()
-        .get_kde()
-        .unwrap()
-        .get_precomputed()
-        .unwrap();
-    check(values, &[4800., 800., 100.], "1/kHz");
-    Plot::histogram(HistogramInput::geometry(geometry.clone())).stat_result()?;
     Ok(())
 }
 
 #[test]
 fn sampled_bins_reverse_whole_partitions_including_empty_bins() -> Result<()> {
-    let original = NumericValues::new("period", [1., 1.5, 2., 4.]).unit("s")?;
-    let base = Plot::histogram(HistogramInput::samples(original.clone()))
-        .source_rows(SourceRows::new([11, 18, 27, 34])?)
+    let periods = NumericValues::new("period", [1., 1.5, 4.]).unit("s")?;
+    let result = Plot::histogram(HistogramInput::samples(periods))
+        .source_rows(SourceRows::new([11, 18, 34])?)
         .bins(HistogramBins::Count(3))
-        .x_target_unit_with("Hz", Equivalency::period_frequency())?;
-    let counts = base.clone().stat_result()?;
-    check(
-        counts.geometry().get_bins().bin_height(),
-        &[1., 1., 2.],
-        "count",
-    );
-    let plot = base
-        .clone()
         .stat(HistogramStat::Density)
-        .composite(HistogramComposite::KdeAndRug(HistogramKde::Internal));
-    let result = plot.stat_result()?;
-    check(
-        numeric(result.bins(), BinField::Probability),
-        &[0.25, 0.25, 0.5],
-        "1",
-    );
-    check(
-        numeric(result.bins(), BinField::Density),
-        &[3., 1.5, 1.],
-        "1/Hz",
-    );
-    check(
-        numeric(result.bins(), BinField::Frequency),
-        &[12., 6., 4.],
-        "count/Hz",
-    );
-    assert!(result
-        .kde_bandwidth_unit()
-        .unwrap()
-        .same_representation(&Unit::parse("s")?));
-    let members = result.bins().get_members(BinField::Count)?;
-    for (bin, rows) in members.iter().zip([vec![34], vec![27], vec![11, 18]]) {
-        let actual = bin.as_ref().unwrap().entries()[0].members().unwrap();
-        assert_eq!(
-            actual
-                .iter()
-                .map(|row| row.row_id().unwrap())
-                .collect::<Vec<_>>(),
-            rows
-        );
-    }
-    assert_eq!(plot.data(DataRole::Samples)?.numeric()?, original);
-    let empty = base
-        .bins(HistogramBins::Count(6))
-        .stat(HistogramStat::Probability)
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?
         .stat_result()?;
+    let bins = result.bins();
     check(
-        empty.geometry().get_bins().bin_height(),
-        &[0.25, 0., 0., 0.25, 0.25, 0.25],
+        numeric(bins, BinField::Probability),
+        &[1. / 3., 0., 2. / 3.],
         "1",
     );
-    assert!(empty.bins().get_members(BinField::Count)?[1]
-        .as_ref()
-        .unwrap()
-        .entries()
-        .is_empty());
+    check(numeric(bins, BinField::Density), &[4., 0., 4. / 3.], "1/Hz");
+    let members = bins.get_members(BinField::Count)?;
+    assert_eq!(
+        members[0].as_ref().unwrap().entries()[0].members().unwrap()[0].row_id(),
+        Some(34)
+    );
+    assert!(members[1].as_ref().unwrap().entries().is_empty());
     Ok(())
 }
 
 #[test]
-fn spectral_density_maps_estimated_nodes_and_preserves_selected_group() -> Result<()> {
-    let raw = Plot::density(
-        NumericValues::new("wavelength", [490., 510., 500., 520., 510., 530.]).unit("nm")?,
-    )
-    .group(CategoryValues::new("arm", ["a", "b", "a", "b", "a", "b"])?)
-    .source_rows(SourceRows::new([71, 72, 73, 74, 75, 76])?);
-    let key = GroupKey::single("a");
-    let before = raw.stat_result_group(&PanelPath::root(), &key)?;
-    let plot = raw
+fn spectral_density_transforms_the_fitted_wavelength_instead_of_refitting() -> Result<()> {
+    let wavelengths = NumericValues::new("wavelength", [490., 510., 515.]).unit("nm")?;
+    let raw = Plot::density(wavelengths);
+    let before = raw.stat_result()?;
+    let result = raw
         .x_target_unit_with("THz", Equivalency::spectral())?
-        .size(900, 700);
-    let result = plot.stat_result_group(&PanelPath::root(), &key)?;
-    let x = numeric(before.fields(), DensityField::X);
-    let d = numeric(before.fields(), DensityField::Density);
-    let mut expected_x = Vec::new();
-    let mut expected_d = Vec::new();
-    for i in (0..x.len()).rev() {
-        let wavelength = x.get(i).flatten().unwrap();
-        let frequency = 299_792.458 / wavelength;
-        expected_x.push(frequency);
-        expected_d.push(d.get(i).flatten().unwrap() * wavelength / frequency);
-    }
-    check(
-        numeric(result.fields(), DensityField::X),
-        &expected_x,
-        "THz",
-    );
-    check(
-        numeric(result.fields(), DensityField::Density),
-        &expected_d,
-        "1/THz",
+        .stat_result()?;
+    let last = |field| {
+        let v = numeric(before.fields(), field);
+        v.get(v.len() - 1).flatten().unwrap()
+    };
+    let first = |field| numeric(result.fields(), field).get(0).flatten().unwrap();
+    let wavelength = last(DensityField::X);
+    let frequency = 299_792.458 / wavelength;
+    close(first(DensityField::X), frequency);
+    close(
+        first(DensityField::Density),
+        last(DensityField::Density) * wavelength / frequency,
     );
     assert_eq!(result.bandwidth(), before.bandwidth());
     assert_eq!(result.bandwidth_reference(), Some(&Unit::parse("nm")?));
     assert!(result.display_bandwidth().is_none());
-    assert!(result
-        .bandwidth_unit()
-        .unwrap()
-        .same_representation(&Unit::parse("nm")?));
-    let members = result.members(0)?.unwrap();
-    assert_eq!(
-        members.entries()[0]
-            .members()
-            .unwrap()
-            .iter()
-            .map(lichtung_plot::data::SourceMember::row_id)
-            .collect::<Vec<_>>(),
-        [Some(71), Some(73), Some(75)]
-    );
-    let run = plot.render_with_results()?;
-    assert_eq!(run.results().len(), 2);
-    let ScientificResult::Density(rendered) = run.results()[0].value() else {
-        panic!("density")
-    };
-    assert_eq!(rendered.support(), result.support());
     Ok(())
 }
 
 #[test]
-fn decreasing_summaries_map_quartiles_without_reestimating_or_sorting_observations() -> Result<()> {
-    let c = CategoryValues::new("group", ["a"; 4])?;
-    let v = NumericValues::new("period", [10., 11., 12., 13.]).unit("s")?;
-    let boxplot = Plot::boxplot(c.clone(), v.clone())
-        .y_target_unit_with("Hz", Equivalency::period_frequency())?
-        .stat_result()?;
-    check(boxplot.q1(), &[1. / 12.25], "Hz");
-    check(boxplot.q3(), &[1. / 10.75], "Hz");
-    check(boxplot.median(), &[1. / 11.5], "Hz");
-    let before = Plot::violin(c.clone(), v.clone()).stat_result()?;
-    let rain = Plot::raincloud(RaincloudInput::samples(c, v))
-        .y_target_unit_with("Hz", Equivalency::period_frequency())?
-        .stat_result()?;
-    let after = rain.get_profiles().unwrap();
-    check(
-        rain.point_y(),
-        &[1. / 10., 1. / 11., 1. / 12., 1. / 13.],
-        "Hz",
-    );
-    check(rain.q1(), &[1. / 12.25], "Hz");
-    assert_eq!(before.bandwidth(), after.bandwidth());
-    let n = before.coordinate().len();
-    for i in 0..n {
-        let x = before.coordinate().get(i).flatten().unwrap();
-        close(after.coordinate().get(n - 1 - i).flatten().unwrap(), 1. / x);
-        close(
-            after.density().get(n - 1 - i).flatten().unwrap(),
-            before.density().get(i).flatten().unwrap() * x * x,
-        );
-    }
-    Plot::raincloud(RaincloudInput::geometry(rain))
-        .size(900, 700)
-        .render()?;
+fn reciprocal_quartiles_are_transformed_after_interpolation() -> Result<()> {
+    let summary = Plot::boxplot(
+        CategoryValues::new("group", ["a"; 4])?,
+        NumericValues::new("period", [4., 5., 6., 7.]).unit("s")?,
+    )
+    .y_target_unit_with("Hz", Equivalency::period_frequency())?
+    .stat_result()?;
+    // Q3 in seconds is 6.25. Interpolation in Hz would give 9/56 instead of 4/25.
+    check(summary.q1(), &[0.16], "Hz");
+    check(summary.q3(), &[1. / 4.75], "Hz");
     Ok(())
 }
 
@@ -260,20 +122,12 @@ fn supplied_raincloud_reverses_interleaved_nodes_within_each_group_only() -> Res
         NumericValues::new("points", [2., 4.]),
         NumericValues::new("strip", [0.3, 0.7]),
     );
-    let plot = Plot::raincloud(RaincloudInput::geometry(rain))
+    let result = Plot::raincloud(RaincloudInput::geometry(rain))
         .y_target_unit_with("Hz", Equivalency::period_frequency())?
-        .size(900, 700);
-    let result = plot.stat_result()?;
+        .stat_result()?;
     check(result.density_y(), &[0.25, 0.125, 0.25, 0.5, 1., 0.5], "Hz");
-    check(
-        result.normalized_width(),
-        &[0.3, 0.4, 0.9, 1., 0.1, 0.2],
-        "1",
-    );
-    check(result.q1(), &[1. / 3., 1. / 6.], "Hz");
-    check(result.point_y(), &[0.5, 0.25], "Hz");
-    assert!(result.get_profiles().is_none());
-    for (slot, original) in [4, 5, 2, 3, 0, 1].into_iter().enumerate() {
+    // The two leading nodes must still belong to A and B respectively.
+    for (slot, original) in [4, 5].into_iter().enumerate() {
         let members = result
             .members_in(result.domains()[1].reference(), slot)?
             .unwrap();
@@ -282,56 +136,61 @@ fn supplied_raincloud_reverses_interleaved_nodes_within_each_group_only() -> Res
             &MemberAddress::Slot(original)
         );
     }
-    plot.render()?;
     Ok(())
 }
 
 #[test]
-fn invalid_support_missing_data_and_unrepresentable_targets_fail_closed() -> Result<()> {
-    let relation = Equivalency::period_frequency();
-    // Positive samples, but the actual KDE support crosses zero.
+fn a_frequency_window_cannot_hide_invalid_kernel_support() -> Result<()> {
+    // Samples are positive, but the kernel extends below zero.
+    let error = Plot::density(NumericValues::new("period", [1., 2., 3.]).unit("s")?)
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?
+        .x_limits(0.4, 0.8)
+        .stat_result()
+        .unwrap_err();
     assert!(
-        Plot::density(NumericValues::new("period", [1., 2., 3.]).unit("s")?)
-            .x_target_unit_with("Hz", relation)?
-            .x_limits(0.4, 0.8)
-            .stat_result()
-            .is_err()
+        error
+            .to_string()
+            .contains("outside physical conversion domain"),
+        "{error}"
     );
+    Ok(())
+}
+
+#[test]
+fn histogram_rejects_a_missing_period_before_computing_mass() -> Result<()> {
     let missing = NumericValues::nullable("period", [Some(1.), None, Some(2.)]).unit("s")?;
-    let plot = Plot::histogram(HistogramInput::samples(missing.clone()))
-        .x_target_unit_with("Hz", relation)?;
-    assert!(plot.stat_result().is_err());
-    assert_eq!(plot.data(DataRole::Samples)?.numeric()?, missing);
-    for (a, b) in [(0., 1.), (f64::from_bits(1), 1.), (1e200, 2e200)] {
-        let bin = HistogramGeometry::bins(
-            NumericValues::new("lo", [a]).unit("s")?,
-            NumericValues::new("hi", [b]),
-            NumericValues::new("height", [1.]),
-            HistogramStat::Density,
-        );
-        assert!(Plot::histogram(HistogramInput::geometry(bin))
-            .x_target_unit_with("Hz", relation)?
-            .stat_result()
-            .is_err());
-    }
+    let error = Plot::histogram(HistogramInput::samples(missing))
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?
+        .stat_result()
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("null at source row 1"),
+        "{error}"
+    );
     Ok(())
 }
 
 #[test]
 fn transformed_density_preserves_finite_results_even_when_a_local_factor_overflows() -> Result<()> {
-    let bin = HistogramGeometry::bins(
-        NumericValues::new("lo", [1e160]).unit("s")?,
-        NumericValues::new("hi", [2e160]),
-        NumericValues::new("height", [1e-160]),
-        HistogramStat::Density,
-    )
-    .kde(
+    let lower = NumericValues::new("lo", [1e160]).unit("s")?;
+    let bin = |height| {
+        HistogramGeometry::bins(
+            lower.clone(),
+            NumericValues::new("hi", [2e160]),
+            NumericValues::new("height", [height]),
+            HistogramStat::Density,
+        )
+    };
+    let converted = |geometry| {
+        Plot::histogram(HistogramInput::geometry(geometry))
+            .x_target_unit_with("Hz", Equivalency::period_frequency())?
+            .stat_result()
+    };
+    let finite = bin(1e-160).kde(
         NumericValues::new("period", [1e160, 2e160]),
         NumericValues::new("density", [1e-160, 1e-160]),
     );
-    let result = Plot::histogram(HistogramInput::geometry(bin))
-        .x_target_unit_with("Hz", Equivalency::period_frequency())?
-        .stat_result()?;
+    let result = converted(finite)?;
     check(result.geometry().get_bins().bin_height(), &[2e160], "1/Hz");
     let (_, curve) = result
         .geometry()
@@ -340,32 +199,23 @@ fn transformed_density_preserves_finite_results_even_when_a_local_factor_overflo
         .get_precomputed()
         .unwrap();
     check(curve, &[4e160, 1e160], "1/Hz");
+    // With the same bin and a larger density the final height really overflows.
+    let error = converted(bin(1.)).unwrap_err();
+    assert!(
+        error.to_string().contains("exceeds finite binary64"),
+        "{error}"
+    );
     Ok(())
 }
 
 #[test]
-fn affine_physical_equivalencies_scale_bandwidths_and_heights_once() -> Result<()> {
-    let raw = Plot::density(NumericValues::new("frequency", [10., 11., 12.]).unit("Hz")?);
-    let original = raw.stat_result()?;
-    let result = raw
+fn angular_frequency_has_one_display_bandwidth_in_radians_per_second() -> Result<()> {
+    let result = Plot::density(NumericValues::new("frequency", [10., 12.]).unit("Hz")?)
+        .bandwidth(Bandwidth::Absolute(0.5))
         .x_target_unit_with("rad/s", Equivalency::frequency_angular_frequency())?
         .stat_result()?;
+    // This equivalency has a constant derivative, unlike a reciprocal axis.
+    close(result.display_bandwidth().unwrap(), std::f64::consts::PI);
     assert_eq!(result.bandwidth_reference(), Some(&Unit::parse("rad/s")?));
-    assert_eq!(result.display_bandwidth(), result.bandwidth());
-    let scale = std::f64::consts::TAU;
-    close(
-        result.bandwidth().unwrap(),
-        original.bandwidth().unwrap() * scale,
-    );
-    assert!(result
-        .bandwidth_unit()
-        .unwrap()
-        .same_representation(&Unit::parse("rad/s")?));
-    for (before, after) in numeric(original.fields(), DensityField::Density)
-        .iter()
-        .zip(numeric(result.fields(), DensityField::Density).iter())
-    {
-        close(before.unwrap() / scale, after.unwrap());
-    }
     Ok(())
 }

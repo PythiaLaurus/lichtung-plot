@@ -75,6 +75,9 @@ impl PlotDescription {
                 && self
                     .authored_layers()
                     .any(crate::elements::AuthoredLayer::owns_observations))
+            || self
+                .line_function_input()
+                .is_some_and(|input| input.domain.get_unit().is_some())
             || self.payload.axes.iter().any(|a| a.units.is_some())
             || (0..2).any(|side| self.supplied_positions_have_units(side))
             || self
@@ -138,6 +141,9 @@ impl PlotDescription {
             }
             if plot.custom_bar_axis(side) {
                 visit(plot.source_unit(side).or(host), "custom bar estimate")?;
+            }
+            if plot.is_function_curve() {
+                visit(plot.source_unit(side).or(host), "function curve")?;
             }
         }
         let primary = [AxisRef::X, AxisRef::Y];
@@ -567,6 +573,14 @@ impl PlotDescription {
             })?;
             check(unit)
         })?;
+        if secondary.is_none() {
+            if let Some(unit) = self
+                .supplied_interval_bands(side)
+                .and_then(crate::data::IntervalBands::get_unit)
+            {
+                check(unit)?;
+            }
+        }
         if !seen {
             return Err(Error::Data(
                 format!("{} axis has no measurement unit", axis_name(side)).into(),
@@ -575,6 +589,10 @@ impl PlotDescription {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "collects shared measurement training bounds across authored plots, secondary axes, and curve domains"
+    )]
     fn training_domain(
         plots: &[&Self],
         side: usize,
@@ -679,11 +697,74 @@ impl PlotDescription {
                     Ok(())
                 },
             )?;
+            plot.train_interval_bands(side, key, host, source, relation, &mut domain)?;
+            if key.is_none() {
+                if let Some(input) = plot.line_function_input() {
+                    if plot.payload.axis_order.pair([0, 1])[side] == 0 {
+                        if let Some(from) = plot.source_unit(side).or(host) {
+                            match &input.domain {
+                                crate::stats::CurveDomain::Interval { start, end, .. }
+                                    if start.is_finite() && end.is_finite() =>
+                                {
+                                    include_extent(
+                                        &mut domain,
+                                        from,
+                                        source,
+                                        relation,
+                                        (start.min(*end), start.max(*end)),
+                                    )?;
+                                }
+                                crate::stats::CurveDomain::Nodes { values, .. } => {
+                                    let extent = plot.observation_extent(values, from, None)?;
+                                    include_extent(&mut domain, from, source, relation, extent)?;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
         }
         if domain.0 > domain.1 {
             domain = (0., 0.);
         }
         Ok(domain)
+    }
+
+    fn train_interval_bands(
+        &self,
+        side: usize,
+        key: Option<&AxisRef>,
+        host: Option<&Unit>,
+        source: &Unit,
+        relation: Option<Equivalency>,
+        domain: &mut (f64, f64),
+    ) -> Result<()> {
+        if key.is_some() {
+            return Ok(());
+        }
+        let Some(bands) = self.supplied_interval_bands(side) else {
+            return Ok(());
+        };
+        let Some(from) = bands.get_unit().or(host) else {
+            return Ok(());
+        };
+        let rows = self.payload.measurement_rows[side].as_deref();
+        let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
+        let n = bands.len();
+        let count = rows.map_or(n, <[usize]>::len);
+        for i in 0..count {
+            let obs = rows.map_or(i, |r| r[i]);
+            for li in 0..bands.level_count() {
+                if let Some((lo, hi)) = bands.bounds_at(li, obs).flatten() {
+                    if lo.is_finite() && hi.is_finite() {
+                        extent.0 = extent.0.min(lo);
+                        extent.1 = extent.1.max(hi);
+                    }
+                }
+            }
+        }
+        include_extent(domain, from, source, relation, extent)
     }
 
     pub(crate) fn measured_copy(&self) -> Result<Option<Box<Self>>> {
@@ -694,6 +775,7 @@ impl PlotDescription {
         &self,
         shared: [Option<&Unit>; 2],
     ) -> Result<Option<Box<Self>>> {
+        self.validate_supplied_interval_bands()?;
         if !self.has_facets()
             || !self
                 .local_axis_overrides_spec()
@@ -913,7 +995,10 @@ impl PlotDescription {
     ) -> Result<(Option<Unit>, Option<Unit>)> {
         // A recipe, a later policy change or an inherited target can reach
         // preparation without passing through the unit setters.
-        if matches!(self.input_ref(), PlotInput::Stackplot(_)) {
+        if matches!(
+            self.input_ref(),
+            PlotInput::Stackplot(_) | PlotInput::Dotplot(_)
+        ) {
             self.validate_measurement_declaration(side)?;
         }
         let source = self.source_unit(side).or(inherited).cloned();
@@ -947,7 +1032,13 @@ impl PlotDescription {
             {
                 continue;
             }
-            let stack = matches!(self.input_ref(), PlotInput::Stackplot(_));
+            let stack = matches!(
+                self.input_ref(),
+                PlotInput::Stackplot(_)
+                    | PlotInput::Area { .. }
+                    | PlotInput::Ribbon { .. }
+                    | PlotInput::FillBetween { .. }
+            );
             let shares = self.stack_share_side() == Some(side);
             let derived = self.distribution_height_side() == Some(side);
             let (source, reference) =
@@ -956,9 +1047,15 @@ impl PlotDescription {
                 || matches!(
                     self.input_ref(),
                     PlotInput::Boxplot { .. }
+                        | PlotInput::BoxplotSummary { .. }
+                        | PlotInput::Boxenplot { .. }
+                        | PlotInput::BoxenplotSummary { .. }
                         | PlotInput::Raincloud { .. }
                         | PlotInput::Violin { .. }
                         | PlotInput::ViolinCurves { .. }
+                        | PlotInput::Ridgeline { .. }
+                        | PlotInput::RidgelineCurves { .. }
+                        | PlotInput::Dotplot(_)
                 );
             let source = self.normalize_samples(side, source, distribution)?;
             // A fully typed mixed collection has no common source. Each
@@ -998,6 +1095,10 @@ impl PlotDescription {
                                 | PlotInput::Bar { .. }
                                 | PlotInput::HorizontalBar { .. }
                                 | PlotInput::Stem { .. }
+                                | PlotInput::Errorbar { .. }
+                                | PlotInput::Strip { .. }
+                                | PlotInput::Eventplot { .. }
+                                | PlotInput::Timeline { .. }
                         )
                     {
                         // Position offsets and bar bases belong to the source
@@ -1021,12 +1122,28 @@ impl PlotDescription {
                     }
                     if logical == 1 {
                         if let Some(band) = &mut payload.line_band {
-                            convert_bounds(band, source, target, relation, rows)?;
+                            match band {
+                                crate::input::SuppliedIntervals::Single(bounds) => {
+                                    convert_bounds(bounds, source, target, relation, rows)?;
+                                }
+                                crate::input::SuppliedIntervals::Levels(bands) => {
+                                    bands.convert_positions(source, target, relation, rows)?;
+                                }
+                            }
                         }
                     }
                     if let PlotInput::Coefficient { .. } = input {
                         if let Some(value) = &mut payload.coefficient_reference_line {
                             *value = source.converter_in(target, relation)?.convert(*value)?;
+                        }
+                    }
+                    if let PlotInput::Rugplot { side: rug_side, .. } = input {
+                        if logical == 1 - crate::plots::rugplot::value_axis_index(*rug_side) {
+                            if let crate::plots::RugBaseline::Coordinate(coord) =
+                                &mut payload.rug_baseline
+                            {
+                                *coord = source.converter_in(target, relation)?.convert(*coord)?;
+                            }
                         }
                     }
                     if matches!(
@@ -1269,12 +1386,15 @@ impl PlotInput {
             convert(value, source, target, relation)
         };
         match self {
-            Self::Scatter { x, y } | Self::Trajectory { x, y, .. } => {
+            Self::Scatter { x, y, .. } => {
                 if let AxisValues::Numeric(value) = if side == 0 { x } else { y } {
                     convert(value, source, target, relation)?;
                 }
             }
-            Self::Line { x, y } | Self::LinePath { x, y, .. } => {
+            Self::Line { x, y }
+            | Self::LinePath { x, y, .. }
+            | Self::Trajectory { x, y, .. }
+            | Self::Errorbar { x, y, .. } => {
                 // Retain authored units on both logical axes so x-sorting and explicit
                 // connection templates evaluate in original scientific coordinates before
                 // converting to display units.
@@ -1305,6 +1425,38 @@ impl PlotInput {
                     convert(value, source, target, relation)?;
                 } else if let AxisValues::Numeric(pos) = position {
                     convert(pos, source, target, relation)?;
+                }
+            }
+            Self::Rugplot {
+                values,
+                side: rug_side,
+            } => {
+                if side == crate::plots::rugplot::value_axis_index(*rug_side) {
+                    if let AxisValues::Numeric(val) = values {
+                        convert(val, source, target, relation)?;
+                    }
+                }
+            }
+            Self::Strip {
+                value, orientation, ..
+            } => {
+                let value_side =
+                    usize::from(*orientation == crate::coordinates::Orientation::Vertical);
+                if side == value_side {
+                    convert(value, source, target, relation)?;
+                }
+            }
+            Self::Eventplot {
+                times, orientation, ..
+            } => {
+                // Only convert the time axis here; lane `line_offsets` and `line_lengths`
+                // are kept in their raw units so `[center - len/2, center + len/2]` is
+                // computed BEFORE converting endpoints to the lane axis display unit.
+                if side == crate::plots::eventplot::time_axis_index(*orientation) {
+                    if let AxisValues::Numeric(val) = times {
+                        convert(val, source, target, relation)?;
+                    }
+                    // Independent source vectors keep their original unit and row domain.
                 }
             }
             Self::SummaryLine { x, value, .. } => {
@@ -1403,8 +1555,18 @@ impl PlotInput {
             }
             Self::PointInterval {
                 estimate, bounds, ..
+            } => {
+                convert(estimate, source, target, relation)?;
+                match bounds {
+                    crate::input::SuppliedIntervals::Single(bounds) => {
+                        convert_bounds(bounds, source, target, relation, rows)?;
+                    }
+                    crate::input::SuppliedIntervals::Levels(bands) => {
+                        bands.convert_positions(source, target, relation, rows)?;
+                    }
+                }
             }
-            | Self::Interaction {
+            Self::Interaction {
                 estimate, bounds, ..
             } => {
                 convert(estimate, source, target, relation)?;
@@ -1437,18 +1599,30 @@ impl PlotInput {
                 }
             }
             // The prepared producer maps its finished fields.
-            Self::Stackplot(_)
+            Self::Timeline { .. }
+            | Self::Stackplot(_)
+            | Self::Area { .. }
+            | Self::Ribbon { .. }
+            | Self::FillBetween { .. }
             | Self::Drawing
+            | Self::LineFunction(_)
+            | Self::LinePathFunction(_)
             | Self::Stairs { .. }
             | Self::Marginal { .. }
             | Self::Histogram { .. }
+            | Self::Dotplot(_)
             | Self::Raincloud { .. }
             | Self::Density { .. }
             | Self::DensityCurve { .. }
             | Self::Ecdf { .. }
             | Self::Boxplot { .. }
+            | Self::BoxplotSummary { .. }
+            | Self::Boxenplot { .. }
+            | Self::BoxenplotSummary { .. }
             | Self::Violin { .. }
-            | Self::ViolinCurves { .. } => {}
+            | Self::ViolinCurves { .. }
+            | Self::Ridgeline { .. }
+            | Self::RidgelineCurves { .. } => {}
             Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {
                 if !source.same_representation(target) {
                     return Err(Error::Data(

@@ -122,11 +122,16 @@ pub(crate) fn categorical_preference(
                 marks.primary_mark_count(),
             )
         }
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             let marks = family!("distribution preference lacks preparation", "Distribution", F::Distribution { marks, .. } => marks);
-            let horizontal = registered.source.kind() == PlotKind::Violin
-                && registered.source.violin_orientation()
-                    == crate::coordinates::Orientation::Horizontal;
+            let horizontal = registered.source.kind() == PlotKind::Ridgeline
+                || (registered.source.kind() == PlotKind::Violin
+                    && registered.source.violin_orientation()
+                        == crate::coordinates::Orientation::Horizontal);
             let side = if horizontal {
                 crate::layout::AxisSide::Left
             } else {
@@ -286,8 +291,11 @@ pub(crate) fn mark_preference(
         Ok(x.max(y))
     };
     let (count, primary_ink) = match plot.kind() {
-        PlotKind::Scatter => {
-            let marks = standard!("Scatter", F::Scatter(marks) => marks);
+        PlotKind::Scatter | PlotKind::Strip => {
+            let marks = standard!(
+                "Scatter",
+                (F::Scatter(marks) | F::Strip(marks)) => marks
+            );
             (
                 marks.checked_primary_mark_count()?,
                 point_ink(theme.marks.get_points().get_radii().get_scatter())?,
@@ -309,6 +317,23 @@ pub(crate) fn mark_preference(
                 point_ink(theme.marks.get_points().get_radii().get_scatter())?
             };
             (marks.checked_primary_mark_count()?, stem_w.max(head_w))
+        }
+        PlotKind::Errorbar => {
+            let marks = standard!("Errorbar", F::Errorbar(marks) => marks);
+            let arm_w = crate::render::geometry::line_ink_width(
+                &theme
+                    .marks
+                    .get_strokes()
+                    .get_summaries()
+                    .get_estimate_interval()
+                    .backend_style(),
+            )?;
+            let head_w = if plot.errorbar_spec().center.draws_points() {
+                point_ink(theme.marks.get_points().get_radii().get_scatter())?
+            } else {
+                0.0
+            };
+            (marks.checked_primary_mark_count()?, arm_w.max(head_w))
         }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let marks = standard!("Line", F::Line { marks, .. } => marks);
@@ -405,6 +430,33 @@ pub(crate) fn mark_preference(
             )?;
             (marks.primary_mark_count(), line)
         }
+        PlotKind::Rugplot => {
+            let marks = standard!("Rugplot", F::Rugplot(marks) => marks);
+            let stroke = crate::render::geometry::line_ink_width(
+                &crate::plots::ticks::base_line_style(theme, None),
+            )?;
+            (marks.ticks.primary_mark_count(), stroke)
+        }
+        PlotKind::Eventplot => {
+            let marks = standard!("Eventplot", F::Eventplot(marks) => marks);
+            let stroke = crate::render::geometry::line_ink_width(
+                &crate::plots::ticks::base_line_style(theme, None),
+            )?;
+            (marks.ticks.primary_mark_count(), stroke)
+        }
+        PlotKind::Dotplot => {
+            let marks = standard!("Dotplot", F::Dotplot(marks) => marks);
+            let r = f64::from(theme.marks.get_points().get_radii().get_scatter())
+                * plot.payload.dotplot.dot_size;
+            (marks.primary_mark_count() as u128, 2.0 * r)
+        }
+        PlotKind::Timeline => {
+            let marks = standard!("Timeline", F::Timeline(marks) => marks);
+            let stroke = crate::render::geometry::line_ink_width(
+                &crate::plots::ticks::base_line_style(theme, None),
+            )?;
+            (marks.primary_mark_count(), stroke)
+        }
         PlotKind::Stairs => {
             let marks = standard!("Stairs", F::Stairs(marks) => marks);
             let line = crate::render::geometry::line_ink_width(
@@ -421,6 +473,10 @@ pub(crate) fn mark_preference(
                 .result
                 .spans()
                 .len() as u128,
+            0.,
+        ),
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => (
+            standard!("Fills", F::Fills { marks, .. } => marks).primary_mark_count(),
             0.,
         ),
         PlotKind::Qq => {
@@ -460,8 +516,8 @@ pub(crate) fn mark_preference(
     let mark_pitch = em.max(primary_ink);
     let mut density_side = f64::from(ceil_sqrt(count)?) * mark_pitch;
     let mut width = hard.0.max(continuous_width(theme)?).max(density_side);
-    let swarm_extent = if plot.kind() == PlotKind::Scatter {
-        let F::Scatter(marks) = panel(registered, "Scatter")? else {
+    let swarm_extent = if matches!(plot.kind(), PlotKind::Scatter | PlotKind::Strip) {
+        let (F::Scatter(marks) | F::Strip(marks)) = panel(registered, "Scatter")? else {
             return Err(Error::Render(
                 "Scatter mark preference lacks preparation".into(),
             ));

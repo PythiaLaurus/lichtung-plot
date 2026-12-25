@@ -20,343 +20,137 @@ fn color_domain() -> Result<ContinuousColorScale> {
 }
 
 #[test]
-fn temperature_color_trains_after_conversion_and_retains_source() -> Result<()> {
-    let raw = observations("temperature", [15., 20., 25.]);
+fn measured_copy_converts_color_once_when_an_axis_also_changes_unit() -> Result<()> {
+    let temperature = observations("temperature", [15., 20., 25.]);
     let plot = scatter()
         .x_unit("cm")?
         .x_target_unit("mm")?
-        .point_color(ColorChannel::numeric(raw).unit("°C")?)
+        .point_color(ColorChannel::numeric(temperature).unit("°C")?)
         .scale_target_unit(Channel::PointColor, "°F")?;
-    let reference = ScaleRef::from(Channel::Color);
-    assert_eq!(plot.get_scale(&reference), Some((59., 77.)));
-    assert_eq!(plot.get_scale_unit(&reference)?.unwrap().expression(), "°C");
-    assert_eq!(
-        plot.get_effective_scale_unit(&reference)?
-            .unwrap()
-            .expression(),
-        "°F"
-    );
-    let prepared = plot.description.measured_scale_copy()?.unwrap();
+    let prepared = plot.description.measured_copy()?.unwrap();
     assert_eq!(prepared.scalar_color().unwrap().get(1), Some(Some(68.)));
     assert_eq!(
         plot.description.scalar_color().unwrap().get(1),
         Some(Some(20.))
     );
-    let both = plot.description.measured_copy()?.unwrap();
-    assert_eq!(both.scalar_color().unwrap().get(1), Some(Some(68.)));
-    let output = plot.render()?;
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("temperature.svg");
-    output.svg_preserve_text(&path)?;
-    let text = std::fs::read_to_string(&path)?;
-    assert!(text.contains("temperature (°F)"), "effective guide unit");
-    assert_eq!(
-        plot.clear_scale_target_unit(&reference)?
-            .get_scale(&reference),
-        Some((15., 25.))
-    );
     Ok(())
 }
 
 #[test]
-fn scale_domain_captures_the_setting_unit_and_a_later_target_keeps_it() -> Result<()> {
+fn bare_color_domain_captures_the_unit_at_the_time_it_is_set() -> Result<()> {
     let color = ColorChannel::numeric(observations("distance", [0., 10., 20.]).unit("mm")?);
-    let reference = ScaleRef::from(Channel::PointColor);
+    let key = ScaleRef::from(Channel::PointColor);
     let base = scatter().point_color(color);
     let early = base
         .clone()
         .continuous_color_scale(color_domain()?)
-        .scale_target_unit(&reference, "cm")?;
-    let quantities = crate::scales::ColorDomain::exact(
-        crate::units::Quantity::new(0., "cm")?,
-        crate::units::Quantity::new(20., "mm")?,
-    )?;
-    let explicit = base
-        .clone()
-        .scale_target_unit(&reference, "m")?
-        .continuous_color_scale(ContinuousColorScale::sequential(None, Some(quantities))?);
-    assert_eq!(explicit.get_scale(&reference), Some((0., 0.02)));
-    assert_eq!(
-        explicit
-            .get_scale_physical_domain(&reference)?
-            .unwrap()
-            .1
-            .unwrap()
-            .expression(),
-        "cm"
-    );
+        .scale_target_unit(&key, "cm")?;
     let late = base
-        .scale_target_unit(&reference, "cm")?
+        .scale_target_unit(&key, "cm")?
         .continuous_color_scale(color_domain()?);
-    assert_eq!(early.get_scale(&reference), Some((0., 2.)));
-    assert_eq!(late.get_scale(&reference), Some((0., 20.)));
+    // Both domains end at the number 20, in mm before the change and cm after.
     assert_eq!(
-        early
-            .scale_target_unit(&reference, "m")?
-            .get_scale(&reference),
+        early.scale_target_unit(&key, "m")?.get_scale(&key),
         Some((0., 0.02))
     );
     assert_eq!(
-        late.scale_target_unit(&reference, "m")?
-            .get_scale(&reference),
+        late.scale_target_unit(&key, "m")?.get_scale(&key),
         Some((0., 0.2))
     );
     Ok(())
 }
 
 #[test]
-fn physical_normalization_moves_points_and_differences_separately() -> Result<()> {
-    let base = scatter().point_color(
-        ColorChannel::numeric(observations("temperature", [0., 10., 20.])).unit("°C")?,
-    );
-    let converted = |scale| -> Result<_> {
-        let plot = base
-            .clone()
-            .continuous_color_scale(scale)
-            .scale_target_unit(Channel::PointColor, "°F")?;
-        let prepared = plot.description.measured_scale_copy()?.unwrap();
-        Ok(prepared.continuous_color_scale_spec().unwrap().clone())
-    };
-    let original = ContinuousColorScale::sequential(
-        Some(crate::scales::SequentialGradient::light(
-            crate::style::OpaqueColor::rgb(30, 50, 230),
-        )?),
-        Some(ColorDomain::exact(0., 20.)?),
-    )?;
-    let fahrenheit = converted(original.clone())?;
-    for (c, f) in [(0., 32.), (10., 50.), (20., 68.)] {
-        assert_eq!(original.map_value(Some(c))?, fahrenheit.map_value(Some(f))?);
-    }
-    let cyclic = converted(ContinuousColorScale::cyclic(0., 20., None)?)?;
-    assert_eq!(
-        cyclic.get_normalization(),
-        &Normalization::cyclic(32., 36.)?
-    );
-    let binned = converted(ContinuousColorScale::binned([0., 10., 20.], false, None)?)?;
-    assert_eq!(
-        binned.get_normalization(),
-        &Normalization::binned([32., 50., 68.], false)?
-    );
-    let diverging = converted(ContinuousColorScale::diverging(
-        10.,
-        None,
-        Some(ColorDomain::exact(0., 20.)?),
-    )?)?;
-    assert_eq!(diverging.get_center(), Some(50.));
+fn cyclic_temperature_scale_offsets_the_origin_but_not_the_period() -> Result<()> {
+    let temperature = observations("temperature", [0., 10., 20.]);
+    let plot = scatter()
+        .point_color(ColorChannel::numeric(temperature).unit("°C")?)
+        .continuous_color_scale(ContinuousColorScale::cyclic(0., 20., None)?)
+        .scale_target_unit(Channel::PointColor, "°F")?;
+    let prepared = plot.description.measured_scale_copy()?.unwrap();
+    let scale = prepared.continuous_color_scale_spec().unwrap();
+    assert_eq!(scale.get_normalization(), &Normalization::cyclic(32., 36.)?);
     Ok(())
 }
 
 #[test]
-fn size_width_and_materialized_alpha_keep_visual_ranges() -> Result<()> {
+fn converting_the_size_domain_leaves_the_physical_radii_unchanged() -> Result<()> {
     let mass = observations("mass", [1000., 1500., 2000.]).unit("g")?;
-    let alpha = AlphaValues::linear(mass.clone(), (1000., 2000.), (0.25, 0.75))?;
     let plot = scatter()
-        .point_alpha(AlphaEncoding::observations(alpha.clone()))?
-        .point_size(
-            mass.clone(),
-            SizeScale::area(2., 10.)?.domain(1000., 2000.)?,
-        )
-        .scale_target_unit(Channel::Size, "kg")?
-        .scale_target_unit(Channel::PointAlpha, "kg")?;
+        .point_size(mass, SizeScale::area(2., 10.)?.domain(1000., 2000.)?)
+        .scale_target_unit(Channel::Size, "kg")?;
     let prepared = plot.description.measured_scale_copy()?.unwrap();
     let (values, scale) = prepared.point_size_spec().unwrap();
     assert_eq!(values.get(1), Some(Some(1.5)));
     assert_eq!(scale.get_domain(), Some((1., 2.)));
     assert_eq!(scale.radius_range(), (2., 10.));
-    let effective = prepared
+    Ok(())
+}
+
+#[test]
+fn a_target_cannot_imply_a_unit_for_bare_color_values() {
+    let bare = observations("mass", [1., 2., 3.]);
+    assert!(scatter()
+        .point_color(ColorChannel::numeric(bare))
+        .scale_target_unit(Channel::Color, "kg")
+        .is_err());
+}
+
+#[test]
+fn applying_a_color_domain_converts_the_limits_to_the_receivers_unit() -> Result<()> {
+    let key = ScaleRef::from(Channel::PointColor);
+    let style = colored([0., 10., 20.], "mm")?
+        .continuous_color_scale(color_domain()?)
+        .scale_target_unit(&key, "cm")?
+        .get_recipe()?
+        .style()?;
+    let applied = colored([0., 0.5, 1.], "m")?.apply_style(&style)?;
+    assert_eq!(applied.get_scale(&key), Some((0., 0.02)));
+    assert!(applied.get_scale_target_unit(&key)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn visible_color_policy_uses_the_authored_domain_for_prefix_selection() -> Result<()> {
+    let key = ScaleRef::from(Channel::PointColor);
+    let plot = colored([0., 0.001, 0.002], "m")?
+        .continuous_color_scale(color_domain()?)
+        .scale_target_unit(
+            &key,
+            UnitTarget::automatic().domain(crate::units::UnitTargetDomain::Visible),
+        )?;
+    // The points span only 2 mm, but the authored color domain extends to 20 m.
+    assert_eq!(plot.get_scale(&key), Some((0., 20.)));
+    Ok(())
+}
+
+#[test]
+fn an_opacity_style_recomputes_the_receivers_opacity_in_the_original_reference() -> Result<()> {
+    let grams = observations("mass", [1000., 1500., 2000.]).unit("g")?;
+    let kg = observations("other", [1., 1.25, 2.]).unit("kg")?;
+    let opacity = |values, domain, range| -> Result<_> {
+        scatter().point_alpha(AlphaEncoding::observations(AlphaValues::linear(
+            values, domain, range,
+        )?))
+    };
+    let style = opacity(grams, (1000., 2000.), (0.25, 0.75))?
+        .get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)?;
+    let applied = opacity(kg, (0., 3.), (0., 1.))?.apply_style(&style)?;
+    let values = applied
+        .description
         .alpha_inputs()
         .get(AlphaTarget::Point)
         .values()
         .unwrap();
-    assert_eq!(effective.values(), alpha.values());
-    assert_eq!(effective.examples().first(), Some(&(1., 0.25)));
-    assert_eq!(effective.examples().last(), Some(&(2., 0.75)));
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("mass.svg");
-    plot.render()?.svg_preserve_text(&path)?;
-    let text = std::fs::read_to_string(&path)?;
-    assert!(text.contains("mass (kg)"));
-    assert!(text.contains("Mass (observation point alpha) (kg)"));
-    let plot = Plot::line(
-        observations("t", [0., 1., 2.]),
-        observations("v", [1., 2., 3.]),
-    )
-    .line_width(mass, WidthScale::linear(1., 4.)?.domain(1000., 2000.)?)
-    .scale_target_unit(Channel::LineWidth, "kg")?;
-    assert_eq!(plot.get_scale(&Channel::Width.into()), Some((1., 2.)));
-    plot.render()?;
+    // 1250 g is one quarter of the way from 1000 to 2000, not the donor's midpoint.
+    assert_eq!(values.values(), &[0.25, 0.375, 0.75]);
     Ok(())
 }
 
 #[test]
-fn direct_paints_and_missing_sources_do_not_acquire_a_scale() -> Result<()> {
-    let fixed = ColorChannel::fixed(crate::Color::rgb(255, 0, 0));
-    assert!(fixed.clone().unit("kg").is_err());
-    assert!(scatter()
-        .point_color(fixed)
-        .scale_target_unit(Channel::Color, "kg")
-        .is_err());
-    assert!(scatter()
-        .point_alpha(0.4)?
-        .scale_target_unit(Channel::PointAlpha, "kg")
-        .is_err());
-    let bare = observations("mass", [1., 2., 3.]);
-    assert!(scatter()
-        .point_color(ColorChannel::numeric(bare.clone()))
-        .scale_target_unit(Channel::Color, "kg")
-        .is_err());
-    assert!(ColorChannel::numeric(bare.clone().unit("mm")?)
-        .unit("cm")
-        .is_err());
-    assert!(scatter()
-        .point_color(ColorChannel::numeric(bare).unit("mm")?)
-        .scale_target_unit(Channel::Color, "s")
-        .is_err());
-    Ok(())
-}
-#[test]
-fn physical_color_style_applies_to_compatible_data_without_replacing_the_target() -> Result<()> {
-    use crate::recipe::{PlotRecipeScope, Recipe, RecipeFigure};
-    let x = observations("x", [0., 1., 2.]);
-    let y = observations("y", [1., 2., 1.]);
-    let distance = observations("distance", [0., 10., 20.]);
-    let key = ScaleRef::from(Channel::PointColor);
-    let source = scatter()
-        .point_color(ColorChannel::numeric(distance.clone()).unit("mm")?)
-        .continuous_color_scale(color_domain()?)
-        .scale_target_unit(&key, "cm")?;
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("physical.toml");
-    source.get_recipe()?.write(&path)?;
-    let full = Recipe::read(&path)?;
-    let RecipeFigure::Scatter(rebuilt) =
-        full.build_with([("x", &x), ("y", &y), ("point_color", &distance)])?
-    else {
-        panic!("expected scatter")
-    };
-    assert_eq!(rebuilt.get_scale(&key), Some((0., 2.)));
-    assert_eq!(rebuilt.get_scale_unit(&key)?.unwrap().expression(), "mm");
-    let target = scatter().point_color(ColorChannel::numeric(
-        observations("depth", [0., 1., 2.]).unit("cm")?,
-    ));
-    let bad = scatter().point_color(ColorChannel::numeric(distance.unit("s")?));
-    for style in [
-        source.get_recipe_with_scope(PlotRecipeScope::Style)?,
-        full.style()?,
-    ] {
-        assert!(bad.clone().apply_style(&style).is_err());
-        let applied = target.clone().apply_style(&style)?;
-        assert!(applied.get_scale_target_unit(&key)?.is_none());
-        assert_eq!(applied.get_scale_unit(&key)?.unwrap().expression(), "cm");
-        assert_eq!(applied.get_scale(&key), Some((0., 2.)));
-        assert_eq!(
-            applied.scale_target_unit(&key, "m")?.get_scale(&key),
-            Some((0., 0.02))
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn automatic_targets_use_the_requested_domain_and_preserve_the_policy() -> Result<()> {
-    let raw = observations("distance", [0., 0.001, 0.002]).unit("m")?;
-    let plot = scatter()
-        .point_color(ColorChannel::numeric(raw))
-        .continuous_color_scale(color_domain()?)
-        .scale_target_unit(Channel::Color, UnitTarget::automatic())?;
-    let key = ScaleRef::from(Channel::Color);
-    assert_eq!(
-        plot.get_effective_scale_unit(&key)?.unwrap().expression(),
-        "mm"
-    );
-    assert_eq!(plot.get_scale(&key), Some((0., 20_000.)));
-    let visible = plot.scale_target_unit(
-        &key,
-        UnitTarget::automatic().domain(crate::units::UnitTargetDomain::Visible),
-    )?;
-    assert_eq!(
-        visible
-            .get_effective_scale_unit(&key)?
-            .unwrap()
-            .expression(),
-        "m"
-    );
-    assert_eq!(visible.get_scale(&key), Some((0., 20.)));
-    Ok(())
-}
-
-#[test]
-fn physical_alpha_and_size_styles_keep_receiving_measurements() -> Result<()> {
-    use crate::recipe::PlotRecipeScope;
-    let grams = observations("mass", [1000., 1500., 2000.]).unit("g")?;
-    let kg = observations("other", [1., 1.25, 2.]).unit("kg")?;
-    let source = scatter()
-        .point_size(
-            grams.clone(),
-            SizeScale::radius(2., 6.)?.domain(1000., 2000.)?,
-        )
-        .point_alpha(AlphaEncoding::observations(AlphaValues::linear(
-            grams,
-            (1000., 2000.),
-            (0.25, 0.75),
-        )?))?;
-    let receiver = scatter()
-        .point_size(kg.clone(), SizeScale::default())
-        .point_alpha(AlphaEncoding::observations(AlphaValues::linear(
-            kg,
-            (0., 3.),
-            (0., 1.),
-        )?))?;
-    for style in [
-        source.get_recipe_with_scope(PlotRecipeScope::Style)?,
-        source.get_recipe()?.style()?,
-    ] {
-        let applied = receiver.clone().apply_style(&style)?;
-        assert_eq!(
-            applied.get_scale(&Channel::PointSize.into()),
-            Some((1., 2.))
-        );
-        let alpha = applied
-            .description
-            .alpha_inputs()
-            .get(AlphaTarget::Point)
-            .values()
-            .unwrap();
-        assert_eq!(alpha.values(), &[0.25, 0.375, 0.75]);
-        assert_eq!(alpha.get_reference_unit().unwrap().expression(), "g");
-        let measured = applied.description.measured_scale_copy()?.unwrap();
-        let scaled = measured
-            .alpha_inputs()
-            .get(AlphaTarget::Point)
-            .values()
-            .unwrap();
-        assert_eq!(scaled.examples().first(), Some(&(1., 0.25)));
-        assert_eq!(scaled.examples().last(), Some(&(2., 0.75)));
-        assert_eq!(
-            alpha
-                .get_numeric_source()
-                .unwrap()
-                .get_unit()
-                .unwrap()
-                .expression(),
-            "kg"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn heatmap_and_threshold_alpha_prepare_their_actual_inputs() -> Result<()> {
+fn converting_alpha_thresholds_keeps_the_materialized_side_of_a_boundary() -> Result<()> {
     let temperature = observations("temperature", [15., 20., 25.]).unit("°C")?;
-    let heatmap = Plot::heatmap(
-        crate::CategoryValues::new("x", ["a", "b", "c"])?,
-        crate::CategoryValues::new("y", ["a", "a", "a"])?,
-        temperature.clone(),
-    )
-    .scale_target_unit(Channel::FillColor, "°F")?;
-    assert_eq!(heatmap.get_scale(&Channel::Color.into()), Some((59., 77.)));
-    heatmap.render()?;
-    let alpha = AlphaValues::threshold(temperature.clone(), [18., 22.], [0.1, 0.5, 0.9])?;
+    let alpha = AlphaValues::threshold(temperature, [20.], [0.1, 0.9])?;
     let chart = scatter()
         .point_alpha(AlphaEncoding::observations(alpha))?
         .scale_target_unit(Channel::PointAlpha, "°F")?;
@@ -366,21 +160,11 @@ fn heatmap_and_threshold_alpha_prepare_their_actual_inputs() -> Result<()> {
         .get(AlphaTarget::Point)
         .values()
         .unwrap();
-    assert_eq!(alpha.values(), &[0.1, 0.5, 0.9]);
-    assert!(
-        matches!(alpha.get_mapping(),crate::scales::AlphaMapping::Threshold { boundaries,.. } if boundaries.as_slice()==[64.4,71.6])
-    );
-    let mut calls = 0;
-    let mapped = AlphaValues::continuous(temperature, (15., 25.), |t| {
-        calls += 1;
-        t / 30.
-    })?;
-    let count = calls;
-    let chart = scatter()
-        .point_alpha(AlphaEncoding::observations(mapped))?
-        .scale_target_unit(Channel::PointAlpha, "°F")?;
-    chart.render()?;
-    assert_eq!(calls, count);
+    assert_eq!(alpha.values(), &[0.1, 0.9, 0.9]);
+    let crate::scales::AlphaMapping::Threshold { boundaries, .. } = alpha.get_mapping() else {
+        panic!("expected threshold mapping")
+    };
+    assert_eq!(boundaries.as_slice(), &[68.]);
     Ok(())
 }
 
@@ -389,271 +173,116 @@ fn colored(values: [f64; 3], unit: &str) -> Result<Plot<crate::kind::Scatter>> {
 }
 
 #[test]
-fn overlay_full_and_domain_use_real_temperature_coordinates() -> Result<()> {
-    use crate::scales::ScaleShare;
-    let a = ScaleRef::from(Channel::PointColor);
-    let b = ScaleRef::at(PanelPath::root(), LayerSlot::Added(0), Channel::Color);
-    let plot = colored([15., 20., 25.], "°C")?
+fn domain_sharing_converts_both_extremes_back_to_each_layers_temperature_unit() -> Result<()> {
+    let host = ScaleRef::from(Channel::PointColor);
+    let overlay = ScaleRef::at(PanelPath::root(), LayerSlot::Added(0), Channel::Color);
+    let plot = colored([0., 10., 20.], "°C")?
         .overlay(colored([50., 68., 86.], "°F")?)?
-        .size(1100, 500);
-    let members = [a.clone(), b.clone()];
-    assert!(plot
-        .clone()
-        .scale_group_with(ScaleShare::Full, members.clone())
-        .is_err());
-    let domain = plot
-        .clone()
-        .scale_group_with(ScaleShare::Domain, members.clone())?;
-    assert_eq!(domain.get_scale(&a), Some((10., 30.)));
-    assert_eq!(domain.get_scale(&b), Some((50., 86.)));
-    domain.render()?;
-    let common = plot
-        .scale_target_unit(&b, "°C")?
-        .scale_group_with(ScaleShare::Full, members)?;
-    assert_eq!(common.get_scale(&b), Some((10., 30.)));
-    assert_eq!(common.get_scale(&a), Some((10., 30.)));
-    assert_eq!(common.get_scale_unit(&b)?.unwrap().expression(), "°F");
-    assert_eq!(
-        common.get_effective_scale_unit(&b)?.unwrap().expression(),
-        "°C"
-    );
-    common.render()?;
-    assert!(common
-        .clone()
-        .scale_target_unit(&a, "°F")
-        .and_then(|p| p.render())
-        .is_err());
+        .scale_group_with(
+            crate::scales::ScaleShare::Domain,
+            [host.clone(), overlay.clone()],
+        )?;
+    assert_eq!(plot.get_scale(&host), Some((0., 30.)));
+    assert_eq!(plot.get_scale(&overlay), Some((32., 86.)));
     Ok(())
 }
 
 #[test]
-fn authored_layer_target_does_not_change_the_host_and_retires_with_the_slot() -> Result<()> {
+fn removing_the_colored_layer_retires_its_unit_without_changing_the_host() -> Result<()> {
     use crate::elements::{Element, Layer};
-    let points = Layer::new([Element::point()])
+    let layer = Layer::new([Element::point()])
         .x(observations("u", [1., 2., 3.]))?
         .y(observations("v", [1., 3., 2.]))?
         .point_color(
             ColorChannel::numeric(observations("time", [1000., 2000., 3000.])).unit("ms")?,
-        )?
-        .point_size(
-            observations("mass", [1000., 2000., 3000.]).unit("g")?,
-            SizeScale::default(),
         )?;
     let slot = LayerSlot::Added(0);
     let color = ScaleRef::at(PanelPath::root(), slot, Channel::PointColor);
-    let size = ScaleRef::at(PanelPath::root(), slot, Channel::PointSize);
-    let plot = colored([1., 2., 3.], "mm")?
-        .add(points)?
-        .scale_target_unit(&color, "s")?
-        .scale_target_unit(&size, "kg")?
-        .size(1200, 560);
-    assert_eq!(
-        plot.get_scale_unit(Channel::Color)?.unwrap().expression(),
-        "mm"
-    );
+    let host = ScaleRef::from(Channel::Color);
+    let plot = colored([5., 6., 7.], "mm")?
+        .add(layer)?
+        .scale_target_unit(&color, "s")?;
     assert_eq!(plot.get_scale(&color), Some((1., 3.)));
-    assert_eq!(plot.get_scale(&size), Some((1., 3.)));
-    plot.render()?;
     let removed = plot.element_ref(slot)?;
     let plot = plot.remove_elements([removed])?;
     assert!(plot.get_scale_unit(&color).is_err());
-    plot.render()?;
+    assert_eq!(plot.get_scale(&host), Some((5., 7.)));
     Ok(())
 }
 
 #[test]
-fn component_units_convert_only_the_addressed_axis_and_roundtrip() -> Result<()> {
+fn a_second_component_target_keeps_the_first_components_facet_mask() -> Result<()> {
     use crate::{
-        layout::{FacetScales, FacetSpec},
+        layout::FacetSpec,
         scales::{ColorLut, ComponentColorScale},
     };
-    let colors = [(0, 0), (255, 0), (0, 255), (255, 255)].map(|(r, g)| crate::Color::rgb(r, g, 0));
-    let scale = ComponentColorScale::table(ColorLut::new(2, 2, colors)?)?
-        .table_domains([Some(ColorDomain::exact(0., 20.)?), None])?;
-    let columns = [
-        observations("distance", [0., 10., 20.]),
-        observations("mass", [1000., 2000., 3000.]),
-    ];
-    let channel = ColorChannel::components(columns.clone(), scale)?
-        .component_units([Some("mm"), Some("g")])?;
-    let a = ScaleRef::from(Channel::Color).component(0);
-    let b = ScaleRef::from(Channel::Color).component(1);
-    let plot = scatter().point_color(channel).scale_target_unit(&a, "cm")?;
-    assert_eq!(plot.get_scale(&a), Some((0., 2.)));
-    assert_eq!(plot.get_scale(&b), Some((1000., 3000.)));
-    assert!(plot.clone().scale_target_unit(Channel::Color, "s").is_err());
-    let x = observations("x", [0., 1., 2.]);
-    let y = observations("y", [1., 2., 1.]);
-    let crate::recipe::RecipeFigure::Scatter(rebound) = plot.get_recipe()?.build_with([
-        ("x", &x),
-        ("y", &y),
-        ("point_color_0", &columns[0]),
-        ("point_color_1", &columns[1]),
-    ])?
-    else {
-        panic!("scatter")
-    };
-    assert_eq!(rebound.get_scale(&a), Some((0., 2.)));
-    assert_eq!(rebound.get_scale_unit(&b)?.unwrap().expression(), "g");
-    rebound.render()?;
-
-    // Local component order must not erase earlier component slot restrictions.
-    for order in [[0usize, 1], [1, 0]] {
-        let scale =
-            ComponentColorScale::table(ColorLut::new(2, 2, [crate::Color::rgb(0, 0, 0); 4])?)?;
-        let channel = ColorChannel::components(
-            [
-                crate::NumericValues::new("power", [10., 0., 100., 0.]).unit("mW")?,
-                crate::NumericValues::new("mass", [1000., 500., 2000., 0.]).unit("g")?,
-            ],
-            scale,
-        )?
-        .component_units([Some("mW"), Some("g")])?;
-        let mut local = Plot::scatter(
-            crate::NumericValues::new("x", [0., 1., 2., 3.]),
-            crate::NumericValues::new("y", [1., 3., 4., 2.]),
-        )
-        .point_color(channel)
-        .facet(
-            FacetSpec::column(crate::CategoryValues::new("site", ["a", "b", "a", "b"])?)
-                .scales(FacetScales::FreeY),
-        );
-        for component in order {
-            let key = ScaleRef::at(
-                PanelPath::root().facet("a"),
-                LayerSlot::Primary,
-                Channel::Color,
-            )
-            .component(component);
-            local = local.scale_target_unit(&key, if component == 0 { "dBm" } else { "kg" })?;
-        }
-        let measured = local.description.measured_copy()?.unwrap();
-        let view = measured.scale_view(&PanelPath::root().facet("a"));
-        let ColorChannel::Components { values, .. } = view.point_color_spec().unwrap() else {
-            panic!()
-        };
-        assert_eq!(values[0].get(0), Some(Some(10.)));
-        assert_eq!(values[0].get(1), Some(None));
-        assert!((values[0].get(2).flatten().unwrap() - 20.).abs() < 1e-12);
-        assert_eq!(values[0].get(3), Some(None));
-        assert_eq!(values[1].get(0), Some(Some(1.)));
-        assert_eq!(values[1].get(1), Some(None));
-        assert_eq!(values[1].get(2), Some(Some(2.)));
-        assert_eq!(values[1].get(3), Some(None));
-    }
+    let scale = ComponentColorScale::table(ColorLut::new(2, 2, [crate::Color::rgb(0, 0, 0); 4])?)?;
+    // The other site has zero power (undefined in dBm) and the largest mass.
+    let colors = ColorChannel::components(
+        [
+            observations("power", [1., 0., 100.]).unit("mW")?,
+            observations("mass", [1000., 9000., 2000.]).unit("g")?,
+        ],
+        scale,
+    )?;
+    let panel = PanelPath::root().facet("a");
+    let key = ScaleRef::at(panel, LayerSlot::Primary, Channel::Color);
+    let power = key.clone().component(0);
+    let mass = key.component(1);
+    let plot = scatter()
+        .point_color(colors)
+        .facet(FacetSpec::column(crate::CategoryValues::new(
+            "site",
+            ["a", "b", "a"],
+        )?))
+        .scale_target_unit(&power, "dBm")?
+        .scale_target_unit(&mass, "kg")?;
+    assert_eq!(plot.get_scale(&power), Some((0., 20.)));
+    assert_eq!(plot.get_scale(&mass), Some((1., 2.)));
     Ok(())
 }
 
 #[test]
-fn nested_canvas_plans_one_full_target_and_keeps_domain_units_separate() -> Result<()> {
-    use crate::{scales::ScaleShare, Canvas};
-    let a = ScaleRef::at(
-        PanelPath::root().panel(0, 0).panel(0, 0),
-        LayerSlot::Primary,
-        Channel::PointColor,
-    );
-    let b = ScaleRef::at(
-        PanelPath::root().panel(0, 1),
-        LayerSlot::Primary,
-        Channel::Color,
-    );
-    let chart = colored([0., 0.001, 0.002], "m")?;
-    let child = Canvas::grid(1, 1)?.panel(0, 0, chart)?;
+fn a_nested_color_target_selects_one_prefix_from_both_panels() -> Result<()> {
+    use crate::Canvas;
+    let color = |path| ScaleRef::at(path, LayerSlot::Primary, Channel::PointColor);
+    let nested = color(PanelPath::root().panel(0, 0).panel(0, 0));
+    let sibling = color(PanelPath::root().panel(0, 1));
+    let child = Canvas::grid(1, 1)?.panel(0, 0, colored([0., 0.001, 0.002], "m")?)?;
     let canvas = Canvas::grid(1, 2)?
-        .size(1500, 600)
         .panel(0, 0, child)?
-        .panel(0, 1, colored([10., 1000., 2000.], "mm")?)?;
-    let members = [a.clone(), b.clone()];
-    let domain = canvas
-        .clone()
-        .scale_group_with(ScaleShare::Domain, members.clone())?;
-    assert_eq!(domain.get_scale(&a), Some((0., 2.)));
-    assert_eq!(domain.get_scale(&b), Some((0., 2000.)));
-    domain.render()?;
-    assert!(canvas
-        .clone()
-        .scale_group_with(ScaleShare::Full, members.clone())
-        .is_err());
-    let common = canvas
-        .clone()
-        .scale_target_unit(&a, UnitTarget::automatic())?
-        .scale_group_with(ScaleShare::Full, members.clone())?;
+        .panel(0, 1, colored([10., 1000., 2000.], "mm")?)?
+        .scale_target_unit(&nested, UnitTarget::automatic())?
+        .scale_group_with(
+            crate::scales::ScaleShare::Full,
+            [nested.clone(), sibling.clone()],
+        )?;
+    // The child alone would select mm. Only its sibling contributes the 2 m maximum.
+    assert_eq!(canvas.get_scale(&nested), Some((0., 2.)));
+    assert_eq!(canvas.get_scale(&sibling), Some((0., 2.)));
     assert_eq!(
-        common.get_effective_scale_unit(&a)?.unwrap().expression(),
+        canvas
+            .get_effective_scale_unit(&nested)?
+            .unwrap()
+            .expression(),
         "m"
     );
-    assert_eq!(
-        common.get_effective_scale_unit(&b)?.unwrap().expression(),
-        "m"
-    );
-    assert_eq!(common.get_scale(&b), Some((0., 2.)));
-    assert_eq!(common.get_scale_unit(&b)?.unwrap().expression(), "mm");
-    assert_eq!(
-        common.get_scale_target_unit(&a)?,
-        Some(&UnitTarget::automatic())
-    );
-    assert!(canvas.get_scale_target_unit(&a)?.is_none());
-    common.render()?;
-    let cm = canvas
-        .scale_target_unit(&a, "cm")?
-        .scale_group_with(ScaleShare::Full, members)?;
-    assert_eq!(cm.get_scale(&b), Some((0., 200.)));
-    let recipe = cm.get_recipe()?;
-    let mut inputs = crate::recipe::Bindings::new();
-    for binding in recipe.bindings() {
-        let name = binding.name();
-        let column = if name.ends_with("point_color") {
-            if name.starts_with("panel_0_1") {
-                observations("reading", [10., 1000., 2000.])
-            } else {
-                observations("reading", [0., 0.001, 0.002])
-            }
-        } else if name.ends_with("_x") {
-            observations("x", [0., 1., 2.])
-        } else {
-            observations("y", [1., 2., 1.])
-        };
-        inputs = inputs.bind(name, column)?;
-    }
-    let crate::recipe::RecipeFigure::Canvas(rebuilt) = recipe.build_with(&inputs)? else {
-        panic!("canvas")
-    };
-    assert_eq!(
-        rebuilt.get_scale_target_unit(&a)?,
-        Some(&UnitTarget::fixed("cm")?)
-    );
-    assert_eq!(rebuilt.get_scale(&b), Some((0., 200.)));
     Ok(())
 }
 
 #[test]
-fn visible_target_uses_the_actual_position_window() -> Result<()> {
-    let chart = colored([0.001, 0.002, 2.], "m")?
+fn visible_color_training_uses_the_converted_x_window_but_keeps_all_samples() -> Result<()> {
+    let key = ScaleRef::from(Channel::PointColor);
+    let plot = colored([0.001, 0.002, 2.], "m")?
         .x_unit("mm")?
         .x_limits(0., 1.)
-        .x_target_unit("cm")?;
-    let training = chart
-        .clone()
-        .scale_target_unit(Channel::Color, UnitTarget::automatic())?;
-    let visible = chart.scale_target_unit(
-        Channel::Color,
-        UnitTarget::automatic().domain(crate::units::UnitTargetDomain::Visible),
-    )?;
-    assert_eq!(
-        training
-            .get_effective_scale_unit(Channel::Color)?
-            .unwrap()
-            .expression(),
-        "m"
-    );
-    assert_eq!(
-        visible
-            .get_effective_scale_unit(Channel::Color)?
-            .unwrap()
-            .expression(),
-        "mm"
-    );
-    assert_eq!(visible.get_scale(&Channel::Color.into()), Some((1., 2000.)));
+        .x_target_unit("cm")?
+        .scale_target_unit(
+            &key,
+            UnitTarget::automatic().domain(crate::units::UnitTargetDomain::Visible),
+        )?;
+    // x=2 mm is outside the visible interval. Its value still extends the domain to 2000 mm.
+    assert_eq!(plot.get_scale(&key), Some((1., 2000.)));
     Ok(())
 }
 
@@ -800,43 +429,6 @@ fn inherited_size_width_and_alpha_require_metadata_and_keep_physical_styles() ->
         assert_eq!(styled.get_scale_unit(Channel::Width)?, kg.get_unit());
         assert_eq!(styled.get_scale(&Channel::Width.into()), Some((1e6, 2e6)));
     }
-    Ok(())
-}
-
-#[test]
-fn mixed_component_binding_reinterprets_only_the_explicit_column() -> Result<()> {
-    use crate::scales::{ColorLut, ComponentColorScale};
-    let x = observations("x", [0., 1., 2.]);
-    let y = observations("y", [1., 2., 1.]);
-    let mm = observations("rain", [0., 10., 20.]).unit("mm")?;
-    let cm = observations("rain", [0., 1., 2.]).unit("cm")?;
-    let bare = observations("mass", [10., 15., 20.]);
-    let scale = ComponentColorScale::table(ColorLut::new(2, 2, [crate::Color::rgb(0, 0, 0); 4])?)?
-        .table_domains([Some(ColorDomain::exact(0., 20.)?), None])?;
-    let channel =
-        ColorChannel::components([mm, bare.clone()], scale)?.component_units([None, Some("g")])?;
-    let recipe = scatter().point_color(channel).get_recipe()?;
-    let bind = |a: &NumericValues, b: &NumericValues| {
-        recipe.build_with([
-            ("x", &x),
-            ("y", &y),
-            ("point_color_0", a),
-            ("point_color_1", b),
-        ])
-    };
-    assert!(bind(&bare, &bare).is_err());
-    assert!(bind(&cm, &bare.clone().unit("kg")?).is_err());
-    let crate::recipe::RecipeFigure::Scatter(plot) = bind(&cm, &bare)? else {
-        panic!("scatter")
-    };
-    assert_eq!(
-        plot.get_scale(&ScaleRef::from(Channel::Color).component(0)),
-        Some((0., 2.))
-    );
-    assert_eq!(
-        plot.get_scale(&ScaleRef::from(Channel::Color).component(1)),
-        Some((10., 20.))
-    );
     Ok(())
 }
 

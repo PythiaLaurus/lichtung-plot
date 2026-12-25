@@ -242,7 +242,9 @@ impl NativePositions {
                 resolve_bar_width_override(chart).unwrap_or(1.)
             }
             crate::plots::PlotKind::Boxplot
+            | crate::plots::PlotKind::Boxenplot
             | crate::plots::PlotKind::Violin
+            | crate::plots::PlotKind::Ridgeline
             | crate::plots::PlotKind::Raincloud => [ElementRole::ViolinBody, ElementRole::BoxBody]
                 .into_iter()
                 .filter_map(|role| resolve_body_width_override(chart, role))
@@ -288,8 +290,13 @@ impl NativePositions {
                 }
             }
         }
+        let upper_pad = if chart.kind() == crate::plots::PlotKind::Ridgeline {
+            (chart.ridgeline_spec().peak_height() * 1.05 * slots.step).max(half)
+        } else {
+            half
+        };
         let mut lower = slots.scale.inverse(lo - half)?;
-        let mut upper = slots.scale.inverse(hi + half)?;
+        let mut upper = slots.scale.inverse(hi + upper_pad)?;
         if let Some(frame) = frame {
             let (min, max) = frame.display_extent()?;
             lower = lower.min(min);

@@ -125,28 +125,109 @@ impl AuthoredAxisSpec {
     }
 }
 
+// Optional summary columns may be the only ones with an authored unit.
+fn summary_measurement<'a>(
+    median: &'a NumericValues,
+    columns: impl IntoIterator<Item = &'a NumericValues>,
+    outliers: Option<&'a crate::data::GroupedObservations>,
+) -> &'a NumericValues {
+    std::iter::once(median)
+        .chain(columns)
+        .chain(outliers.map(crate::data::GroupedObservations::values))
+        .find(|c| c.get_unit().is_some())
+        .unwrap_or(median)
+}
+
+impl crate::plots::BoxSummary {
+    fn measurement(&self) -> &NumericValues {
+        let columns = [self.q1(), self.q3(), self.low(), self.high()]
+            .into_iter()
+            .chain(self.get_means())
+            .chain(
+                [self.get_notches(), self.get_fences()]
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|b| [b.lower(), b.upper()]),
+            );
+        summary_measurement(self.median(), columns, self.get_outliers())
+    }
+}
+
+impl crate::plots::LetterValues {
+    fn measurement(&self) -> &NumericValues {
+        let layers = self.get_layers();
+        summary_measurement(
+            self.get_centers().median(),
+            [layers.lower(), layers.upper()],
+            self.get_outliers(),
+        )
+    }
+}
+
 impl PlotInput {
     /// Primary measured column in producer order. Derived axes (e.g. density)
     /// have no observed column and obtain their units from the producer.
     fn measurements(&self) -> [Option<&NumericValues>; 2] {
+        use crate::coordinates::Orientation::{Horizontal, Vertical};
         use PlotInput as P;
         match self {
             P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
-            P::Scatter { x, y }
+            P::Area { x, value } | P::SummaryLine { x, value, .. } | P::Step { x, y: value } => {
+                [x.as_numeric(), Some(value)]
+            }
+            P::Ribbon {
+                x, lower, upper, ..
+            }
+            | P::FillBetween {
+                x,
+                first: lower,
+                second: upper,
+                ..
+            } => {
+                let response = lower.get_unit().map_or(upper, |_| lower);
+                [x.as_numeric(), Some(response)]
+            }
+            P::Scatter { x, y, .. }
+            | P::Errorbar { x, y, .. }
             | P::Line { x, y }
             | P::LinePath { x, y, .. }
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
-            P::Step { x, y } => [x.as_numeric(), Some(y)],
             P::Stairs { edges, values, .. } => [edges.as_numeric(), Some(values)],
             P::Stem {
                 position,
                 value,
                 orientation,
             } => match orientation {
-                crate::coordinates::Orientation::Vertical => [position.as_numeric(), Some(value)],
-                crate::coordinates::Orientation::Horizontal => [Some(value), position.as_numeric()],
+                Vertical => [position.as_numeric(), Some(value)],
+                Horizontal => [Some(value), position.as_numeric()],
             },
-            P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
+            P::Rugplot { values, side } => {
+                let mut axes = [None, None];
+                axes[crate::plots::rugplot::value_axis_index(*side)] = values.as_numeric();
+                axes
+            }
+            P::Strip {
+                value, orientation, ..
+            } => match orientation {
+                Vertical => [None, Some(value)],
+                Horizontal => [Some(value), None],
+            },
+            P::Eventplot {
+                times,
+                line_offsets,
+                orientation,
+                ..
+            } => {
+                let off = line_offsets
+                    .as_ref()
+                    .and_then(crate::input::AxisValues::as_numeric);
+                match orientation {
+                    Horizontal => [times.as_numeric(), off],
+                    Vertical => [off, times.as_numeric()],
+                }
+            }
+            P::Dotplot(input) => [Some(input.measurement()), None],
+            P::Timeline { .. } => [0, 1].map(|side| self.timeline_axis(side)?.as_numeric()),
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }
@@ -160,6 +241,7 @@ impl PlotInput {
             }
             | P::Dumbbell { left: values, .. }
             | P::Beeswarm { value: values, .. }
+            | P::Ridgeline { value: values, .. }
             | P::StackedHorizontalBar { value: values, .. } => [Some(values), None],
             P::Waterfall { input } => [Some(input.numeric()), None],
             P::Coefficient { input, .. } => [Some(input.values()), None],
@@ -168,13 +250,22 @@ impl PlotInput {
             P::Qq { values }
             | P::StackedBar { value: values, .. }
             | P::Boxplot { value: values, .. }
+            | P::Boxenplot { value: values, .. }
             | P::Violin { value: values, .. }
             | P::Interaction {
                 estimate: values, ..
             } => [None, Some(values)],
+            P::BoxplotSummary { summary, .. } => [None, Some(summary.measurement())],
+            P::BoxenplotSummary { summary, .. } => [None, Some(summary.measurement())],
             P::ViolinCurves { profiles, .. } => [None, Some(profiles.coordinate())],
+            P::RidgelineCurves { profiles, .. } => [Some(profiles.coordinate()), None],
             P::Raincloud { input } => [None, Some(input.measurement())],
-            P::Drawing | P::Matrix { .. } | P::Table(_) | P::Heatmap { .. } => [None, None],
+            P::Drawing
+            | P::Matrix { .. }
+            | P::Table(_)
+            | P::Heatmap { .. }
+            | P::LineFunction(_)
+            | P::LinePathFunction(_) => [None, None],
         }
     }
 }
@@ -228,10 +319,28 @@ impl PlotDescription {
     }
 
     fn input_measurement(&self, side: usize) -> Option<&NumericValues> {
+        if let PlotInput::Dotplot(input) = self.input_ref() {
+            let pair = match self.payload.dotplot.orientation {
+                crate::coordinates::Orientation::Horizontal => [Some(input.measurement()), None],
+                crate::coordinates::Orientation::Vertical => [None, Some(input.measurement())],
+            };
+            return self.payload.axis_order.pair(pair)[side];
+        }
         if let PlotInput::Stairs { edges, values, .. } = self.input_ref() {
             let pair = match self.payload.stairs_orientation {
                 crate::coordinates::Orientation::Vertical => [edges.as_numeric(), Some(values)],
                 crate::coordinates::Orientation::Horizontal => [Some(values), edges.as_numeric()],
+            };
+            return self.payload.axis_order.pair(pair)[side];
+        }
+        if matches!(
+            self.input_ref(),
+            PlotInput::Area { .. } | PlotInput::Ribbon { .. } | PlotInput::FillBetween { .. }
+        ) {
+            let [pred, resp] = self.input_ref().measurements();
+            let pair = match self.payload.fill_orientation {
+                crate::coordinates::Orientation::Vertical => [pred, resp],
+                crate::coordinates::Orientation::Horizontal => [resp, pred],
             };
             return self.payload.axis_order.pair(pair)[side];
         }
@@ -291,6 +400,15 @@ impl PlotDescription {
             })
             .or_else(|| self.input_measurement(side)?.get_unit())
             .or_else(|| {
+                let logical = self.payload.axis_order.pair([0, 1])[side];
+                if logical == 0 {
+                    self.line_function_input()
+                        .and_then(|input| input.domain.get_unit())
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
                 if self.distribution_height_side() == Some(side) {
                     self.histogram_geometry_input()
                         .map(|g| g.get_bins().bin_height())
@@ -320,6 +438,39 @@ impl PlotDescription {
             )
     }
 
+    pub(crate) fn area_value_side(&self) -> Option<usize> {
+        if self.kind() != crate::plots::PlotKind::Area {
+            return None;
+        }
+        let logical = match self.fill_orientation_spec() {
+            crate::coordinates::Orientation::Vertical => 1,
+            crate::coordinates::Orientation::Horizontal => 0,
+        };
+        Some(self.payload.axis_order.pair([0, 1])[logical])
+    }
+
+    pub(crate) fn area_configuration_unit(&self) -> Option<&Unit> {
+        self.area_value_side()
+            .and_then(|side| self.configuration_unit(side))
+    }
+
+    pub(crate) fn capture_area_baseline_in(&mut self, side: usize, reference: &Unit) {
+        if self.area_value_side() == Some(side) {
+            if let Some(baseline) = &mut self.payload_mut().bar_baseline {
+                baseline.capture_unit(reference);
+            }
+        }
+    }
+
+    pub(crate) fn capture_area_baseline_pending(&mut self) {
+        let Some(side) = self.area_value_side() else {
+            return;
+        };
+        if let Some(reference) = self.configuration_unit(side).cloned() {
+            self.capture_area_baseline_in(side, &reference);
+        }
+    }
+
     pub(super) fn configuration_unit(&self, side: usize) -> Option<&Unit> {
         self.target_unit(side)
             .and_then(UnitTarget::fixed_unit)
@@ -333,6 +484,22 @@ impl PlotDescription {
                 selection.bind_range(unit.as_ref());
             }
         }
+        if self.kind() == crate::plots::PlotKind::Errorbar {
+            let logical = self.payload.axis_order.pair([0, 1])[side];
+            let unit = self.errorbar_axis_source_unit(logical).cloned();
+            if self.payload.axis_interval_selections[logical].is_some() {
+                if let Some(selection) = &mut self.payload_mut().axis_interval_selections[logical] {
+                    selection.bind_range(unit.as_ref());
+                }
+            }
+            if let Some(unit) = unit.as_ref() {
+                if let PlotInput::Errorbar { arms, .. } =
+                    std::sync::Arc::make_mut(&mut self.payload_mut().input)
+                {
+                    arms.bind_scalar_unit_for_axis(logical, Some(unit));
+                }
+            }
+        }
         // The default density reference follows its position target, even
         // when supplied heights retained a different original inverse unit.
         let reference = self
@@ -342,6 +509,7 @@ impl PlotDescription {
             .or_else(|| self.distribution_axis_unit(side).ok().flatten())
             .or_else(|| self.source_unit(side).cloned());
         if let Some(unit) = reference {
+            self.capture_area_baseline_in(side, &unit);
             self.payload_mut().axes[side].capture_pending(&unit);
         }
     }
@@ -369,6 +537,9 @@ impl PlotDescription {
         if self.distribution_height_side() == Some(1 - side) {
             self.capture_axis_config(1 - side);
         }
+        if let Some(unit) = &before {
+            self.capture_area_baseline_in(side, unit);
+        }
         let spec = &mut self.payload_mut().axes[side];
         if let Some(unit) = before {
             spec.capture_pending(&unit);
@@ -387,6 +558,14 @@ impl PlotDescription {
             })
         {
             self.payload_mut().axes[side].units_mut().analysis = None;
+            if self.kind() == crate::plots::PlotKind::Errorbar {
+                let logical = self.payload.axis_order.pair([0, 1])[side];
+                if let PlotInput::Errorbar { arms, .. } =
+                    std::sync::Arc::make_mut(&mut self.payload_mut().input)
+                {
+                    arms.clear_scalar_reference_unit_for_axis(logical);
+                }
+            }
         }
         self.validate_measurement_declaration(side)?;
         self.capture_axis_config(side);
@@ -409,6 +588,14 @@ impl PlotDescription {
         {
             input.validate_declaration(self.payload.axis_order.pair([0, 1])[side], declared)?;
         }
+        if matches!(self.input_ref(), PlotInput::Dotplot(_))
+            && self.input_measurement(side).is_none()
+            && self.declared_input_unit(side).is_some()
+        {
+            return Err(Error::Data(
+                format!("dotplot: the {axis} stack axis has no measured source").into(),
+            ));
+        }
         let column = if self.distribution_height_side() == Some(side) {
             self.histogram_geometry_input()
                 .map(|g| g.get_bins().bin_height())
@@ -416,6 +603,26 @@ impl PlotDescription {
         } else {
             self.input_measurement(side)
         };
+        if let (Some(declared), Some(domain_unit)) = (
+            self.declared_input_unit(side),
+            (self.payload.axis_order.pair([0, 1])[side] == 0)
+                .then(|| {
+                    self.line_function_input()
+                        .and_then(|input| input.domain.get_unit())
+                })
+                .flatten(),
+        ) {
+            if !domain_unit.accepts_declaration(declared) {
+                return Err(Error::Data(
+                    format!(
+                        "{axis} source unit {} conflicts with curve domain unit {}; use {axis}_target_unit to convert",
+                        declared.expression(),
+                        domain_unit.expression()
+                    )
+                    .into(),
+                ));
+            }
+        }
         if let (Some(declared), Some(column)) = (
             self.input_unit(side),
             column.and_then(NumericValues::get_unit),

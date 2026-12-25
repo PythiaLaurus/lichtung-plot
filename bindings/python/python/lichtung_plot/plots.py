@@ -2,7 +2,7 @@
 
 from enum import Enum as _Enum
 
-from .data import WaterfallMeasure
+from .data import BooleanBinding, ErrorArms, IntervalBands, RangeErrors, WaterfallMeasure
 from ._native import (
     BarSpacing,
     Baseline,
@@ -14,6 +14,10 @@ from ._native import (
     WaterfallLabels,
     RaincloudGeometry,
     BoxSummary,
+    LetterLevel,
+    LetterValueCenters,
+    LetterValueLayers,
+    LetterValues,
     DensityProfiles,
     ProfileCounts,
     ProfileMeans,
@@ -21,6 +25,8 @@ from ._native import (
     ProfileQuantiles,
     HistogramBinsData,
     HistogramResult,
+    DotplotResult,
+    QuantileDotResult,
     DensityResult,
     EcdfResult,
     StackplotResult,
@@ -39,13 +45,19 @@ from ._native import (
     PositionOffset,
 )
 from ._owners import (
+    Area,
     Bar,
     Beeswarm,
     Boxplot,
+    Boxenplot,
     Coefficient,
     Density,
+    Dotplot,
     Dumbbell,
     Ecdf,
+    Errorbar,
+    Eventplot,
+    FillBetween,
     Forest,
     Heatmap,
     Histogram,
@@ -60,14 +72,19 @@ from ._owners import (
     Qq,
     Raincloud,
     Regression,
+    Ribbon,
+    Ridgeline,
+    Rugplot,
     Scatter,
     StackedBar,
     StackedHorizontalBar,
     Step,
     Stairs,
     Stem,
+    Strip,
     SummaryLine,
     Table,
+    Timeline,
     Trajectory,
     Violin,
     Waterfall,
@@ -105,16 +122,25 @@ class PlotKind(_Enum):
     HISTOGRAM = "histogram"
     DENSITY = "density"
     ECDF = "ecdf"
+    RUGPLOT = "rugplot"
+    EVENTPLOT = "eventplot"
+    DOTPLOT = "dotplot"
+    TIMELINE = "timeline"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
+    ERRORBAR = "errorbar"
     LINE = "line"
     STEP = "step"
     STAIRS = "stairs"
     SUMMARY_LINE = "summary_line"
     TRAJECTORY = "trajectory"
     STACKPLOT = "stackplot"
+    AREA = "area"
+    RIBBON = "ribbon"
+    FILL_BETWEEN = "fill_between"
     LINE_PATH = "line_path"
     STEM = "stem"
+    STRIP = "strip"
     INTERACTION = "interaction"
     COEFFICIENT = "coefficient"
     FOREST = "forest"
@@ -125,7 +151,9 @@ class PlotKind(_Enum):
     STACKED_BAR = "stacked_bar"
     STACKED_HORIZONTAL_BAR = "stacked_horizontal_bar"
     BOXPLOT = "boxplot"
+    BOXENPLOT = "boxenplot"
     VIOLIN = "violin"
+    RIDGELINE = "ridgeline"
     RAINCLOUD = "raincloud"
     REGRESSION = "regression"
     MARGINAL = "marginal"
@@ -139,8 +167,12 @@ class PlotKind(_Enum):
 __all__ = [
     "BarSpacing",
     "Baseline",
+    "BooleanBinding",
+    "ErrorArms",
+    "Errorbar",
     "GapUnit",
     "MarkWidth",
+    "RangeErrors",
     "WidthUnit",
     "Cell",
     "CellSide",
@@ -152,18 +184,28 @@ __all__ = [
     "PlotKind",
     "RaincloudGeometry",
     "BoxSummary",
+    "LetterLevel",
+    "LetterValueCenters",
+    "LetterValueLayers",
+    "LetterValues",
     "DensityProfiles",
     "ProfileCounts",
     "ProfileMeans",
     "ProfileExtrema",
     "ProfileQuantiles",
+    "Area",
     "Bar",
     "Beeswarm",
+    "Boxenplot",
     "Boxplot",
     "Coefficient",
     "Density",
+    "Dotplot",
+    "DotplotResult",
     "Dumbbell",
     "Ecdf",
+    "Eventplot",
+    "FillBetween",
     "Forest",
     "Heatmap",
     "Histogram",
@@ -177,12 +219,14 @@ __all__ = [
     "StackSpan",
     "Stackplot",
     "ProbabilityPlotResult",
+    "QuantileDotResult",
     "HistogramGeometry",
     "HistogramKde",
     "HistogramRugData",
     "HorizontalBar",
     "Interaction",
     "InteractionStyle",
+    "IntervalBands",
     "Position",
     "PositionContext",
     "PositionItem",
@@ -196,14 +240,19 @@ __all__ = [
     "Qq",
     "Raincloud",
     "Regression",
+    "Ribbon",
+    "Ridgeline",
+    "Rugplot",
     "Scatter",
     "StackedBar",
     "StackedHorizontalBar",
     "Step",
     "Stairs",
     "Stem",
+    "Strip",
     "SummaryLine",
     "Table",
+    "Timeline",
     "Trajectory",
     "Violin",
     "Waterfall",

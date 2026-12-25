@@ -103,14 +103,25 @@ impl CategoricalBinding {
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Errorbar
                 | PlotKind::Scatter
+                | PlotKind::Strip
                 | PlotKind::Histogram
                 | PlotKind::Density
                 | PlotKind::Ecdf
+                | PlotKind::Rugplot
+                | PlotKind::Eventplot
+                | PlotKind::Dotplot
+                | PlotKind::Timeline
                 | PlotKind::Boxplot
+                | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Interaction
                 | PlotKind::Marginal
@@ -120,7 +131,29 @@ impl CategoricalBinding {
         if !supported {
             return None;
         }
-        let local = match source.kind() {
+        let selection = source
+            .categorical_color_scale_spec()
+            .filter(|_| !source.colors_by_sign())
+            .cloned()
+            .map_or(
+                CategoricalColorSource::Theme,
+                CategoricalColorSource::Explicit,
+            );
+        Some(Self {
+            local: Self::local_domain(source),
+            parent: None,
+            field: source.categorical_field(),
+            source: source.color_category_values().cloned(),
+            selection,
+            shared: None,
+            shared_auxiliary_cue: false,
+            shared_order: None,
+            resolved: None,
+        })
+    }
+
+    fn local_domain(source: &PlotDescription) -> CategoricalDomainSource {
+        match source.kind() {
             PlotKind::Bar
             | PlotKind::HorizontalBar
             | PlotKind::StackedBar
@@ -138,18 +171,25 @@ impl CategoricalBinding {
                     },
                 ))
             }
-            PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud
+            PlotKind::Boxplot
+            | PlotKind::Boxenplot
+            | PlotKind::Violin
+            | PlotKind::Ridgeline
+            | PlotKind::Raincloud
                 if source.hue_dimension_key().is_none() =>
             {
                 if source.has_facets()
                     && source.raincloud_geometry_input().is_none()
-                    && source.violin_curves_input().is_none()
+                    && source.boxplot_summary_input().is_none()
+                    && source.boxenplot_summary_input().is_none()
+                    && source.supplied_profiles_input().is_none()
                 {
                     CategoricalDomainSource::DistributionFacetCategories
                 } else {
-                    let side = if source.kind() == PlotKind::Violin
-                        && source.violin_orientation()
-                            == crate::coordinates::Orientation::Horizontal
+                    let side = if source.kind() == PlotKind::Ridgeline
+                        || (source.kind() == PlotKind::Violin
+                            && source.violin_orientation()
+                                == crate::coordinates::Orientation::Horizontal)
                     {
                         crate::layout::AxisSide::Left
                     } else {
@@ -159,26 +199,7 @@ impl CategoricalBinding {
                 }
             }
             _ => CategoricalDomainSource::Observed,
-        };
-        let selection = source
-            .categorical_color_scale_spec()
-            .filter(|_| !source.colors_by_sign())
-            .cloned()
-            .map_or(
-                CategoricalColorSource::Theme,
-                CategoricalColorSource::Explicit,
-            );
-        Some(Self {
-            local,
-            parent: None,
-            field: source.categorical_field(),
-            source: source.color_category_values().cloned(),
-            selection,
-            shared: None,
-            shared_auxiliary_cue: false,
-            shared_order: None,
-            resolved: None,
-        })
+        }
     }
 
     pub(crate) fn install_shared(
@@ -446,9 +467,11 @@ fn should_prepare_binding(panel: &PlotRegistrationBuild<'_>, binding: &Categoric
             !matches!(
                 family,
                 PreparedFamily::Scatter(_)
+                    | PreparedFamily::Strip(_)
                     | PreparedFamily::Histogram(_)
                     | PreparedFamily::Density(_)
                     | PreparedFamily::Ecdf(_)
+                    | PreparedFamily::Dotplot(_)
                     | PreparedFamily::SummaryLine(_)
                     | PreparedFamily::Interaction(_)
             )
@@ -483,9 +506,10 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
             CategoricalDomainSource::DistributionFacetCategories
         ) {
             let cat_axis = usize::from(
-                panel.source.kind() == PlotKind::Violin
-                    && panel.source.violin_orientation()
-                        == crate::coordinates::Orientation::Horizontal,
+                panel.source.kind() == PlotKind::Ridgeline
+                    || (panel.source.kind() == PlotKind::Violin
+                        && panel.source.violin_orientation()
+                            == crate::coordinates::Orientation::Horizontal),
             );
             let categories = &axes
                 .groups(cat_axis)
@@ -501,7 +525,7 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
     }
     let mut values = Vec::new();
     match panel.family.as_ref() {
-        Some(PreparedFamily::Scatter(marks)) => {
+        Some(PreparedFamily::Scatter(marks) | PreparedFamily::Strip(marks)) => {
             values.extend(marks.hue_levels().map(str::to_owned));
         }
         Some(PreparedFamily::Histogram(marks)) => {
@@ -512,6 +536,9 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
         }
         Some(PreparedFamily::Ecdf(marks)) => {
             values.extend(marks.hue_levels().map(str::to_owned));
+        }
+        Some(PreparedFamily::Dotplot(marks)) => {
+            values.extend(marks.hue_levels().into_iter().map(str::to_owned));
         }
         Some(PreparedFamily::SummaryLine(marks)) => {
             values.extend(marks.hue_levels().map(str::to_owned));
@@ -698,8 +725,10 @@ fn primary_category_rows<'a>(panel: &'a PlotRegistrationBuild<'_>) -> CategoryRo
 /// Categorical point colors use the same role alpha as hue. Do not train
 /// on row-dependent alpha, data-sized marks, or exact style edits.
 fn automatic_point_alpha(panel: &PlotRegistrationBuild<'_>) -> Option<f64> {
-    if !matches!(panel.family, Some(PreparedFamily::Scatter(_)))
-        || panel.source.point_size_spec().is_some()
+    if !matches!(
+        panel.family,
+        Some(PreparedFamily::Scatter(_) | PreparedFamily::Strip(_))
+    ) || panel.source.point_size_spec().is_some()
         || crate::elements::ops::has_any_primary_overrides(panel.source)
     {
         return None;
@@ -966,7 +995,7 @@ fn desc_hue_usage(
     use crate::alpha::AlphaTarget;
 
     match chart.kind() {
-        PlotKind::Scatter => {
+        PlotKind::Scatter | PlotKind::Strip => {
             if chart.point_size_spec().is_some() {
                 return None;
             }
@@ -1093,7 +1122,9 @@ fn primary_member_conditions(
         Some(ColorChannel::Categorical(_))
     ) && channel == ScaleChannel::PointColor
     {
-        if host_plot.kind() != PlotKind::Scatter || host_plot.point_size_spec().is_some() {
+        if !matches!(host_plot.kind(), PlotKind::Scatter | PlotKind::Strip)
+            || host_plot.point_size_spec().is_some()
+        {
             return None;
         }
         let role = layer_theme
@@ -1307,6 +1338,7 @@ fn hue_usage(panel: &PlotRegistrationBuild<'_>) -> Option<CategoricalUse> {
             marks,
         } => Some(marks.complete_band()),
         PreparedFamily::Scatter(_)
+        | PreparedFamily::Strip(_)
         | PreparedFamily::Bars {
             mode: BarMode::Grouped | BarMode::Stacked,
             ..
@@ -1556,7 +1588,7 @@ pub(crate) fn scatter_auxiliary_shape_allowed(
     chart: &PlotDescription,
     theme: &ResolvedTheme,
 ) -> bool {
-    chart.kind() == PlotKind::Scatter
+    matches!(chart.kind(), PlotKind::Scatter | PlotKind::Strip)
         && chart.point_size_spec().is_none()
         && chart.point_shape_override_spec().is_none()
         && chart.group_col().is_none()

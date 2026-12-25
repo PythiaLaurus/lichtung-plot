@@ -59,7 +59,11 @@ arguments!(TrajectoryArgs {
     x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, group: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>,
 });
+arguments!(CoordinatePairArgs {
+    x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, hue: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(LinePathArgs {
+    series: &'a Bound<'py, PyAny>,
     x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, group: Option<&'a Bound<'py, PyAny>>,
     hue: Option<&'a Bound<'py, PyAny>>,
 });
@@ -86,6 +90,94 @@ arguments!(StemArgs {
     position: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
 });
+arguments!(AreaArgs {
+    x: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
+});
+#[derive(Clone, Copy)]
+pub(crate) struct RibbonArgs<'a, 'py> {
+    pub(crate) x: &'a Bound<'py, PyAny>,
+    pub(crate) lower: &'a Bound<'py, PyAny>,
+    pub(crate) upper: &'a Bound<'py, PyAny>,
+    pub(crate) where_: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
+#[derive(Clone)]
+pub(crate) struct FillBetweenArgs<'a, 'py> {
+    pub(crate) x: &'a Bound<'py, PyAny>,
+    pub(crate) first: &'a Bound<'py, PyAny>,
+    pub(crate) second: &'a Bound<'py, PyAny>,
+    pub(crate) condition: Option<core::plots::FillCondition>,
+    pub(crate) where_: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct ErrorbarArgs<'a, 'py> {
+    pub(crate) x: &'a Bound<'py, PyAny>,
+    pub(crate) y: &'a Bound<'py, PyAny>,
+    pub(crate) arms: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) xerr: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_minus: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_plus: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_lower: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_upper: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_lower_only: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_upper_only: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) x_error_unit: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) yerr: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_minus: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_plus: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_lower: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_upper: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_lower_only: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_upper_only: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) y_error_unit: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
+arguments!(StripArgs {
+    category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
+});
+arguments!(RugplotArgs {
+    value: &'a Bound<'py, PyAny>,
+    hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
+});
+#[derive(Clone, Copy)]
+pub(crate) struct EventplotArgs<'a, 'py> {
+    pub(crate) time: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) lane: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) event_sets: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) line_offsets: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) line_lengths: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct DotplotArgs<'a, 'py> {
+    pub(crate) value: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) centers: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) edges: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) counts: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) quantile_values: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) quantile_probabilities: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct TimelineArgs<'a, 'py> {
+    pub(crate) start: &'a Bound<'py, PyAny>,
+    pub(crate) end: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) duration: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) lane: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) lane_lower: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) lane_height: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) overlap: core::plots::TimelineOverlap,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -153,6 +245,27 @@ arguments!(BoxplotArgs {
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool,
     numeric_only: bool, unset: &'a Bound<'py, PyAny>,
 });
+arguments!(BoxplotSummaryArgs {
+    category: &'a Bound<'py, PyAny>,
+    q1: &'a Bound<'py, PyAny>, median: &'a Bound<'py, PyAny>, q3: &'a Bound<'py, PyAny>,
+    low: &'a Bound<'py, PyAny>, high: &'a Bound<'py, PyAny>,
+    series: Option<&'a Bound<'py, PyAny>>,
+    mean: Option<&'a Bound<'py, PyAny>>,
+    notch_lower: Option<&'a Bound<'py, PyAny>>, notch_upper: Option<&'a Bound<'py, PyAny>>,
+    lower_fence: Option<&'a Bound<'py, PyAny>>, upper_fence: Option<&'a Bound<'py, PyAny>>,
+});
+arguments!(BoxenplotArgs {
+    category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool,
+    numeric_only: bool, unset: &'a Bound<'py, PyAny>,
+});
+arguments!(BoxenplotSummaryArgs {
+    category: &'a Bound<'py, PyAny>,
+    level: &'a Bound<'py, PyAny>,
+    lower: &'a Bound<'py, PyAny>,
+    upper: &'a Bound<'py, PyAny>,
+    median: &'a Bound<'py, PyAny>,
+});
 arguments!(ViolinArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool,
@@ -161,6 +274,10 @@ arguments!(ViolinArgs {
 arguments!(ViolinCurvesArgs {
     category: &'a Bound<'py, PyAny>, coordinate: &'a Bound<'py, PyAny>,
     density: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
+});
+arguments!(RidgelineArgs {
+    category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    series: Option<&'a Bound<'py, PyAny>>,
 });
 arguments!(RaincloudArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
@@ -360,12 +477,1039 @@ macro_rules! record {
 record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(value), (hue => initial_hue, group => initial_group));
 record!(density_curve, DensityCurveArgs, Density, curve, (x: numeric, density: numeric), (), Plot::density_curve(x, density), (hue => initial_hue, group => initial_group));
 record!(ecdf, EcdfArgs, Ecdf, new, (samples: numeric), (), Plot::ecdf(samples), (hue => initial_hue, group => initial_group));
+record!(rugplot, RugplotArgs, Rugplot, new, (value: axis), (), Plot::rugplot(value), (hue => initial_hue, group => initial_group));
+record!(area, AreaArgs, Area, new, (x: axis, value: numeric), (), Plot::area(x, value), (hue => initial_hue, group => initial_group));
+
+fn bind_where_mask(
+    roots: &mut InputRoots,
+    value: &Bound<'_, PyAny>,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::BooleanValues> {
+    if let Ok(native) = value.extract::<PyRef<'_, crate::values::data::PyBooleanValues>>() {
+        return Ok(native.native.clone());
+    }
+    super::channels::Booleans::prepare_for(roots, value, true, "where", "where", aliases)?.native()
+}
+
+pub(crate) fn ribbon(
+    data: Option<&Bound<'_, PyAny>>,
+    args: RibbonArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Ribbon>> {
+    required(&[("x", args.x), ("lower", args.lower), ("upper", args.upper)])?;
+    let native = native_call(data, &[args.x, args.lower, args.upper])?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &[args.x, args.lower, args.upper])?;
+    let mut aliases = Vec::new();
+    let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+    let lower = bind_role!(
+        source.as_ref(),
+        args.lower,
+        &mut roots,
+        &mut aliases,
+        lower,
+        numeric
+    )?;
+    let upper = bind_role!(
+        source.as_ref(),
+        args.upper,
+        &mut roots,
+        &mut aliases,
+        upper,
+        numeric
+    )?;
+    let mut config = if native {
+        Config {
+            native: Plot::ribbon(x, lower, upper),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::Ribbon::new(x, lower, upper).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::Ribbon::new(x, lower, upper).map_err(super::nd_error)?)
+    };
+    if let Some(mask_arg) = args.where_ {
+        let mask = bind_where_mask(&mut roots, mask_arg, &mut aliases)?;
+        config.native = config.native.where_true(mask);
+    }
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+pub(crate) fn fill_between(
+    data: Option<&Bound<'_, PyAny>>,
+    args: FillBetweenArgs<'_, '_>,
+) -> PyResult<Prepared<kind::FillBetween>> {
+    if args.condition.is_some() && args.where_.is_some() {
+        return Err(crate::data_error(
+            "fill_between: choose either condition or where, not both",
+        ));
+    }
+    required(&[
+        ("x", args.x),
+        ("first", args.first),
+        ("second", args.second),
+    ])?;
+    let native = native_call(data, &[args.x, args.first, args.second])?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &[args.x, args.first, args.second])?;
+    let mut aliases = Vec::new();
+    let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+    let first = bind_role!(
+        source.as_ref(),
+        args.first,
+        &mut roots,
+        &mut aliases,
+        first,
+        numeric
+    )?;
+    let second = bind_role!(
+        source.as_ref(),
+        args.second,
+        &mut roots,
+        &mut aliases,
+        second,
+        numeric
+    )?;
+    let mut config = if native {
+        Config {
+            native: Plot::fill_between(x, first, second),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::FillBetween::new(x, first, second).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::FillBetween::new(x, first, second).map_err(super::nd_error)?)
+    };
+    if let Some(cond) = args.condition {
+        config.native = config.native.condition(cond);
+    } else if let Some(mask_arg) = args.where_ {
+        let mask = bind_where_mask(&mut roots, mask_arg, &mut aliases)?;
+        config.native = config.native.where_true(mask);
+    }
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+pub(crate) fn ribbon_where(
+    config: &Config<kind::Ribbon>,
+    roots: &InputRoots,
+    mask: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Ribbon>> {
+    let mut staged = roots.stage(mask.py())?;
+    let mut aliases = Vec::new();
+    let values = bind_where_mask(&mut staged, mask, &mut aliases)?;
+    let mut next = config.clone();
+    next.native = next.native.where_true(values);
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn fill_between_where(
+    config: &Config<kind::FillBetween>,
+    roots: &InputRoots,
+    mask: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::FillBetween>> {
+    let mut staged = roots.stage(mask.py())?;
+    let mut aliases = Vec::new();
+    let values = bind_where_mask(&mut staged, mask, &mut aliases)?;
+    let mut next = config.clone();
+    next.native = next.native.where_true(values);
+    Ok(finish(next, staged, aliases))
+}
+
+fn bind_event_set_times(
+    table: Option<&Source<'_>>,
+    times: &Bound<'_, PyAny>,
+    local: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::data::AxisValues> {
+    if table.is_none()
+        && (times.is_instance_of::<pyo3::types::PyList>()
+            || times.is_instance_of::<pyo3::types::PyTuple>())
+        && times.len()? == 0
+    {
+        return Ok(core::data::AxisValues::Numeric(core::NumericValues::new(
+            "time",
+            Vec::<f64>::new(),
+        )));
+    }
+    bind_role!(table, times, local, aliases, time, axis)
+}
+
+fn bind_event_sets<'py>(
+    sets: &Bound<'py, PyAny>,
+    inputs: &mut KeyedBindings<'py>,
+) -> PyResult<Vec<(core::data::RawKey, core::data::AxisValues)>> {
+    let items = sets
+        .hasattr("items")?
+        .then(|| sets.call_method0("items"))
+        .transpose()?;
+    inputs.bind(
+        items.as_ref().unwrap_or(sets),
+        "event_sets",
+        bind_event_set_times,
+    )
+}
+
+pub(crate) fn eventplot(
+    data: Option<&Bound<'_, PyAny>>,
+    args: EventplotArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let EventplotArgs {
+        time,
+        lane,
+        event_sets,
+        line_offsets,
+        line_lengths,
+        hue,
+        group,
+    } = args;
+    let mut inputs = KeyedBindings::default();
+    let (table, mut roots) = context(data)?;
+    let mut native = if let Some(sets) = event_sets {
+        if table.is_some() || time.is_some() || lane.is_some() {
+            return Err(PyTypeError::new_err(
+                "event_sets supplies its own data, time, and lanes; do not also pass data, time, or lane",
+            ));
+        }
+        Plot::eventplot_sets(bind_event_sets(sets, &mut inputs)?).map_err(crate::native_error)?
+    } else {
+        let time = time.ok_or_else(|| {
+            PyTypeError::new_err("eventplot requires either time=... or event_sets=...")
+        })?;
+        let times = bind_role!(
+            table.as_ref(),
+            time,
+            &mut roots,
+            &mut inputs.aliases,
+            time,
+            axis
+        )?;
+        let mut plot = Plot::eventplot(times);
+        if let Some(lane) = lane {
+            let lanes = bind_role!(
+                table.as_ref(),
+                lane,
+                &mut roots,
+                &mut inputs.aliases,
+                lane,
+                category
+            )?;
+            plot = plot.lane(lanes).map_err(crate::native_error)?;
+        }
+        plot
+    };
+    if let Some(offsets) = line_offsets {
+        let values = bind_role!(
+            None,
+            offsets,
+            &mut InputRoots::default(),
+            &mut inputs.aliases,
+            line_offsets,
+            axis
+        )?;
+        native = native.line_offsets(values).map_err(crate::native_error)?;
+    }
+    if let Some(lengths) = line_lengths {
+        let values = bind_role!(
+            None,
+            lengths,
+            &mut InputRoots::default(),
+            &mut inputs.aliases,
+            line_lengths,
+            axis
+        )?;
+        native = native.line_lengths(values).map_err(crate::native_error)?;
+    }
+    let config = Config {
+        native,
+        origin: Origin::Core,
+    };
+    let config =
+        super::channels::initial_hue(config, table.as_ref(), &mut roots, &mut inputs.aliases, hue)?;
+    let config = super::channels::initial_group(
+        config,
+        table.as_ref(),
+        &mut roots,
+        &mut inputs.aliases,
+        group,
+    )?;
+    if let Some(source) = table {
+        source.verify()?;
+    }
+    inputs.finish(config, roots)
+}
+
+pub(crate) fn eventplot_lane(
+    config: &Config<kind::Eventplot>,
+    roots: &InputRoots,
+    lane: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let mut staged = roots.stage(lane.py())?;
+    let table = staged
+        .source
+        .as_ref()
+        .map(|obj| Source::new(obj.bind(lane.py())))
+        .transpose()?;
+    let mut aliases = Vec::new();
+    let lanes = bind_role!(
+        table.as_ref(),
+        lane,
+        &mut staged,
+        &mut aliases,
+        lane,
+        category
+    )?;
+    if let Some(table) = table {
+        table.verify()?;
+    }
+    let mut next = config.clone();
+    next.native = next.native.lane(lanes).map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn eventplot_line_offsets(
+    config: &Config<kind::Eventplot>,
+    roots: &InputRoots,
+    offsets: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let staged = roots.stage(offsets.py())?;
+    let mut local = InputRoots::default();
+    let mut aliases = Vec::new();
+    let offsets = bind_role!(None, offsets, &mut local, &mut aliases, line_offsets, axis)?;
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .line_offsets(offsets)
+        .map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn eventplot_line_lengths(
+    config: &Config<kind::Eventplot>,
+    roots: &InputRoots,
+    lengths: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let staged = roots.stage(lengths.py())?;
+    let mut local = InputRoots::default();
+    let mut aliases = Vec::new();
+    let lengths = bind_role!(None, lengths, &mut local, &mut aliases, line_lengths, axis)?;
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .line_lengths(lengths)
+        .map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+fn dotplot_config(
+    data: Option<&Bound<'_, PyAny>>,
+    source: Option<&Source<'_>>,
+    args: DotplotArgs<'_, '_>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Config<kind::Dotplot>> {
+    let DotplotArgs {
+        value,
+        centers,
+        edges,
+        counts,
+        quantile_values,
+        quantile_probabilities,
+        ..
+    } = args;
+    if let Some(val_arg) = value {
+        if counts.is_some() {
+            return Err(crate::data_error(
+                "dotplot: counts applies only to supplied centers or edges; use weights=... with weight_kind='frequency' for sample observations",
+            ));
+        }
+        let native = native_call(data, &[val_arg])?;
+        let polars = columns::polars_route(source, &[val_arg])?;
+        let bound = bind_role!(source, val_arg, roots, aliases, value, numeric)?;
+        return Ok(if native {
+            Config {
+                native: Plot::dotplot(bound),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::Dotplot::new(bound).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::Dotplot::new(bound).map_err(super::nd_error)?)
+        });
+    }
+    if let Some(centers_arg) = centers {
+        let counts_arg = counts
+            .ok_or_else(|| PyTypeError::new_err("dotplot: centers=... requires counts=..."))?;
+        let centers_bound = bind_role!(source, centers_arg, roots, aliases, centers, numeric)?;
+        let counts_bound =
+            super::panel::capture_id(source, counts_arg, "counts", "counts", roots, aliases)?;
+        return Ok(Config {
+            native: Plot::dotplot_bins(centers_bound, counts_bound),
+            origin: Origin::Core,
+        });
+    }
+    if let Some(edges_arg) = edges {
+        let counts_arg =
+            counts.ok_or_else(|| PyTypeError::new_err("dotplot: edges=... requires counts=..."))?;
+        if source.is_some() {
+            return Err(crate::data_error(
+                "dotplot: supplied edges (length b + 1) and counts (length b) cannot be selected from one tabular data source; pass direct sequences or arrays",
+            ));
+        }
+        let edges_bound = bind_role!(None, edges_arg, roots, aliases, edges, numeric)?;
+        let counts_bound =
+            super::panel::capture_id(None, counts_arg, "counts", "counts", roots, aliases)?;
+        return Ok(Config {
+            native: Plot::dotplot_bin_edges(edges_bound, counts_bound),
+            origin: Origin::Core,
+        });
+    }
+    if counts.is_some() {
+        return Err(crate::data_error(
+            "dotplot: counts cannot be combined with quantile_values/quantile_probabilities",
+        ));
+    }
+    let probs_arg = quantile_probabilities.ok_or_else(|| {
+        PyTypeError::new_err("dotplot: quantile_values=... requires quantile_probabilities=...")
+    })?;
+    let values_arg = quantile_values.ok_or_else(|| {
+        PyTypeError::new_err("dotplot: quantile_probabilities=... requires quantile_values=...")
+    })?;
+    let probs_bound = bind_role!(
+        source,
+        probs_arg,
+        roots,
+        aliases,
+        quantile_probabilities,
+        numeric
+    )?;
+    let values_bound = bind_role!(source, values_arg, roots, aliases, quantile_values, numeric)?;
+    let plot = Plot::dotplot_quantiles(probs_bound, values_bound).map_err(crate::native_error)?;
+    Ok(Config {
+        native: plot,
+        origin: Origin::Core,
+    })
+}
+
+pub(crate) fn dotplot(
+    data: Option<&Bound<'_, PyAny>>,
+    args: DotplotArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Dotplot>> {
+    let has_value = args.value.is_some();
+    let has_centers = args.centers.is_some();
+    let has_edges = args.edges.is_some();
+    let has_quantiles = args.quantile_values.is_some() || args.quantile_probabilities.is_some();
+    let mode_count = usize::from(has_value)
+        + usize::from(has_centers)
+        + usize::from(has_edges)
+        + usize::from(has_quantiles);
+    if mode_count > 1 {
+        return Err(crate::data_error(
+            "dotplot: value, centers+counts, edges+counts, and quantile_values+quantile_probabilities are mutually exclusive",
+        ));
+    }
+    if mode_count == 0 {
+        return Err(PyTypeError::new_err(
+            "dotplot requires value=..., (centers=..., counts=...), (edges=..., counts=...), or (quantile_values=..., quantile_probabilities=...)",
+        ));
+    }
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let config = dotplot_config(data, source.as_ref(), args, &mut roots, &mut aliases)?;
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "timeline constructor binds start/end or start/duration plus optional lane or paired lane_extent and hue/group in one atomic pass"
+)]
+pub(crate) fn timeline(
+    data: Option<&Bound<'_, PyAny>>,
+    args: TimelineArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Timeline>> {
+    let TimelineArgs {
+        start,
+        end,
+        duration,
+        lane,
+        lane_lower,
+        lane_height,
+        overlap,
+        hue,
+        group,
+    } = args;
+    if end.is_some() && duration.is_some() {
+        return Err(PyTypeError::new_err(
+            "timeline accepts either end=... or duration=..., not both",
+        ));
+    }
+    if end.is_none() && duration.is_none() {
+        return Err(PyTypeError::new_err(
+            "timeline requires either end=... or duration=...",
+        ));
+    }
+    if lane_lower.is_some() != lane_height.is_some() {
+        return Err(PyTypeError::new_err(
+            "timeline lane_lower and lane_height must be supplied together as a pair",
+        ));
+    }
+    let mut inputs = KeyedBindings::default();
+    let (table, mut roots) = context(data)?;
+    let starts = bind_role!(
+        table.as_ref(),
+        start,
+        &mut roots,
+        &mut inputs.aliases,
+        start,
+        axis
+    )?;
+    let mut native = if let Some(end) = end {
+        let ends = bind_role!(
+            table.as_ref(),
+            end,
+            &mut roots,
+            &mut inputs.aliases,
+            end,
+            axis
+        )?;
+        Plot::timeline(starts, ends)
+    } else {
+        let duration = duration.expect("checked above");
+        let durs = bind_role!(
+            table.as_ref(),
+            duration,
+            &mut roots,
+            &mut inputs.aliases,
+            duration,
+            axis
+        )?;
+        Plot::timeline_durations(starts, durs)
+    };
+    native = native.overlap(overlap);
+    if let Some(lane) = lane {
+        let lanes = bind_role!(
+            table.as_ref(),
+            lane,
+            &mut roots,
+            &mut inputs.aliases,
+            lane,
+            category
+        )?;
+        native = native.lane(lanes).map_err(crate::native_error)?;
+    }
+    if let (Some(lower), Some(height)) = (lane_lower, lane_height) {
+        let lo = bind_role!(
+            table.as_ref(),
+            lower,
+            &mut roots,
+            &mut inputs.aliases,
+            lane_lower,
+            axis
+        )?;
+        let ht = bind_role!(
+            table.as_ref(),
+            height,
+            &mut roots,
+            &mut inputs.aliases,
+            lane_height,
+            axis
+        )?;
+        native = native.lane_extent(lo, ht).map_err(crate::native_error)?;
+    }
+    let config = Config {
+        native,
+        origin: Origin::Core,
+    };
+    let config =
+        super::channels::initial_hue(config, table.as_ref(), &mut roots, &mut inputs.aliases, hue)?;
+    let config = super::channels::initial_group(
+        config,
+        table.as_ref(),
+        &mut roots,
+        &mut inputs.aliases,
+        group,
+    )?;
+    if let Some(source) = table {
+        source.verify()?;
+    }
+    inputs.finish(config, roots)
+}
+
+pub(crate) fn timeline_lane(
+    config: &Config<kind::Timeline>,
+    roots: &InputRoots,
+    lane: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Timeline>> {
+    let mut staged = roots.stage(lane.py())?;
+    let table = staged
+        .source
+        .as_ref()
+        .map(|obj| Source::new(obj.bind(lane.py())))
+        .transpose()?;
+    let mut aliases = Vec::new();
+    let lanes = bind_role!(
+        table.as_ref(),
+        lane,
+        &mut staged,
+        &mut aliases,
+        lane,
+        category
+    )?;
+    if let Some(table) = table {
+        table.verify()?;
+    }
+    let mut next = config.clone();
+    next.native = next.native.lane(lanes).map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn timeline_lane_extent(
+    config: &Config<kind::Timeline>,
+    roots: &InputRoots,
+    lane_lower: &Bound<'_, PyAny>,
+    lane_height: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Timeline>> {
+    let mut staged = roots.stage(lane_lower.py())?;
+    let table = staged
+        .source
+        .as_ref()
+        .map(|obj| Source::new(obj.bind(lane_lower.py())))
+        .transpose()?;
+    let mut aliases = Vec::new();
+    let lower = bind_role!(
+        table.as_ref(),
+        lane_lower,
+        &mut staged,
+        &mut aliases,
+        lane_lower,
+        axis
+    )?;
+    let height = bind_role!(
+        table.as_ref(),
+        lane_height,
+        &mut staged,
+        &mut aliases,
+        lane_height,
+        axis
+    )?;
+    if let Some(table) = table {
+        table.verify()?;
+    }
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .lane_extent(lower, height)
+        .map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
 record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
+record!(strip, StripArgs, Strip, new, (category: axis, value: numeric), (), Plot::strip(category, value), (hue => initial_hue, group => initial_group));
+record!(ridgeline, RidgelineArgs, Ridgeline, new, (category: axis, value: numeric), (), Plot::ridgeline(category, value), (series => initial_series));
 record!(summary_line, SummaryLineArgs, SummaryLine, new, (x: axis, value: numeric), (), Plot::summary_line(x, value), (hue => initial_hue, group => initial_group));
 record!(qq, QqArgs, Qq, new, (value: numeric), (), Plot::qq(value), ());
 record!(point_interval, PointIntervalArgs, PointInterval, new,
     (category: axis, estimate: numeric, lower: numeric, upper: numeric), (),
     Plot::point_interval(category, estimate, core::data::Bounds::new(lower, upper)), ());
+
+pub(crate) fn point_interval_levels(
+    data: Option<&Bound<'_, PyAny>>,
+    category: &Bound<'_, PyAny>,
+    estimate: &Bound<'_, PyAny>,
+    intervals: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::PointInterval>> {
+    required(&[
+        ("category", category),
+        ("estimate", estimate),
+        ("intervals", intervals),
+    ])?;
+    let bands = intervals
+        .extract::<PyRef<'_, crate::values::data::access::PyIntervalBands>>()
+        .map_err(|_| {
+            crate::data_error("point_interval_levels: intervals must be an IntervalBands instance")
+        })?
+        .native
+        .clone();
+    let inputs = vec![category, estimate];
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let category = bind_role!(
+        source.as_ref(),
+        category,
+        &mut roots,
+        &mut aliases,
+        category,
+        axis
+    )?;
+    let estimate = bind_role!(
+        source.as_ref(),
+        estimate,
+        &mut roots,
+        &mut aliases,
+        estimate,
+        numeric
+    )?;
+    let config = if native {
+        Config {
+            native: Plot::point_interval_levels(category, estimate, bands),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::PointInterval::levels(category, estimate, bands).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::PointInterval::levels(category, estimate, bands).map_err(super::nd_error)?)
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+fn capture_errorbar_quantity(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::data::QuantityValues> {
+    use pyo3::types::{PyBool, PyFloat, PyInt, PyString};
+    if value.is_instance_of::<PyBool>() || crate::input::instance(value, "numpy", "bool_")? {
+        return Err(PyTypeError::new_err(format!(
+            "{role} does not accept a Boolean value"
+        )));
+    }
+    if super::selectors::description(value)?.is_some() || value.is_instance_of::<PyString>() {
+        if source.is_none() {
+            return Err(crate::data_error(format!(
+                "{role} column selector requires a data source"
+            )));
+        }
+        let axis = columns::axis(source, value, role, roots, aliases)?;
+        return Ok(core::data::QuantityValues::Vector(axis));
+    }
+    let is_scalar = !binding::direct_container(value)?
+        && (value.is_instance_of::<PyFloat>()
+            || value.is_instance_of::<PyInt>()
+            || crate::input::instance(value, "numpy", "integer")?
+            || crate::input::instance(value, "numpy", "floating")?
+            || crate::values::data::is_temporal_like(value)?);
+    if is_scalar {
+        let scalar = crate::values::data::capture_axis_value(value)?;
+        return Ok(core::data::QuantityValues::Scalar(scalar));
+    }
+    let axis = columns::axis(source, value, role, roots, aliases)?;
+    Ok(core::data::QuantityValues::Vector(axis))
+}
+
+fn capture_errorbar_boolean(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::data::BooleanBinding> {
+    use pyo3::types::PyBool;
+    if let Ok(existing) = value.extract::<PyRef<'_, crate::values::error_arms::PyBooleanBinding>>()
+    {
+        return Ok(existing.native.clone());
+    }
+    if value.is_instance_of::<PyBool>() || crate::input::instance(value, "numpy", "bool_")? {
+        return Ok(core::data::BooleanBinding::Fixed(value.extract::<bool>()?));
+    }
+    let values = super::panel::capture_boolean(source, value, role, role, roots, aliases)?;
+    Ok(core::data::BooleanBinding::Values(values))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "validates mutually exclusive symmetric/offsets/endpoints and optional limit flags for one errorbar axis"
+)]
+fn build_errorbar_range(
+    axis_name: &'static str,
+    source: Option<&Source<'_>>,
+    sym: Option<&Bound<'_, PyAny>>,
+    minus: Option<&Bound<'_, PyAny>>,
+    plus: Option<&Bound<'_, PyAny>>,
+    lower: Option<&Bound<'_, PyAny>>,
+    upper: Option<&Bound<'_, PyAny>>,
+    lower_only: Option<&Bound<'_, PyAny>>,
+    upper_only: Option<&Bound<'_, PyAny>>,
+    unit: Option<&Bound<'_, PyAny>>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Option<core::data::RangeErrors>> {
+    let sym = sym.filter(|v| !v.is_none());
+    let minus = minus.filter(|v| !v.is_none());
+    let plus = plus.filter(|v| !v.is_none());
+    let lower = lower.filter(|v| !v.is_none());
+    let upper = upper.filter(|v| !v.is_none());
+    let lower_only = lower_only.filter(|v| !v.is_none());
+    let upper_only = upper_only.filter(|v| !v.is_none());
+    let unit = unit.filter(|v| !v.is_none());
+
+    let has_sym = sym.is_some();
+    let has_off = minus.is_some() || plus.is_some();
+    let has_end = lower.is_some() || upper.is_some();
+    let branches = usize::from(has_sym) + usize::from(has_off) + usize::from(has_end);
+    if branches > 1 {
+        return Err(PyTypeError::new_err(format!(
+            "errorbar {axis_name}-axis accepts only one of {axis_name}err, {axis_name}_minus+{axis_name}_plus, or {axis_name}_lower+{axis_name}_upper"
+        )));
+    }
+    if branches == 0 {
+        if lower_only.is_some() || upper_only.is_some() || unit.is_some() {
+            return Err(PyTypeError::new_err(format!(
+                "errorbar {axis_name}_lower_only, {axis_name}_upper_only, and {axis_name}_error_unit require a {axis_name}-axis error specification"
+            )));
+        }
+        return Ok(None);
+    }
+    if has_off && (minus.is_none() || plus.is_none()) {
+        return Err(PyTypeError::new_err(format!(
+            "errorbar requires both {axis_name}_minus and {axis_name}_plus"
+        )));
+    }
+    if has_end && (lower.is_none() || upper.is_none()) {
+        return Err(PyTypeError::new_err(format!(
+            "errorbar requires both {axis_name}_lower and {axis_name}_upper"
+        )));
+    }
+
+    let mut range = if let Some(v) = sym {
+        if let Ok(existing) = v.extract::<PyRef<'_, crate::values::error_arms::PyRangeErrors>>() {
+            existing.native.clone()
+        } else {
+            let role = if axis_name == "x" { "xerr" } else { "yerr" };
+            core::data::RangeErrors::symmetric(capture_errorbar_quantity(
+                source, v, role, roots, aliases,
+            )?)
+        }
+    } else if let (Some(m), Some(p)) = (minus, plus) {
+        let m_role = if axis_name == "x" {
+            "x_minus"
+        } else {
+            "y_minus"
+        };
+        let p_role = if axis_name == "x" { "x_plus" } else { "y_plus" };
+        core::data::RangeErrors::offsets(
+            capture_errorbar_quantity(source, m, m_role, roots, aliases)?,
+            capture_errorbar_quantity(source, p, p_role, roots, aliases)?,
+        )
+    } else if let (Some(lo), Some(hi)) = (lower, upper) {
+        let lo_role = if axis_name == "x" {
+            "x_lower"
+        } else {
+            "y_lower"
+        };
+        let hi_role = if axis_name == "x" {
+            "x_upper"
+        } else {
+            "y_upper"
+        };
+        core::data::RangeErrors::endpoints(
+            capture_errorbar_quantity(source, lo, lo_role, roots, aliases)?,
+            capture_errorbar_quantity(source, hi, hi_role, roots, aliases)?,
+        )
+    } else {
+        unreachable!("validated single errorbar branch")
+    };
+
+    if let Some(lo_flag) = lower_only {
+        let role = if axis_name == "x" {
+            "x_lower_only"
+        } else {
+            "y_lower_only"
+        };
+        range = range.lower_only(capture_errorbar_boolean(
+            source, lo_flag, role, roots, aliases,
+        )?);
+    }
+    if let Some(hi_flag) = upper_only {
+        let role = if axis_name == "x" {
+            "x_upper_only"
+        } else {
+            "y_upper_only"
+        };
+        range = range.upper_only(capture_errorbar_boolean(
+            source, hi_flag, role, roots, aliases,
+        )?);
+    }
+    if let Some(u) = unit {
+        let parsed = if let Ok(py_unit) = u.extract::<PyRef<'_, crate::values::units::PyUnit>>() {
+            py_unit.0.clone()
+        } else if let Ok(s) = u.extract::<String>() {
+            core::units::Unit::parse(&s).map_err(crate::native_error)?
+        } else {
+            return Err(PyTypeError::new_err(format!(
+                "{axis_name}_error_unit must be a Unit or unit expression string"
+            )));
+        };
+        range = range.unit(parsed).map_err(crate::native_error)?;
+    }
+    Ok(Some(range))
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "binds 2D errorbar centers, per-axis ErrorArms/RangeErrors, hue, and group"
+)]
+pub(crate) fn errorbar(
+    data: Option<&Bound<'_, PyAny>>,
+    args: ErrorbarArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Errorbar>> {
+    required(&[("x", args.x), ("y", args.y)])?;
+    let mut inputs = vec![args.x, args.y];
+    for opt in [
+        args.xerr,
+        args.x_minus,
+        args.x_plus,
+        args.x_lower,
+        args.x_upper,
+        args.x_lower_only,
+        args.x_upper_only,
+        args.yerr,
+        args.y_minus,
+        args.y_plus,
+        args.y_lower,
+        args.y_upper,
+        args.y_lower_only,
+        args.y_upper_only,
+        args.hue,
+        args.group,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|v| !v.is_none())
+    {
+        inputs.push(opt);
+    }
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+    let y = bind_role!(source.as_ref(), args.y, &mut roots, &mut aliases, y, axis)?;
+
+    let arms_arg = args.arms.filter(|v| !v.is_none());
+    let x_range = build_errorbar_range(
+        "x",
+        source.as_ref(),
+        args.xerr,
+        args.x_minus,
+        args.x_plus,
+        args.x_lower,
+        args.x_upper,
+        args.x_lower_only,
+        args.x_upper_only,
+        args.x_error_unit,
+        &mut roots,
+        &mut aliases,
+    )?;
+    let y_range = build_errorbar_range(
+        "y",
+        source.as_ref(),
+        args.yerr,
+        args.y_minus,
+        args.y_plus,
+        args.y_lower,
+        args.y_upper,
+        args.y_lower_only,
+        args.y_upper_only,
+        args.y_error_unit,
+        &mut roots,
+        &mut aliases,
+    )?;
+    let arms = if let Some(py_arms) = arms_arg {
+        if x_range.is_some() || y_range.is_some() {
+            return Err(PyTypeError::new_err(
+                "errorbar arms cannot be combined with xerr/yerr keyword arguments",
+            ));
+        }
+        py_arms
+            .extract::<PyRef<'_, crate::values::error_arms::PyErrorArms>>()
+            .map_err(|_| PyTypeError::new_err("errorbar arms must be an ErrorArms instance"))?
+            .native
+            .clone()
+    } else {
+        match (x_range, y_range) {
+            (Some(xr), Some(yr)) => core::data::ErrorArms::both(xr, yr),
+            (Some(xr), None) => core::data::ErrorArms::horizontal(xr),
+            (None, Some(yr)) => core::data::ErrorArms::vertical(yr),
+            (None, None) => {
+                return Err(PyTypeError::new_err(
+                    "errorbar requires at least one error axis (xerr/x_minus+x_plus/x_lower+x_upper or yerr/y_minus+y_plus/y_lower+y_upper)",
+                ));
+            }
+        }
+    };
+
+    let config = if native {
+        let expected = x.len();
+        if y.len() != expected {
+            return Err(crate::data_error(format!(
+                "errorbar y has length {}, expected {expected}",
+                y.len()
+            )));
+        }
+        Config {
+            native: Plot::errorbar(x, y, arms),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::Errorbar::new(x, y, arms).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::Errorbar::new(x, y, arms).map_err(super::nd_error)?)
+    };
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
 record!(trajectory, TrajectoryArgs, Trajectory, new,
     (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue => initial_hue));
 
@@ -508,10 +1652,217 @@ pub(crate) fn stairs(
     Ok(finish(config, roots, aliases))
 }
 
+fn coordinate_pair<K: kind::Hue>(
+    data: Option<&Bound<'_, PyAny>>,
+    args: CoordinatePairArgs<'_, '_>,
+    make: impl FnOnce(core::NumericValues, core::NumericValues) -> core::Result<Plot<K>>,
+) -> PyResult<Prepared<K>> {
+    required(&[("x", args.x), ("y", args.y)])?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &[args.x, args.y])?;
+    let mut aliases = Vec::new();
+    let mut read = |value: &Bound<'_, PyAny>, role| {
+        binding::prepare_series(
+            source.as_ref(),
+            value,
+            false,
+            polars,
+            &mut roots,
+            &mut aliases,
+            role,
+        )?
+        .native_numeric(role)
+    };
+    let plot = make(read(args.x, "x")?, read(args.y, "y")?).map_err(crate::native_error)?;
+    let config = super::channels::initial_hue(
+        Config::restored(plot)?,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.hue,
+    )?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+pub(crate) fn scatter_cells(
+    data: Option<&Bound<'_, PyAny>>,
+    args: CoordinatePairArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Scatter>> {
+    coordinate_pair(data, args, Plot::scatter_cells)
+}
+
+pub(crate) fn line_path_columns(
+    data: Option<&Bound<'_, PyAny>>,
+    args: CoordinatePairArgs<'_, '_>,
+) -> PyResult<Prepared<kind::LinePath>> {
+    coordinate_pair(data, args, Plot::line_path_columns)
+}
+
+type SampleVectors = Vec<(core::data::RawKey, core::NumericValues)>;
+
+// Keep each table alive for the duration of one call, including iteration
+// over multiple sets and weights. Equal but distinct tables keep separate sources.
+#[derive(Default)]
+struct KeyedBindings<'py> {
+    tables: std::collections::HashMap<usize, (Source<'py>, InputRoots)>,
+    aliases: Vec<(String, String)>,
+}
+
+impl<'py> KeyedBindings<'py> {
+    fn vectors(&mut self, sets: &Bound<'py, PyAny>, role: &'static str) -> PyResult<SampleVectors> {
+        self.bind(sets, role, |source, values, roots, aliases| {
+            Scalar::prepare(
+                source,
+                values,
+                super::array::Role::Numeric,
+                role,
+                roots,
+                aliases,
+            )?
+            .numeric(role)
+        })
+    }
+
+    fn bind<T>(
+        &mut self,
+        sets: &Bound<'py, PyAny>,
+        role: &'static str,
+        read: impl Fn(
+            Option<&Source<'py>>,
+            &Bound<'py, PyAny>,
+            &mut InputRoots,
+            &mut Vec<(String, String)>,
+        ) -> PyResult<T>,
+    ) -> PyResult<Vec<(core::data::RawKey, T)>> {
+        use std::collections::hash_map::Entry;
+        let mut parts = Vec::new();
+        for row in sets.try_iter()? {
+            let items = super::entries(&row?, role)?;
+            let (key, table, values) = match items.as_slice() {
+                [key, v] => (key, None, v),
+                [key, table, v] if !table.is_none() => (key, Some(table), v),
+                _ => {
+                    return Err(PyTypeError::new_err(format!(
+                        "{role} expects (key, values) or (key, table, column)"
+                    )))
+                }
+            };
+            let key = crate::values::data::capture_key(key)?;
+            let mut standalone = InputRoots::default();
+            let (source, roots) = if let Some(table) = table {
+                let entry = self.tables.entry(table.as_ptr() as usize);
+                let (source, roots) = match entry {
+                    Entry::Occupied(item) => item.into_mut(),
+                    Entry::Vacant(item) => {
+                        let (source, roots) = context(Some(table))?;
+                        item.insert((source.expect("non-null table"), roots))
+                    }
+                };
+                (Some(&*source), roots)
+            } else {
+                (None, &mut standalone)
+            };
+            let values = read(source, values, roots, &mut self.aliases)?;
+            parts.push((key, values));
+        }
+        Ok(parts)
+    }
+    fn finish<K: kind::Marker>(
+        self,
+        config: Config<K>,
+        roots: InputRoots,
+    ) -> PyResult<Prepared<K>> {
+        for (table, _) in self.tables.values() {
+            table.verify()?;
+        }
+        Ok(finish(config, roots, self.aliases))
+    }
+}
+
+pub(crate) fn sample_sets<'py, K: kind::Marker>(
+    sets: &Bound<'py, PyAny>,
+    weights: Option<&Bound<'py, PyAny>>,
+    build: impl FnOnce(SampleVectors, Option<SampleVectors>) -> core::Result<Plot<K>>,
+) -> PyResult<Prepared<K>> {
+    let mut inputs = KeyedBindings::default();
+    let parts = inputs.vectors(sets, "values")?;
+    let weights = weights.map(|w| inputs.vectors(w, "weights")).transpose()?;
+    let native = build(parts, weights).map_err(crate::native_error)?;
+    inputs.finish(
+        Config {
+            native,
+            origin: Origin::Core,
+        },
+        InputRoots::default(),
+    )
+}
+
+pub(crate) fn set_weights(
+    config: &Config<kind::Histogram>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Histogram>> {
+    let staged = roots.stage(values.py())?;
+    let mut inputs = KeyedBindings::default();
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .sample_weights(inputs.vectors(values, "weights")?)
+        .map_err(crate::native_error)?;
+    inputs.finish(next, staged)
+}
+
+fn independent_paths(args: LinePathArgs<'_, '_>) -> PyResult<Prepared<kind::LinePath>> {
+    let mut aliases = Vec::new();
+    let mut parts = Vec::new();
+    for row in args.series.try_iter()? {
+        let items = super::entries(&row?, "line_path series")?;
+        let (key, table, x, y) = match items.as_slice() {
+            [key, x, y] => (key, None, x, y),
+            [key, table, x, y] => (key, Some(table), x, y),
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "line_path series expects (key, x, y) or (key, table, x, y)",
+                ))
+            }
+        };
+        let key = crate::values::data::capture_key(key)?;
+        let (table, mut local) = context(table)?;
+        let x = bind_role!(table.as_ref(), x, &mut local, &mut aliases, x, axis)?;
+        let y = bind_role!(table.as_ref(), y, &mut local, &mut aliases, y, axis)?;
+        if let Some(table) = table {
+            table.verify()?;
+        }
+        parts.push((key, x, y));
+    }
+    let config = Config {
+        native: Plot::line_path_series(parts).map_err(crate::native_error)?,
+        origin: Origin::Core,
+    };
+    let mut roots = InputRoots::default();
+    let config = super::channels::initial_hue(config, None, &mut roots, &mut aliases, args.hue)?;
+    Ok(finish(config, roots, aliases))
+}
+
 pub(crate) fn line_path(
     data: Option<&Bound<'_, PyAny>>,
     args: LinePathArgs<'_, '_>,
 ) -> PyResult<Prepared<kind::LinePath>> {
+    if !args.series.is_none() {
+        if data.is_some_and(|v| !v.is_none())
+            || !args.x.is_none()
+            || !args.y.is_none()
+            || args.group.is_some_and(|v| !v.is_none())
+        {
+            return Err(PyTypeError::new_err(
+                "line_path series supplies its own data, x, y and group",
+            ));
+        }
+        return independent_paths(args);
+    }
     required(&[("x", args.x), ("y", args.y)])?;
     let group = args.group.filter(|value| !value.is_none());
     let mut inputs = vec![args.x, args.y];
@@ -1569,7 +2920,7 @@ pub(crate) fn bar_matrix(
     let _ = args.unset;
     let (source, mut roots) = context(data)?;
     let mut aliases = Vec::new();
-    let categories = columns::matrix_axis(
+    let categories = columns::key_axis(
         source.as_ref(),
         args.categories,
         "categories",
@@ -1580,7 +2931,7 @@ pub(crate) fn bar_matrix(
     categories
         .validate_unique_keys("categories (category)")
         .map_err(crate::native_error)?;
-    let series_keys = columns::matrix_axis(
+    let series_keys = columns::key_axis(
         source.as_ref(),
         args.series_keys,
         "series_keys",

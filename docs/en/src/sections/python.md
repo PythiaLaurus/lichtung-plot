@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [31 families](#families), add labels and export it. The same plot can serve
+the [42 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -398,6 +398,56 @@ no jitter is added. `complementary` and `tail` cannot both be declared. A
 non-default normalization scope is named on the automatic statistic axis unless
 an explicit `y_label` is supplied.
 
+`rugplot(data=None, *, value=..., side="bottom", length=None, baseline="edge", hue=None, group=None)`
+draws one marginal tick (`ElementRole.RUG`) per observation at its original
+`DataRole.VALUE` without aggregation or jitter. `value` accepts numeric,
+temporal, categorical, or raw-key inputs; `side` (`"bottom"`, `"top"`,
+`"left"`, `"right"`) selects the hosting edge and value axis, `length` selects
+the theme `sampled_rug_height` (`None`/`"theme"`) or an explicit fraction in
+`[0, 1]` (distinct from stroke `line_width`), and `baseline` selects `"edge"`
+or a finite perpendicular coordinate. Use `.get_side()`, `.get_length()`, and
+`.get_baseline()` for readback. Overlaying `lp.rugplot(value=x)` on a scatter
+plot leaves the y range unchanged. A numeric baseline shares the y units
+and scale when the ticks are on the bottom or top edge.
+
+`eventplot(data=None, *, time=None, lane=None, event_sets=None, line_offsets=None, line_lengths=None, orientation="horizontal", length=None, hue=None, group=None)`
+draws event ticks (`ElementRole.EVENT`) at original observed times across one
+or more lanes, preserving duplicates, empty lanes, original keys, and per-lane
+`DataRole.TIME` domains. Single-lane `eventplot(time=...)` omits `DataRole.LANE`.
+`orientation` defaults to `"horizontal"` and supports `"vertical"`; fixed
+`length` is style-only, whereas `line_offsets` (`DataRole.LINE_OFFSETS`) and
+`line_lengths` (`DataRole.LINE_LENGTHS`) are independent per-lane raw quantities
+whose endpoints `[center - length/2, center + length/2]` convert to display
+units after computation.
+
+`dotplot(data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, binning=None, bin_width=None, bin_edges=None, bin_closure=None, bin_scope=None, quantiles=None, layout=None, stack_direction=None, dot_size=None, stack_ratio=None, orientation=None, weights=None, weight_kind=None, hue=None, group=None)`
+builds a standalone `Dotplot` (`ElementRole.POINT`) in one of four mutually
+exclusive forms: sample binned dotplots (`value=...`, defaulting to per-group
+Wilkinson `binning="dotdensity"` and upward stacking, or fixed-edge
+`binning="histodot"` with `bin_closure`, shared `bin_scope`, independent
+`position`, and exact integer frequency weights), supplied integer-count bins
+(`centers=..., counts=...` or `edges=..., counts=...`, preserving exact roles
+without fake centers/edges and using `MemberKey.repeat(...)`), sample
+equal-probability quantile dotplots (`value=..., quantiles=k`, mutually
+exclusive with binning options, supporting unweighted type-7 or weighted mass
+quantiles and `layout="stack" | "weave" | "swarm"` with `MemberKey.level(p)`),
+or supplied equal-probability quantile dots (`quantile_values=...,
+quantile_probabilities=...`). `render_with_results()` returns `DotplotResult`
+or `QuantileDotResult`.
+
+`timeline(data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None)`
+draws horizontal interval spans (`ElementRole.TIMELINE_SPAN`) from mutually
+exclusive `end` (`DataRole.END`) or nonnegative `duration`
+(`DataRole.DURATION`, never fabricating `End`). Zero-duration intervals stay
+visible and pickable as instantaneous ticks, while reversed intervals or
+negative durations report their source row. Omitting `lane` places all spans on
+one implicit lane; `overlap="pack"` assigns deterministic non-overlapping
+sub-rows independently within each categorical lane without altering times.
+Use `lane_lower` and a positive `lane_height` together to set each span’s
+vertical extent to `[lower, lower + height]` (`DataRole.LANE_LOWER`,
+`DataRole.LANE_HEIGHT`). These columns determine the Y-axis units and
+exclude `lane` and `overlap="pack"`.
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
 `DataRole.VALUE`, and optional per-observation `DataRole.BASELINE` roles.
@@ -409,6 +459,85 @@ nonlinear value axes (such as `log10`) require an explicit in-domain baseline.
 `head="none"` draws stem segments only (`ElementRole.STEM`) without emitting
 `ElementRole.STEM_HEAD`; `orientation="horizontal"` swaps the displayed axes.
 Use `.get_baseline()`, `.get_head()`, and `.get_orientation()` for readback.
+
+`errorbar(data=None, *, x=..., y=..., arms=None, xerr=None, x_minus=None, x_plus=None, x_lower=None, x_upper=None, x_lower_only=None, x_upper_only=None, x_error_unit=None, yerr=None, y_minus=None, y_plus=None, y_lower=None, y_upper=None, y_lower_only=None, y_upper_only=None, y_error_unit=None, hue=None, group=None, center="point", caps="theme", arm_order="below_center", arm_color=None, arm_width=None, arm_pattern=None, cap_width=None)`
+draws a standalone two-dimensional Cartesian errorbar plot with `DataRole.X`,
+`DataRole.Y`, and one composite `DataRole.ERROR_ARMS` (`ErrorArms` /
+`RangeErrors` / `BooleanBinding`). Each error axis selects exactly one of
+symmetric (`*err`), asymmetric offsets (`*_minus` + `*_plus`), or explicit
+endpoints (`*_lower` + `*_upper`), and at least one axis is required. Only
+explicit scalar magnitudes broadcast; length-1 sequences must match the
+observation count. Temporal offsets use real `Duration` values and endpoints
+use real dates/timestamps/durations; numeric offsets compute endpoints in
+source units (separating absolute and temperature-difference units) before
+display conversion and nonlinear transforms. `.interval_selection(..., axis=...)`
+supports shared or independent X/Y arm selection (`domain="full" | "drawn"`),
+validating all parent rows before selection. Window and axis-break clipping
+draws only visible interval pieces without fabricating centers, caps, or limit
+arrows, while `ElementRole.POINT`, `ElementRole.LINE`, `ElementRole.ERROR_BAR`,
+`ElementRole.ERROR_CAP`, and `ElementRole.LIMIT_MARKER` preserve axis and
+lower/upper side identity for inspection, editing, and picking.
+A shared `center` or `intersects` range applies only to axes with error arms.
+Each axis keeps its own source unit when a recipe binds replacement columns.
+
+`strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
+draws individual observations on a categorical or `native_scale` axis with real
+`DataRole.CATEGORY` and `DataRole.VALUE` roles and original row IDs
+(`source_rows`). `position` defaults to identity (`None`) and accepts `Position`
+declarations or `"identity"`, `"jitter"`, `"dodge"`, and `"jitter_dodge"`
+shortcuts, reusing the common position and scatter point projection, color,
+size, label, editing (`ElementRole.POINT`), and picking pipelines.
+`orientation="horizontal"` swaps the displayed category and value axes without
+changing data meaning, with default jitter and dodge displacing along the
+category axis. Use `.get_position()`, `.get_orientation()`, and
+`.get_native_scale()` for readback.
+
+`ridgeline(category=..., value=...)` draws each density along the x-axis.
+With `native_scale=True`, a series of doses at 2, 4 and 10 has baseline
+spacings in the ratio 1:3. The tallest ridge spans the smallest positive
+spacing divided by `1 - overlap`. The default `overlap=0.5` makes it twice
+that spacing. Changing the overlap leaves the density and grid unchanged.
+Each `ElementRole.DENSITY_FILL` keeps its group and source rows across
+windows and open breaks on either axis.
+
+`violin` and `ridgeline` share KDE grids (`grid_scope`) and density
+normalization (`profile_scope`). A ridge defaults to `normalization="area"`.
+Reuse a `DensityProfiles` result with `ridgeline(curves=profiles)` or supply
+a table with `ridgeline(data, category="dose", coordinate="x", density="f")`.
+For count normalization, attach actual sample sizes with `profiles.counts(...)`.
+Use `profiles.observations(..., source_rows=...)` to identify individual
+observations independently of the curve nodes.
+
+For a supplied violin, `inner="points"` and `inner="stick"` use the
+observation table's IDs and appear as `INNER_POINT` and `INNER_STICK`.
+The optional raw overlay uses `RAW_POINT`. A mean has role `MEAN`.
+Select a requested quantile with `MemberKey.level(p).group(key)`.
+A measured auxiliary column may use a compatible unit. For example, a
+curve in milliseconds can carry observations in seconds. A bare mean
+of 1000 on that curve is displayed as 1 when the target unit is seconds.
+
+`DataRole.CURVES` exposes the node table and each supplied auxiliary table
+in its own domain. A recipe stores the original category dimension in
+`category_dimension`. The ordered `group_columns` form preserves extra
+dimensions and their column types. For example, `dimension="hue"` names
+a variable, and `dimension={role="hue"}` selects the grouping role.
+
+`area(data=None, *, x=..., value=..., baseline=None, interpolate="linear", orientation="vertical", hue=None, group=None)`,
+`ribbon(data=None, *, x=..., lower=..., upper=..., where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`,
+and `fill_between(data=None, *, x=..., first=..., second=..., condition=None, where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+share one native filled-region engine across numeric, temporal, and categorical
+`x` axes. `area` fills between `value` and a constant or per-row `baseline`
+(default constant `0.0`; nonlinear value axes require an explicit in-domain
+baseline) and emits `ElementRole.AREA`. `ribbon` draws an ordered envelope
+(`lower <= upper` in original source units, no center line, `ElementRole.BAND`)
+with optional adjacent-endpoint boolean mask `where`. `fill_between` fills
+between two potentially crossing curves (`ElementRole.AREA`), defaulting to
+all spans or accepting mutually exclusive `condition="above"`/`"below"` or
+`where=...` mask. Linear crossings and `step_mid` midpoints evaluate in
+original source units before display conversion or axis projection; `step_mid`
+rejects categorical `x`, nonfinite `±inf` is rejected, missing values break
+runs, and `.get_baseline()`, `.get_where()`, `.get_condition()`,
+`.get_interpolate()`, and `.get_orientation()` provide configuration readback.
 
 `summary_line(data, x=..., value=...)` summarizes repeated observations per
 actual `(group, hue, x)` cell using the same engine as `Stat.summary`, without
@@ -431,6 +560,29 @@ plot = summary_line(
     statistic="median",
     interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile"),
 )
+```
+
+For precomputed intervals, pass unique probabilities in `(0, 1]` to
+`IntervalBands` in the order of the rows in the two endpoint matrices.
+Each column corresponds to one original observation. Set both endpoints
+to `None` to omit that interval. A missing pair interrupts only that level
+of a line band. The center and other levels remain available.
+
+`line(...).band_levels(bands)` and `point_interval(..., intervals=bands)`
+draw larger probability levels first and preserve non-nested bounds. Use
+`DataRole.INTERVALS` to read back the supplied values and `MemberKey.level(...)`
+to pick or edit one level:
+
+```python
+from lichtung_plot import IntervalBands, line, point_interval
+
+bands = IntervalBands(
+    [0.5, 0.95],
+    [[1.5, 2.4, 3.2], [1.0, 1.8, 2.5]],
+    [[2.5, 3.6, 4.8], [3.0, 4.2, 5.5]],
+)
+p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
+p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
 ```
 
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;

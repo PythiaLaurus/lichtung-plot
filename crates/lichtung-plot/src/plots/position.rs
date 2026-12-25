@@ -398,10 +398,18 @@ impl Position {
     }
 
     fn effective_offsets(&self) -> [Option<PositionOffset>; 2] {
+        self.effective_offsets_for(0)
+    }
+
+    pub(super) fn effective_offsets_for(&self, default_axis: usize) -> [Option<PositionOffset>; 2] {
         if self.offsets == [None; 2] && self.kind == PositionKind::Jitter {
-            [Some(PositionOffset::Slot(0.2)), None]
+            let mut out = [None; 2];
+            out[default_axis] = Some(PositionOffset::Slot(0.2));
+            out
         } else if self.offsets == [None; 2] && self.dodges() {
-            [Some(PositionOffset::Slot(0.8)), None]
+            let mut out = [None; 2];
+            out[default_axis] = Some(PositionOffset::Slot(0.8));
+            out
         } else {
             self.offsets
         }

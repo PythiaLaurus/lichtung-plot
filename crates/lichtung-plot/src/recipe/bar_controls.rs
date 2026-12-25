@@ -110,11 +110,23 @@ pub(crate) fn spacing_schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 pub(crate) fn baseline_schema(ctx: &mut Schema) -> serde_json::Value {
+    let scalar_quantity = serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "unit"],
+        "properties": {
+            "kind": { "const": "scalar" },
+            "value": ctx.reference::<f64>(),
+            "value_type": { "const": "numeric" },
+            "unit": crate::recipe::units::unit_schema(ctx),
+        }
+    });
     let mut values = quantity_schema(ctx);
     values["required"] = serde_json::json!(["value"]);
     serde_json::json!({
         "anyOf": [
             crate::builder::recipe::axis_bound_schema(ctx),
+            scalar_quantity,
             values
         ]
     })
@@ -470,19 +482,21 @@ impl WidthPlan {
 pub(crate) struct BaselinePlan {
     constant: Option<AxisValue>,
     values: Option<QuantityRequest>,
+    unit: Option<crate::units::Unit>,
 }
 
 impl BaselinePlan {
     fn resolve(self, resolver: &mut Resolver<'_>) -> Result<Baseline> {
-        if let Some(constant) = self.constant {
-            Ok(Baseline::constant(constant))
+        let baseline = if let Some(constant) = self.constant {
+            Baseline::constant(constant)
         } else {
-            Ok(Baseline::values(
+            Baseline::values(
                 self.values
                     .expect("checked baseline values")
                     .resolve(resolver)?,
-            ))
-        }
+            )
+        };
+        Ok(baseline.with_unit(self.unit))
     }
 }
 
@@ -534,6 +548,13 @@ impl Plans {
             .spacing
             .map(|plan| plan.resolve(resolver))
             .transpose()?;
+        if let Some(baseline) = &baseline {
+            if baseline.get_unit().is_some() && description.kind() != crate::plots::PlotKind::Area {
+                return Err(invalid(
+                    "baseline.unit is supported only for numeric scalar Area baselines",
+                ));
+            }
+        }
         let payload = description.payload_mut();
         if let Some(width) = width {
             payload.bar_width = Some(width);
@@ -548,6 +569,91 @@ impl Plans {
             payload.bar_align = align;
         }
         Ok(())
+    }
+}
+
+fn read_baseline(
+    item: &Item,
+    path: &str,
+    domain: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BaselinePlan> {
+    let Some(tbl) = item.as_table_like() else {
+        return Ok(BaselinePlan {
+            constant: Some(scalar_from_item(item)?),
+            values: None,
+            unit: None,
+        });
+    };
+    if tbl.contains_key("unit") {
+        let qty_fields = table(item, &["kind", "value", "value_type", "unit"])?;
+        if let Some(kind_item) = qty_fields.get("kind") {
+            let kind = kind_item.as_str().ok_or_else(|| {
+                invalid("baseline.kind must be \"scalar\" when baseline.unit is present")
+            })?;
+            if kind != "scalar" {
+                return Err(invalid(format!(
+                    "baseline.unit is only valid on a numeric scalar baseline, not kind {kind:?}"
+                )));
+            }
+        }
+        if let Some(vt_item) = qty_fields.get("value_type") {
+            let vt = vt_item.as_str().ok_or_else(|| {
+                invalid("baseline.value_type must be \"numeric\" when baseline.unit is present")
+            })?;
+            if vt != "numeric" {
+                return Err(invalid(format!(
+                    "baseline.unit requires value_type \"numeric\", got {vt:?}"
+                )));
+            }
+        }
+        let value_item = qty_fields
+            .get("value")
+            .ok_or_else(|| invalid("baseline.value is required when baseline.unit is present"))?;
+        let raw = <f64 as super::codec::Codec>::decode(value_item, None).map_err(|_| {
+            invalid("baseline.value must be a finite numeric scalar when baseline.unit is present")
+        })?;
+        if !raw.is_finite() {
+            return Err(invalid(format!(
+                "baseline.value must be finite when baseline.unit is present, got {raw}"
+            )));
+        }
+        let unit =
+            crate::recipe::units::decode_unit(qty_fields.get("unit").expect("checked unit"))?;
+        return if qty_fields.contains_key("kind") {
+            Ok(BaselinePlan {
+                constant: None,
+                values: Some(QuantityRequest::Scalar(AxisValue::Numeric(raw))),
+                unit: Some(unit),
+            })
+        } else {
+            Ok(BaselinePlan {
+                constant: Some(AxisValue::Numeric(raw)),
+                values: None,
+                unit: Some(unit),
+            })
+        };
+    }
+    if tbl.contains_key("value") || tbl.contains_key("kind") || tbl.contains_key("value_type") {
+        let quantity = parse_quantity(
+            item,
+            &format!("{path}.baseline"),
+            domain,
+            fallback,
+            requirements,
+        )?;
+        Ok(BaselinePlan {
+            constant: None,
+            values: Some(quantity),
+            unit: None,
+        })
+    } else {
+        Ok(BaselinePlan {
+            constant: Some(scalar_from_item(item)?),
+            values: None,
+            unit: None,
+        })
     }
 }
 
@@ -586,10 +692,6 @@ fn decode_align(value: &str) -> Result<BarAlign> {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "bar extent recipe fields decode widths, baselines, gaps and alignment together"
-)]
 pub(crate) fn read(
     fields: &dyn TableLike,
     path: &str,
@@ -623,29 +725,7 @@ pub(crate) fn read(
         None
     };
     let baseline = if let Some(item) = fields.get("baseline") {
-        let is_values = item.as_table_like().is_some_and(|table| {
-            table.contains_key("value")
-                || table.contains_key("kind")
-                || table.contains_key("value_type")
-        });
-        if is_values {
-            let quantity = parse_quantity(
-                item,
-                &format!("{path}.baseline"),
-                &domain,
-                fallback,
-                requirements,
-            )?;
-            Some(BaselinePlan {
-                constant: None,
-                values: Some(quantity),
-            })
-        } else {
-            Some(BaselinePlan {
-                constant: Some(scalar_from_item(item)?),
-                values: None,
-            })
-        }
+        Some(read_baseline(item, path, &domain, fallback, requirements)?)
     } else {
         None
     };
@@ -1046,12 +1126,27 @@ pub(crate) fn capture(
         fields.insert("bar_width", Value::InlineTable(table));
     }
     if let Some(baseline) = &payload.bar_baseline {
+        let scalar_unit = baseline.get_unit().or_else(|| {
+            (description.kind() == crate::plots::PlotKind::Area && baseline.is_numeric_scalar())
+                .then(|| description.area_configuration_unit())
+                .flatten()
+        });
         if let Some(value) = baseline.get_constant() {
-            fields.insert("baseline", array_element(value)?);
+            if let Some(unit) = scalar_unit {
+                let mut tbl = InlineTable::new();
+                tbl.insert("value", array_element(value)?);
+                tbl.insert("unit", crate::recipe::units::encode_unit(unit)?);
+                fields.insert("baseline", Value::InlineTable(tbl));
+            } else {
+                fields.insert("baseline", array_element(value)?);
+            }
         } else if let Some(values) = baseline.get_values() {
             let baseline_path = format!("{path}.baseline");
-            let table = capture_quantity(values, &baseline_path, "baseline", context)?;
-            fields.insert("baseline", Value::InlineTable(table));
+            let mut tbl = capture_quantity(values, &baseline_path, "baseline", context)?;
+            if let Some(unit) = scalar_unit {
+                tbl.insert("unit", crate::recipe::units::encode_unit(unit)?);
+            }
+            fields.insert("baseline", Value::InlineTable(tbl));
         }
     }
     if payload.bar_align != BarAlign::default() {

@@ -785,6 +785,9 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         self.calls.push(PlannedCall::VectorPath(path.clone()));
         Ok(())
     }
+    fn canvas_height(&self) -> Option<f64> {
+        Some(self.height)
+    }
     fn draw_inline_image(
         &mut self,
         image: &crate::render::vector::CanonicalInlineImage,
@@ -1252,6 +1255,9 @@ impl Backend for ValidationRecorder {
         _path: &crate::render::vector::CanonicalVectorPath,
     ) -> Result<(), Error> {
         self.ensure_open("draw_vector_path")
+    }
+    fn canvas_height(&self) -> Option<f64> {
+        Some(self.height)
     }
     fn draw_inline_image(
         &mut self,

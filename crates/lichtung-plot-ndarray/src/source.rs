@@ -34,6 +34,14 @@ pub trait ArraySource: sealed::Sealed {
     #[doc(hidden)]
     fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues>;
     #[doc(hidden)]
+    fn key_axis_column(
+        &self,
+        index: usize,
+        role: &'static str,
+        name: &str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues>;
+    #[doc(hidden)]
     fn table_column(
         &self,
         index: usize,
@@ -222,6 +230,23 @@ macro_rules! array_source {
                 } else {
                     Err(unsupported_column::<T>(role, index))
                 }
+            }
+            fn key_axis_column(
+                &self,
+                index: usize,
+                role: &'static str,
+                name: &str,
+                keys_only: bool,
+            ) -> BindingResult<AxisValues> {
+                let (values, present) = self.parts();
+                check(values, present, index, role)?;
+                crate::input::key_axis(
+                    values.index_axis(Axis(1), index),
+                    present.as_ref().map(|mask| mask.index_axis(Axis(1), index)),
+                    role,
+                    name,
+                    keys_only,
+                )
             }
             fn table_column(
                 &self,

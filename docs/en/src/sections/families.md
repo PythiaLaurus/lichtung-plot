@@ -9,8 +9,7 @@ lists the available signatures, and options that do not apply to a family are
 rejected rather than silently ignored. Choose a family from the data you have
 and the comparison you want to show, not just from the shape of a mark.
 
-The table below lists all 31 families and links each one to a worked figure and
-source walkthrough in this guide:
+The table lists all 42 families with links to examples and usage notes:
 
 | Constructor | Use and required input | Figure and code walkthrough |
 | --- | --- | --- |
@@ -18,9 +17,17 @@ source walkthrough in this guide:
 | `histogram` | Raw samples or caller-supplied bin heights | [Calibration residuals](#calibration) |
 | `density` | Smoothed sample distribution | [Distribution diagnostics](#distribution-diagnostics) |
 | `ecdf` | Empirical cumulative distribution with optional weights and tails | [Distribution diagnostics](#distribution-diagnostics) |
+| `rugplot` | A tick at each observation on one axis | [Marginal ticks](#python) |
+| `eventplot` | Event raster tick marks at observed times across one or more lanes, including ragged and empty lanes | [Response over time](#time-response) |
+| `dotplot` | Stacked observation/count dotplots (`dotdensity`/`histodot`, supplied bins) and equal-probability quantile dotplots (`quantiles(k)`, `stack`/`weave`/`swarm`) | [Distribution diagnostics](#distribution-diagnostics) |
+| `timeline` | Horizontal interval spans from `start`/`end` or `start`/`duration` across categorical lanes (`overlay`/`pack`) or per-entity `lane_lower`/`lane_height` bar extents | [Response over time](#time-response) |
 | `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
+| `errorbar` | Two-dimensional Cartesian centers with horizontal, vertical, or dual-axis `ErrorArms` (symmetric, asymmetric offsets, or endpoints), optional limit arrows, and per-axis interval selection | [Python](#python) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
+| `area` | Filled region between a series and a constant or per-row baseline (`linear`, `step_pre`, `step_post`, `step_mid`) | [Python](#python) |
+| `ribbon` | Ordered filled envelope (`lower <= upper`) with no center and optional boolean `where` mask | [Python](#python) |
+| `fill_between` | Filled region between two potentially crossing curves with optional `above`, `below`, or `where` mask condition | [Python](#python) |
 | `step` | Ordered observation step series (`pre`, `post`, or `mid`) | [Response over time](#time-response) |
 | `stairs` | Constant-height intervals over `n + 1` monotonic edges with optional baseline and fill | [Response over time](#time-response) |
 | `summary_line` | Repeated-observation summary series with optional single- or multi-level intervals | [Python](#python) |
@@ -28,6 +35,7 @@ source walkthrough in this guide:
 | `stackplot` | Contributions on a shared or independently sampled x axis | [Stacked areas](#stackplot) |
 | `line_path` | Numeric paths connected in input order | [Ordered processes](#ordered-processes) |
 | `stem` | Two-dimensional stems from a true baseline to each value, with optional circle heads and vertical or horizontal orientation | [Ordered processes](#ordered-processes) |
+| `strip` | Individual observations on a categorical or native-scale axis with default identity, stable jitter, within-group dodge, and vertical or horizontal orientation | [Distribution diagnostics](#distribution-diagnostics) |
 | `interaction` | Profiles across categorical conditions, with grouped estimates and bounds | [Ordered processes](#ordered-processes) |
 | `coefficient` | Named additive contrasts or estimates, with optional availability status, detail and value labels | [Estimate comparisons](#estimate-comparisons) |
 | `forest` | Estimates and intervals around a reference, optionally on a Log10 display | [Effects and intervals](#effect-intervals) |
@@ -37,8 +45,10 @@ source walkthrough in this guide:
 | `horizontal_bar` | Horizontal samples or supplied estimates | [Estimate comparisons](#estimate-comparisons) |
 | `stacked_bar` | Vertical stacks with explicit category and series/component labels | [Composition profiles](#composition-profiles) |
 | `stacked_horizontal_bar` | Horizontal stacks with explicit category and series/component labels | [Composition profiles](#composition-profiles) |
-| `boxplot` | Grouped sample quartile summaries | [Distribution diagnostics](#distribution-diagnostics) |
+| `boxplot` | Quartiles and whiskers from samples or supplied summaries | [Distribution diagnostics](#distribution-diagnostics) |
+| `boxenplot` | Nested quantile intervals from samples or supplied letter values | [Letter values](#data) |
 | `violin` | Grouped mirrored, single-sided, or split sample-density or supplied-curve violins with real inner marks | [Distribution diagnostics](#distribution-diagnostics) |
+| `ridgeline` | Horizontal density profiles stacked along vertical category baselines from samples or supplied `DensityProfiles`, with configurable `overlap`, `area`/`width`/`count` normalization, and `profile_scope`/`grid_scope` | [Distribution diagnostics](#distribution-diagnostics) |
 | `raincloud` | Grouped samples with density, summary and points, or complete supplied geometry | [Beyond the average](#distributions) |
 | `regression` | Numeric relationship with a fitted display regression line | [Calibration](#calibration) |
 | `marginal` | Two numeric variables shown jointly with marginal distributions | [Joint measurements](#joint-measurements) |
@@ -52,6 +62,21 @@ a category and a component/series label, whereas a beeswarm needs a categorical
 row and a numeric position. When you supply geometry such as bin heights or
 raincloud summaries, the renderer draws those values directly; it does not
 rerun an analysis to compute them.
+
+#### What each dot represents
+
+`Plot::dotplot(values).binning(DotplotBinning::dotdensity_width(1.0)?)`
+starts a new bin when a value reaches the first value in the current bin
+plus one. For `0.2, 0.9, 1.1`, all three observations stack at `0.65`, the
+midpoint of the extremes. With `DotplotBinning::histodot_edges([0.0, 1.0, 2.0])?`,
+the same observations give two dots in the first bin and one in the second.
+Use `Plot::dotplot_bin_edges(edges, counts)` for precomputed counts. A table
+of `n` counts needs a separate source for the `n + 1` edges.
+
+For a fixed number of dots per group, `Plot::dotplot(values).quantiles(4)?`
+places one dot at each of the 12.5th, 37.5th, 62.5th and 87.5th percentiles.
+Each represents one quarter of the probability mass. Read the probabilities
+and values together from `ScientificResult::QuantileDots` in `render_with_results()`.
 
 #### Staged and multi-series waterfalls
 
@@ -96,7 +121,7 @@ afterward. Configure the exact plot before erasing it or placing it in a Canvas.
 used as whole plots in `facet_series`; `facet_map` builds a composite from a
 table grouped by rows. See [facets and Canvas](#composition).
 
-The [Python interface](#python) provides the same 31 families as exact classes
+The [Python interface](#python) provides the same 42 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
 

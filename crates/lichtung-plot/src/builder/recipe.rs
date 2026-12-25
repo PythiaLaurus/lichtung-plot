@@ -23,7 +23,7 @@ use crate::{
     spec::{
         AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
         HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
-        QqLine, RawOverlay, RegressionBand, StemHead, ValueSort,
+        QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead, TimelineOverlap, ValueSort,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -35,6 +35,7 @@ use self::overrides::connector;
 use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
+mod dotplot;
 mod population;
 mod position;
 use crate::stats::{DistributionNormalization, DistributionScope};
@@ -43,6 +44,8 @@ mod cells;
 mod components;
 mod extras;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
+mod boxenplot;
+mod boxplot;
 mod insets;
 mod intervals;
 mod marginal;
@@ -128,6 +131,33 @@ choice!(crate::plots::StackBaseline {Zero=>"zero",Sym=>"sym",Wiggle=>"wiggle",We
 choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
 choice!(StemHead {Circle=>"circle",None=>"none"});
+choice!(TimelineOverlap {Overlay=>"overlay",Pack=>"pack"});
+choice!(crate::coordinates::AxisSide {Bottom=>"bottom",Top=>"top",Left=>"left",Right=>"right"});
+impl Encode for RugBaseline {
+    fn encode(&self) -> Value {
+        match *self {
+            Self::Edge => Value::from("edge"),
+            Self::Coordinate(value) => Value::from(value),
+        }
+    }
+}
+impl Codec for RugBaseline {
+    fn schema(context: &mut Schema) -> serde_json::Value {
+        grammar::one_of([grammar::choices(&["edge"]), <f64 as Codec>::schema(context)])
+    }
+    fn decode(item: &Item, _base: Option<Self>) -> Result<Self> {
+        if let Some(name) = item.as_str() {
+            return match name {
+                "edge" => Ok(Self::Edge),
+                _ => Err(invalid(format!("unknown rug baseline {name:?}"))),
+            };
+        }
+        let number = <f64 as Codec>::decode(item, None)?;
+        let baseline = Self::Coordinate(number);
+        baseline.validate()?;
+        Ok(baseline)
+    }
+}
 impl Encode for ConnectionTemplate {
     fn encode(&self) -> Value {
         if let Some(name) = self.name() {
@@ -284,6 +314,16 @@ impl Codec for CategoryOrder {
 choice!(crate::stats::BinMeasure {Data=>"data", Transformed=>"transformed"});
 choice!(crate::plots::KdeOverlay {MatchArea=>"match_area", ExpectedBinMass=>"expected_bin_mass"});
 choice!(crate::plots::HistogramElement {Bars=>"bars", Step=>"step", FrequencyPolygon=>"frequency_polygon"});
+choice!(crate::plots::ErrorbarCenter {Point=>"point", Line=>"line", LinePoints=>"line_points", None=>"none"});
+choice!(crate::plots::ErrorbarArmOrder {BelowCenter=>"below_center", AboveCenter=>"above_center"});
+choice!(crate::plots::GapPolicy {FamilyDefault=>"family_default", Break=>"break", Connect=>"connect"});
+choice!(crate::plots::FillInterpolate {Linear=>"linear", StepPre=>"step_pre", StepPost=>"step_post", StepMid=>"step_mid"});
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FillConditionChoice {
+    Above,
+    Below,
+}
+choice!(FillConditionChoice {Above=>"above", Below=>"below"});
 choice!(crate::plots::StepWhere {Pre=>"pre", Post=>"post", Mid=>"mid"});
 
 impl Encode for crate::stats::BinSpace {
@@ -730,6 +770,16 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("summary_omit_null"),
     grammar::optional::<String>("summary_output_unit"),
     grammar::optional::<bool>("density_cumulative"),
+    grammar::optional::<crate::plots::QuartileMethod>("boxplot_quartile_method"),
+    grammar::optional::<crate::plots::BoxWhiskers>("boxplot_whiskers"),
+    grammar::optional::<bool>("boxplot_auto_range"),
+    grammar::optional::<crate::plots::BoxNotch>("boxplot_notch"),
+    grammar::optional::<bool>("boxplot_show_means"),
+    grammar::optional::<crate::plots::BoxMeanStyle>("boxplot_mean_style"),
+    grammar::optional::<crate::plots::BoxFliers>("boxplot_fliers"),
+    grammar::optional::<crate::plots::KDepth>("boxenplot_k_depth"),
+    grammar::optional::<crate::plots::BoxenWidthMethod>("boxenplot_width_method"),
+    grammar::optional::<bool>("boxenplot_show_fliers"),
     grammar::optional::<crate::plots::ViolinSide>("violin_side"),
     grammar::optional::<crate::plots::ViolinInner>("violin_inner"),
     grammar::optional::<crate::plots::ViolinNormalization>("violin_normalization"),
@@ -742,6 +792,11 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("violin_show_extrema"),
     grammar::optional::<bool>("violin_show_medians"),
     grammar::optional::<Vec<f64>>("violin_quantiles"),
+    grammar::optional::<f64>("ridgeline_overlap"),
+    grammar::optional::<crate::plots::ViolinNormalization>("ridgeline_normalization"),
+    grammar::optional::<DistributionScope>("ridgeline_profile_scope"),
+    grammar::optional::<DistributionScope>("ridgeline_grid_scope"),
+    grammar::optional::<Vec<String>>("ridgeline_series_order"),
     grammar::optional::<QqLine>("qq_line"),
     grammar::optional::<RawOverlay>("raw_overlay"),
     grammar::optional::<RegressionBand>("regression_band"),
@@ -751,8 +806,23 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<LinePathStyle>("line_path_style"),
     grammar::optional::<StemHead>("stem_head"),
     grammar::optional::<crate::coordinates::Orientation>("orientation"),
+    grammar::optional::<crate::coordinates::AxisSide>("rug_side"),
+    grammar::optional::<crate::theme::RelativeSpacing>("rug_length"),
+    grammar::optional::<RugBaseline>("rug_baseline"),
+    grammar::optional::<crate::theme::RelativeSpacing>("event_length"),
+    grammar::optional::<crate::plots::DotplotBinning>("binning"),
+    grammar::optional::<DistributionScope>("bin_scope"),
+    grammar::optional::<usize>("quantiles"),
+    grammar::optional::<crate::plots::QuantileDotLayout>("layout"),
+    grammar::optional::<crate::plots::StackDirection>("stack_direction"),
+    grammar::optional::<f64>("dot_size"),
+    grammar::optional::<f64>("stack_ratio"),
+    grammar::optional::<TimelineOverlap>("overlap"),
     grammar::optional::<ConnectionTemplate>("connection"),
+    grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
+    grammar::optional::<crate::plots::FillInterpolate>("interpolate"),
+    grammar::optional::<FillConditionChoice>("condition"),
     grammar::optional::<crate::plots::Positions>("position"),
     grammar::optional::<Orientation>("stairs_orientation"),
     grammar::optional::<bool>("stairs_fill"),
@@ -783,6 +853,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     ),
     grammar::custom("labels", false, labels_schema),
     grammar::custom("band", false, |ctx| grammar::group(ctx, BAND_FIELDS)),
+    grammar::custom("band_levels", false, band_levels_schema),
     grammar::custom("axes", false, axes_schema),
     grammar::optional::<crate::text::roles::TextRoles>("text_layouts"),
     grammar::optional::<Vec<crate::spec::PlotTextAnnotation>>("panel_text_annotations"),
@@ -817,6 +888,22 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("bar_point_layers", false, extras::bar_points_schema),
     grammar::custom("estimate_status", false, extras::status_schema),
     grammar::custom("interval_selection", false, intervals::schema),
+    grammar::custom("x_interval_selection", false, intervals::schema),
+    grammar::custom("y_interval_selection", false, intervals::schema),
+    grammar::optional::<crate::plots::ErrorbarCenter>("errorbar_center"),
+    grammar::custom("errorbar_caps", false, |_| {
+        serde_json::json!({
+            "anyOf": [
+                { "enum": ["theme", "none"] },
+                { "type": "number", "exclusiveMinimum": 0.0 }
+            ]
+        })
+    }),
+    grammar::optional::<crate::plots::ErrorbarArmOrder>("errorbar_arm_order"),
+    grammar::optional::<Option<crate::Color>>("errorbar_arm_color"),
+    grammar::optional::<Option<f64>>("errorbar_arm_width"),
+    grammar::optional::<Option<crate::style::LinePattern>>("errorbar_arm_pattern"),
+    grammar::optional::<Option<f64>>("errorbar_cap_width"),
     grammar::custom("point_alpha", false, opacity::schema),
     grammar::custom("line_alpha", false, opacity::schema),
     grammar::custom("fill_alpha", false, opacity::schema),
@@ -1022,6 +1109,8 @@ impl Blueprint {
         let series_key = field(fields, "series_key", Some(LayerKey::Auto))?;
         let mut groups = CategoryRequest::optional(&mut group, "group")?;
         let intervals = intervals::Request::read(&mut group)?;
+        let x_intervals = intervals::Request::read_field(&mut group, "x_interval_selection")?;
+        let y_intervals = intervals::Request::read_field(&mut group, "y_interval_selection")?;
         let highlight = group.optional("highlight_cells", BindingValueType::Boolean)?;
         let display_mask = group.optional("display_mask", BindingValueType::Boolean)?;
         let annotation = group.optional("annotation_values", annotation_type)?;
@@ -1051,7 +1140,11 @@ impl Blueprint {
                     hue.get_or_insert_with(generated);
                     groups.get_or_insert_with(generated);
                 }
-                PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+                PlotKind::Boxplot
+                | PlotKind::Boxenplot
+                | PlotKind::Violin
+                | PlotKind::Ridgeline
+                | PlotKind::Raincloud => {
                     series.get_or_insert_with(generated);
                 }
                 _ => {}
@@ -1096,15 +1189,60 @@ impl Blueprint {
         let stem_orientation = field(
             fields,
             "orientation",
-            Some(crate::coordinates::Orientation::Vertical),
+            Some(if matches!(kind, PlotKind::Eventplot | PlotKind::Dotplot) {
+                crate::coordinates::Orientation::Horizontal
+            } else {
+                crate::coordinates::Orientation::Vertical
+            }),
         )?;
+        let rug_side = field(
+            fields,
+            "rug_side",
+            Some(crate::coordinates::AxisSide::Bottom),
+        )?;
+        let rug_length: Option<crate::theme::RelativeSpacing> =
+            field(fields, "rug_length", Some(None))?;
+        let rug_baseline = field(fields, "rug_baseline", Some(RugBaseline::default()))?;
+        let event_length: Option<crate::theme::RelativeSpacing> =
+            field(fields, "event_length", Some(None))?;
+        let dotplot_explicit_binning = fields.contains_key("binning");
+        let dotplot_binning: crate::plots::DotplotBinning = field(
+            fields,
+            "binning",
+            Some(crate::plots::DotplotBinning::default()),
+        )?;
+        let dotplot_explicit_bin_scope = fields.contains_key("bin_scope");
+        let dotplot_bin_scope: DistributionScope =
+            field(fields, "bin_scope", Some(DistributionScope::Group))?;
+        let dotplot_quantiles: Option<usize> = field(fields, "quantiles", Some(None))?;
+        let dotplot_explicit_layout = fields.contains_key("layout");
+        let dotplot_layout: crate::plots::QuantileDotLayout = field(
+            fields,
+            "layout",
+            Some(crate::plots::QuantileDotLayout::default()),
+        )?;
+        let dotplot_stack_direction: crate::plots::StackDirection = field(
+            fields,
+            "stack_direction",
+            Some(crate::plots::StackDirection::default()),
+        )?;
+        let dotplot_size: f64 = field(fields, "dot_size", Some(1.0))?;
+        let dotplot_stack_ratio: f64 = field(fields, "stack_ratio", Some(1.0))?;
+        let timeline_overlap = field(fields, "overlap", Some(TimelineOverlap::default()))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
+        let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
         let step_where = field(
             fields,
             "step_where",
             Some(crate::plots::StepWhere::default()),
         )?;
+        let fill_interpolate = field(
+            fields,
+            "interpolate",
+            Some(crate::plots::FillInterpolate::default()),
+        )?;
+        let fill_condition: Option<FillConditionChoice> = field(fields, "condition", Some(None))?;
         let stairs_orientation = field(fields, "stairs_orientation", Some(Orientation::Vertical))?;
         let stairs_fill = field(fields, "stairs_fill", Some(false))?;
         let stairs_close_chord = field(fields, "stairs_close_chord", Some(false))?;
@@ -1287,6 +1425,43 @@ impl Blueprint {
                 density_cumulative: density_domain.cumulative,
             },
         )?;
+        let boxplot_spec = crate::spec::BoxplotSpec {
+            quartile_method: fields
+                .contains_key("boxplot_quartile_method")
+                .then(|| field(fields, "boxplot_quartile_method", None))
+                .transpose()?,
+            whiskers: fields
+                .contains_key("boxplot_whiskers")
+                .then(|| field(fields, "boxplot_whiskers", None))
+                .transpose()?,
+            auto_range: fields
+                .contains_key("boxplot_auto_range")
+                .then(|| field(fields, "boxplot_auto_range", None))
+                .transpose()?,
+            notch: fields
+                .contains_key("boxplot_notch")
+                .then(|| field(fields, "boxplot_notch", None))
+                .transpose()?,
+            show_means: field(fields, "boxplot_show_means", Some(false))?,
+            mean_style: field(
+                fields,
+                "boxplot_mean_style",
+                Some(crate::plots::BoxMeanStyle::Point),
+            )?,
+            fliers: field(fields, "boxplot_fliers", Some(crate::plots::BoxFliers::All))?,
+        };
+        let boxenplot_spec = crate::spec::BoxenplotSpec {
+            k_depth: fields
+                .contains_key("boxenplot_k_depth")
+                .then(|| field(fields, "boxenplot_k_depth", None))
+                .transpose()?,
+            width_method: field(
+                fields,
+                "boxenplot_width_method",
+                Some(crate::plots::BoxenWidthMethod::Exponential),
+            )?,
+            show_fliers: field(fields, "boxenplot_show_fliers", Some(true))?,
+        };
         let violin_gap = field(fields, "violin_gap", Some(0.0_f64))?;
         if !violin_gap.is_finite() || !(0.0..1.0).contains(&violin_gap) {
             return Err(invalid("violin_gap must be finite and in [0, 1)"));
@@ -1295,15 +1470,12 @@ impl Blueprint {
             .get("violin_series_order")
             .map(|item| Vec::<String>::decode(item, None))
             .transpose()?;
-        let violin_quantiles: Vec<f64> =
-            field(fields, "violin_quantiles", Some(Vec::<f64>::new()))?;
-        for &p in &violin_quantiles {
-            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
-                return Err(invalid(
-                    "violin_quantiles probabilities must be finite and in [0, 1]",
-                ));
-            }
-        }
+        let violin_quantiles = crate::spec::ViolinSpec::quantile_levels(field(
+            fields,
+            "violin_quantiles",
+            Some(Vec::<f64>::new()),
+        )?)
+        .map_err(|e| invalid(e.to_string()))?;
         let violin_spec = crate::spec::ViolinSpec {
             side: field(fields, "violin_side", Some(crate::plots::ViolinSide::Both))?,
             inner: field(
@@ -1336,6 +1508,82 @@ impl Blueprint {
             show_extrema: field(fields, "violin_show_extrema", Some(false))?,
             show_medians: field(fields, "violin_show_medians", Some(false))?,
             quantiles: violin_quantiles,
+        };
+        let ridgeline_overlap: f64 = field(fields, "ridgeline_overlap", Some(0.5))?;
+        if !ridgeline_overlap.is_finite() || !(0.0..1.0).contains(&ridgeline_overlap) {
+            return Err(invalid("ridgeline_overlap must be finite and in [0, 1)"));
+        }
+        let ridgeline_series_order: Option<Vec<String>> =
+            field(fields, "ridgeline_series_order", Some(None))?;
+        if let Some(order) = &ridgeline_series_order {
+            if order.is_empty() {
+                return Err(invalid(
+                    "ridgeline_series_order requires at least one level",
+                ));
+            }
+            let mut seen = std::collections::HashSet::new();
+            for level in order {
+                if !seen.insert(level.as_str()) {
+                    return Err(invalid(format!(
+                        "ridgeline_series_order: duplicate level {level:?}"
+                    )));
+                }
+            }
+        }
+        let ridgeline_spec = crate::spec::RidgelineSpec {
+            overlap: ridgeline_overlap,
+            normalization: field(
+                fields,
+                "ridgeline_normalization",
+                Some(crate::plots::ViolinNormalization::Area),
+            )?,
+            profile_scope: field(
+                fields,
+                "ridgeline_profile_scope",
+                Some(DistributionScope::Panel),
+            )?,
+            grid_scope: fields
+                .contains_key("ridgeline_grid_scope")
+                .then(|| field(fields, "ridgeline_grid_scope", None))
+                .transpose()?,
+            series_order: ridgeline_series_order,
+        };
+        let errorbar_caps = match fields.get("errorbar_caps") {
+            None => crate::plots::ErrorbarCaps::Theme,
+            Some(item) => {
+                if let Some(s) = item.as_str() {
+                    match s {
+                        "theme" => crate::plots::ErrorbarCaps::Theme,
+                        "none" => crate::plots::ErrorbarCaps::None,
+                        _ => return Err(invalid("errorbar_caps must be \"theme\", \"none\", or a positive CSS px length")),
+                    }
+                } else {
+                    crate::plots::ErrorbarCaps::px(f64::decode(item, None)?)?
+                }
+            }
+        };
+        let errorbar_arm_width = field::<Option<f64>>(fields, "errorbar_arm_width", Some(None))?
+            .map(|w| crate::spec::ErrorbarSpec::validate_stroke_width("arm_width", w))
+            .transpose()?;
+        let errorbar_cap_width = field::<Option<f64>>(fields, "errorbar_cap_width", Some(None))?
+            .map(|w| crate::spec::ErrorbarSpec::validate_stroke_width("cap_width", w))
+            .transpose()?;
+        let errorbar_spec = crate::spec::ErrorbarSpec {
+            center: field(
+                fields,
+                "errorbar_center",
+                Some(crate::plots::ErrorbarCenter::default()),
+            )?,
+            caps: errorbar_caps,
+            arm_order: field(
+                fields,
+                "errorbar_arm_order",
+                Some(crate::plots::ErrorbarArmOrder::default()),
+            )?,
+            arm_color: field(fields, "errorbar_arm_color", Some(None))?,
+            arm_width: errorbar_arm_width,
+            arm_pattern: field(fields, "errorbar_arm_pattern", Some(None))?,
+            cap_width: errorbar_cap_width,
         };
         let qq_line = field(fields, "qq_line", Some(QqLine::default()))?;
         let point_outline_visible = field(fields, "point_outline_visible", Some(true))?;
@@ -1394,6 +1642,23 @@ impl Blueprint {
                 group.required("lower", BindingValueType::Numeric)?,
                 group.required("upper", BindingValueType::Numeric)?,
             ))
+        } else {
+            None
+        };
+        let band_levels = if let Some(bl) = fields.get("band_levels") {
+            if band.is_some() {
+                return Err(Error::Data(
+                    format!("{path}: cannot specify both band and band_levels on the same plot")
+                        .into(),
+                ));
+            }
+            Some(crate::recipe::interval_bands::parse(
+                bl,
+                &format!("{path}.band_levels"),
+                &domain,
+                fallback,
+                requirements,
+            )?)
         } else {
             None
         };
@@ -1471,6 +1736,7 @@ impl Blueprint {
                 description.stack = stack;
                 description.line_path_style = line_path_style;
                 description.line_connection = connection.map(Box::new);
+                description.gaps = gaps;
                 description.step_where = step_where;
                 description.payload_mut().stairs_orientation = stairs_orientation;
                 description.payload_mut().stairs_fill = stairs_fill;
@@ -1484,6 +1750,9 @@ impl Blueprint {
                 bar_controls.install(description, resolver)?;
                 let payload = description.payload_mut();
                 payload.stem_head = stem_head;
+                if kind == PlotKind::Errorbar {
+                    payload.errorbar = errorbar_spec;
+                }
                 if kind == PlotKind::Stem {
                     let crate::input::PlotInput::Stem { orientation, .. } =
                         std::sync::Arc::make_mut(&mut payload.input)
@@ -1491,6 +1760,97 @@ impl Blueprint {
                         return Err(invalid("expected a stem input"));
                     };
                     *orientation = stem_orientation;
+                } else if kind == PlotKind::Strip {
+                    let crate::input::PlotInput::Strip { orientation, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected a strip input"));
+                    };
+                    *orientation = stem_orientation;
+                } else if matches!(
+                    kind,
+                    PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+                ) {
+                    payload.fill_orientation = stem_orientation;
+                    payload.fill_interpolate = fill_interpolate;
+                    if let Some(choice) = fill_condition {
+                        let crate::input::PlotInput::FillBetween { condition, .. } =
+                            std::sync::Arc::make_mut(&mut payload.input)
+                        else {
+                            return Err(invalid("expected a fill_between input"));
+                        };
+                        if matches!(condition, Some(crate::plots::FillCondition::Mask(_))) {
+                            return Err(invalid(
+                                "fill_between: choose either condition or where, not both",
+                            ));
+                        }
+                        *condition = Some(match choice {
+                            FillConditionChoice::Above => crate::plots::FillCondition::Above,
+                            FillConditionChoice::Below => crate::plots::FillCondition::Below,
+                        });
+                    }
+                }
+                if kind == PlotKind::Rugplot {
+                    crate::plots::rugplot::validate_rug_length(rug_length.as_ref())?;
+                    rug_baseline.validate()?;
+                    payload.rug_length = rug_length;
+                    payload.rug_baseline = rug_baseline;
+                    let crate::input::PlotInput::Rugplot { side, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected a rugplot input"));
+                    };
+                    *side = rug_side;
+                }
+                if kind == PlotKind::Eventplot {
+                    crate::plots::eventplot::validate_event_length(event_length.as_ref())?;
+                    payload.event_length = event_length;
+                    let crate::input::PlotInput::Eventplot { orientation, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected an eventplot input"));
+                    };
+                    *orientation = stem_orientation;
+                }
+                if kind == PlotKind::Dotplot {
+                    payload.dotplot = crate::input::dotplot::DotplotSpec {
+                        binning: dotplot_binning,
+                        explicit_binning: dotplot_explicit_binning,
+                        bin_scope: dotplot_bin_scope,
+                        explicit_bin_scope: dotplot_explicit_bin_scope,
+                        quantiles: dotplot_quantiles,
+                        layout: dotplot_layout,
+                        explicit_layout: dotplot_explicit_layout,
+                        stack_direction: dotplot_stack_direction,
+                        dot_size: dotplot_size,
+                        stack_ratio: dotplot_stack_ratio,
+                        orientation: stem_orientation,
+                    };
+                    let crate::input::PlotInput::Dotplot(ref input) = *payload.input else {
+                        return Err(invalid("expected a dotplot input"));
+                    };
+                    payload
+                        .dotplot
+                        .validate(input, payload.source_rows.as_ref())?;
+                }
+                if kind == PlotKind::Timeline {
+                    let crate::input::PlotInput::Timeline {
+                        start,
+                        lanes,
+                        lane_extent,
+                        overlap,
+                        ..
+                    } = std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected a timeline input"));
+                    };
+                    crate::input::timeline::validate_lane_placement(
+                        start.len(),
+                        lanes.as_ref(),
+                        lane_extent.as_ref(),
+                        timeline_overlap,
+                    )?;
+                    *overlap = timeline_overlap;
                 }
                 payload.position = position;
                 payload.caption = caption;
@@ -1507,6 +1867,10 @@ impl Blueprint {
                 payload.group = groups.map(|value| value.category(resolver)).transpose()?;
                 payload.interval_selection =
                     intervals.map(|rule| rule.build(resolver)).transpose()?;
+                payload.axis_interval_selections = [
+                    x_intervals.map(|rule| rule.build(resolver)).transpose()?,
+                    y_intervals.map(|rule| rule.build(resolver)).transpose()?,
+                ];
                 payload.highlight_cells =
                     highlight.map(|value| value.boolean(resolver)).transpose()?;
                 let mask = if let Some(table) = keyed_mask {
@@ -1554,7 +1918,10 @@ impl Blueprint {
                 payload.ecdf_tail = ecdf_tail;
                 payload.ecdf_complementary = ecdf_complementary;
                 payload.ecdf_stat = ecdf_stat;
+                payload.boxplot = boxplot_spec;
+                payload.boxenplot = boxenplot_spec;
                 payload.violin = violin_spec;
+                payload.ridgeline = ridgeline_spec;
                 payload.summary_line_spec = summary_line_spec;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
@@ -1613,12 +1980,20 @@ impl Blueprint {
                 payload.coordinates = coordinates;
                 payload.line_band = band
                     .map(|(lower, upper)| {
-                        Ok::<_, crate::Error>(crate::spec::Bounds::new(
-                            lower.numeric(resolver)?,
-                            upper.numeric(resolver)?,
+                        Ok::<_, crate::Error>(crate::input::SuppliedIntervals::Single(
+                            crate::spec::Bounds::new(
+                                lower.numeric(resolver)?,
+                                upper.numeric(resolver)?,
+                            ),
                         ))
                     })
                     .transpose()?;
+                if let Some(band_levels) = band_levels {
+                    let center_keys = description.supplied_interval_center_keys()?;
+                    let bands = band_levels.resolve(resolver, &center_keys)?;
+                    description.payload_mut().line_band =
+                        Some(crate::input::SuppliedIntervals::Levels(bands));
+                }
                 for (side, key) in ["x", "y"].into_iter().enumerate() {
                     if description.payload.axes[side].units.is_some() {
                         description.reduction_unit(side)?;
@@ -1748,6 +2123,10 @@ impl Blueprint {
 
 const BAND_FIELDS: &[grammar::Field] =
     &[grammar::role("lower", true), grammar::role("upper", true)];
+
+fn band_levels_schema(ctx: &mut Schema) -> serde_json::Value {
+    crate::recipe::interval_bands::schema(ctx)
+}
 
 const LABEL_KEY_ALIAS: &[grammar::Field] = &[
     grammar::mandatory::<crate::data::RawKey>("key"),
@@ -2462,7 +2841,18 @@ impl PlotDescription {
             &payload.axis_order,
             &AxisOrder::Direct,
         );
-        fields.insert("input", plot_input::capture(&payload.input, context, path)?);
+        fields.insert(
+            "input",
+            plot_input::capture(
+                &payload.input,
+                context,
+                path,
+                [
+                    self.errorbar_axis_source_unit(0),
+                    self.errorbar_axis_source_unit(1),
+                ],
+            )?,
+        );
         if let Some(rows) = &payload.panel_rows {
             fields.insert("row_slots", array(&rows.slots));
         }
@@ -2553,6 +2943,37 @@ impl PlotDescription {
                 intervals::capture(selection, context, path, self.interval_source_unit())?,
             );
         }
+        // A shared coordinate rule on two differently measured axes has no
+        // single reference unit. Persist each measured range on its own axis.
+        let independent_ranges = payload.interval_selection.as_ref().filter(|selection| {
+            self.errorbar_arms()
+                .is_some_and(|arms| arms.get_x().is_some() && arms.get_y().is_some())
+                && matches!(
+                    selection.get_rule(),
+                    crate::elements::IntervalRule::Center(..)
+                        | crate::elements::IntervalRule::Intersects(..)
+                )
+                && selection.get_reference_unit().is_none()
+                && self.interval_source_unit().is_none()
+        });
+        for (side, name) in ["x_interval_selection", "y_interval_selection"]
+            .into_iter()
+            .enumerate()
+        {
+            let explicit = payload.axis_interval_selections[side].as_ref();
+            if let Some(selection) = explicit.or(independent_ranges) {
+                fields.insert(
+                    name,
+                    intervals::capture_field(
+                        selection,
+                        context,
+                        path,
+                        name,
+                        self.errorbar_axis_source_unit(side),
+                    )?,
+                );
+            }
+        }
         if let Some(value) = &payload.display_mask {
             if let Some(table) = &value.source {
                 fields.insert(
@@ -2592,17 +3013,38 @@ impl PlotDescription {
                 fields.insert("annotation_values", encoded);
             }
         }
-        if let Some(bounds) = &payload.line_band {
-            let mut band = InlineTable::new();
-            band.insert(
-                "lower",
-                context.numeric(bounds.lower(), "lower", &format!("{path}.band.lower"))?,
-            );
-            band.insert(
-                "upper",
-                context.numeric(bounds.upper(), "upper", &format!("{path}.band.upper"))?,
-            );
-            fields.insert("band", band.into());
+        if let Some(line_band) = &payload.line_band {
+            match line_band {
+                crate::input::SuppliedIntervals::Single(bounds) => {
+                    let mut band = InlineTable::new();
+                    band.insert(
+                        "lower",
+                        context.numeric(bounds.lower(), "lower", &format!("{path}.band.lower"))?,
+                    );
+                    band.insert(
+                        "upper",
+                        context.numeric(bounds.upper(), "upper", &format!("{path}.band.upper"))?,
+                    );
+                    fields.insert("band", band.into());
+                }
+                crate::input::SuppliedIntervals::Levels(bands) => {
+                    self.validate_supplied_interval_bands()?;
+                    let center_roles: Vec<&'static str> = self
+                        .supplied_interval_center_keys()?
+                        .into_iter()
+                        .map(|(name, _)| name)
+                        .collect();
+                    fields.insert(
+                        "band_levels",
+                        crate::recipe::interval_bands::capture(
+                            bands,
+                            &center_roles,
+                            &format!("{path}.band_levels"),
+                            context,
+                        )?,
+                    );
+                }
+            }
         }
         authored(
             &mut fields,
@@ -2622,6 +3064,45 @@ impl PlotDescription {
             &self.line_path_style,
             &LinePathStyle::default(),
         );
+        if self.kind() == PlotKind::Errorbar {
+            let eb = &self.payload.errorbar;
+            authored(
+                &mut fields,
+                "errorbar_center",
+                &eb.center,
+                &crate::plots::ErrorbarCenter::default(),
+            );
+            match eb.caps {
+                crate::plots::ErrorbarCaps::Theme => {}
+                crate::plots::ErrorbarCaps::None => {
+                    fields.insert("errorbar_caps", Value::from("none"));
+                }
+                crate::plots::ErrorbarCaps::Px(px) => {
+                    fields.insert("errorbar_caps", px.encode());
+                }
+            }
+            authored(
+                &mut fields,
+                "errorbar_arm_order",
+                &eb.arm_order,
+                &crate::plots::ErrorbarArmOrder::default(),
+            );
+            if let Some(color) = eb.arm_color {
+                fields.insert("errorbar_arm_color", color.encode());
+            }
+            if let Some(width) = eb.arm_width {
+                fields.insert("errorbar_arm_width", width.encode());
+            }
+            if let Some(pattern) = &eb.arm_pattern {
+                fields.insert(
+                    "errorbar_arm_pattern",
+                    pattern.encode_field(writer.as_deref_mut(), "errorbar_arm_pattern")?,
+                );
+            }
+            if let Some(width) = eb.cap_width {
+                fields.insert("errorbar_cap_width", width.encode());
+            }
+        }
         if self.kind() == PlotKind::Stem {
             authored(
                 &mut fields,
@@ -2635,6 +3116,113 @@ impl PlotDescription {
                 &self.stem_orientation_spec(),
                 &crate::coordinates::Orientation::Vertical,
             );
+        } else if self.kind() == PlotKind::Strip {
+            authored(
+                &mut fields,
+                "orientation",
+                &self.strip_orientation_spec(),
+                &crate::coordinates::Orientation::Vertical,
+            );
+        } else if matches!(
+            self.kind(),
+            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+        ) {
+            authored(
+                &mut fields,
+                "orientation",
+                &self.fill_orientation_spec(),
+                &crate::coordinates::Orientation::Vertical,
+            );
+            authored(
+                &mut fields,
+                "interpolate",
+                &self.fill_interpolate_spec(),
+                &crate::plots::FillInterpolate::default(),
+            );
+            if let crate::input::PlotInput::FillBetween {
+                condition: Some(cond),
+                ..
+            } = self.input_ref()
+            {
+                match cond {
+                    crate::plots::FillCondition::Above => {
+                        fields.insert("condition", FillConditionChoice::Above.encode());
+                    }
+                    crate::plots::FillCondition::Below => {
+                        fields.insert("condition", FillConditionChoice::Below.encode());
+                    }
+                    crate::plots::FillCondition::Mask(_) => {}
+                }
+            }
+        }
+        if self.kind() == PlotKind::Rugplot {
+            authored(
+                &mut fields,
+                "rug_side",
+                &self.rug_side_spec(),
+                &crate::coordinates::AxisSide::Bottom,
+            );
+            if let Some(length) = &self.payload.rug_length {
+                fields.insert("rug_length", length.encode());
+            }
+            authored(
+                &mut fields,
+                "rug_baseline",
+                &self.payload.rug_baseline,
+                &RugBaseline::default(),
+            );
+        }
+        if self.kind() == PlotKind::Eventplot {
+            authored(
+                &mut fields,
+                "orientation",
+                &self.event_orientation_spec(),
+                &crate::coordinates::Orientation::Horizontal,
+            );
+            if let Some(length) = &self.payload.event_length {
+                fields.insert("event_length", length.encode());
+            }
+        }
+        if self.kind() == PlotKind::Dotplot {
+            let dp = &self.payload.dotplot;
+            authored(
+                &mut fields,
+                "orientation",
+                &dp.orientation,
+                &crate::coordinates::Orientation::Horizontal,
+            );
+            if dp.explicit_binning || dp.binning != crate::plots::DotplotBinning::default() {
+                fields.insert("binning", dp.binning.try_encode(writer.as_deref_mut())?);
+            }
+            if dp.explicit_bin_scope || dp.bin_scope != DistributionScope::Group {
+                fields.insert("bin_scope", dp.bin_scope.encode());
+            }
+            if let Some(k) = dp.quantiles {
+                fields.insert("quantiles", k.encode());
+            }
+            if dp.explicit_layout || dp.layout != crate::plots::QuantileDotLayout::Stack {
+                fields.insert("layout", dp.layout.encode());
+            }
+            authored(
+                &mut fields,
+                "stack_direction",
+                &dp.stack_direction,
+                &crate::plots::StackDirection::Up,
+            );
+            if dp.dot_size.to_bits() != 1.0_f64.to_bits() {
+                fields.insert("dot_size", dp.dot_size.encode());
+            }
+            if dp.stack_ratio.to_bits() != 1.0_f64.to_bits() {
+                fields.insert("stack_ratio", dp.stack_ratio.encode());
+            }
+        }
+        if self.kind() == PlotKind::Timeline {
+            authored(
+                &mut fields,
+                "overlap",
+                &self.timeline_overlap_spec(),
+                &TimelineOverlap::default(),
+            );
         }
         if !self.payload.position.steps().is_empty() {
             fields.insert(
@@ -2645,6 +3233,12 @@ impl PlotDescription {
         if let Some(connection) = &self.line_connection {
             fields.insert("connection", connection.encode());
         }
+        authored(
+            &mut fields,
+            "gaps",
+            &self.gaps,
+            &crate::plots::GapPolicy::default(),
+        );
         authored(
             &mut fields,
             "step_where",
@@ -2819,6 +3413,68 @@ impl PlotDescription {
             &self.stack.baseline,
             &crate::plots::StackBaseline::default(),
         );
+        let boxplot = &payload.boxplot;
+        if let Some(method) = &boxplot.quartile_method {
+            authored(
+                &mut fields,
+                "boxplot_quartile_method",
+                method,
+                &crate::plots::QuartileMethod::Linear,
+            );
+        }
+        if let Some(whiskers) = &boxplot.whiskers {
+            authored(
+                &mut fields,
+                "boxplot_whiskers",
+                whiskers,
+                &crate::plots::BoxWhiskers::default(),
+            );
+        }
+        if let Some(auto_range) = &boxplot.auto_range {
+            authored(&mut fields, "boxplot_auto_range", auto_range, &false);
+        }
+        if let Some(notch) = &boxplot.notch {
+            fields.insert("boxplot_notch", notch.encode());
+        }
+        authored(
+            &mut fields,
+            "boxplot_show_means",
+            &boxplot.show_means,
+            &false,
+        );
+        authored(
+            &mut fields,
+            "boxplot_mean_style",
+            &boxplot.mean_style,
+            &crate::plots::BoxMeanStyle::Point,
+        );
+        authored(
+            &mut fields,
+            "boxplot_fliers",
+            &boxplot.fliers,
+            &crate::plots::BoxFliers::All,
+        );
+        let boxenplot = &payload.boxenplot;
+        if let Some(k_depth) = &boxenplot.k_depth {
+            authored(
+                &mut fields,
+                "boxenplot_k_depth",
+                k_depth,
+                &crate::plots::KDepth::Tukey,
+            );
+        }
+        authored(
+            &mut fields,
+            "boxenplot_width_method",
+            &boxenplot.width_method,
+            &crate::plots::BoxenWidthMethod::Exponential,
+        );
+        authored(
+            &mut fields,
+            "boxenplot_show_fliers",
+            &boxenplot.show_fliers,
+            &true,
+        );
         let violin = &payload.violin;
         authored(
             &mut fields,
@@ -2875,6 +3531,31 @@ impl PlotDescription {
         );
         if !violin.quantiles.is_empty() {
             fields.insert("violin_quantiles", violin.quantiles.encode());
+        }
+        let ridgeline = &payload.ridgeline;
+        authored(&mut fields, "ridgeline_overlap", &ridgeline.overlap, &0.5);
+        authored(
+            &mut fields,
+            "ridgeline_normalization",
+            &ridgeline.normalization,
+            &crate::plots::ViolinNormalization::Area,
+        );
+        authored(
+            &mut fields,
+            "ridgeline_profile_scope",
+            &ridgeline.profile_scope,
+            &DistributionScope::Panel,
+        );
+        if let Some(gs) = &ridgeline.grid_scope {
+            authored(
+                &mut fields,
+                "ridgeline_grid_scope",
+                gs,
+                &DistributionScope::Panel,
+            );
+        }
+        if let Some(order) = &ridgeline.series_order {
+            fields.insert("ridgeline_series_order", order.encode());
         }
         authored(&mut fields, "qq_line", &payload.qq_line, &QqLine::default());
         authored(

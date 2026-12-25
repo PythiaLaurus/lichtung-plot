@@ -108,6 +108,7 @@ impl MarkWidth {
 pub struct Baseline {
     constant: Option<AxisValue>,
     values: Option<QuantityValues>,
+    unit: Option<crate::units::Unit>,
 }
 
 impl Baseline {
@@ -117,6 +118,17 @@ impl Baseline {
         Self {
             constant: Some(value.into()),
             values: None,
+            unit: None,
+        }
+    }
+
+    /// Use one constant scalar baseline carrying an explicit physical unit reference.
+    #[must_use]
+    pub fn quantity(value: &crate::units::Quantity) -> Self {
+        Self {
+            constant: Some(AxisValue::Numeric(value.value())),
+            values: None,
+            unit: Some(value.unit().clone()),
         }
     }
 
@@ -125,6 +137,7 @@ impl Baseline {
         Self {
             constant: None,
             values: Some(value.into()),
+            unit: None,
         }
     }
 
@@ -138,6 +151,31 @@ impl Baseline {
     #[must_use]
     pub const fn get_values(&self) -> Option<&QuantityValues> {
         self.values.as_ref()
+    }
+
+    /// Borrow the explicit or captured physical unit reference of a numeric scalar baseline.
+    #[must_use]
+    pub const fn get_unit(&self) -> Option<&crate::units::Unit> {
+        self.unit.as_ref()
+    }
+
+    pub(crate) const fn is_numeric_scalar(&self) -> bool {
+        matches!(self.constant, Some(AxisValue::Numeric(_)))
+            || matches!(
+                self.values,
+                Some(QuantityValues::Scalar(AxisValue::Numeric(_)))
+            )
+    }
+
+    pub(crate) fn with_unit(mut self, unit: Option<crate::units::Unit>) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    pub(crate) fn capture_unit(&mut self, unit: &crate::units::Unit) {
+        if self.is_numeric_scalar() && self.unit.is_none() {
+            self.unit = Some(unit.clone());
+        }
     }
 }
 

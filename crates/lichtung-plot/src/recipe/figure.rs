@@ -384,13 +384,13 @@ pub(crate) fn check_floats(
 }
 
 families! {
-    Scatter=>"scatter", Histogram=>"histogram", Density=>"density", Ecdf=>"ecdf", Qq=>"qq",
-    Stackplot=>"stackplot",
-    PointInterval=>"point_interval", Line=>"line", Step=>"step", SummaryLine=>"summary_line", Stairs=>"stairs", Trajectory=>"trajectory", LinePath=>"line_path",
-    Stem=>"stem",
+    Scatter=>"scatter", Histogram=>"histogram", Density=>"density", Ecdf=>"ecdf", Rugplot=>"rugplot", Eventplot=>"eventplot", Dotplot=>"dotplot", Timeline=>"timeline", Qq=>"qq",
+    Stackplot=>"stackplot", Area=>"area", Ribbon=>"ribbon", FillBetween=>"fill_between",
+    PointInterval=>"point_interval", Errorbar=>"errorbar", Line=>"line", Step=>"step", SummaryLine=>"summary_line", Stairs=>"stairs", Trajectory=>"trajectory", LinePath=>"line_path",
+    Stem=>"stem", Strip=>"strip",
     Interaction=>"interaction", Coefficient=>"coefficient", Forest=>"forest", Dumbbell=>"dumbbell",
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",
-    StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Violin=>"violin", Raincloud=>"raincloud",
+    StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Boxenplot=>"boxenplot", Violin=>"violin", Ridgeline=>"ridgeline", Raincloud=>"raincloud",
     Regression=>"regression", Marginal=>"marginal" [MappedMarginal], Matrix=>"matrix" [MappedMatrix], Beeswarm=>"beeswarm", Waterfall=>"waterfall",
     Drawing=>"drawing",Table=>"table",
 }

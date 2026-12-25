@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::panel_selection::PanelTarget;
 use super::{
-    AnnotationValues, Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds,
+    AnnotationValues, Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues,
     CategoryOrders, CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation,
     HistogramBins, HistogramComposite, HistogramStat, Labels, LegendPolicy, LinePathStyle,
     NumericFormat, PlotInput, PlotKind, PlotTextAnnotation, PointLayer, QqLine, RawOverlay,
@@ -1455,6 +1455,8 @@ impl SharedPayload {
         self.stairs_orientation = src.stairs_orientation;
         self.stairs_fill = src.stairs_fill;
         self.stairs_close_chord = src.stairs_close_chord;
+        self.fill_orientation = src.fill_orientation;
+        self.fill_interpolate = src.fill_interpolate;
     }
 
     fn inherit_distribution_settings(&mut self, src: &Self) {
@@ -1474,6 +1476,7 @@ impl SharedPayload {
         self.density_grid_scope.clone_from(&src.density_grid_scope);
         self.histogram_bin_scope
             .clone_from(&src.histogram_bin_scope);
+        self.dotplot.clone_from(&src.dotplot);
         self.distribution_normalization
             .clone_from(&src.distribution_normalization);
         self.density_domain = src.density_domain;
@@ -1712,6 +1715,7 @@ pub(crate) struct PlotDescription {
     pub(crate) stack: crate::plots::stackplot::StackOptions,
     pub(super) line_path_style: LinePathStyle,
     pub(crate) line_connection: Option<Box<crate::plots::ConnectionTemplate>>,
+    pub(crate) gaps: crate::plots::GapPolicy,
     pub(crate) step_where: crate::spec::StepWhere,
     pub(crate) interaction_connectors: Option<bool>,
     pub(crate) payload: Arc<SharedPayload>,
@@ -1845,7 +1849,12 @@ pub(crate) struct SharedPayload {
     pub(crate) stairs_orientation: crate::coordinates::Orientation,
     pub(crate) stairs_fill: bool,
     pub(crate) stairs_close_chord: bool,
+    pub(crate) fill_orientation: crate::coordinates::Orientation,
+    pub(crate) fill_interpolate: crate::plots::FillInterpolate,
     pub(crate) stem_head: crate::plots::StemHead,
+    pub(crate) rug_length: Option<crate::theme::RelativeSpacing>,
+    pub(crate) rug_baseline: crate::plots::RugBaseline,
+    pub(crate) event_length: Option<crate::theme::RelativeSpacing>,
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
     pub(crate) histogram_space: crate::stats::BinSpace,
@@ -1859,6 +1868,7 @@ pub(crate) struct SharedPayload {
     pub(super) density_bandwidth: Bandwidth,
     pub(super) density_adjust: f64,
     pub(crate) histogram_bin_scope: crate::stats::DistributionScope,
+    pub(crate) dotplot: crate::input::dotplot::DotplotSpec,
     pub(crate) density_grid_scope: crate::stats::DistributionScope,
     pub(crate) distribution_normalization: crate::stats::DistributionNormalization,
     pub(crate) density_domain: crate::stats::DensityDomain,
@@ -1866,7 +1876,11 @@ pub(crate) struct SharedPayload {
     pub(crate) ecdf_tail: Option<crate::spec::EcdfTail>,
     pub(crate) ecdf_complementary: Option<bool>,
     pub(crate) ecdf_stat: crate::spec::EcdfStat,
+    pub(crate) boxplot: crate::spec::BoxplotSpec,
+    pub(crate) boxenplot: crate::spec::BoxenplotSpec,
     pub(crate) violin: crate::spec::ViolinSpec,
+    pub(crate) ridgeline: crate::spec::RidgelineSpec,
+    pub(crate) errorbar: crate::spec::ErrorbarSpec,
     pub(crate) summary_line_spec: crate::stats::grouped::SummarySpec,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
@@ -1889,11 +1903,12 @@ pub(crate) struct SharedPayload {
     pub(super) category_orders: CategoryOrders,
     pub(super) color_by_sign: bool,
     pub(crate) zero_line: bool,
-    pub(crate) line_band: Option<Bounds>,
+    pub(crate) line_band: Option<crate::input::SuppliedIntervals>,
     pub(crate) estimate_status: Option<crate::data::EstimateStatusBinding>,
     pub(crate) markers_visible: bool,
     pub(crate) coefficient_reference_line: Option<f64>,
     pub(crate) interval_selection: Option<crate::elements::IntervalSelection>,
+    pub(crate) axis_interval_selections: [Option<crate::elements::IntervalSelection>; 2],
     pub(super) aspect: crate::coordinates::Aspect,
     pub(super) secondary_axes: Vec<crate::coordinates::SecondaryAxis>,
     pub(super) coordinates: crate::coordinates::Coordinates,
@@ -1931,6 +1946,7 @@ pub(crate) struct SharedPayload {
     pub(crate) waterfall_labels: Option<WaterfallLabels>,
     pub(crate) waterfall_display: crate::spec::WaterfallDisplayOptions,
     pub(crate) waterfall_invalid_base_column: bool,
+    pub(crate) invalid_function_option: Option<&'static str>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
     pub(crate) series_key: crate::elements::LayerKey,
     pub(crate) position: crate::plots::Positions,
@@ -2068,6 +2084,10 @@ impl PlotDescription {
     /// Close over the family declaration at read time. Start with the shared
     /// input, not a clone of the donor tree: even an unused sibling may own
     /// callbacks, nested plots or other live resources.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "copies all authored primary settings onto the isolated snapshot"
+    )]
     pub(crate) fn primary_snapshot(&self, placement: &crate::data::InstanceId) -> Self {
         let src = &self.payload;
         let mut primary = Self::with_input(Arc::clone(&src.input), self.kind, None);
@@ -2079,6 +2099,7 @@ impl PlotDescription {
         primary.facet_shrink = self.facet_shrink;
         primary.line_path_style = self.line_path_style;
         primary.line_connection.clone_from(&self.line_connection);
+        primary.gaps = self.gaps;
         primary.step_where = self.step_where;
         primary.stack = self.stack;
         primary.interaction_connectors = self.interaction_connectors;
@@ -2102,6 +2123,9 @@ impl PlotDescription {
         dst.significance.clone_from(&src.significance);
         dst.inherit_interval_settings(src);
         dst.stem_head = src.stem_head;
+        dst.rug_length.clone_from(&src.rug_length);
+        dst.rug_baseline = src.rug_baseline;
+        dst.event_length.clone_from(&src.event_length);
         dst.inherit_distribution_settings(src);
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
@@ -2288,6 +2312,7 @@ impl PlotDescription {
             stack: crate::plots::stackplot::StackOptions::default(),
             line_path_style: LinePathStyle::default(),
             line_connection: None,
+            gaps: crate::plots::GapPolicy::default(),
             step_where: crate::spec::StepWhere::default(),
             interaction_connectors: None,
             payload: Arc::new(SharedPayload {
@@ -2326,7 +2351,12 @@ impl PlotDescription {
                 stairs_orientation: crate::coordinates::Orientation::Vertical,
                 stairs_fill: false,
                 stairs_close_chord: false,
+                fill_orientation: crate::coordinates::Orientation::Vertical,
+                fill_interpolate: crate::plots::FillInterpolate::default(),
                 stem_head: crate::plots::StemHead::default(),
+                rug_length: None,
+                rug_baseline: crate::plots::RugBaseline::default(),
+                event_length: None,
                 histogram_bins: HistogramBins::default(),
                 histogram_stat: None,
                 histogram_cumulative: crate::stats::Cumulative::Off,
@@ -2341,13 +2371,18 @@ impl PlotDescription {
                 density_adjust: 1.0,
                 density_grid_scope: crate::stats::DistributionScope::Group,
                 histogram_bin_scope: crate::stats::DistributionScope::Panel,
+                dotplot: crate::input::dotplot::DotplotSpec::default(),
                 distribution_normalization: crate::stats::DistributionNormalization::WithinGroup,
                 density_domain: crate::stats::DensityDomain::default(),
                 density_sample_options: SampleDensityOptions::empty(),
                 ecdf_tail: None,
                 ecdf_complementary: None,
                 ecdf_stat: crate::spec::EcdfStat::Proportion,
+                boxplot: crate::spec::BoxplotSpec::default(),
+                boxenplot: crate::spec::BoxenplotSpec::default(),
                 violin: crate::spec::ViolinSpec::default(),
+                ridgeline: crate::spec::RidgelineSpec::default(),
+                errorbar: crate::spec::ErrorbarSpec::default(),
                 summary_line_spec: crate::stats::grouped::SummarySpec::default(),
                 qq_line: QqLine::default(),
                 point_outline_visible: true,
@@ -2375,6 +2410,7 @@ impl PlotDescription {
                 markers_visible: kind != PlotKind::Step,
                 coefficient_reference_line: None,
                 interval_selection: None,
+                axis_interval_selections: [None, None],
                 aspect: crate::coordinates::Aspect::Auto,
                 secondary_axes: Vec::new(),
                 coordinates: crate::coordinates::Coordinates::cartesian(),
@@ -2409,6 +2445,7 @@ impl PlotDescription {
                 waterfall_labels: None,
                 waterfall_display: crate::spec::WaterfallDisplayOptions::default(),
                 waterfall_invalid_base_column: false,
+                invalid_function_option: None,
                 total_format: None,
                 series_key: crate::elements::LayerKey::Auto,
                 position: crate::plots::Positions::default(),
@@ -2440,6 +2477,32 @@ impl PlotDescription {
                 local_axis_overrides: Vec::new(),
             }),
         }
+    }
+
+    pub(crate) fn line_function_input(&self) -> Option<&crate::input::LineFunctionInput> {
+        match self.payload.input.as_ref() {
+            PlotInput::LineFunction(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn line_path_function_input(&self) -> Option<&crate::input::LinePathFunctionInput> {
+        match self.payload.input.as_ref() {
+            PlotInput::LinePathFunction(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_function_curve(&self) -> bool {
+        matches!(
+            self.payload.input.as_ref(),
+            PlotInput::LineFunction(_) | PlotInput::LinePathFunction(_)
+        )
+    }
+
+    pub(crate) fn is_host_axis_function(&self) -> bool {
+        self.line_function_input()
+            .is_some_and(|input| input.domain.is_host_axis())
     }
 
     pub(crate) fn payload_mut(&mut self) -> &mut SharedPayload {
@@ -3564,6 +3627,9 @@ pub(crate) const fn primary_single_point_role(
     use crate::elements::ElementRole as R;
     match kind {
         PlotKind::Scatter
+        | PlotKind::Strip
+        | PlotKind::Dotplot
+        | PlotKind::Errorbar
         | PlotKind::Qq
         | PlotKind::PointInterval
         | PlotKind::Line
@@ -3582,6 +3648,7 @@ pub(crate) const fn primary_single_point_role(
             RawOverlay::Hidden => Some(R::Outlier),
             RawOverlay::Points | RawOverlay::Jittered => Some(R::RawPoint),
         },
+        PlotKind::Boxenplot => Some(R::Outlier),
         PlotKind::Violin => Some(R::RawPoint),
         PlotKind::Raincloud => Some(R::StripPoint),
         PlotKind::Stem => Some(R::StemHead),
@@ -3589,14 +3656,21 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Histogram
         | PlotKind::Density
         | PlotKind::Ecdf
+        | PlotKind::Rugplot
+        | PlotKind::Eventplot
+        | PlotKind::Timeline
         | PlotKind::Stairs
         | PlotKind::Heatmap
         | PlotKind::Bar
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
         | PlotKind::Stackplot
+        | PlotKind::Area
+        | PlotKind::Ribbon
+        | PlotKind::FillBetween
         | PlotKind::StackedHorizontalBar
         | PlotKind::Waterfall
+        | PlotKind::Ridgeline
         | PlotKind::Drawing
         | PlotKind::Table => None,
     }

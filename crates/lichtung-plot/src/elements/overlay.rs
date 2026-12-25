@@ -839,6 +839,10 @@ impl AxisDomainKind {
 }
 
 /// Determine `[x_domain, y_domain]` for any [`PlotDescription`] across all `PlotKind`s.
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive plot-input axis domain kind dispatch"
+)]
 pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind; 2] {
     if let Some((values, side)) = desc.native_positions() {
         let mut domains = [AxisDomainKind::Numeric, AxisDomainKind::Numeric];
@@ -850,7 +854,18 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::from_axis_values(&input.x),
             AxisDomainKind::Numeric,
         ],
-        PlotInput::Scatter { x, y }
+        PlotInput::Area { x, .. }
+        | PlotInput::Ribbon { x, .. }
+        | PlotInput::FillBetween { x, .. } => match desc.fill_orientation_spec() {
+            crate::coordinates::Orientation::Vertical => {
+                [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric]
+            }
+            crate::coordinates::Orientation::Horizontal => {
+                [AxisDomainKind::Numeric, AxisDomainKind::from_axis_values(x)]
+            }
+        },
+        PlotInput::Scatter { x, y, .. }
+        | PlotInput::Errorbar { x, y, .. }
         | PlotInput::Line { x, y }
         | PlotInput::Trajectory { x, y, .. }
         | PlotInput::LinePath { x, y, .. } => [
@@ -879,10 +894,66 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
                 crate::coordinates::Orientation::Horizontal => [AxisDomainKind::Numeric, pos],
             }
         }
+        PlotInput::Rugplot { values, side } => {
+            let val = AxisDomainKind::from_axis_values(values);
+            match side {
+                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => {
+                    [val, AxisDomainKind::Numeric]
+                }
+                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => {
+                    [AxisDomainKind::Numeric, val]
+                }
+            }
+        }
+        PlotInput::Strip { orientation, .. } => {
+            let cat = AxisDomainKind::Categorical { reversed: false };
+            if *orientation == crate::coordinates::Orientation::Vertical {
+                [cat, AxisDomainKind::Numeric]
+            } else {
+                [AxisDomainKind::Numeric, cat]
+            }
+        }
+        PlotInput::Eventplot {
+            times,
+            layout,
+            line_offsets,
+            orientation,
+            ..
+        } => {
+            let time_domain = AxisDomainKind::from_axis_values(times);
+            let lane_domain = if let Some(offsets) = line_offsets {
+                AxisDomainKind::from_axis_values(offsets)
+            } else if layout.flat_lanes().is_some() || layout.sets().is_some() {
+                AxisDomainKind::Categorical { reversed: false }
+            } else {
+                AxisDomainKind::Numeric
+            };
+            match orientation {
+                crate::coordinates::Orientation::Horizontal => [time_domain, lane_domain],
+                crate::coordinates::Orientation::Vertical => [lane_domain, time_domain],
+            }
+        }
+        PlotInput::Timeline {
+            start,
+            lanes,
+            lane_extent,
+            ..
+        } => {
+            let time_domain = AxisDomainKind::from_axis_values(start);
+            let lane_domain = if let Some(extent) = lane_extent {
+                AxisDomainKind::from_axis_values(&extent.lower)
+            } else if lanes.is_some() {
+                AxisDomainKind::Categorical { reversed: false }
+            } else {
+                AxisDomainKind::Numeric
+            };
+            [time_domain, lane_domain]
+        }
         PlotInput::SummaryLine { x, .. } => {
             [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric]
         }
         PlotInput::Histogram { .. }
+        | PlotInput::Dotplot(_)
         | PlotInput::Density { .. }
         | PlotInput::DensityCurve { .. }
         | PlotInput::Ecdf { .. }
@@ -893,6 +964,9 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         PlotInput::Bar { .. }
         | PlotInput::StackedBar { .. }
         | PlotInput::Boxplot { .. }
+        | PlotInput::BoxplotSummary { .. }
+        | PlotInput::Boxenplot { .. }
+        | PlotInput::BoxenplotSummary { .. }
         | PlotInput::Raincloud { .. }
         | PlotInput::Interaction { .. } => [
             AxisDomainKind::Categorical { reversed: false },
@@ -913,6 +987,8 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         }
         PlotInput::HorizontalBar { .. }
         | PlotInput::StackedHorizontalBar { .. }
+        | PlotInput::Ridgeline { .. }
+        | PlotInput::RidgelineCurves { .. }
         | PlotInput::Beeswarm { .. }
         | PlotInput::Waterfall { .. } => [
             AxisDomainKind::Numeric,
@@ -930,6 +1006,9 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::Categorical { reversed: true },
         ],
         PlotInput::Table(_) => [AxisDomainKind::None; 2],
+        PlotInput::LineFunction(_) | PlotInput::LinePathFunction(_) => {
+            [AxisDomainKind::Numeric, AxisDomainKind::Numeric]
+        }
         PlotInput::Drawing => drawing_axis_domain_kinds(desc),
     }
 }
@@ -1047,6 +1126,7 @@ fn extract_marginal_source(
         MarginalRegion::Joint => (
             PlotKind::Scatter,
             PlotInput::Scatter {
+                cells: false,
                 x: AxisValues::Numeric(x.clone()),
                 y: AxisValues::Numeric(y.clone()),
             },
@@ -1132,6 +1212,7 @@ pub(crate) fn extract_composite_source_view(
                 (
                     PlotKind::Scatter,
                     PlotInput::Scatter {
+                cells:false,
                         x: AxisValues::Numeric(x_var.values.clone()),
                         y: AxisValues::Numeric(y_var.values.clone()),
                     },

@@ -13,14 +13,26 @@ use crate::{plots::PlotKind, Error};
 #[derive(Debug)]
 pub(crate) enum PreparedDistribution {
     Boxplot(crate::plots::boxplot::PreparedBoxplot),
+    Boxenplot(crate::plots::boxenplot::PreparedBoxenplot),
     Violin(crate::plots::violin::PreparedViolin),
     Supplied(crate::plots::violin::precomputed::PreparedRaincloud),
 }
 
 impl PreparedDistribution {
+    /// Category and series identities in prepared slot order, when carried by the marks.
+    pub(crate) fn position_keys(&self) -> (&[crate::data::RawKey], &[crate::data::RawKey]) {
+        match self {
+            Self::Boxplot(m) => (&m.category_keys, &m.series_keys),
+            Self::Boxenplot(m) => (&m.category_keys, &m.series_keys),
+            Self::Violin(m) => (&m.category_keys, &m.series_keys),
+            Self::Supplied(_) => (&[], &[]),
+        }
+    }
+
     pub(crate) fn positioned_groups(&self) -> Option<&[String]> {
         match self {
             Self::Boxplot(marks) => Some(&marks.sample.group_levels),
+            Self::Boxenplot(marks) => Some(&marks.sample.group_levels),
             Self::Violin(marks) => Some(&marks.sample.group_levels),
             Self::Supplied(_) => None,
         }
@@ -33,6 +45,7 @@ impl PreparedDistribution {
     )> {
         match self {
             Self::Boxplot(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
+            Self::Boxenplot(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
             Self::Violin(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
             Self::Supplied(_) => None,
         }
@@ -96,6 +109,25 @@ impl PreparedDistribution {
                     sample.group_levels.len(),
                 ))
             }
+            Self::Boxenplot(marks) => {
+                let sample = &marks.sample;
+                let group = sample
+                    .groups
+                    .iter()
+                    .find(|group| {
+                        group.label == category && group.group_label.as_deref() == Some(series)
+                    })
+                    .ok_or_else(|| {
+                        Error::Data(
+                            "annotation category-series pair is absent from the actual distribution"
+                                .into(),
+                        )
+                    })?;
+                Ok(crate::plots::distribution_sample::center(
+                    group,
+                    sample.group_levels.len(),
+                ))
+            }
             Self::Violin(marks) => {
                 let sample = &marks.sample;
                 let group = sample
@@ -128,6 +160,7 @@ impl PreparedDistribution {
     ) -> crate::Result<()> {
         match self {
             Self::Boxplot(marks) => marks.alpha_guide(chart, theme, guide),
+            Self::Boxenplot(marks) => marks.alpha_guide(chart, theme, guide),
             Self::Violin(marks) => marks.alpha_guide(chart, theme, guide),
             Self::Supplied(marks) => marks.alpha_guide(chart, theme, guide),
         }
@@ -175,8 +208,10 @@ impl PreparedDistribution {
         }
         let keys = binding.axis_categories(axes).unwrap_or_else(|| {
             let cat_axis = usize::from(
-                chart.kind() == PlotKind::Violin
-                    && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal,
+                chart.kind() == PlotKind::Ridgeline
+                    || (chart.kind() == PlotKind::Violin
+                        && chart.violin_orientation()
+                            == crate::coordinates::Orientation::Horizontal),
             );
             &axes
                 .groups(cat_axis)
@@ -196,6 +231,7 @@ impl PreparedDistribution {
     pub(crate) fn primary_mark_count(&self) -> u128 {
         match self {
             Self::Boxplot(prepared) => prepared.sample.groups.len() as u128,
+            Self::Boxenplot(prepared) => prepared.sample.groups.len() as u128,
             Self::Violin(prepared) => prepared.sample.groups.len() as u128,
             Self::Supplied(prepared) => prepared.primary_mark_count(),
         }
@@ -216,63 +252,17 @@ impl PreparedDistribution {
         self.guide_entries_with_colors(chart, binding, theme, &colors)
     }
 
-    pub(crate) fn guide_entries_with_colors(
-        &self,
+    fn style_guide_entry(
+        entry: GuideSourceKey,
         chart: &crate::builder::PlotDescription,
-        binding: &CategoricalBinding,
         theme: &crate::theme::ResolvedTheme,
-
-        colors: &CategoryColors,
-    ) -> Result<Vec<GuideSourceKey>, Error> {
-        let (sample, boxplot) = match self {
-            Self::Boxplot(prepared) => (&prepared.sample, true),
-            Self::Violin(prepared) => (&prepared.sample, false),
-            Self::Supplied(_) => {
-                return crate::plots::violin::precomputed::guide_entries(
-                    chart, binding, theme, colors,
-                )
-            }
-        };
-        let mut entries = Vec::new();
-        crate::data::source::reserve_source(&mut entries, binding.local_len())?;
-        if let Self::Violin(prepared) = self {
-            if !prepared.series_keys.is_empty()
-                && prepared.series_keys.len() == prepared.sample.group_levels.len()
-            {
-                let field_name = chart.hue_dimension_key().unwrap_or("series");
-                let field = crate::data::category::RawField::new(field_name)?;
-                for (key, label) in prepared
-                    .series_keys
-                    .iter()
-                    .zip(&prepared.sample.group_levels)
-                {
-                    let color = if colors.index_of_key(key).is_some() {
-                        colors.color_key(key)?
-                    } else {
-                        colors.color(label)?
-                    };
-                    let identity = crate::decorations::legend::GuideEntryIdentity::Category {
-                        field: field.clone(),
-                        value: crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    };
-                    let entry = GuideSourceKey::hue_only(identity)?.with_fill(
-                        theme.marks.get_fills().get_bodies().get_violin_body(),
-                        color,
-                        FillRole::ViolinBody,
-                    );
-                    entries.push(entry);
-                }
-                return Ok(entries);
-            }
-        }
-        for label in sample.observed_hue_levels(binding.local_values()) {
-            let color = colors.color(label)?;
-            let key = GuideSourceKey::hue_only(chart.point_legend_identity(label)?)?;
-            let key = if boxplot {
-                key.with_role_line(
+        color: (u8, u8, u8),
+        boxplot: bool,
+        include_strip: bool,
+    ) -> GuideSourceKey {
+        if boxplot {
+            entry
+                .with_role_line(
                     theme
                         .marks
                         .get_strokes()
@@ -286,26 +276,84 @@ impl PreparedDistribution {
                     color,
                     FillRole::BoxBody,
                 )
+        } else if chart.kind() == PlotKind::Ridgeline {
+            entry.with_fill(
+                theme.marks.get_fills().get_densities().get_density_area(),
+                color,
+                FillRole::DensityArea,
+            )
+        } else {
+            let entry = entry.with_fill(
+                theme.marks.get_fills().get_bodies().get_violin_body(),
+                color,
+                FillRole::ViolinBody,
+            );
+            if include_strip && chart.kind() != PlotKind::Violin {
+                entry.with_point(
+                    chart.legend_distribution_point_style(
+                        theme,
+                        theme.marks.get_points().get_mandatory_strip(),
+                        color,
+                    ),
+                    PointRole::MandatoryStrip,
+                )
             } else {
-                let key = key.with_fill(
-                    theme.marks.get_fills().get_bodies().get_violin_body(),
-                    color,
-                    FillRole::ViolinBody,
-                );
-                if chart.kind() == PlotKind::Violin {
-                    key
+                entry
+            }
+        }
+    }
+
+    pub(crate) fn guide_entries_with_colors(
+        &self,
+        chart: &crate::builder::PlotDescription,
+        binding: &CategoricalBinding,
+        theme: &crate::theme::ResolvedTheme,
+
+        colors: &CategoryColors,
+    ) -> Result<Vec<GuideSourceKey>, Error> {
+        let (sample, boxplot) = match self {
+            Self::Boxplot(prepared) => (&prepared.sample, true),
+            Self::Boxenplot(prepared) => (&prepared.sample, true),
+            Self::Violin(prepared) => (&prepared.sample, false),
+            Self::Supplied(_) => {
+                return crate::plots::violin::precomputed::guide_entries(
+                    chart, binding, theme, colors,
+                )
+            }
+        };
+        let mut entries = Vec::new();
+        crate::data::source::reserve_source(&mut entries, binding.local_len())?;
+        let (_, series_keys) = self.position_keys();
+        if !series_keys.is_empty() && series_keys.len() == sample.group_levels.len() {
+            let field = crate::data::category::RawField::new(
+                chart.hue_dimension_key().unwrap_or("series"),
+            )?;
+            for (key, label) in series_keys.iter().zip(&sample.group_levels) {
+                let color = if colors.index_of_key(key).is_some() {
+                    colors.color_key(key)?
                 } else {
-                    key.with_point(
-                        chart.legend_distribution_point_style(
-                            theme,
-                            theme.marks.get_points().get_mandatory_strip(),
-                            color,
-                        ),
-                        PointRole::MandatoryStrip,
-                    )
-                }
-            };
-            entries.push(key);
+                    colors.color(label)?
+                };
+                let identity = crate::decorations::legend::GuideEntryIdentity::Category {
+                    field: field.clone(),
+                    value: crate::data::category::RawCategory::from_key(
+                        crate::data::category::shared_text(label)?,
+                        key.clone(),
+                    ),
+                };
+                let entry = GuideSourceKey::hue_only(identity)?;
+                entries.push(Self::style_guide_entry(
+                    entry, chart, theme, color, boxplot, false,
+                ));
+            }
+            return Ok(entries);
+        }
+        for label in sample.observed_hue_levels(binding.local_values()) {
+            let color = colors.color(label)?;
+            let key = GuideSourceKey::hue_only(chart.point_legend_identity(label)?)?;
+            entries.push(Self::style_guide_entry(
+                key, chart, theme, color, boxplot, true,
+            ));
         }
         Ok(entries)
     }
@@ -316,6 +364,7 @@ impl PreparedDistribution {
     ) -> impl Iterator<Item = &'a str> {
         hues.filter(|hue| match self {
             Self::Boxplot(prepared) => prepared.sample.observes_hue(hue),
+            Self::Boxenplot(prepared) => prepared.sample.observes_hue(hue),
             Self::Violin(prepared) => prepared.sample.observes_hue(hue),
             Self::Supplied(_) => true,
         })
@@ -331,19 +380,24 @@ impl PreparedDistribution {
                 let (marks, categories, hues) = crate::plots::boxplot::prepare(chart, data, facet)?;
                 Ok((Self::Boxplot(marks), categories, hues))
             }
+            PlotKind::Boxenplot => {
+                let (marks, categories, hues) =
+                    crate::plots::boxenplot::prepare(chart, data, facet)?;
+                Ok((Self::Boxenplot(marks), categories, hues))
+            }
             PlotKind::Raincloud if chart.raincloud_geometry_input().is_some() => {
                 let (marks, categories, hues) = crate::plots::violin::precomputed::prepare(chart)?;
                 Ok((Self::Supplied(marks), categories, hues))
             }
-            PlotKind::Violin if chart.violin_curves_input().is_some() => {
+            PlotKind::Violin | PlotKind::Ridgeline if chart.supplied_profiles_input().is_some() => {
                 let profiles = chart
-                    .violin_curves_input()
-                    .expect("checked supplied violin curves");
+                    .supplied_profiles_input()
+                    .expect("checked supplied density profiles");
                 let (marks, categories, hues) =
                     crate::plots::violin::curves::prepare_curves(chart, profiles, data, facet)?;
                 Ok((Self::Violin(marks), categories, hues))
             }
-            PlotKind::Violin | PlotKind::Raincloud => {
+            PlotKind::Violin | PlotKind::Ridgeline | PlotKind::Raincloud => {
                 let (marks, categories, hues) = crate::plots::violin::prepare(chart, data, facet)?;
                 Ok((Self::Violin(marks), categories, hues))
             }
@@ -359,6 +413,7 @@ impl PreparedDistribution {
     pub(crate) const fn range(&self) -> (f64, f64) {
         match self {
             Self::Boxplot(marks) => marks.range,
+            Self::Boxenplot(marks) => marks.range,
             Self::Violin(marks) => marks.support_range,
             Self::Supplied(marks) => marks.range,
         }
@@ -380,6 +435,27 @@ pub(crate) fn retained(
         })
 }
 
+/// Resolve the installed summary once per occurrence, shared by the
+/// aggregate marks and the independently indexed outlier points.
+pub(crate) fn picked_role(
+    context: &crate::spec::PlotMeasureContext<'_, '_>,
+    role: crate::data::DataRole,
+) -> crate::Result<Option<crate::data::DataValue>> {
+    let registered = context.registered;
+    if context.operation.pick_collector.is_none() || !registered.source.primary_present_spec() {
+        return Ok(None);
+    }
+    let owner = crate::orchestrator::science::primary(registered, &registered.scope.panel_path())?;
+    let inputs = registered.source.primary_layer_data(&owner.declaration());
+    crate::data::select_value(&inputs, role.into()).map(Some)
+}
+
+pub(crate) fn picked_summary(
+    context: &crate::spec::PlotMeasureContext<'_, '_>,
+) -> crate::Result<Option<crate::data::DataValue>> {
+    picked_role(context, crate::data::DataRole::Summary)
+}
+
 #[derive(Debug)]
 pub(crate) enum Mark {
     Polygon(Vec<Point2D>, FillStyle),
@@ -389,6 +465,9 @@ pub(crate) enum Mark {
 
 #[derive(Debug)]
 pub(crate) struct DistributionPayload {
+    member: Option<crate::elements::MemberKey>,
+    aggregate: Option<std::sync::Arc<crate::data::SourceMembers>>,
+    outlier_domain: Option<std::sync::Arc<crate::data::DataDomainInfo>>,
     clip: crate::layout::PixelRect,
     pub(crate) marks: Vec<Mark>,
     mark_tags: Vec<Option<crate::elements::primary_emit::PrimaryMarkTag>>,
@@ -402,9 +481,96 @@ impl DistributionPayload {
             clip,
             marks: Vec::new(),
             mark_tags: Vec::new(),
+            member: None,
+            aggregate: None,
+            outlier_domain: None,
             scatter_metas: Vec::new(),
             domain_expansions: [None; 2],
         }
+    }
+
+    /// A series can occur in several categories. Its color and group selector
+    /// stay shared, but each aggregate owns exactly one observed pair.
+    pub(crate) fn aggregate(
+        &mut self,
+        chart: &crate::builder::PlotDescription,
+        sources: Option<&crate::input::samples::SampleSources>,
+        observations: &[crate::plots::distribution_sample::DistributionObservation],
+    ) -> crate::Result<()> {
+        let first = observations
+            .first()
+            .ok_or_else(|| Error::Render("missing distribution observation".into()))?;
+        self.aggregate_key(chart, first.alpha.slot)?;
+        self.aggregate = sources
+            .map(|s| s.shared(observations.iter().map(|o| o.alpha.slot)))
+            .transpose()?;
+        Ok(())
+    }
+
+    fn aggregate_key(
+        &mut self,
+        chart: &crate::builder::PlotDescription,
+        slot: usize,
+    ) -> crate::Result<()> {
+        let key = chart
+            .distribution_aggregate_key(slot)
+            .ok_or_else(|| Error::Render("missing distribution category or series".into()))?;
+        self.member = Some(crate::elements::MemberKey::aggregate(key)?);
+        Ok(())
+    }
+
+    pub(crate) fn supplied_aggregate(
+        &mut self,
+        chart: &crate::builder::PlotDescription,
+        slot: usize,
+        input: Option<&crate::data::DataValue>,
+    ) -> crate::Result<()> {
+        self.aggregate_key(chart, slot)?;
+        if let Some(value) = input {
+            let domain = value
+                .info()
+                .domains()
+                .first()
+                .ok_or_else(|| Error::Render("missing box summary domain".into()))?;
+            self.aggregate = Some(crate::data::source::source_arc(
+                crate::data::SourceMembers::from_domains(&[domain], [slot])?,
+            )?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn outlier_domain(
+        &mut self,
+        domain: &crate::data::DataDomainInfo,
+    ) -> crate::Result<()> {
+        self.outlier_domain = Some(crate::data::source::source_arc(domain.clone())?);
+        Ok(())
+    }
+
+    pub(crate) fn aggregate_point(
+        &mut self,
+        point: Point2D,
+        style: PointStyle,
+        tag: crate::elements::primary_emit::PrimaryMarkTag,
+    ) -> crate::Result<()> {
+        crate::data::source::reserve_source(&mut self.marks, 1)?;
+        self.marks.push(Mark::Scatter(vec![point], style));
+        self.mark_tags.push(Some(self.attach_group(tag)));
+        self.scatter_metas.push(None);
+        Ok(())
+    }
+
+    fn attach_group(
+        &self,
+        mut tag: crate::elements::primary_emit::PrimaryMarkTag,
+    ) -> crate::elements::primary_emit::PrimaryMarkTag {
+        if tag.row_slot.is_none() && tag.member_key.is_none() {
+            tag.member_key.clone_from(&self.member);
+        }
+        if tag.row_slot.is_none() && tag.source_members.is_none() {
+            tag.source_members.clone_from(&self.aggregate);
+        }
+        tag
     }
 
     pub(crate) fn polygon_tagged(
@@ -415,7 +581,7 @@ impl DistributionPayload {
     ) -> Result<(), Error> {
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Polygon(points, style));
-        self.mark_tags.push(Some(tag));
+        self.mark_tags.push(Some(self.attach_group(tag)));
         self.scatter_metas.push(None);
         Ok(())
     }
@@ -429,7 +595,7 @@ impl DistributionPayload {
         let points = crate::data::source::collect_source(points.iter().copied().map(Ok))?;
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Line(points, style.clone()));
-        self.mark_tags.push(Some(tag));
+        self.mark_tags.push(Some(self.attach_group(tag)));
         self.scatter_metas.push(None);
         Ok(())
     }
@@ -452,9 +618,7 @@ impl DistributionPayload {
         let mut metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> = Vec::new();
         for (point, alpha) in points.into_iter().zip(alphas) {
             let row = alpha.slot;
-            let rid = source_rows
-                .and_then(|sr| sr.get(alpha.slot))
-                .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row));
+            let rid = source_rows.and_then(|sr| sr.get(alpha.slot));
             let m = crate::elements::drawn_store::ScatterPointMeta::row(row, rid)
                 .with_group(base_tag.group_key.clone())
                 .with_member(base_tag.member_key.clone());
@@ -469,7 +633,11 @@ impl DistributionPayload {
         crate::data::source::reserve_source(&mut self.marks, batches.len())?;
         for ((pts, st), meta) in batches.into_iter().zip(metas) {
             self.marks.push(Mark::Scatter(pts, st));
-            self.mark_tags.push(Some(base_tag.clone()));
+            let mut tag = base_tag.clone();
+            if tag.role == crate::elements::ElementRole::Outlier {
+                tag.point_domain.clone_from(&self.outlier_domain);
+            }
+            self.mark_tags.push(Some(tag));
             self.scatter_metas.push(Some(meta));
         }
         Ok(())

@@ -3531,6 +3531,10 @@ impl Backend for PickSceneBuilder {
         Ok(())
     }
 
+    fn canvas_height(&self) -> Option<f64> {
+        Some(self.height)
+    }
+
     fn draw_inline_image(&mut self, image: &CanonicalInlineImage) -> Result<()> {
         if image.width <= 0.0 || image.height <= 0.0 {
             return Ok(());

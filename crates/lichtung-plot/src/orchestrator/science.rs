@@ -45,6 +45,21 @@ pub(crate) fn primary(registered: &PlotRegistration<'_>, panel: &PanelPath) -> R
     }
 }
 
+pub(crate) fn picked_intervals<'a>(
+    context: &crate::spec::PlotMeasureContext<'_, '_>,
+    chart: &'a PlotDescription,
+) -> Result<Option<crate::data::IntervalSources<'a>>> {
+    if context.operation.pick_collector.is_none() || !chart.primary_present_spec() {
+        return Ok(None);
+    }
+    let Some(bands) = chart.interval_bands() else {
+        return Ok(None);
+    };
+    let owner = primary(context.registered, &context.registered.scope.panel_path())?;
+    let inputs = chart.primary_layer_data(&owner.declaration());
+    crate::data::IntervalSources::new(&inputs, bands).map(Some)
+}
+
 pub(crate) fn collect(
     plots: &[PlotRegistration<'_>],
     operation: &crate::font::canonical::OperationContext,
@@ -124,13 +139,14 @@ pub(crate) fn collect(
     Ok(results.into())
 }
 
-const fn family_produces_result(family: &super::registration::PreparedFamily) -> bool {
+fn family_produces_result(family: &super::registration::PreparedFamily) -> bool {
     use super::registration::PreparedFamily;
     matches!(
         family,
         PreparedFamily::Histogram(_)
             | PreparedFamily::Density(_)
             | PreparedFamily::Ecdf(_)
+            | PreparedFamily::Dotplot(_)
             | PreparedFamily::Stackplot(_)
             | PreparedFamily::SummaryLine(_)
             | PreparedFamily::Qq(_)
@@ -140,7 +156,7 @@ const fn family_produces_result(family: &super::registration::PreparedFamily) ->
             | PreparedFamily::Waterfall(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
-    )
+    ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
 }
 
 #[expect(
@@ -182,6 +198,11 @@ pub(crate) fn collect_family_results(
             for value in marks.scientific_results(registered.source, layer)? {
                 let group = crate::stats::results::layer_group(layer, value.domains())?;
                 push_result(results, layer.clone(), group, ScientificResult::Ecdf(value))?;
+            }
+        }
+        PreparedFamily::Dotplot(marks) => {
+            for (group, value) in marks.scientific_results(registered.source, layer)? {
+                push_result(results, layer.clone(), group, value)?;
             }
         }
         PreparedFamily::Stackplot(marks) => push_result(
@@ -250,9 +271,25 @@ pub(crate) fn collect_family_results(
             push_result(results, layer.clone(), None, ScientificResult::Box(value))?;
         }
         PreparedFamily::Distribution {
+            marks: crate::plots::categorical_distribution::PreparedDistribution::Boxenplot(marks),
+            ..
+        } => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::LetterValues(value),
+            )?;
+        }
+        PreparedFamily::Distribution {
             marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
             ..
-        } if registered.source.kind() == crate::plots::PlotKind::Violin => {
+        } if matches!(
+            registered.source.kind(),
+            crate::plots::PlotKind::Violin | crate::plots::PlotKind::Ridgeline
+        ) =>
+        {
             let value = marks.scientific_result(registered.source, layer)?;
             push_result(
                 results,
@@ -292,6 +329,17 @@ pub(crate) fn collect_family_results(
         PreparedFamily::Estimate { marks, .. } => {
             let value = marks.scientific_result(registered.source, layer)?;
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
+        }
+        PreparedFamily::Line { marks, .. } => {
+            if let Some(sample) = marks.sample_result() {
+                let bound = sample.bind_owner(layer)?;
+                push_result(
+                    results,
+                    layer.clone(),
+                    None,
+                    ScientificResult::Sample(bound),
+                )?;
+            }
         }
         _ => {}
     }
@@ -444,6 +492,56 @@ macro_rules! stat_result_api {
     };
 }
 pub(crate) use stat_result_api;
+
+macro_rules! sample_result_api {
+    ($kind:ident) => {
+        impl crate::Plot<crate::kind::$kind> {
+            /// Sample the declared function curve without fonts, layout, or a scene.
+            ///
+            /// Each call performs an independent sampling pass in source quantity space.
+            pub fn sample_result(&self) -> crate::Result<crate::stats::SampleResult> {
+                self.sample_result_with_operation(&crate::operation::OperationOptions::default())
+            }
+
+            /// Sample the declared function curve with explicit per-call resource options.
+            pub fn sample_result_with_operation(
+                &self,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.sample_result_in_with_operation(&crate::layout::PanelPath::root(), options)
+            }
+
+            /// Sample the declared function curve in the selected panel.
+            pub fn sample_result_in(
+                &self,
+                panel: &crate::layout::PanelPath,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.sample_result_in_with_operation(
+                    panel,
+                    &crate::operation::OperationOptions::default(),
+                )
+            }
+
+            /// Sample the selected panel with explicit per-call resource and cancellation options.
+            pub fn sample_result_in_with_operation(
+                &self,
+                panel: &crate::layout::PanelPath,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                crate::orchestrator::science::with_scope(
+                    self.description(),
+                    panel,
+                    options,
+                    |source, _data, layer| {
+                        crate::plots::line::sample_curve(source, None, Some(layer))
+                    },
+                )
+            }
+        }
+    };
+}
+sample_result_api!(Line);
+sample_result_api!(LinePath);
 
 impl crate::Plot<crate::kind::Drawing> {
     /// Compute the drawing's single unambiguous statistical result without

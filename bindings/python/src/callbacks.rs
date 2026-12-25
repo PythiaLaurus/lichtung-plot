@@ -11,6 +11,7 @@ use pyo3::types::{PyDict, PyString};
 
 mod component;
 mod context;
+pub(crate) mod curve;
 mod element;
 mod gc;
 mod interpreter;

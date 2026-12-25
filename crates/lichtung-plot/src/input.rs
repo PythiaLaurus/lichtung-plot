@@ -1,6 +1,12 @@
 //! Closed semantic inputs for supported plot families.
 
+pub(crate) mod dotplot;
+pub(crate) mod events;
+pub(crate) mod paired;
 mod position;
+pub(crate) mod samples;
+pub(crate) mod series;
+pub(crate) mod timeline;
 pub(crate) use position::PositionLookup;
 pub(crate) use position::Positions;
 
@@ -76,6 +82,7 @@ enum HistogramSource {
     Samples {
         values: NumericValues,
         weights: Option<NumericValues>,
+        sets: Option<(samples::Sets, std::sync::Arc<CategoryValues>)>,
     },
     Geometry(std::sync::Arc<HistogramGeometry>),
 }
@@ -88,6 +95,7 @@ impl HistogramInput {
             source: HistogramSource::Samples {
                 values,
                 weights: None,
+                sets: None,
             },
         }
     }
@@ -123,32 +131,35 @@ impl HistogramInput {
         column: NumericValues,
         rows: Option<&crate::data::SourceRows>,
     ) -> crate::Result<()> {
-        let HistogramSource::Samples { values, weights } = &mut self.source else {
+        let HistogramSource::Samples {
+            values,
+            weights,
+            sets,
+        } = &mut self.source
+        else {
             return Err(crate::Error::Data(
                 "histogram: mass weights require samples; supplied geometry has its own heights"
                     .into(),
             ));
         };
-        if column
-            .get_unit()
-            .is_some_and(|u| u.is_log_position() || u.may_be_temperature_point())
-        {
+        if sets.is_some() {
             return Err(crate::Error::Data(
-                "histogram: weights must have additive units".into(),
+                "histogram: use sample_weights to bind weights by sample set".into(),
             ));
         }
-        crate::stats::FitWeights::Numeric(column.clone()).validate_rows(
-            crate::stats::WeightKind::Case,
-            values.len(),
-            rows,
-        )?;
+        samples::validate_weights(&column, values.len(), rows)?;
         *weights = Some(column);
         Ok(())
     }
 
     pub(crate) fn clear_weights(&mut self) {
-        if let HistogramSource::Samples { weights, .. } = &mut self.source {
+        if let HistogramSource::Samples { weights, sets, .. } = &mut self.source {
             *weights = None;
+            if let Some((parts, _)) = sets {
+                for set in std::sync::Arc::make_mut(parts) {
+                    set.weights = None;
+                }
+            }
         }
     }
 
@@ -517,9 +528,48 @@ impl AxisValues {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SuppliedIntervals {
+    Single(Bounds),
+    Levels(crate::data::IntervalBands),
+}
+
+impl SuppliedIntervals {
+    pub(crate) const fn as_single(&self) -> Option<&Bounds> {
+        match self {
+            Self::Single(bounds) => Some(bounds),
+            Self::Levels(_) => None,
+        }
+    }
+
+    pub(crate) const fn as_levels(&self) -> Option<&crate::data::IntervalBands> {
+        match self {
+            Self::Single(_) => None,
+            Self::Levels(bands) => Some(bands),
+        }
+    }
+}
+
+/// Owned declaration for a univariate function line (`PlotKind::Line`).
+#[derive(Debug, Clone)]
+pub(crate) struct LineFunctionInput {
+    pub(crate) function: crate::stats::Function,
+    pub(crate) domain: crate::stats::CurveDomain,
+    pub(crate) sampling: crate::stats::CurveSampling,
+}
+
+/// Owned declaration for a 2D parametric curve (`PlotKind::LinePath`).
+#[derive(Debug, Clone)]
+pub(crate) struct LinePathFunctionInput {
+    pub(crate) function: crate::stats::ParametricFunction,
+    pub(crate) domain: crate::stats::CurveDomain,
+    pub(crate) sampling: crate::stats::CurveSampling,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum PlotInput {
     Scatter {
+        cells: bool,
         x: AxisValues,
         y: AxisValues,
     },
@@ -539,18 +589,28 @@ pub(crate) enum PlotInput {
         values: NumericValues,
         weights: Option<NumericValues>,
     },
+    Rugplot {
+        values: AxisValues,
+        side: crate::coordinates::AxisSide,
+    },
     Qq {
         values: NumericValues,
     },
     PointInterval {
         estimate: NumericValues,
         category: Positions,
-        bounds: Bounds,
+        bounds: SuppliedIntervals,
+    },
+    Errorbar {
+        x: AxisValues,
+        y: AxisValues,
+        arms: Box<crate::data::ErrorArms>,
     },
     Line {
         x: AxisValues,
         y: AxisValues,
     },
+    LineFunction(Box<LineFunctionInput>),
     Step {
         x: AxisValues,
         y: NumericValues,
@@ -572,15 +632,53 @@ pub(crate) enum PlotInput {
         group: CategoryValues,
     },
     Stackplot(Box<crate::plots::stackplot::StackInput>),
+    Area {
+        x: AxisValues,
+        value: NumericValues,
+    },
+    Ribbon {
+        x: AxisValues,
+        lower: NumericValues,
+        upper: NumericValues,
+        mask: Option<crate::BooleanValues>,
+    },
+    FillBetween {
+        x: AxisValues,
+        first: NumericValues,
+        second: NumericValues,
+        condition: Option<crate::plots::FillCondition>,
+    },
     LinePath {
+        layout: series::PathLayout,
         x: AxisValues,
         y: AxisValues,
         group: Option<CategoryValues>,
     },
+    LinePathFunction(Box<LinePathFunctionInput>),
     Stem {
         position: AxisValues,
         value: NumericValues,
         orientation: crate::coordinates::Orientation,
+    },
+    Strip {
+        category: Positions,
+        value: NumericValues,
+        orientation: crate::coordinates::Orientation,
+    },
+    Eventplot {
+        times: AxisValues,
+        layout: events::EventLayout,
+        line_offsets: Option<AxisValues>,
+        line_lengths: Option<AxisValues>,
+        orientation: crate::coordinates::Orientation,
+    },
+    Dotplot(dotplot::DotplotInput),
+    Timeline {
+        start: AxisValues,
+        span: timeline::TimelineSpanInput,
+        lanes: Option<CategoryValues>,
+        lane_extent: Option<timeline::TimelineLaneExtent>,
+        overlap: crate::plots::TimelineOverlap,
     },
     Interaction {
         condition: CategoryValues,
@@ -630,14 +728,40 @@ pub(crate) enum PlotInput {
     Boxplot {
         category: Positions,
         value: NumericValues,
+        sets: Option<samples::Sets>,
+    },
+    BoxplotSummary {
+        summary: crate::plots::BoxSummary,
+        category: Positions,
+        series: Option<Positions>,
+    },
+    Boxenplot {
+        category: Positions,
+        value: NumericValues,
+    },
+    BoxenplotSummary {
+        summary: crate::plots::LetterValues,
+        category: Positions,
+        series: Option<Positions>,
     },
     Violin {
         category: Positions,
         value: NumericValues,
+        sets: Option<samples::Sets>,
     },
     ViolinCurves {
         profiles: crate::plots::DensityProfiles,
         category: Positions,
+        series: Option<Positions>,
+    },
+    Ridgeline {
+        category: Positions,
+        value: NumericValues,
+    },
+    RidgelineCurves {
+        profiles: crate::plots::DensityProfiles,
+        category: Positions,
+        series: Option<Positions>,
     },
     Raincloud {
         input: RaincloudInput,
@@ -666,23 +790,97 @@ pub(crate) enum PlotInput {
 }
 
 impl PlotInput {
+    // Keep both axes of the grouping key in their original representation.
+    // Project them only for the categorical renderer and row selectors.
+    fn summary_positions(groups: &crate::data::GroupKeys) -> (Positions, Option<Positions>) {
+        let series = crate::plots::violin::curves::series_dim_index(groups.dimensions())
+            .map(|i| Positions::new(groups.columns()[i].clone()));
+        (Positions::new(groups.columns()[0].clone()), series)
+    }
+
+    pub(crate) fn supplied_series(&self) -> Option<&Positions> {
+        match self {
+            Self::BoxplotSummary { series, .. }
+            | Self::BoxenplotSummary { series, .. }
+            | Self::ViolinCurves { series, .. }
+            | Self::RidgelineCurves { series, .. } => series.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn boxplot_summary(summary: crate::plots::BoxSummary) -> Self {
+        let (category, series) = Self::summary_positions(summary.groups());
+        Self::BoxplotSummary {
+            summary,
+            category,
+            series,
+        }
+    }
+
+    pub(crate) fn boxenplot_summary(summary: crate::plots::LetterValues) -> Self {
+        let (category, series) = Self::summary_positions(summary.get_centers().groups());
+        Self::BoxenplotSummary {
+            summary,
+            category,
+            series,
+        }
+    }
+
+    pub(crate) fn violin_curves(profiles: crate::plots::DensityProfiles) -> Self {
+        let (category, series) = Self::summary_positions(profiles.groups());
+        Self::ViolinCurves {
+            profiles,
+            category,
+            series,
+        }
+    }
+
+    pub(crate) fn ridgeline_curves(profiles: crate::plots::DensityProfiles) -> Self {
+        let (category, series) = Self::summary_positions(profiles.groups());
+        Self::RidgelineCurves {
+            profiles,
+            category,
+            series,
+        }
+    }
+
+    pub(crate) fn line_indexed(y: NumericValues) -> Self {
+        Self::Line {
+            x: y.row_positions().into(),
+            y: y.into(),
+        }
+    }
+
     /// Grouping positions and their logical axis, before display orientation.
     pub(crate) fn positions(&self) -> Option<(&Positions, usize)> {
         match self {
             Self::Bar { category, .. }
             | Self::StackedBar { category, .. }
             | Self::Boxplot { category, .. }
+            | Self::BoxplotSummary { category, .. }
+            | Self::Boxenplot { category, .. }
+            | Self::BoxenplotSummary { category, .. }
             | Self::Violin { category, .. }
             | Self::ViolinCurves { category, .. } => Some((category, 0)),
             Self::HorizontalBar { category, .. }
             | Self::StackedHorizontalBar { category, .. }
             | Self::Dumbbell { category, .. }
             | Self::PointInterval { category, .. }
-            | Self::Beeswarm { category, .. } => Some((category, 1)),
+            | Self::Beeswarm { category, .. }
+            | Self::Ridgeline { category, .. }
+            | Self::RidgelineCurves { category, .. } => Some((category, 1)),
             Self::Raincloud { input } => input
                 .samples_input()
                 .map(|(category, _)| (category, 0))
                 .or_else(|| input.geometry_input().map(|g| (&g.data.category, 0))),
+            Self::Strip {
+                category,
+                orientation,
+                ..
+            } => Some((
+                category,
+                usize::from(*orientation == crate::coordinates::Orientation::Horizontal),
+            )),
             _ => None,
         }
     }
@@ -708,10 +906,13 @@ impl PlotInput {
             Self::Regression { x, y } | Self::Marginal { x, y } => {
                 Some(if logical == 0 { x } else { y })
             }
-            Self::Density { values, .. }
+            Self::Dotplot(dotplot::DotplotInput::Samples { values, .. })
+            | Self::Density { values, .. }
             | Self::Ecdf { values, .. }
             | Self::Qq { values }
             | Self::Boxplot { value: values, .. }
+            | Self::Boxenplot { value: values, .. }
+            | Self::Ridgeline { value: values, .. }
             | Self::Violin { value: values, .. }
             | Self::StackedBar { value: values, .. }
             | Self::StackedHorizontalBar { value: values, .. } => Some(values),
@@ -753,12 +954,21 @@ impl PlotInput {
             | Self::Forest { estimate, .. } => estimate.len(),
             Self::Coefficient { input, .. } => input.values().len(),
             Self::Scatter { x, .. }
+            | Self::Area { x, .. }
+            | Self::Ribbon { x, .. }
+            | Self::FillBetween { x, .. }
+            | Self::Errorbar { x, .. }
             | Self::Line { x, .. }
             | Self::Step { x, .. }
             | Self::SummaryLine { x, .. }
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => x.len(),
             Self::Stem { position, .. } => position.len(),
+            Self::Rugplot { values, .. } => values.len(),
+            Self::Strip { category, .. } => category.values().len(),
+            Self::Eventplot { times, .. } => times.len(),
+            Self::Dotplot(input) => input.row_len(),
+            Self::Timeline { start, .. } => start.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -766,7 +976,9 @@ impl PlotInput {
             | Self::StackedBar { category: x, .. }
             | Self::StackedHorizontalBar { category: x, .. }
             | Self::Boxplot { category: x, .. }
+            | Self::Boxenplot { category: x, .. }
             | Self::Violin { category: x, .. }
+            | Self::Ridgeline { category: x, .. }
             | Self::Beeswarm { category: x, .. } => x.values().len(),
             Self::Raincloud { input } => input
                 .samples_input()
@@ -775,12 +987,27 @@ impl PlotInput {
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
             Self::Waterfall { input } => input.category().len(),
-            Self::ViolinCurves { profiles, .. } => profiles.groups().len(),
-            Self::Drawing => 0,
+            Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
+                profiles.groups().len()
+            }
+            Self::BoxplotSummary { summary, .. } => summary.groups().len(),
+            Self::BoxenplotSummary { summary, .. } => summary.get_centers().len(),
+            Self::Drawing | Self::LineFunction(_) | Self::LinePathFunction(_) => 0,
             Self::Table(table) => table.shape.0,
         }
     }
 
+    pub(crate) fn rug_axis(&self, axis: usize) -> Option<&AxisValues> {
+        let Self::Rugplot { values, side } = self else {
+            return None;
+        };
+        (crate::plots::rugplot::value_axis_index(*side) == axis).then_some(values)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive plot-input x-name dispatch"
+    )]
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
             Self::Stackplot(input) => Some(input.x.raw_name()),
@@ -796,6 +1023,10 @@ impl PlotInput {
             }
             Self::Coefficient { input, .. } => Some(input.values().raw_name()),
             Self::Scatter { x, .. }
+            | Self::Area { x, .. }
+            | Self::Ribbon { x, .. }
+            | Self::FillBetween { x, .. }
+            | Self::Errorbar { x, .. }
             | Self::Line { x, .. }
             | Self::Step { x, .. }
             | Self::SummaryLine { x, .. }
@@ -814,6 +1045,18 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => position.raw_name(),
                 crate::coordinates::Orientation::Horizontal => value.raw_name(),
             }),
+            Self::Rugplot { .. } => self.rug_axis(0).map(AxisValues::raw_name),
+            Self::Strip {
+                category,
+                value,
+                orientation,
+            } => Some(match orientation {
+                crate::coordinates::Orientation::Vertical => category.values().raw_name(),
+                crate::coordinates::Orientation::Horizontal => value.raw_name(),
+            }),
+            Self::Eventplot { .. } => self.event_axis_name(0),
+            Self::Dotplot(input) => Some(input.measurement().raw_name()),
+            Self::Timeline { .. } => self.timeline_axis_name(0),
             Self::Dumbbell {
                 category: condition,
                 ..
@@ -838,6 +1081,18 @@ impl PlotInput {
                 category: condition,
                 ..
             }
+            | Self::BoxplotSummary {
+                category: condition,
+                ..
+            }
+            | Self::Boxenplot {
+                category: condition,
+                ..
+            }
+            | Self::BoxenplotSummary {
+                category: condition,
+                ..
+            }
             | Self::Violin {
                 category: condition,
                 ..
@@ -845,11 +1100,25 @@ impl PlotInput {
             | Self::ViolinCurves {
                 category: condition,
                 ..
+            }
+            | Self::Ridgeline {
+                category: condition,
+                ..
+            }
+            | Self::RidgelineCurves {
+                category: condition,
+                ..
             } => Some(condition.values().raw_name()),
             Self::Raincloud { input } => input
                 .samples_input()
                 .map(|(category, _)| category.values().raw_name()),
             Self::Beeswarm { value, .. } => Some(value.raw_name()),
+            Self::LineFunction(input) => input
+                .domain
+                .get_nodes()
+                .map(NumericValues::raw_name)
+                .or(Some("x")),
+            Self::LinePathFunction(_) => Some("x"),
             Self::Matrix { .. } | Self::Drawing | Self::Table(_) => None,
         }
     }
@@ -857,10 +1126,14 @@ impl PlotInput {
     pub(crate) fn y_name(&self) -> Option<&str> {
         match self {
             Self::Scatter { y, .. }
+            | Self::Errorbar { y, .. }
             | Self::Line { y, .. }
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),
             Self::Stackplot(input) => Some(input.value.raw_name()),
+            Self::Area { value, .. } => Some(value.raw_name()),
+            Self::Ribbon { upper, .. } => Some(upper.raw_name()),
+            Self::FillBetween { first, .. } => Some(first.raw_name()),
             Self::Step { y, .. } | Self::Regression { y, .. } | Self::Marginal { y, .. } => {
                 Some(y.raw_name())
             }
@@ -872,6 +1145,17 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => value.raw_name(),
                 crate::coordinates::Orientation::Horizontal => position.raw_name(),
             }),
+            Self::Rugplot { .. } => self.rug_axis(1).map(AxisValues::raw_name),
+            Self::Strip {
+                category,
+                value,
+                orientation,
+            } => Some(match orientation {
+                crate::coordinates::Orientation::Vertical => value.raw_name(),
+                crate::coordinates::Orientation::Horizontal => category.values().raw_name(),
+            }),
+            Self::Eventplot { .. } => self.event_axis_name(1),
+            Self::Timeline { .. } => self.timeline_axis_name(1),
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::Stairs { values, .. } => Some(values.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {
@@ -894,15 +1178,29 @@ impl PlotInput {
             | Self::Boxplot {
                 value: estimate, ..
             }
+            | Self::Boxenplot {
+                value: estimate, ..
+            }
             | Self::Violin {
+                value: estimate, ..
+            }
+            | Self::Ridgeline {
                 value: estimate, ..
             } => Some(estimate.raw_name()),
             Self::Waterfall { input } => Some(input.numeric().raw_name()),
-            Self::ViolinCurves { profiles, .. } => Some(profiles.coordinate().raw_name()),
+            Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
+                Some(profiles.coordinate().raw_name())
+            }
+            Self::BoxplotSummary { summary, .. } => Some(summary.median().raw_name()),
+            Self::BoxenplotSummary { summary, .. } => {
+                Some(summary.get_centers().median().raw_name())
+            }
             Self::Raincloud { input } => input.samples_input().map(|(_, values)| values.raw_name()),
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => Some(input.value_name()),
             Self::Heatmap { y, .. } => Some(y.name()),
+            Self::LineFunction(_) | Self::LinePathFunction(_) => Some("y"),
             Self::Histogram { .. }
+            | Self::Dotplot(_)
             | Self::Density { .. }
             | Self::Ecdf { .. }
             | Self::Qq { .. }
@@ -912,10 +1210,11 @@ impl PlotInput {
         }
     }
 
-    pub(crate) const fn required_group(&self) -> Option<&CategoryValues> {
+    pub(crate) fn required_group(&self) -> Option<&CategoryValues> {
         match self {
             Self::Trajectory { group, .. } | Self::Interaction { group, .. } => Some(group),
             Self::LinePath { group, .. } => group.as_ref(),
+            Self::Histogram { input } => input.independent().map(|(_, group)| group.as_ref()),
             _ => None,
         }
     }

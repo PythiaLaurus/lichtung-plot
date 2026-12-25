@@ -42,9 +42,9 @@ macro_rules! all_families {
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
-            [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
+            [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
              LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
-             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
+             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
              Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing $(,$additional)*]
             $($args)*
         }
@@ -210,6 +210,7 @@ enum CallbackSlot {
     Kernel,
     HistogramBins,
     Position,
+    CurveFunction,
     MatrixFormat(RawKey),
     DynamicFormat(lichtung_plot::formatting::NumericTarget),
     LayerPointColor(usize),
@@ -248,6 +249,7 @@ impl CallbackSlot {
             Self::Kernel => 23,
             Self::HistogramBins => 24,
             Self::Position => 25,
+            Self::CurveFunction => 26,
             Self::MatrixFormat(_)
             | Self::DynamicFormat(_)
             | Self::LayerPointColor(_)
@@ -618,7 +620,7 @@ struct PlotRoots {
 struct PlotScopeRoots {
     // Physical controls installed by the host survive a new child drawing.
     host_axes: Option<Box<AxisPins>>,
-    slots: [CallbackRoots; 26],
+    slots: [CallbackRoots; 27],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,
@@ -1359,6 +1361,10 @@ impl PlotRoots {
 
     fn replace(&mut self, slot: CallbackSlot, incoming: CallbackRoots) -> CallbackRoots {
         self.root.replace(slot, incoming)
+    }
+
+    fn slot_roots(&self, slot: &CallbackSlot) -> &[Py<crate::callbacks::CallbackHolder>] {
+        &self.root.slots[slot.index()]
     }
 
     fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {

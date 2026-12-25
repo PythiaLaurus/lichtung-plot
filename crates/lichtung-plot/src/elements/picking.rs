@@ -95,6 +95,7 @@ impl ConnectionMembers {
         ids: Option<&SourceRows>,
         domain: Option<&crate::stats::results::MappedDomain>,
         original_slot: impl Fn(usize) -> usize,
+        originals: impl FnOnce(&[usize]) -> Result<Option<crate::data::SourceMembers>>,
     ) -> Result<Self> {
         use crate::data::source::{collect_source, push_source};
         let keys = domain.and_then(|d| d.info().keys());
@@ -135,9 +136,9 @@ impl ConnectionMembers {
             let cells = collect_source(slots.iter().map(|&slot| domain.members(slot)))?;
             crate::data::SourceMembers::concatenate(&cells)?
         } else {
-            None
+            originals(&slots)?
         };
-        let rows = if let Some(relation) = &members {
+        let rows = if let Some(relation) = members.as_ref().filter(|_| domain.is_some()) {
             relation.aligned_row_ids()?
         } else if let Some(ids) = ids {
             let rows = collect_source(slots.iter().map(|&slot| {

@@ -6357,6 +6357,7 @@ fn emit_leaf_element(
                                     layer.source_rows.as_ref(),
                                     layer.mapped_result.as_ref(),
                                     std::convert::identity,
+                                    |_| Ok(None),
                                 )?;
                                 recorder.connections.insert(key.clone(), members);
                             }
@@ -8116,6 +8117,28 @@ fn translate_canonical_paint(paint: &mut CanonicalSvgPaint, dx: f64, dy: f64) {
     }
 }
 
+/// Translate one canonical vector path and its paint origins by `(dx, dy)`.
+pub(crate) fn translate_canonical_vector_path(
+    path: &CanonicalVectorPath,
+    dx: f64,
+    dy: f64,
+) -> CanonicalVectorPath {
+    let mut next = path.clone();
+    if dx != 0.0 || dy != 0.0 {
+        next.contour = path.contour.translated(dx, dy);
+        if let Some(fill) = next.fill.as_mut() {
+            translate_canonical_paint(fill, dx, dy);
+        }
+        if let Some(stroke) = next.stroke.as_mut() {
+            translate_canonical_paint(&mut stroke.paint, dx, dy);
+            if let Some(gap) = stroke.gap_paint.as_mut() {
+                translate_canonical_paint(gap, dx, dy);
+            }
+        }
+    }
+    next
+}
+
 /// Translate canonical legend draw ops without changing geometry scale, stroke width, or paint transforms.
 pub(crate) fn translate_legend_draw_ops(ops: &[DrawOp], dx: f64, dy: f64) -> Result<Vec<DrawOp>> {
     if ![dx, dy].into_iter().all(f64::is_finite) {
@@ -8148,20 +8171,7 @@ pub(crate) fn translate_legend_draw_ops(ops: &[DrawOp], dx: f64, dy: f64) -> Res
             }
             DrawOp::EndClip => out.push(DrawOp::EndClip),
             DrawOp::Path(path) => {
-                let mut next = path.clone();
-                if dx != 0.0 || dy != 0.0 {
-                    next.contour = path.contour.translated(dx, dy);
-                    if let Some(fill) = next.fill.as_mut() {
-                        translate_canonical_paint(fill, dx, dy);
-                    }
-                    if let Some(stroke) = next.stroke.as_mut() {
-                        translate_canonical_paint(&mut stroke.paint, dx, dy);
-                        if let Some(gap) = stroke.gap_paint.as_mut() {
-                            translate_canonical_paint(gap, dx, dy);
-                        }
-                    }
-                }
-                out.push(DrawOp::Path(next));
+                out.push(DrawOp::Path(translate_canonical_vector_path(path, dx, dy)));
             }
             DrawOp::Image(image) => {
                 let mut next = image.clone();
