@@ -4954,6 +4954,75 @@ class Violin(
         return self._owner.violin_get_profiles()
 
 
+class Ridgeline(
+    _KernelDensity, _NumericX, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
+    _CategoricalScale, _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> DensityProfiles:
+        """Prepare the actual scientific density profiles without rendering."""
+        return cast(DensityProfiles, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def overlap(self, overlap: float) -> Ridgeline:
+        """Set the vertical overlap fraction between adjacent baselines (`0 <= overlap < 1`)."""
+        self._owner.ridgeline_overlap(overlap)
+        return self
+
+    def get_overlap(self) -> float:
+        return self._owner.get_ridgeline_overlap()
+
+    def normalization(
+        self,
+        normalization: Literal["width", "area", "count"] = "area",
+    ) -> Ridgeline:
+        """Select how profile heights are scaled across the comparison set."""
+        self._owner.ridgeline_normalization(normalization)
+        return self
+
+    def get_normalization(self) -> Literal["width", "area", "count"]:
+        return self._owner.get_ridgeline_normalization()
+
+    def profile_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[str | GroupDimension] | None = None,
+    ) -> Ridgeline:
+        """Select the comparison scope for area and count normalization."""
+        self._owner.ridgeline_profile_scope(scope, by)
+        return self
+
+    def get_profile_scope(self) -> Literal["group", "panel", "plot"] | tuple[str | GroupDimension, ...]:
+        return self._owner.get_ridgeline_profile_scope()
+
+    def grid_scope(
+        self,
+        scope: Literal["group", "panel", "plot"] | None = None,
+        *,
+        by: Sequence[str | GroupDimension] | None = None,
+    ) -> Ridgeline:
+        """Select the KDE evaluation grid scope for sampled ridgelines."""
+        self._owner.ridgeline_grid_scope(scope, by)
+        return self
+
+    def get_grid_scope(self) -> Literal["group", "panel", "plot"] | tuple[str | GroupDimension, ...] | None:
+        return self._owner.get_ridgeline_grid_scope()
+
+    def series_order(self, order: Sequence[str] | None) -> Ridgeline:
+        """Set an explicit full series order."""
+        self._owner.ridgeline_series_order(list(order) if order is not None else None)
+        return self
+
+    def get_series_order(self) -> tuple[str, ...] | None:
+        return self._owner.get_ridgeline_series_order()
+
+    def get_profiles(self) -> DensityProfiles | None:
+        """Return caller-supplied DensityProfiles when constructed from curves."""
+        return self._owner.ridgeline_get_profiles()
+
+
 class Raincloud(
     _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline,
@@ -7074,6 +7143,79 @@ def violin(
         plot.orientation(orientation)
     if gap != 0.0:
         plot.gap(gap)
+    return plot
+
+
+@overload
+def ridgeline(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    value: _NumericInput,
+    series: _CategoryInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    overlap: float = 0.5,
+    normalization: Literal["width", "area", "count"] = "area",
+) -> Ridgeline: ...
+
+
+@overload
+def ridgeline(
+    *, curves: DensityProfiles,
+    overlap: float = 0.5,
+    normalization: Literal["width", "area", "count"] = "area",
+) -> Ridgeline: ...
+
+
+@overload
+def ridgeline(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    coordinate: _NumericInput, density: _NumericInput,
+    series: _CategoryInput | None = None,
+    overlap: float = 0.5,
+    normalization: Literal["width", "area", "count"] = "area",
+) -> Ridgeline: ...
+
+
+def ridgeline(
+    data: _DataSource | None = None, *,
+    category: _PositionColumn = _NO_BAR_VALUE,
+    value: _NumericInput = _NO_BAR_VALUE,
+    series: _CategoryInput | None = None,
+    curves: DensityProfiles | None = None,
+    coordinate: _NumericInput = _NO_BAR_VALUE,
+    density: _NumericInput = _NO_BAR_VALUE,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    overlap: float = 0.5,
+    normalization: Literal["width", "area", "count"] = "area",
+) -> Ridgeline:
+    if curves is not None:
+        if (data is not None or category is not _UNSET or value is not _UNSET
+                or series is not None or coordinate is not _UNSET or density is not _UNSET):
+            raise TypeError("curves supplies complete DensityProfiles and cannot be combined with column inputs")
+        if kernel != "gaussian" or bandwidth != "scott" or adjust != 1.0:
+            raise ValueError("ridgeline curves: supplied density profiles do not accept kernel, bandwidth, or adjust")
+        plot = Ridgeline._from_owner(_native._PlotOwner.ridgeline_curves(curves))
+    elif coordinate is not _UNSET or density is not _UNSET:
+        if value is not _UNSET:
+            raise TypeError("ridgeline curve input (coordinate/density) cannot be combined with value")
+        if coordinate is _UNSET or density is _UNSET or category is _UNSET:
+            raise ValueError("ridgeline curve input requires category, coordinate, and density")
+        if kernel != "gaussian" or bandwidth != "scott" or adjust != 1.0:
+            raise ValueError("ridgeline curves: supplied density profiles do not accept kernel, bandwidth, or adjust")
+        plot = Ridgeline._from_owner(_native._PlotOwner.ridgeline_curves_data(
+            data, category=category, coordinate=coordinate, density=density, series=series,
+        ))
+    else:
+        if category is _UNSET or value is _UNSET:
+            raise TypeError("ridgeline requires category and value, curves, or category/coordinate/density")
+        plot = Ridgeline._from_owner(_native._PlotOwner.ridgeline(
+            data, category=category, value=value, series=series,
+        )).kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    if overlap != 0.5:
+        plot.overlap(overlap)
+    if normalization != "area":
+        plot.normalization(normalization)
     return plot
 
 

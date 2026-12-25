@@ -559,6 +559,19 @@ pub(crate) fn owned_violin_curves(
     )
 }
 
+pub(crate) fn owned_ridgeline_curves(
+    profiles: &core::plots::DensityProfiles,
+) -> Prepared<kind::Ridgeline> {
+    families::finish(
+        Config {
+            native: Plot::ridgeline_curves(profiles.clone()),
+            origin: Origin::Core,
+        },
+        InputRoots::default(),
+        Vec::new(),
+    )
+}
+
 pub(crate) fn composite_precomputed_kde(
     config: &Config<kind::Histogram>,
     roots: &InputRoots,

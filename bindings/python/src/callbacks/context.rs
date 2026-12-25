@@ -165,6 +165,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Boxplot => "boxplot",
         core::plots::PlotKind::Boxenplot => "boxenplot",
         core::plots::PlotKind::Violin => "violin",
+        core::plots::PlotKind::Ridgeline => "ridgeline",
         core::plots::PlotKind::Raincloud => "raincloud",
         core::plots::PlotKind::Regression => "regression",
         core::plots::PlotKind::Marginal => "marginal",

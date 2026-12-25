@@ -44,7 +44,7 @@ macro_rules! all_families {
         $consumer! {
             [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
              LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
-             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin,
+             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
              Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing $(,$additional)*]
             $($args)*
         }

@@ -375,7 +375,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, SummaryLine], $config => $body)
     };
     (Series, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Waterfall], $config => $body)
+        prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, PointInterval,
@@ -424,7 +424,7 @@ macro_rules! prepare_owner_input {
 
 macro_rules! kde_kinds {
     ($dispatch:ident, $native:expr, $plot:ident => $body:expr) => {
-        $dispatch!($native, [Density, Histogram, Violin, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix], $plot => $body)
+        $dispatch!($native, [Density, Histogram, Violin, Ridgeline, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix], $plot => $body)
     };
 }
 
@@ -1710,6 +1710,16 @@ owner_api! {
             category: &Bound<'_, PyAny>, coordinate: &Bound<'_, PyAny>,
             density: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
         ) => Violin, ViolinCurvesArgs { category, coordinate, density, series };
+        #[pyo3(signature = (data=None, *, category, value, series=None))]
+        fn ridgeline(
+            category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>,
+        ) => Ridgeline, RidgelineArgs { category, value, series };
+        #[pyo3(signature = (data=None, *, category, coordinate, density, series=None))]
+        fn ridgeline_curves_data(
+            category: &Bound<'_, PyAny>, coordinate: &Bound<'_, PyAny>,
+            density: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
+        ) => Ridgeline, ViolinCurvesArgs { category, coordinate, density, series };
         #[pyo3(signature = (data=None, *, x, y))]
         fn regression(
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>,
@@ -5082,6 +5092,11 @@ owner_api! {
                     "density_curve: supplied density curves do not accept sample option 'kernel'".into(),
                 )));
             }
+            if matches!(native, NativePlot::Ridgeline(config) if config.native.get_profiles().is_some()) {
+                return Err(crate::native_error(core::Error::Data(
+                    "ridgeline curves: supplied density profiles do not accept sample option 'kernel'".into(),
+                )));
+            }
             let (kernel,roots)=values::distribution::kernel(kernel)?;
             let edited = kde_kinds!(map_kinds, native.clone(), plot => plot.kernel(kernel))?;
             Ok((CallbackSlot::Kernel, roots, edited))
@@ -5093,6 +5108,11 @@ owner_api! {
             if matches!(native, NativePlot::Density(config) if config.native.is_supplied_density()) {
                 return Err(crate::native_error(core::Error::Data(
                     "density_curve: supplied density curves do not accept sample option 'bandwidth'".into(),
+                )));
+            }
+            if matches!(native, NativePlot::Ridgeline(config) if config.native.get_profiles().is_some()) {
+                return Err(crate::native_error(core::Error::Data(
+                    "ridgeline curves: supplied density profiles do not accept sample option 'bandwidth'".into(),
                 )));
             }
             let (bandwidth, roots) = values::bandwidth(bandwidth)?;
@@ -5109,6 +5129,11 @@ owner_api! {
             if matches!(&native, NativePlot::Density(config) if config.native.is_supplied_density()) {
                 return Err(crate::native_error(core::Error::Data(
                     "density_curve: supplied density curves do not accept sample option 'adjust'".into(),
+                )));
+            }
+            if matches!(&native, NativePlot::Ridgeline(config) if config.native.get_profiles().is_some()) {
+                return Err(crate::native_error(core::Error::Data(
+                    "ridgeline curves: supplied density profiles do not accept sample option 'adjust'".into(),
                 )));
             }
             kde_kinds!(map_kinds, native, plot => plot.adjust(adjust))
@@ -6152,6 +6177,134 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Violin(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("get_profiles requires a Violin plot"));
+        };
+        Ok(config
+            .native
+            .get_profiles()
+            .cloned()
+            .map(|native| crate::values::results::PyDensityProfiles { native }))
+    }
+
+    #[staticmethod]
+    fn ridgeline_curves(profiles: &crate::values::results::PyDensityProfiles) -> Self {
+        let prepared = crate::input::owned_ridgeline_curves(&profiles.native);
+        Self::from_initial(prepared, NativePlot::Ridgeline, None)
+    }
+
+    fn ridgeline_overlap(slf: &Bound<'_, Self>, overlap: f64) -> PyResult<()> {
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Ridgeline], plot => plot.overlap(overlap))
+        })
+    }
+
+    fn get_ridgeline_overlap(&self) -> PyResult<f64> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ridgeline(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("overlap requires a Ridgeline plot"));
+        };
+        Ok(config.native.get_overlap())
+    }
+
+    fn ridgeline_normalization(slf: &Bound<'_, Self>, normalization: &str) -> PyResult<()> {
+        let parsed =
+            lichtung_plot::plots::ViolinNormalization::from_name(normalization).ok_or_else(
+                || {
+                    PyValueError::new_err(format!(
+                        "unknown ridgeline normalization {normalization:?}; expected 'width', 'area', or 'count'"
+                    ))
+                },
+            )?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Ridgeline], plot => plot.normalization(parsed))
+        })
+    }
+
+    fn get_ridgeline_normalization(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ridgeline(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "normalization requires a Ridgeline plot",
+            ));
+        };
+        Ok(config.native.get_normalization().as_str())
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn ridgeline_profile_scope(
+        slf: &Bound<'_, Self>,
+        scope: Option<&str>,
+        by: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let policy = values::distribution::scope(scope, by)?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Ridgeline], plot => plot.profile_scope(policy))
+        })
+    }
+
+    fn get_ridgeline_profile_scope(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ridgeline(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "profile_scope requires a Ridgeline plot",
+            ));
+        };
+        values::distribution::get_scope(py, config.native.get_profile_scope())
+    }
+
+    #[pyo3(signature = (scope, by))]
+    fn ridgeline_grid_scope(
+        slf: &Bound<'_, Self>,
+        scope: Option<&str>,
+        by: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let policy = values::distribution::scope(scope, by)?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Ridgeline], plot => plot.grid_scope(policy))
+        })
+    }
+
+    fn get_ridgeline_grid_scope(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ridgeline(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("grid_scope requires a Ridgeline plot"));
+        };
+        config
+            .native
+            .get_grid_scope()
+            .map(|s| values::distribution::get_scope(py, s))
+            .transpose()
+    }
+
+    fn ridgeline_series_order(slf: &Bound<'_, Self>, order: Option<Vec<String>>) -> PyResult<()> {
+        Self::update(slf, |native| match order {
+            Some(levels) => try_map_kinds!(native, [Ridgeline], plot => plot.series_order(levels)),
+            None => map_kinds!(native, [Ridgeline], plot => plot.clear_series_order()),
+        })
+    }
+
+    fn get_ridgeline_series_order<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ridgeline(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "series_order requires a Ridgeline plot",
+            ));
+        };
+        config
+            .native
+            .get_series_order()
+            .map(|levels| PyTuple::new(py, levels))
+            .transpose()
+    }
+
+    fn ridgeline_get_profiles(&self) -> PyResult<Option<crate::values::results::PyDensityProfiles>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ridgeline(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "get_profiles requires a Ridgeline plot",
+            ));
         };
         Ok(config
             .native
@@ -8145,6 +8298,7 @@ owner_api! {
                 NativePlot::Boxplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Box),
                 NativePlot::Boxenplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::LetterValues),
                 NativePlot::Violin(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Profiles),
+                NativePlot::Ridgeline(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Profiles),
                 NativePlot::Raincloud(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Raincloud),
                 NativePlot::PointInterval(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Forest(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
