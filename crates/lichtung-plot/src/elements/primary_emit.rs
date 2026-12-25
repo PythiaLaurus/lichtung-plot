@@ -669,7 +669,13 @@ impl PrimaryRenderContext {
             (self.mount.layer_slot(), r)
         };
         let selected_ref = decl_ref.as_ref().map(|d| {
-            if let Some(id) = tag.row_id {
+            if let Some(mk) = tag
+                .member_key
+                .as_ref()
+                .filter(|mk| mk.kind() == crate::elements::MemberKind::Repeat)
+            {
+                d.member(mk.clone())
+            } else if let Some(id) = tag.row_id {
                 d.row_id(id)
             } else if let Some(mk) = &tag.member_key {
                 d.member(mk.clone())

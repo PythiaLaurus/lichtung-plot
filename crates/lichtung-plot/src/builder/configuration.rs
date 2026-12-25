@@ -4332,6 +4332,184 @@ impl Plot<crate::kind::Eventplot> {
     }
 }
 
+impl Plot<crate::kind::Dotplot> {
+    /// Select the sample binning strategy (`dotdensity` by default, or `histodot`).
+    #[must_use]
+    pub fn binning(mut self, spec: crate::plots::DotplotBinning) -> Self {
+        let dotplot = &mut self.description.payload_mut().dotplot;
+        dotplot.binning = spec;
+        dotplot.explicit_binning = true;
+        self
+    }
+
+    /// Read the configured sample binning specification.
+    #[must_use]
+    pub fn get_binning(&self) -> &crate::plots::DotplotBinning {
+        &self.description.payload.dotplot.binning
+    }
+
+    /// Select which observed groups share a binning scope (`Group` by default).
+    #[must_use]
+    pub fn bin_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        let dotplot = &mut self.description.payload_mut().dotplot;
+        dotplot.bin_scope = scope;
+        dotplot.explicit_bin_scope = true;
+        self
+    }
+
+    /// Read the configured binning scope.
+    #[must_use]
+    pub fn get_bin_scope(&self) -> &crate::stats::DistributionScope {
+        &self.description.payload.dotplot.bin_scope
+    }
+
+    /// Select equal-probability quantile dot mode (`G13`) with `count` representative dots
+    /// at `(i + 0.5) / count`. Mutually exclusive with explicit binning and supplied bins/quantiles.
+    pub fn quantiles(mut self, count: usize) -> crate::Result<Self> {
+        crate::input::dotplot::validate_quantile_count(count)?;
+        if !matches!(
+            self.description.input_ref(),
+            PlotInput::Dotplot(crate::input::dotplot::DotplotInput::Samples { .. })
+        ) {
+            return Err(crate::Error::Data(
+                "dotplot: quantiles(k) applies only to sample observations, not supplied bins or supplied quantiles"
+                    .into(),
+            ));
+        }
+        if self.description.payload.dotplot.explicit_binning {
+            return Err(crate::Error::Data(
+                "dotplot: quantiles(k) is mutually exclusive with explicit binning (dotdensity/histodot/bin_width)"
+                    .into(),
+            ));
+        }
+        if self.description.payload.dotplot.explicit_bin_scope {
+            return Err(crate::Error::Data(
+                "dotplot: quantiles(k) is mutually exclusive with bin_scope".into(),
+            ));
+        }
+        self.description.payload_mut().dotplot.quantiles = Some(count);
+        Ok(self)
+    }
+
+    /// Read the configured equal-probability quantile dot count, if in sample quantile mode.
+    #[must_use]
+    pub fn get_quantiles(&self) -> Option<usize> {
+        self.description.payload.dotplot.quantiles
+    }
+
+    /// Select the stacking layout for equal-probability quantile dotplots (`Stack` by default).
+    #[must_use]
+    pub fn layout(mut self, layout: crate::plots::QuantileDotLayout) -> Self {
+        let dotplot = &mut self.description.payload_mut().dotplot;
+        dotplot.layout = layout;
+        dotplot.explicit_layout = true;
+        self
+    }
+
+    /// Read the configured quantile dot layout.
+    #[must_use]
+    pub fn get_layout(&self) -> crate::plots::QuantileDotLayout {
+        self.description.payload.dotplot.layout
+    }
+
+    /// Select the stacking direction (`Up` by default).
+    #[must_use]
+    pub fn stack_direction(mut self, direction: crate::plots::StackDirection) -> Self {
+        self.description.payload_mut().dotplot.stack_direction = direction;
+        self
+    }
+
+    /// Read the configured stacking direction.
+    #[must_use]
+    pub fn get_stack_direction(&self) -> crate::plots::StackDirection {
+        self.description.payload.dotplot.stack_direction
+    }
+
+    /// Set the positive finite dot diameter scale multiplier (default `1.0`).
+    pub fn dot_size(mut self, size: f64) -> crate::Result<Self> {
+        crate::input::dotplot::validate_positive_finite(size, "dotplot dot_size")?;
+        self.description.payload_mut().dotplot.dot_size = size;
+        Ok(self)
+    }
+
+    /// Read the configured dot diameter scale multiplier.
+    #[must_use]
+    pub fn get_dot_size(&self) -> f64 {
+        self.description.payload.dotplot.dot_size
+    }
+
+    /// Set the positive finite vertical spacing ratio between stacked dots (default `1.0`).
+    pub fn stack_ratio(mut self, ratio: f64) -> crate::Result<Self> {
+        crate::input::dotplot::validate_positive_finite(ratio, "dotplot stack_ratio")?;
+        self.description.payload_mut().dotplot.stack_ratio = ratio;
+        Ok(self)
+    }
+
+    /// Read the configured stack spacing ratio.
+    #[must_use]
+    pub fn get_stack_ratio(&self) -> f64 {
+        self.description.payload.dotplot.stack_ratio
+    }
+
+    /// Select the dotplot orientation (`Horizontal` by default: value on X, stack on Y).
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().dotplot.orientation = orientation;
+        self
+    }
+
+    /// Read the configured dotplot orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.payload.dotplot.orientation
+    }
+
+    /// Bind exact integer frequencies (for binned or quantile dotplots) or nonnegative case mass weights
+    /// (for equal-probability quantile dotplots; binned dotplots require exact nonnegative integer values).
+    pub fn weights(
+        mut self,
+        values: impl Into<crate::stats::FitWeights>,
+        kind: crate::stats::WeightKind,
+    ) -> crate::Result<Self> {
+        let rows = self.description.configured_source_rows()?.cloned();
+        let quantile_mode = self.description.payload.dotplot.quantiles.is_some();
+        let payload = self.description.payload_mut();
+        let PlotInput::Dotplot(input) = std::sync::Arc::make_mut(&mut payload.input) else {
+            unreachable!("dotplot input")
+        };
+        input.set_weights(Some((values.into(), kind)), rows.as_ref(), quantile_mode)?;
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Clear bound sample weights, returning to unweighted observations.
+    pub fn clear_weights(mut self) -> crate::Result<Self> {
+        let payload = self.description.payload_mut();
+        let PlotInput::Dotplot(input) = std::sync::Arc::make_mut(&mut payload.input) else {
+            unreachable!("dotplot input")
+        };
+        input.set_weights(None, None, true)?;
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
+    }
+
+    /// Read bound sample weights, if any.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
+        let PlotInput::Dotplot(input) = self.description.input_ref() else {
+            return None;
+        };
+        input.weights()
+    }
+
+    /// Interpretation of the bound sample weights, if any.
+    #[must_use]
+    pub fn get_weight_kind(&self) -> Option<crate::stats::WeightKind> {
+        self.get_weights()
+            .map(crate::stats::FitWeights::sample_kind)
+    }
+}
+
 impl Plot<crate::kind::Coefficient> {
     /// Set the scientific reference/null line.
     #[must_use]

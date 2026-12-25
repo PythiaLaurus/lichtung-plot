@@ -199,6 +199,11 @@ pub(crate) fn collect_family_results(
                 push_result(results, layer.clone(), group, ScientificResult::Ecdf(value))?;
             }
         }
+        PreparedFamily::Dotplot(marks) => {
+            for (group, value) in marks.scientific_results(registered.source, layer)? {
+                push_result(results, layer.clone(), group, value)?;
+            }
+        }
         PreparedFamily::Stackplot(marks) => push_result(
             results,
             layer.clone(),

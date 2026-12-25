@@ -715,6 +715,20 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
             Ok(PreparedFamily::Eventplot(marks))
         }
+        PlotKind::Dotplot => {
+            let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(
+                panel,
+                marks.ranges.map(Some),
+                [None, None],
+            )?);
+            Ok(PreparedFamily::Dotplot(marks))
+        }
         PlotKind::Histogram => {
             let (marks, ranges) =
                 crate::plots::histogram::HistogramSemantics::new(source, data, &panel.appearance)?;
@@ -901,6 +915,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Ecdf
             | PlotKind::Rugplot
             | PlotKind::Eventplot
+            | PlotKind::Dotplot
             | PlotKind::Stackplot
             | PlotKind::Stairs
             | PlotKind::SummaryLine
@@ -1116,6 +1131,7 @@ pub(crate) fn prepare_registered(
         let density = crate::plots::density::Plan::train(source, None)?;
         let histogram = crate::plots::histogram::Plan::train(source)?;
         let ecdf = crate::plots::ecdf::Plan::train(source)?;
+        let dotplot = crate::plots::dotplot::DotplotPlan::train(source)?;
         // Parent guide order is resolved after scientific ranges. A positioned
         // distribution already needs the declaration's order for its extents.
         let distribution_order = (matches!(source.kind(), PlotKind::Histogram | PlotKind::Density)
@@ -1370,6 +1386,24 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
                     PreparedFamily::Eventplot(marks)
+                }
+                PlotKind::Dotplot => {
+                    let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(
+                        source,
+                        data,
+                        dotplot.as_ref(),
+                    )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(
+                        panel,
+                        marks.ranges.map(Some),
+                        [None, None],
+                    )?);
+                    PreparedFamily::Dotplot(marks)
                 }
                 PlotKind::SummaryLine => prepare_summary_line(panel, resources)?,
                 PlotKind::Histogram => {
@@ -1976,7 +2010,7 @@ fn prepare(
             marks!(reference, PreparedFamily::Marginal(marks) => marks, "marginal axes require retained semantics");
             prepared_axes.as_ref().expect("prepared Marginal axes").ranges()
         }
-        PlotKind::Stem | PlotKind::Rugplot | PlotKind::Strip | PlotKind::Eventplot => {
+        PlotKind::Stem | PlotKind::Rugplot | PlotKind::Strip | PlotKind::Eventplot | PlotKind::Dotplot => {
             match chart.kind() {
                 PlotKind::Stem => {
                     marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
@@ -1989,6 +2023,9 @@ fn prepare(
                 }
                 PlotKind::Eventplot => {
                     marks!(family, PreparedFamily::Eventplot(marks) => marks, "Eventplot axes require prepared semantics");
+                }
+                PlotKind::Dotplot => {
+                    marks!(family, PreparedFamily::Dotplot(marks) => marks, "Dotplot axes require prepared semantics");
                 }
                 _ => unreachable!(),
             }
@@ -2280,6 +2317,7 @@ fn prepare(
             chart.kind(),
             PlotKind::Rugplot
                 | PlotKind::Eventplot
+                | PlotKind::Dotplot
                 | PlotKind::Stem
                 | PlotKind::Stackplot
                 | PlotKind::Scatter

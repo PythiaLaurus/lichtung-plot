@@ -210,6 +210,7 @@ impl PlotInput {
                     crate::coordinates::Orientation::Vertical => [off, times.as_numeric()],
                 }
             }
+            P::Dotplot(input) => [Some(input.measurement()), None],
             P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
@@ -295,6 +296,13 @@ impl PlotDescription {
     }
 
     fn input_measurement(&self, side: usize) -> Option<&NumericValues> {
+        if let PlotInput::Dotplot(input) = self.input_ref() {
+            let pair = match self.payload.dotplot.orientation {
+                crate::coordinates::Orientation::Horizontal => [Some(input.measurement()), None],
+                crate::coordinates::Orientation::Vertical => [None, Some(input.measurement())],
+            };
+            return self.payload.axis_order.pair(pair)[side];
+        }
         if let PlotInput::Stairs { edges, values, .. } = self.input_ref() {
             let pair = match self.payload.stairs_orientation {
                 crate::coordinates::Orientation::Vertical => [edges.as_numeric(), Some(values)],

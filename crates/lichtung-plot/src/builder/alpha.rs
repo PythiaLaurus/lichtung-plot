@@ -250,6 +250,7 @@ impl PlotDescription {
             AlphaTarget::Point => match self.kind {
                 K::Scatter
                 | K::Strip
+                | K::Dotplot
                 | K::Qq
                 | K::PointInterval
                 | K::Line
@@ -317,6 +318,7 @@ impl PlotDescription {
                 | K::Violin => AlphaRoleOwnership::JointRoot,
                 K::Scatter
                 | K::Strip
+                | K::Dotplot
                 | K::Heatmap
                 | K::StackedBar
                 | K::StackedHorizontalBar
@@ -352,6 +354,7 @@ impl PlotDescription {
             | K::Ecdf
             | K::Rugplot
             | K::Eventplot
+            | K::Dotplot
             | K::PointInterval
             | K::Step
             | K::Stem
@@ -441,6 +444,7 @@ impl PlotDescription {
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
                 | K::Strip
+                | K::Dotplot
                 | K::Heatmap
                 | K::StackedBar
                 | K::StackedHorizontalBar
@@ -469,6 +473,7 @@ impl PlotDescription {
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
                 | K::Strip
+                | K::Dotplot
                 | K::Qq
                 | K::Ecdf
                 | K::Rugplot
@@ -725,6 +730,7 @@ impl PlotDescription {
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
             PlotInput::Rugplot { values, .. } => axis_ok(values),
             PlotInput::Eventplot { times, .. } => axis_ok(times),
+            PlotInput::Dotplot(input) => dotplot_row_present(input, row),
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
             PlotInput::Interaction {
@@ -853,7 +859,28 @@ impl PlotDescription {
         }
         Ok(ScopedAlpha { prepared, facets })
     }
+}
 
+fn dotplot_row_present(input: &crate::input::dotplot::DotplotInput, row: usize) -> bool {
+    let num_ok = |values: &crate::NumericValues| values.get(row).flatten().is_some();
+    match input {
+        crate::input::dotplot::DotplotInput::Samples { values, .. } => num_ok(values),
+        crate::input::dotplot::DotplotInput::BinCenters { centers, counts } => {
+            num_ok(centers) && counts.get(row).flatten().is_some()
+        }
+        crate::input::dotplot::DotplotInput::BinEdges { edges, counts } => {
+            edges.get(row).flatten().is_some()
+                && edges.get(row + 1).flatten().is_some()
+                && counts.get(row).flatten().is_some()
+        }
+        crate::input::dotplot::DotplotInput::Quantiles {
+            probabilities,
+            values,
+        } => num_ok(probabilities) && num_ok(values),
+    }
+}
+
+impl PlotDescription {
     pub(crate) fn prepare_collective_alpha(
         &self,
         target: AlphaTarget,

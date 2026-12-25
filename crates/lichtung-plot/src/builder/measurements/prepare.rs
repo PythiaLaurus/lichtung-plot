@@ -1008,6 +1008,7 @@ impl PlotDescription {
                         | PlotInput::Raincloud { .. }
                         | PlotInput::Violin { .. }
                         | PlotInput::ViolinCurves { .. }
+                        | PlotInput::Dotplot(_)
                 );
             let source = self.normalize_samples(side, source, distribution)?;
             // A fully typed mixed collection has no common source. Each
@@ -1404,6 +1405,22 @@ impl PlotInput {
                         convert(val, source, target, relation)?;
                     }
                     // Independent source vectors keep their original unit and row domain.
+                }
+            }
+            Self::Dotplot(input) => {
+                // Dotplot bins and quantiles are computed in original sample/input units;
+                // display conversion runs in `PreparedDotplot::new`.
+                match input {
+                    crate::input::dotplot::DotplotInput::Samples { values, .. }
+                    | crate::input::dotplot::DotplotInput::Quantiles { values, .. } => {
+                        Self::retain_samples(values, source);
+                    }
+                    crate::input::dotplot::DotplotInput::BinCenters { centers, .. } => {
+                        Self::retain_samples(centers, source);
+                    }
+                    crate::input::dotplot::DotplotInput::BinEdges { edges, .. } => {
+                        Self::retain_samples(edges, source);
+                    }
                 }
             }
             Self::SummaryLine { x, value, .. } => {

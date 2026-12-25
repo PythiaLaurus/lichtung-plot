@@ -1474,6 +1474,7 @@ impl SharedPayload {
         self.density_grid_scope.clone_from(&src.density_grid_scope);
         self.histogram_bin_scope
             .clone_from(&src.histogram_bin_scope);
+        self.dotplot.clone_from(&src.dotplot);
         self.distribution_normalization
             .clone_from(&src.distribution_normalization);
         self.density_domain = src.density_domain;
@@ -1863,6 +1864,7 @@ pub(crate) struct SharedPayload {
     pub(super) density_bandwidth: Bandwidth,
     pub(super) density_adjust: f64,
     pub(crate) histogram_bin_scope: crate::stats::DistributionScope,
+    pub(crate) dotplot: crate::input::dotplot::DotplotSpec,
     pub(crate) density_grid_scope: crate::stats::DistributionScope,
     pub(crate) distribution_normalization: crate::stats::DistributionNormalization,
     pub(crate) density_domain: crate::stats::DensityDomain,
@@ -2359,6 +2361,7 @@ impl PlotDescription {
                 density_adjust: 1.0,
                 density_grid_scope: crate::stats::DistributionScope::Group,
                 histogram_bin_scope: crate::stats::DistributionScope::Panel,
+                dotplot: crate::input::dotplot::DotplotSpec::default(),
                 distribution_normalization: crate::stats::DistributionNormalization::WithinGroup,
                 density_domain: crate::stats::DensityDomain::default(),
                 density_sample_options: SampleDensityOptions::empty(),
@@ -3585,6 +3588,7 @@ pub(crate) const fn primary_single_point_role(
     match kind {
         PlotKind::Scatter
         | PlotKind::Strip
+        | PlotKind::Dotplot
         | PlotKind::Qq
         | PlotKind::PointInterval
         | PlotKind::Line

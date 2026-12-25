@@ -1684,6 +1684,58 @@ impl<'a> RoleInventory<'a> {
                     );
                 }
             }
+            PlotInput::Dotplot(input) => match input {
+                crate::input::dotplot::DotplotInput::Samples { values, weights } => {
+                    self.numeric(Role::Value, values);
+                    if let Some(w) = weights {
+                        match w {
+                            crate::stats::FitWeights::Numeric(n) => self.numeric(Role::Weights, n),
+                            crate::stats::FitWeights::Frequency(ints) => self.simple(
+                                Role::Weights,
+                                DataPayload::Integer(ints.clone()),
+                                DataComponentInfo::integer(vec![], ints),
+                                ints.len(),
+                            ),
+                        }
+                    }
+                }
+                crate::input::dotplot::DotplotInput::BinCenters { centers, counts } => {
+                    self.numeric(Role::Center, centers);
+                    self.simple(
+                        Role::Count,
+                        DataPayload::Integer(counts.clone()),
+                        DataComponentInfo::integer(vec![], counts),
+                        counts.len(),
+                    );
+                }
+                crate::input::dotplot::DotplotInput::BinEdges { edges, counts } => {
+                    let edge_domain = self.domain(
+                        DomainSlot::Variable(Role::Edges, 0),
+                        edges.len(),
+                        vec![DataComponentInfo::numeric(vec![], edges)],
+                    );
+                    self.push(
+                        Role::Edges,
+                        DataPayload::Numeric(edges.clone()),
+                        Some(vec![edges.len()]),
+                        Some(edges.name()),
+                        vec![edge_domain],
+                    );
+                    self.simple(
+                        Role::Count,
+                        DataPayload::Integer(counts.clone()),
+                        DataComponentInfo::integer(vec![], counts),
+                        counts.len(),
+                    );
+                }
+                crate::input::dotplot::DotplotInput::Quantiles {
+                    probabilities,
+                    values,
+                } => {
+                    self.numeric(Role::QuantileProbabilities, probabilities);
+                    self.numeric(Role::QuantileValues, values);
+                }
+            },
             PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {
                 estimate,

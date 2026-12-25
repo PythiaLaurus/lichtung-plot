@@ -9,13 +9,13 @@ use num_bigint::{BigInt, BigUint};
 
 /// The weighted form only stores positions of positive mass. Its cumulative
 /// mass is in the same exact integer units as the bound weights.
-pub(super) struct OrderedSample {
+pub(crate) struct OrderedSample {
     values: Vec<f64>,
     cumulative: Option<Vec<BigUint>>,
 }
 
 impl OrderedSample {
-    pub(super) fn new(values: &[f64], weights: Option<&FitWeights>) -> Result<Self> {
+    pub(crate) fn new(values: &[f64], weights: Option<&FitWeights>) -> Result<Self> {
         let Some(weights) = weights else {
             let mut values = collect_source(values.iter().copied().map(Ok))?;
             sort_numeric_source(&mut values)?;
@@ -105,6 +105,29 @@ impl OrderedSample {
         let quotient = usize::try_from(rank / divisor)
             .map_err(|_| Error::Data("percentile rank exceeds the observed sample".into()))?;
         let remainder = rank % divisor;
+        if remainder == 0 {
+            return Ok(self.values[quotient]);
+        }
+        let lower = units(self.values[quotient])?;
+        let delta = units(self.values[quotient + 1])? - &lower;
+        SegmentParameter::new(BigInt::from(remainder), BigInt::from(denominator))
+            .interpolate(&lower, &delta)
+    }
+
+    /// One equal-probability midpoint quantile at `(index + 0.5) / count`.
+    /// Weighted samples use exact cumulative-mass generalized inverse;
+    /// unweighted samples retain exact type-7 linear interpolation.
+    pub(crate) fn equal_probability_quantile(&self, index: usize, count: usize) -> Result<f64> {
+        let numerator = 2_u128 * (index as u128) + 1_u128;
+        let denominator = 2_u128 * (count as u128);
+        if self.cumulative.is_some() {
+            return self.quantile_fraction(&BigUint::from(numerator), &BigUint::from(denominator));
+        }
+        let n = self.values.len();
+        let rank = (n - 1) as u128 * numerator;
+        let quotient = usize::try_from(rank / denominator)
+            .map_err(|_| Error::Data("quantile rank exceeds the observed sample".into()))?;
+        let remainder = rank % denominator;
         if remainder == 0 {
             return Ok(self.values[quotient]);
         }

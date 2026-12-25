@@ -671,6 +671,54 @@ impl Plot<crate::kind::Any> {
         Ok(Self::new(PlotInput::eventplot_sets(sets)?))
     }
 
+    /// Construct a sample dotplot (`27bo` default per-group dotdensity, upward stacking;
+    /// also supports `G13` equal-probability quantile dots via `.quantiles(k)?`).
+    #[must_use]
+    pub fn dotplot(values: NumericValues) -> Plot<crate::kind::Dotplot> {
+        Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::Samples {
+                values,
+                weights: None,
+            },
+        ))
+    }
+
+    /// Construct a dotplot from supplied bin centers and nonnegative exact integer dot counts (`27bo`).
+    #[must_use]
+    pub fn dotplot_bins(
+        centers: NumericValues,
+        counts: crate::data::IntegerValues,
+    ) -> Plot<crate::kind::Dotplot> {
+        Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::BinCenters { centers, counts },
+        ))
+    }
+
+    /// Construct a dotplot from supplied monotonic bin edges (`b + 1`) and exact integer counts (`b`) (`27bo`).
+    #[must_use]
+    pub fn dotplot_bin_edges(
+        edges: NumericValues,
+        counts: crate::data::IntegerValues,
+    ) -> Plot<crate::kind::Dotplot> {
+        Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::BinEdges { edges, counts },
+        ))
+    }
+
+    /// Construct an equal-probability quantile dotplot from supplied midpoint probabilities and values (`G13`).
+    pub fn dotplot_quantiles(
+        probabilities: NumericValues,
+        values: NumericValues,
+    ) -> crate::Result<Plot<crate::kind::Dotplot>> {
+        crate::input::dotplot::validate_supplied_quantiles_basic(&probabilities, &values)?;
+        Ok(Self::new(PlotInput::Dotplot(
+            crate::input::dotplot::DotplotInput::Quantiles {
+                probabilities,
+                values,
+            },
+        )))
+    }
+
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {

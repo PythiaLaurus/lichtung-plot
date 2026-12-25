@@ -963,6 +963,7 @@ impl PlotDescription {
                 | PlotKind::Ecdf
                 | PlotKind::Rugplot
                 | PlotKind::Eventplot
+                | PlotKind::Dotplot
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::SummaryLine
@@ -1006,6 +1007,7 @@ impl PlotDescription {
                 | PlotKind::Ecdf
                 | PlotKind::Rugplot
                 | PlotKind::Eventplot
+                | PlotKind::Dotplot
                 | PlotKind::Marginal
                 | PlotKind::Matrix
                 | PlotKind::Bar

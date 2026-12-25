@@ -157,6 +157,7 @@ pub(crate) fn active_primary_children_in(
         PlotKind::Ecdf => out.push((R::Line, None, 0)),
         PlotKind::Rugplot => out.push((R::Rug, None, 0)),
         PlotKind::Eventplot => out.push((R::Event, None, 0)),
+        PlotKind::Dotplot => out.push((R::Point, None, 0)),
         PlotKind::Stackplot => out.push((R::Area, None, 0)),
         PlotKind::Qq => {
             out.push((R::Point, None, 0));
@@ -901,6 +902,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         (PlotKind::Stackplot, R::Area) => vec![M::Segment],
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
+        (PlotKind::Dotplot, R::Point) => vec![M::Repeat, M::Level, M::Index, M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) => vec![M::Level],
         (PlotKind::Boxplot, R::Mean) | (PlotKind::Boxenplot, R::Median) => vec![M::Aggregate],
         (
@@ -1057,6 +1059,7 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
             | PlotKind::Ecdf
             | PlotKind::Rugplot
             | PlotKind::Eventplot
+            | PlotKind::Dotplot
             | PlotKind::SummaryLine
     )
     .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))
@@ -1455,11 +1458,187 @@ fn validate_member_key_payload(
                         "qualify the interval level with the actual group key",
                     ));
                 }
+            } else if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Dotplot) {
+                let valid = match src.input_ref() {
+                    PlotInput::Dotplot(crate::input::dotplot::DotplotInput::Samples { .. })
+                        if src.payload.dotplot.quantiles.is_some() =>
+                    {
+                        let k = src.payload.dotplot.quantiles.expect("quantile count");
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "k <= 1_000_000 is exact in f64"
+                        )]
+                        let kf = k as f64;
+                        let tol = (16.0 * f64::EPSILON).min(0.25 / kf);
+                        matches!(lv, RawKey::Float(p) if (0..k).any(|i| {
+                            #[expect(clippy::cast_precision_loss, reason = "i < k <= 1_000_000")]
+                            let expected = (i as f64 + 0.5) / kf;
+                            (p - expected).abs() <= tol
+                        }))
+                    }
+                    PlotInput::Dotplot(crate::input::dotplot::DotplotInput::Quantiles {
+                        probabilities,
+                        ..
+                    }) => {
+                        matches!(lv, RawKey::Float(p) if (0..probabilities.len()).any(|i| {
+                            probabilities.get(i).flatten().is_some_and(|v| (v - *p).abs() <= 16.0 * f64::EPSILON)
+                        }))
+                    }
+                    _ => {
+                        return Err(unknown_key_error(
+                            "level member selection on dotplot requires equal-probability quantile mode",
+                        ));
+                    }
+                };
+                if !valid {
+                    return Err(unknown_key_error(format!(
+                        "quantile probability level {lv:?} is not present in this dotplot"
+                    )));
+                }
+            }
+        }
+        V::Repeat(base, ordinal) => {
+            let src_desc = match target {
+                ResolvedTarget::PrimaryChild { .. } | ResolvedTarget::PrimaryRoot => Some(desc),
+                ResolvedTarget::ScientificChild { vec_index, .. }
+                | ResolvedTarget::ScientificRoot { vec_index, .. } => desc.payload.added_layers
+                    [*vec_index]
+                    .as_scientific()
+                    .map(|s| &s.source),
+                _ => None,
+            };
+            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Dotplot) {
+                validate_dotplot_repeat_key(src, base, *ordinal)?;
             }
         }
         V::Interval(_, _) | V::Segment(_, _) => {}
     }
     Ok(())
+}
+
+fn validate_dotplot_repeat_key(
+    src: &PlotDescription,
+    base: &crate::elements::RepeatBase,
+    ordinal: usize,
+) -> Result<()> {
+    use crate::elements::{MemberKeyValue as V, RepeatBase};
+    use crate::input::dotplot::{checked_exact_count, checked_numeric_frequency, DotplotInput};
+    let PlotInput::Dotplot(input) = src.input_ref() else {
+        return Ok(());
+    };
+    match input {
+        DotplotInput::Samples {
+            weights: Some(weights),
+            ..
+        } if src.payload.dotplot.quantiles.is_none() => {
+            let slot = match base {
+                RepeatBase::RowId(id) => src
+                    .source_row_map()
+                    .and_then(|sr| sr.as_slice().iter().position(|&v| v == *id))
+                    .ok_or_else(|| {
+                        unknown_key_error(format!("repeat base row ID {id} is not present"))
+                    })?,
+                RepeatBase::Member(member) => match member.value() {
+                    V::Index(indices) if indices.len() == 1 && indices[0] < weights.len() => {
+                        indices[0]
+                    }
+                    _ => {
+                        return Err(unknown_key_error(format!(
+                            "repeat base {member:?} is not a valid sample slot key"
+                        )));
+                    }
+                },
+            };
+            let freq = match weights {
+                crate::stats::FitWeights::Frequency(ints) => {
+                    let v = ints
+                        .get(slot)
+                        .flatten()
+                        .ok_or_else(|| unknown_key_error("missing frequency at slot"))?;
+                    checked_exact_count(v, "dotplot repeat")?
+                }
+                crate::stats::FitWeights::Numeric(nums) => {
+                    let v = nums
+                        .get(slot)
+                        .flatten()
+                        .ok_or_else(|| unknown_key_error("missing weight at slot"))?;
+                    checked_numeric_frequency(v, "dotplot repeat")?
+                }
+            };
+            if ordinal >= freq {
+                return Err(unknown_key_error(format!(
+                    "repeat ordinal {ordinal} is out of range for frequency {freq}"
+                )));
+            }
+            Ok(())
+        }
+        DotplotInput::BinCenters { counts, .. } => {
+            let RepeatBase::Member(member) = base else {
+                return Err(unknown_key_error(
+                    "supplied bin dotplot uses MemberKey::index([bin]) as repeat base, not RowId",
+                ));
+            };
+            let V::Index(indices) = member.value() else {
+                return Err(unknown_key_error(
+                    "supplied center bins use MemberKey::index([bin]) as repeat base",
+                ));
+            };
+            if indices.len() != 1 || indices[0] >= counts.len() {
+                return Err(unknown_key_error(format!(
+                    "supplied bin index {indices:?} is out of range"
+                )));
+            }
+            let raw = counts
+                .get(indices[0])
+                .flatten()
+                .ok_or_else(|| unknown_key_error("missing bin count"))?;
+            let count = checked_exact_count(raw, "dotplot_bins")?;
+            if ordinal >= count {
+                return Err(unknown_key_error(format!(
+                    "repeat ordinal {ordinal} is out of range for bin count {count}"
+                )));
+            }
+            Ok(())
+        }
+        DotplotInput::BinEdges { edges, counts } => {
+            let RepeatBase::Member(member) = base else {
+                return Err(unknown_key_error(
+                    "supplied bin_edges dotplot uses MemberKey::bin(lo, hi) as repeat base, not RowId",
+                ));
+            };
+            let V::Bin(RawKey::Float(lo), RawKey::Float(hi)) = member.value() else {
+                return Err(unknown_key_error(
+                    "supplied bin_edges dotplot uses MemberKey::bin(lo, hi) as repeat base",
+                ));
+            };
+            let bin = (0..counts.len())
+                .find(|&i| {
+                    matches!(
+                        (edges.get(i).flatten(), edges.get(i + 1).flatten()),
+                        (Some(l), Some(u)) if (l - *lo).abs() == 0.0 && (u - *hi).abs() == 0.0
+                    )
+                })
+                .ok_or_else(|| {
+                    unknown_key_error(format!(
+                        "supplied bin ({lo}, {hi}) is not present in dotplot_bin_edges"
+                    ))
+                })?;
+            let raw = counts
+                .get(bin)
+                .flatten()
+                .ok_or_else(|| unknown_key_error("missing bin count"))?;
+            let count = checked_exact_count(raw, "dotplot_bin_edges")?;
+            if ordinal >= count {
+                return Err(unknown_key_error(format!(
+                    "repeat ordinal {ordinal} is out of range for bin count {count}"
+                )));
+            }
+            Ok(())
+        }
+        _ => Err(unknown_key_error(
+            "repeat member selection requires frequency-weighted samples or supplied bins",
+        )),
+    }
 }
 
 // ── AuthoredLayer data_values readback ───────────────────────────────────────

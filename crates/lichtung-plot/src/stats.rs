@@ -15,6 +15,7 @@ pub(crate) mod grouped;
 mod interval;
 mod kernel;
 mod ordered;
+pub(crate) use ordered::OrderedSample;
 mod percentiles;
 pub(crate) use percentiles::MAX_PERCENTILES;
 mod points;

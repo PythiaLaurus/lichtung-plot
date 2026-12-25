@@ -600,6 +600,97 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Dotplot, "samples") => {
+            let mut group = group!()?;
+            let value = group.required("value", Numeric)?;
+            let weight_kind =
+                match field::<String>(group.fields, "weight_kind", Some("frequency".into()))?
+                    .as_str()
+                {
+                    "case" => crate::stats::WeightKind::Case,
+                    "frequency" => crate::stats::WeightKind::Frequency,
+                    _ => {
+                        return Err(invalid("dotplot weight_kind must be case or frequency"));
+                    }
+                };
+            let weights = group.optional(
+                "weights",
+                if weight_kind == crate::stats::WeightKind::Frequency {
+                    BindingValueType::Frequency
+                } else {
+                    Numeric
+                },
+            )?;
+            if weights.is_none() && group.fields.contains_key("weight_kind") {
+                return Err(invalid("dotplot weight_kind requires weights"));
+            }
+            Ok(Box::new(move |resolver| {
+                let values = value.numeric(resolver)?;
+                let weights = weights
+                    .as_ref()
+                    .map(|w| {
+                        Ok::<_, crate::Error>(
+                            if weight_kind == crate::stats::WeightKind::Frequency {
+                                crate::stats::FitWeights::Frequency(
+                                    resolver
+                                        .integer(&w.reference)
+                                        .map_err(|error| w.context(error))?,
+                                )
+                            } else {
+                                crate::stats::FitWeights::Numeric(w.numeric(resolver)?)
+                            },
+                        )
+                    })
+                    .transpose()?;
+                Ok(PlotInput::Dotplot(
+                    crate::input::dotplot::DotplotInput::Samples { values, weights },
+                ))
+            }))
+        }
+        (PlotKind::Dotplot, "bins") => {
+            let mut group = group!()?;
+            let centers = group.required("centers", Numeric)?;
+            let counts = group.required("counts", BindingValueType::Frequency)?;
+            Ok(Box::new(move |resolver| {
+                let centers = centers.numeric(resolver)?;
+                let counts = resolver
+                    .integer(&counts.reference)
+                    .map_err(|error| counts.context(error))?;
+                Ok(PlotInput::Dotplot(
+                    crate::input::dotplot::DotplotInput::BinCenters { centers, counts },
+                ))
+            }))
+        }
+        (PlotKind::Dotplot, "bin_edges") => {
+            let mut group = group!()?;
+            let edges = group.required("edges", Numeric)?;
+            let counts = group.required("counts", BindingValueType::Frequency)?;
+            Ok(Box::new(move |resolver| {
+                let edges = edges.numeric(resolver)?;
+                let counts = resolver
+                    .integer(&counts.reference)
+                    .map_err(|error| counts.context(error))?;
+                Ok(PlotInput::Dotplot(
+                    crate::input::dotplot::DotplotInput::BinEdges { edges, counts },
+                ))
+            }))
+        }
+        (PlotKind::Dotplot, "quantiles") => {
+            let mut group = group!()?;
+            let probs = group.required("quantile_probabilities", Numeric)?;
+            let values = group.required("quantile_values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let probabilities = probs.numeric(resolver)?;
+                let values = values.numeric(resolver)?;
+                crate::input::dotplot::validate_supplied_quantiles_basic(&probabilities, &values)?;
+                Ok(PlotInput::Dotplot(
+                    crate::input::dotplot::DotplotInput::Quantiles {
+                        probabilities,
+                        values,
+                    },
+                ))
+            }))
+        }
         (PlotKind::Strip, "records") => {
             let mut group = group!()?;
             let cat_type: String =
@@ -1926,6 +2017,47 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             )?;
             Ok(group_record("values", fields))
         }
+        PlotInput::Dotplot(input) => match input {
+            crate::input::dotplot::DotplotInput::Samples { values, weights } => {
+                put!("samples", "value", values, numeric);
+                if let Some(w) = weights {
+                    match w {
+                        crate::stats::FitWeights::Numeric(v) => {
+                            put!("samples", "weights", v, numeric);
+                            fields.insert("weight_kind", Value::from("case"));
+                        }
+                        crate::stats::FitWeights::Frequency(v) => {
+                            put!("samples", "weights", v, integer);
+                            fields.insert("weight_kind", Value::from("frequency"));
+                        }
+                    }
+                }
+                Ok(group_record("samples", fields))
+            }
+            crate::input::dotplot::DotplotInput::BinCenters { centers, counts } => {
+                put!("bins", "centers", centers, numeric);
+                put!("bins", "counts", counts, integer);
+                Ok(group_record("bins", fields))
+            }
+            crate::input::dotplot::DotplotInput::BinEdges { edges, counts } => {
+                put!("bin_edges", "edges", edges, numeric);
+                put!("bin_edges", "counts", counts, integer);
+                Ok(group_record("bin_edges", fields))
+            }
+            crate::input::dotplot::DotplotInput::Quantiles {
+                probabilities,
+                values,
+            } => {
+                put!(
+                    "quantiles",
+                    "quantile_probabilities",
+                    probabilities,
+                    numeric
+                );
+                put!("quantiles", "quantile_values", values, numeric);
+                Ok(group_record("quantiles", fields))
+            }
+        },
         PlotInput::Eventplot {
             times,
             layout,

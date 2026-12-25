@@ -992,6 +992,10 @@ pub enum ScientificResult {
     Profiles(crate::plots::DensityProfiles),
     /// Actual raincloud geometry and independent original domains.
     Raincloud(crate::plots::RaincloudGeometry),
+    /// Actual binned dotplot bins and member relations (`27bo`).
+    Dotplot(crate::plots::DotplotResult),
+    /// Actual equal-probability quantile dots and member relations (`G13`).
+    QuantileDots(crate::plots::QuantileDotResult),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.
