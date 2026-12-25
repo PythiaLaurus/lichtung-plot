@@ -23,7 +23,7 @@ use crate::{
     spec::{
         AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
         HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
-        QqLine, RawOverlay, RegressionBand, StemHead, ValueSort,
+        QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead, ValueSort,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -130,6 +130,32 @@ choice!(crate::plots::StackBaseline {Zero=>"zero",Sym=>"sym",Wiggle=>"wiggle",We
 choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
 choice!(StemHead {Circle=>"circle",None=>"none"});
+choice!(crate::coordinates::AxisSide {Bottom=>"bottom",Top=>"top",Left=>"left",Right=>"right"});
+impl Encode for RugBaseline {
+    fn encode(&self) -> Value {
+        match *self {
+            Self::Edge => Value::from("edge"),
+            Self::Coordinate(value) => Value::from(value),
+        }
+    }
+}
+impl Codec for RugBaseline {
+    fn schema(context: &mut Schema) -> serde_json::Value {
+        grammar::one_of([grammar::choices(&["edge"]), <f64 as Codec>::schema(context)])
+    }
+    fn decode(item: &Item, _base: Option<Self>) -> Result<Self> {
+        if let Some(name) = item.as_str() {
+            return match name {
+                "edge" => Ok(Self::Edge),
+                _ => Err(invalid(format!("unknown rug baseline {name:?}"))),
+            };
+        }
+        let number = <f64 as Codec>::decode(item, None)?;
+        let baseline = Self::Coordinate(number);
+        baseline.validate()?;
+        Ok(baseline)
+    }
+}
 impl Encode for ConnectionTemplate {
     fn encode(&self) -> Value {
         if let Some(name) = self.name() {
@@ -764,6 +790,9 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<LinePathStyle>("line_path_style"),
     grammar::optional::<StemHead>("stem_head"),
     grammar::optional::<crate::coordinates::Orientation>("orientation"),
+    grammar::optional::<crate::coordinates::AxisSide>("rug_side"),
+    grammar::optional::<crate::theme::RelativeSpacing>("rug_length"),
+    grammar::optional::<RugBaseline>("rug_baseline"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
@@ -1116,6 +1145,14 @@ impl Blueprint {
             "orientation",
             Some(crate::coordinates::Orientation::Vertical),
         )?;
+        let rug_side = field(
+            fields,
+            "rug_side",
+            Some(crate::coordinates::AxisSide::Bottom),
+        )?;
+        let rug_length: Option<crate::theme::RelativeSpacing> =
+            field(fields, "rug_length", Some(None))?;
+        let rug_baseline = field(fields, "rug_baseline", Some(RugBaseline::default()))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
@@ -1565,6 +1602,18 @@ impl Blueprint {
                         return Err(invalid("expected a stem input"));
                     };
                     *orientation = stem_orientation;
+                }
+                if kind == PlotKind::Rugplot {
+                    crate::plots::rugplot::validate_rug_length(rug_length.as_ref())?;
+                    rug_baseline.validate()?;
+                    payload.rug_length = rug_length;
+                    payload.rug_baseline = rug_baseline;
+                    let crate::input::PlotInput::Rugplot { side, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected a rugplot input"));
+                    };
+                    *side = rug_side;
                 }
                 payload.position = position;
                 payload.caption = caption;
@@ -2743,6 +2792,23 @@ impl PlotDescription {
                 "orientation",
                 &self.stem_orientation_spec(),
                 &crate::coordinates::Orientation::Vertical,
+            );
+        }
+        if self.kind() == PlotKind::Rugplot {
+            authored(
+                &mut fields,
+                "rug_side",
+                &self.rug_side_spec(),
+                &crate::coordinates::AxisSide::Bottom,
+            );
+            if let Some(length) = &self.payload.rug_length {
+                fields.insert("rug_length", length.encode());
+            }
+            authored(
+                &mut fields,
+                "rug_baseline",
+                &self.payload.rug_baseline,
+                &RugBaseline::default(),
             );
         }
         if !self.payload.position.steps().is_empty() {

@@ -3749,6 +3749,45 @@ rather than a bound data role.
   shared picking, local edits, clipping, freezing, faceting, cross-layer
   overlays, and full recipe roundtrip / source rebinding.
 
+### Standalone Rugplot (`Plot::rugplot`)
+
+`Plot::rugplot(value)` constructs a standalone one-dimensional marginal rugplot
+with authored `DataRole::Value` (`AxisValues`: numeric, Gregorian date, exact
+UTC instant, exact duration, categorical, or raw-key). Each admitted
+observation emits exactly one tick segment (`ElementRole::Rug`,
+`GeometryKind::Segment`) at its original value in declaration order (color
+mapping by `hue` never reorders drawn ticks), preserving duplicates,
+`(row_slot, row_id)`, `StatisticalGroups` `(group, hue)` keys (folding when one
+field serves both roles and keeping distinct fields independent), and
+`SourceMembers` pointing to the installed `DataRole::Value` domain and original
+slot (retaining explicit `SourceRows` without fabricating missing IDs or a
+second data coordinate). Tick length is a panel-span fraction and never encodes
+a data weight.
+
+- **Edge, Length & Baseline.** `side` (`AxisSide::Bottom` default, `Top`,
+  `Left`, `Right`) selects the hosting panel edge and assigns the value axis
+  (`X` for `Bottom`/`Top`, `Y` for `Left`/`Right`). `length` defaults to the
+  active theme's `marks.extents.sampled_rug_height` (`RelativeSpacing`) or an
+  explicit `RelativeSpacing` in `[0, 1]`; zero length emits no segments, and
+  values outside `[0, 1]` are rejected. `baseline` defaults to
+  `RugBaseline::Edge` (anchored on the physical panel edge, extending inward by
+  `length`), or accepts `RugBaseline::Coordinate(f64)` (finite coordinate on the
+  perpendicular axis, validated against that axis's scale). A coordinate
+  baseline keeps the same inward direction. Clip the resulting segment to
+  the panel before recording picks; fully excluded ticks have no pick.
+  An edge tick contributes only its observed value to axis training. A
+  coordinate baseline also contributes its perpendicular coordinate. Tick
+  length and the local display fallback cannot extend a shared domain.
+- **Scales, Breaks, Facets & Editing.** Numeric observations follow the value
+  axis's unit conversion and scale domain (`Log10` rejects non-positive values).
+  Observations strictly inside an open axis break are omitted while surviving
+  observations retain their original `row_slot` and `SourceRows` IDs. Non-
+  contiguous facets preserve original row IDs and shared hue/group ordering.
+  `ElementRole::Rug` supports stroke/line edits (`line_color`, `line_width`,
+  `line_pattern`, `line_alpha`, `visible`, etc.) independently of `length`, and
+  participates in recipes (`rug_side`, `rug_length`, `rug_baseline`), style
+  transfer, scientific overlays, freezing, and all output devices.
+
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.
 A standalone query of Density, a native Matrix diagonal or a native Marginal

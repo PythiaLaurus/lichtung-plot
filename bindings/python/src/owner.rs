@@ -42,7 +42,7 @@ macro_rules! all_families {
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
-            [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
+            [Scatter, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
              LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
              HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin,
              Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing $(,$additional)*]

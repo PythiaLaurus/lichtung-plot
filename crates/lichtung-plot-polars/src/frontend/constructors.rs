@@ -74,6 +74,8 @@ records!(Density, curve, curve_from_data, curve_input,
     Plot::density_curve(x, density));
 records!(Ecdf, new, from_data, samples_input,
     (samples: NumericInput => bind_numeric), (), Plot::ecdf(samples));
+records!(Rugplot, new, from_data, rugplot_input,
+    (value: AxisInput => bind_axis), (), Plot::rugplot(value));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Qq, new, from_data, samples_input,
     (value: NumericInput => bind_numeric), (), Plot::qq(value));

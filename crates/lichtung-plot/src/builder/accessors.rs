@@ -485,6 +485,20 @@ impl PlotDescription {
                 },
                 false,
             ) => position,
+            (
+                PlotInput::Rugplot {
+                    values,
+                    side: crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top,
+                },
+                true,
+            )
+            | (
+                PlotInput::Rugplot {
+                    values,
+                    side: crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right,
+                },
+                false,
+            ) => values,
             _ => return None,
         };
         axis.temporal_kind().map(|_| axis)
@@ -1222,7 +1236,7 @@ impl PlotDescription {
                         Role::Value
                     }
                 }
-                PlotKind::Qq | PlotKind::Beeswarm => Role::Value,
+                PlotKind::Qq | PlotKind::Beeswarm | PlotKind::Rugplot => Role::Value,
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
                 }
@@ -1256,7 +1270,8 @@ impl PlotDescription {
                         Role::Estimate
                     }
                 }
-                PlotKind::Stackplot
+                PlotKind::Rugplot
+                | PlotKind::Stackplot
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
@@ -1335,6 +1350,12 @@ impl PlotDescription {
             } => match orientation {
                 crate::coordinates::Orientation::Vertical => Self::axis_column(position),
                 crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(value)),
+            },
+            PlotInput::Rugplot { values, side } => match side {
+                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => {
+                    Self::axis_column(values)
+                }
+                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => None,
             },
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
@@ -1427,6 +1448,12 @@ impl PlotDescription {
                 crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(value)),
                 crate::coordinates::Orientation::Horizontal => Self::axis_column(position),
             },
+            PlotInput::Rugplot { values, side } => match side {
+                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => {
+                    Self::axis_column(values)
+                }
+                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => None,
+            },
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
@@ -1513,7 +1540,8 @@ impl PlotDescription {
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
-                | PlotKind::Stem => self.x_data_column(),
+                | PlotKind::Stem
+                | PlotKind::Rugplot => self.x_data_column(),
                 PlotKind::Violin => {
                     if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
                         None
@@ -1530,7 +1558,8 @@ impl PlotDescription {
                 | PlotKind::Forest
                 | PlotKind::Beeswarm
                 | PlotKind::Heatmap
-                | PlotKind::Stem => self.y_data_column(),
+                | PlotKind::Stem
+                | PlotKind::Rugplot => self.y_data_column(),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedHorizontalBar
@@ -1574,6 +1603,7 @@ impl PlotDescription {
                 .into_iter()
                 .chain(std::iter::once(DataColumn::Numeric(value)))
                 .collect(),
+            PlotInput::Rugplot { values, .. } => Self::axis_column(values).into_iter().collect(),
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
@@ -3425,6 +3455,21 @@ impl PlotDescription {
             PlotInput::Stem { orientation, .. } => *orientation,
             _ => crate::coordinates::Orientation::Vertical,
         }
+    }
+
+    pub(crate) fn rug_side_spec(&self) -> crate::coordinates::AxisSide {
+        match self.payload.input.as_ref() {
+            PlotInput::Rugplot { side, .. } => *side,
+            _ => crate::coordinates::AxisSide::Bottom,
+        }
+    }
+
+    pub(crate) fn rug_length_spec(&self) -> Option<&crate::theme::RelativeSpacing> {
+        self.payload.rug_length.as_ref()
+    }
+
+    pub(crate) fn rug_baseline_spec(&self) -> crate::plots::RugBaseline {
+        self.payload.rug_baseline
     }
 
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {

@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[32 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[33 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -330,6 +330,16 @@ output = profiles.render()
 值上对精确质量比舍入（包括严格尾基线和加权 count）。普通尾与严格反向尾右连续，
 `at_or_above` 左连续，不添加 jitter；`complementary` 与 `tail` 不能同时声明。
 非缺省分母范围会写入自动统计轴标题，显式 `y_label` 优先。
+
+`rugplot(data=None, *, value=..., side="bottom", length=None, baseline="edge", hue=None, group=None)`
+在每个原始观测位置（`DataRole.VALUE`）绘制一条边缘短线（`ElementRole.RUG`），
+不聚合、不抖动并保留重复观测与原行号。`value` 接受数值、时间、分类或原键列；
+`side`（`"bottom"`、`"top"`、`"left"`、`"right"`）决定承载边缘与值轴方向，
+`length` 为主题默认 `sampled_rug_height`（`None`/`"theme"`）或 `[0, 1]` 区间内
+的显式相对长度（独立于线宽 `line_width`），`baseline` 取 `"edge"` 或另一轴上的有限坐标。
+把 `lp.rugplot(value=x)` 叠加到散点图上，y 轴范围保持不变。短线在底边或顶边时，
+数值基线使用 y 轴的单位和刻度变换。
+可通过 `.get_side()`、`.get_length()` 与 `.get_baseline()` 读回配置。
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及

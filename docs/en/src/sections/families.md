@@ -9,7 +9,7 @@ lists the available signatures, and options that do not apply to a family are
 rejected rather than silently ignored. Choose a family from the data you have
 and the comparison you want to show, not just from the shape of a mark.
 
-The table lists all 32 families with links to examples and usage notes:
+The table lists all 33 families with links to examples and usage notes:
 
 | Constructor | Use and required input | Figure and code walkthrough |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ The table lists all 32 families with links to examples and usage notes:
 | `histogram` | Raw samples or caller-supplied bin heights | [Calibration residuals](#calibration) |
 | `density` | Smoothed sample distribution | [Distribution diagnostics](#distribution-diagnostics) |
 | `ecdf` | Empirical cumulative distribution with optional weights and tails | [Distribution diagnostics](#distribution-diagnostics) |
+| `rugplot` | A tick at each observation on one axis | [Marginal ticks](#python) |
 | `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
@@ -96,7 +97,7 @@ afterward. Configure the exact plot before erasing it or placing it in a Canvas.
 used as whole plots in `facet_series`; `facet_map` builds a composite from a
 table grouped by rows. See [facets and Canvas](#composition).
 
-The [Python interface](#python) provides the same 32 families as exact classes
+The [Python interface](#python) provides the same 33 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
 

@@ -821,6 +821,17 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
             Ok(PreparedFamily::Stem(marks))
         }
+        PlotKind::Rugplot => {
+            let (marks, cats, hues) =
+                crate::plots::rugplot::PreparedRugplot::new(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+            Ok(PreparedFamily::Rugplot(marks))
+        }
         PlotKind::Histogram => {
             let (marks, ranges) =
                 crate::plots::histogram::HistogramSemantics::new(source, data, &panel.appearance)?;
@@ -1005,6 +1016,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Marginal
             | PlotKind::Density
             | PlotKind::Ecdf
+            | PlotKind::Rugplot
             | PlotKind::Stackplot
             | PlotKind::Stairs
             | PlotKind::SummaryLine
@@ -1430,6 +1442,20 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Stem(marks)
+                }
+                PlotKind::Rugplot => {
+                    let (marks, cats, hues) = crate::plots::rugplot::PreparedRugplot::new(
+                        source,
+                        data,
+                        facet.conditions,
+                    )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
+                    PreparedFamily::Rugplot(marks)
                 }
                 PlotKind::SummaryLine => prepare_summary_line(panel, resources)?,
                 PlotKind::Histogram => {
@@ -1924,6 +1950,7 @@ fn prepare(
     let specs = inputs.map(|input| input.spec);
     let windows = inputs.map(|input| input.window.map(crate::layout::RawWindow::pair));
     let mut categories: [Option<Vec<CategoryEntry>>; 2] = [None, None];
+    let mut unmeasured = [false; 2];
     let mut ranges = match chart.kind() {
         PlotKind::Table => return Err(crate::Error::Data("Table has no scientific ranges".into())),
         PlotKind::Drawing => {
@@ -2035,50 +2062,44 @@ fn prepare(
             marks!(reference, PreparedFamily::Marginal(marks) => marks, "marginal axes require retained semantics");
             prepared_axes.as_ref().expect("prepared Marginal axes").ranges()
         }
-        PlotKind::Stem => {
-            marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
-            let axes = prepared_axes.as_mut().expect("prepared Stem axes");
-            categories[0] = axes.sources_mut()[0]
-                .categories
-                .take()
-                .map(take_host_categories);
-            categories[1] = axes.sources_mut()[1]
-                .categories
-                .take()
-                .map(take_host_categories);
-            let mut ranges = axes.ranges();
-            let temporal_x = axes.sources()[0].temporal.is_some();
-            let temporal_y = axes.sources()[1].temporal.is_some();
-            if categories[0].is_none() && !temporal_x && windows[0].is_none() {
-                extend_range_with_guides(
-                    chart,
-                    true,
-                    active_facet,
-                    scientific_overlays,
-                    &mut ranges[0],
-                )?;
+        PlotKind::Stem | PlotKind::Rugplot => {
+            match chart.kind() {
+                PlotKind::Stem => {
+                    marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
+                }
+                PlotKind::Rugplot => {
+                    marks!(family, PreparedFamily::Rugplot(marks) => marks, "Rugplot axes require prepared semantics");
+                }
+                _ => unreachable!(),
             }
-            if categories[1].is_none() && !temporal_y && windows[1].is_none() {
-                extend_range_with_guides(
-                    chart,
-                    false,
-                    active_facet,
-                    scientific_overlays,
-                    &mut ranges[1],
-                )?;
+            let axes = prepared_axes.as_mut().expect("prepared position axes");
+            let mut ranges = [(0., 0.); 2];
+            for (side, source) in axes.sources_mut().iter_mut().enumerate() {
+                categories[side] = source.categories.take().map(take_host_categories);
+                let mut observed = source.base_seed.map(DisplayExtent::pair);
+                if categories[side].is_some() || source.temporal.is_some() {
+                    ranges[side] = windows[side].or(observed).expect("prepared position domain");
+                    continue;
+                }
+                if windows[side].is_none() {
+                    collect_added_layer_numeric_bounds(
+                        chart, side == 0, active_facet, scientific_overlays,
+                        OverlayBounds::Automatic, &mut observed,
+                    )?;
+                }
+                ranges[side] = if let Some(extent) = observed {
+                    inputs[side].physical_range(extent, ["x-axis", "y-axis"][side])?
+                } else if let Some(window) = windows[side] {
+                    window
+                } else {
+                    // An edge tick has no perpendicular data. Use a local
+                    // display interval only when no layer supplies that axis.
+                    unmeasured[side] = true;
+                    let scale = &specs[side].scale;
+                    (scale.inverse(0.)?, scale.inverse(1.)?)
+                };
             }
-            [
-                if categories[0].is_some() || temporal_x {
-                    windows[0].unwrap_or(ranges[0])
-                } else {
-                    inputs[0].physical_range(ranges[0], "x-axis")?
-                },
-                if categories[1].is_some() || temporal_y {
-                    windows[1].unwrap_or(ranges[1])
-                } else {
-                    inputs[1].physical_range(ranges[1], "y-axis")?
-                },
-            ]
+            ranges
         }
         PlotKind::Bar
         | PlotKind::StackedBar
@@ -2333,7 +2354,9 @@ fn prepare(
     if !chart.added_layers_spec().is_empty() {
         let already_extended_numeric = matches!(
             chart.kind(),
-            PlotKind::Stackplot
+            PlotKind::Rugplot
+                | PlotKind::Stem
+                | PlotKind::Stackplot
                 | PlotKind::Scatter
                 | PlotKind::Line
                 | PlotKind::Step
@@ -2563,9 +2586,10 @@ fn prepare(
         } else {
             policies[side]
         };
-        // A Drawing's local placeholder must never train a linked measurement.
+        // A local display interval must never train a linked measurement.
         let untrained = linked[side]
-            && matches!(family, Some(PreparedFamily::Drawing(m)) if [m.x_range, m.y_range][side].is_none());
+            && (unmeasured[side]
+                || matches!(family, Some(PreparedFamily::Drawing(m)) if [m.x_range, m.y_range][side].is_none()));
         source.base_seed = (!untrained).then_some(DisplayExtent {
             lower: ranges[side].0,
             upper: ranges[side].1,

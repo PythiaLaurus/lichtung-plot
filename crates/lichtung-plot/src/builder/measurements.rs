@@ -125,6 +125,45 @@ impl AuthoredAxisSpec {
     }
 }
 
+// Optional summary columns may be the only ones with an authored unit.
+fn summary_measurement<'a>(
+    median: &'a NumericValues,
+    columns: impl IntoIterator<Item = &'a NumericValues>,
+    outliers: Option<&'a crate::data::GroupedObservations>,
+) -> &'a NumericValues {
+    std::iter::once(median)
+        .chain(columns)
+        .chain(outliers.map(crate::data::GroupedObservations::values))
+        .find(|c| c.get_unit().is_some())
+        .unwrap_or(median)
+}
+
+impl crate::plots::BoxSummary {
+    fn measurement(&self) -> &NumericValues {
+        let columns = [self.q1(), self.q3(), self.low(), self.high()]
+            .into_iter()
+            .chain(self.get_means())
+            .chain(
+                [self.get_notches(), self.get_fences()]
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|b| [b.lower(), b.upper()]),
+            );
+        summary_measurement(self.median(), columns, self.get_outliers())
+    }
+}
+
+impl crate::plots::LetterValues {
+    fn measurement(&self) -> &NumericValues {
+        let layers = self.get_layers();
+        summary_measurement(
+            self.get_centers().median(),
+            [layers.lower(), layers.upper()],
+            self.get_outliers(),
+        )
+    }
+}
+
 impl PlotInput {
     /// Primary measured column in producer order. Derived axes (e.g. density)
     /// have no observed column and obtain their units from the producer.
@@ -146,6 +185,11 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => [position.as_numeric(), Some(value)],
                 crate::coordinates::Orientation::Horizontal => [Some(value), position.as_numeric()],
             },
+            P::Rugplot { values, side } => {
+                let mut axes = [None, None];
+                axes[crate::plots::rugplot::value_axis_index(*side)] = values.as_numeric();
+                axes
+            }
             P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
@@ -173,57 +217,8 @@ impl PlotInput {
             | P::Interaction {
                 estimate: values, ..
             } => [None, Some(values)],
-            P::BoxplotSummary { summary, .. } => [
-                None,
-                Some(
-                    [
-                        summary.median(),
-                        summary.q1(),
-                        summary.q3(),
-                        summary.low(),
-                        summary.high(),
-                    ]
-                    .into_iter()
-                    .chain(summary.get_means())
-                    .chain(
-                        summary
-                            .get_notches()
-                            .into_iter()
-                            .flat_map(|b| [b.lower(), b.upper()]),
-                    )
-                    .chain(
-                        summary
-                            .get_fences()
-                            .into_iter()
-                            .flat_map(|b| [b.lower(), b.upper()]),
-                    )
-                    .chain(
-                        summary
-                            .get_outliers()
-                            .map(crate::data::GroupedObservations::values),
-                    )
-                    .find(|c| c.get_unit().is_some())
-                    .unwrap_or_else(|| summary.median()),
-                ),
-            ],
-            P::BoxenplotSummary { summary, .. } => [
-                None,
-                Some(
-                    [
-                        summary.get_centers().median(),
-                        summary.get_layers().lower(),
-                        summary.get_layers().upper(),
-                    ]
-                    .into_iter()
-                    .chain(
-                        summary
-                            .get_outliers()
-                            .map(crate::data::GroupedObservations::values),
-                    )
-                    .find(|c| c.get_unit().is_some())
-                    .unwrap_or_else(|| summary.get_centers().median()),
-                ),
-            ],
+            P::BoxplotSummary { summary, .. } => [None, Some(summary.measurement())],
+            P::BoxenplotSummary { summary, .. } => [None, Some(summary.measurement())],
             P::ViolinCurves { profiles, .. } => [None, Some(profiles.coordinate())],
             P::Raincloud { input } => [None, Some(input.measurement())],
             P::Drawing | P::Matrix { .. } | P::Table(_) | P::Heatmap { .. } => [None, None],

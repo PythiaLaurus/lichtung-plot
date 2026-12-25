@@ -7,7 +7,7 @@
 
 `lichtung-plot-ndarray` plots `ndarray` views without first copying them into a
 contiguous array. Use it when your data already live in Rust arrays and you want
-to select strided, reversed or transposed views directly. All 32 plot families
+to select strided, reversed or transposed views directly. All 33 plot families
 offer `new(...)` for direct views and `from_data(view, ...)` for source-column
 bindings. The adapter re-exports the native `Plot`, `Canvas`, policies,
 `kind`, `stats`, `Error` and `Result`; the core renderer does not depend on
@@ -60,6 +60,7 @@ one another, while `.labels(...)` replaces the complete label policy.
 | `Line::indexed(v.view())` with a vector, or `Line::indexed_from_data(a.view(), 1)` | Pair each sample with its row position. Selecting `[1]` keeps the column identity as group and hue. |
 | `Line::indexed(view2)` and equivalent Scatter methods | Use zero-based row positions as x; source-bound forms select indices or `..`. |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | Bind `n + 1` monotonic edges and `n` heights (or explicit `0..=n` indexed edges); `from_data` / `indexed_from_data` retain a source table for `.baseline(...)`. |
+| `Rugplot::new(values.view())` / `Rugplot::from_data(view, 0usize)` | Bind one observation per marginal tick (`side`, `length`, `baseline` with readback); supports numeric, temporal, and categorical axes. |
 | `Boxplot::columns(view2)` and equivalent Violin/Raincloud methods | Column names are the categories and cells are samples; ordinary category/many-y constructors use positioned series instead. |
 | `Bar::heights_from_data(view, 0usize, 1usize)?.baseline(2usize)?.bar_width((WidthUnit::Data, 3usize))?` | Bind signed height/span records, baselines and width/gap controls by logical column. Also `heights_from_data`, `spans_from_data`, error/offset variants, and `heights_matrix`/`estimates_matrix`. |
 | `Heatmap::new(view2)` or `records(x, y, fill)` | Explicit rectangle or categorical cell records; no implicit binning. |

@@ -155,6 +155,7 @@ pub(crate) fn active_primary_children_in(
             out.push((R::DensityFill, None, 0));
         }
         PlotKind::Ecdf => out.push((R::Line, None, 0)),
+        PlotKind::Rugplot => out.push((R::Rug, None, 0)),
         PlotKind::Stackplot => out.push((R::Area, None, 0)),
         PlotKind::Qq => {
             out.push((R::Point, None, 0));
@@ -546,7 +547,8 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::ErrorBar
         | R::ErrorCap
         | R::Connector
-        | R::Stem => vec![
+        | R::Stem
+        | R::Rug => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -562,7 +564,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
-        R::ReferenceLine | R::ScaleBar | R::Rug => vec![
+        R::ReferenceLine | R::ScaleBar => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -1049,6 +1051,7 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
             | PlotKind::Histogram
             | PlotKind::Density
             | PlotKind::Ecdf
+            | PlotKind::Rugplot
             | PlotKind::SummaryLine
     )
     .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))
@@ -4848,6 +4851,25 @@ fn build_closed_primary_child(
             l.x = Some(vals.into());
             l.y = Some(category.axis(p.native_scale).map_err(|e| e.to_string())?);
             Ok((Element::point(), l))
+        }
+        (
+            PlotInput::Rugplot { values, side },
+            ElementRole::Rug,
+        ) => {
+            let mut l = observation_layer();
+            match side {
+                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => {
+                    l.x0 = Some(values.clone());
+                    l.x1 = Some(values.clone());
+                }
+                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => {
+                    l.y0 = Some(values.clone());
+                    l.y1 = Some(values.clone());
+                }
+            }
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            Ok((Element::segment_template(), l))
         }
         (
             PlotInput::Stem {

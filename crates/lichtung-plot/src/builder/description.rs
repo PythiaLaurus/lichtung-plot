@@ -1847,6 +1847,8 @@ pub(crate) struct SharedPayload {
     pub(crate) stairs_fill: bool,
     pub(crate) stairs_close_chord: bool,
     pub(crate) stem_head: crate::plots::StemHead,
+    pub(crate) rug_length: Option<crate::theme::RelativeSpacing>,
+    pub(crate) rug_baseline: crate::plots::RugBaseline,
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
     pub(crate) histogram_space: crate::stats::BinSpace,
@@ -2106,6 +2108,8 @@ impl PlotDescription {
         dst.significance.clone_from(&src.significance);
         dst.inherit_interval_settings(src);
         dst.stem_head = src.stem_head;
+        dst.rug_length.clone_from(&src.rug_length);
+        dst.rug_baseline = src.rug_baseline;
         dst.inherit_distribution_settings(src);
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
@@ -2332,6 +2336,8 @@ impl PlotDescription {
                 stairs_fill: false,
                 stairs_close_chord: false,
                 stem_head: crate::plots::StemHead::default(),
+                rug_length: None,
+                rug_baseline: crate::plots::RugBaseline::default(),
                 histogram_bins: HistogramBins::default(),
                 histogram_stat: None,
                 histogram_cumulative: crate::stats::Cumulative::Off,
@@ -3597,6 +3603,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Histogram
         | PlotKind::Density
         | PlotKind::Ecdf
+        | PlotKind::Rugplot
         | PlotKind::Stairs
         | PlotKind::Heatmap
         | PlotKind::Bar

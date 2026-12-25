@@ -436,3 +436,13 @@ position axis and `value` measurements on the value axis according to
 converted to the effective target display unit; per-observation
 `Baseline::values` columns with compatible units convert first to the value
 source unit and then to the display unit, rejecting incompatible units.
+
+## Rugplot value axis and coordinate baseline units
+
+`Plot::rugplot(value)` converts numeric `value` observations along the active
+value axis (`X` for `AxisSide::Bottom` / `AxisSide::Top`, `Y` for
+`AxisSide::Left` / `AxisSide::Right`) using that axis's source unit, target
+display unit, and equivalency. `RugBaseline::Edge` stays anchored on the
+physical panel edge regardless of perpendicular axis units; when
+`RugBaseline::Coordinate(c)` is used on a perpendicular axis with declared
+source/target units, `c` converts with that perpendicular axis.

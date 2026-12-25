@@ -356,11 +356,11 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Rugplot, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Rugplot, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
@@ -375,7 +375,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
+        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, PointInterval,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -396,7 +396,7 @@ macro_rules! prepare_capability {
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
@@ -1559,6 +1559,11 @@ owner_api! {
             position: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
             hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
         ) => Stem, StemArgs { position, value, hue, group };
+        #[pyo3(signature = (data=None, *, value, hue=None, group=None))]
+        fn rugplot(
+            value: &Bound<'_, PyAny>,
+            hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+        ) => Rugplot, RugplotArgs { value, hue, group };
         #[pyo3(signature = (data=None, *, condition, estimate, group, lower, upper, hue=None))]
         fn interaction(
             condition: &Bound<'_, PyAny>, estimate: &Bound<'_, PyAny>,
@@ -8343,6 +8348,127 @@ owner_api! {
             return Err(PyTypeError::new_err("orientation requires a Stem"));
         };
         Ok(config.native.get_orientation().name())
+    }
+
+    fn rug_side(slf: &Bound<'_, Self>, side: &str) -> PyResult<()> {
+        let side = match side {
+            "bottom" => core::coordinates::AxisSide::Bottom,
+            "top" => core::coordinates::AxisSide::Top,
+            "left" => core::coordinates::AxisSide::Left,
+            "right" => core::coordinates::AxisSide::Right,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "rugplot side must be 'bottom', 'top', 'left', or 'right', got {side:?}"
+                )));
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Rugplot(mut config) = native else {
+                return Err(PyTypeError::new_err("side requires a Rugplot"));
+            };
+            config.native = config.native.side(side);
+            Ok(NativePlot::Rugplot(config))
+        })
+    }
+
+    fn get_rug_side(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Rugplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("side requires a Rugplot"));
+        };
+        Ok(config.native.get_side().as_str())
+    }
+
+    fn rug_length(slf: &Bound<'_, Self>, length: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let parsed = match length {
+            None => None,
+            Some(obj) => {
+                if obj.is_instance_of::<pyo3::types::PyBool>() {
+                    return Err(PyTypeError::new_err("rugplot length cannot be boolean"));
+                }
+                if let Ok(text) = obj.extract::<String>() {
+                    if text == "theme" {
+                        None
+                    } else {
+                        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                            "rugplot length string must be 'theme', got {text:?}"
+                        )));
+                    }
+                } else {
+                    let value = obj.extract::<f64>().map_err(|_| {
+                        PyTypeError::new_err(
+                            "rugplot length must be a float in [0, 1], 'theme', or None",
+                        )
+                    })?;
+                    if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                            "rugplot length must be within [0, 1], got {value}"
+                        )));
+                    }
+                    Some(core::layout::RelativeSpacing::new(value).map_err(crate::native_error)?)
+                }
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Rugplot(mut config) = native else {
+                return Err(PyTypeError::new_err("length requires a Rugplot"));
+            };
+            config.native = config.native.length(parsed);
+            Ok(NativePlot::Rugplot(config))
+        })
+    }
+
+    fn get_rug_length(&self) -> PyResult<Option<f64>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Rugplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("length requires a Rugplot"));
+        };
+        Ok(config
+            .native
+            .get_length()
+            .map(core::layout::RelativeSpacing::as_f64))
+    }
+
+    fn rug_baseline(slf: &Bound<'_, Self>, baseline: &Bound<'_, PyAny>) -> PyResult<()> {
+        if baseline.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(PyTypeError::new_err("rugplot baseline cannot be boolean"));
+        }
+        let parsed = if let Ok(text) = baseline.extract::<String>() {
+            if text == "edge" {
+                core::plots::RugBaseline::Edge
+            } else {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "rugplot baseline string must be 'edge', got {text:?}"
+                )));
+            }
+        } else {
+            let value = baseline.extract::<f64>().map_err(|_| {
+                PyTypeError::new_err("rugplot baseline must be 'edge' or a finite float")
+            })?;
+            let b = core::plots::RugBaseline::Coordinate(value);
+            b.validate().map_err(crate::native_error)?;
+            b
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Rugplot(mut config) = native else {
+                return Err(PyTypeError::new_err("baseline requires a Rugplot"));
+            };
+            config.native = config.native.baseline(parsed);
+            Ok(NativePlot::Rugplot(config))
+        })
+    }
+
+    fn get_rug_baseline(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Rugplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("baseline requires a Rugplot"));
+        };
+        match config.native.get_baseline() {
+            core::plots::RugBaseline::Edge => Ok("edge".into_pyobject(py)?.into_any().unbind()),
+            core::plots::RugBaseline::Coordinate(value) => {
+                Ok(value.into_pyobject(py)?.into_any().unbind())
+            }
+        }
     }
 
     fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {

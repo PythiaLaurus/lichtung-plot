@@ -61,6 +61,7 @@ records!(Histogram,new,from_data,samples_input,(samples:NumericInput=>bind_numer
 records!(Density,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::density(value));
 records!(Density,curve,curve_from_data,curve_input,(x:NumericInput=>bind_numeric,density:NumericInput=>bind_numeric),(),Plot::density_curve(x,density));
 records!(Ecdf,new,from_data,samples_input,(samples:NumericInput=>bind_numeric),(),Plot::ecdf(samples));
+records!(Rugplot,new,from_data,rugplot_input,(value:AxisInput=>bind_axis),(),Plot::rugplot(value));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Qq,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::qq(value));
 records!(PointInterval,new,from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::point_interval(category,estimate,Bounds::new(lower,upper)));

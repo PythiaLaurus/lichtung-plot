@@ -7,7 +7,7 @@
 
 `lichtung-plot-ndarray` 可以直接绘制 `ndarray` 视图，不必先复制成连续数组。
 如果你的数据已经在 Rust 数组中，并想直接选取隔列、反向或转置的视图，就可以使用
-这个适配器。32 个图族都提供直接视图构造器 `new(...)` 和按源列绑定的
+这个适配器。33 个图族都提供直接视图构造器 `new(...)` 和按源列绑定的
 `from_data(view, ...)`。适配器原样重导出原生 `Plot`、`Canvas`、策略、
 `kind`、`stats`、`Error` 与 `Result`；核心渲染器不依赖 ndarray。
 
@@ -52,6 +52,7 @@
 | 一维 `Line::indexed(v.view())` 或 `Line::indexed_from_data(a.view(), 1)` | 每个值配原行位置。若改选 `[1]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed(view2)` 及 Scatter 对应方法 | 显式使用从零开始的行位置作 x；源绑定形式可选择索引或 `..`。 |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | 绑定 `n + 1` 条单调边界与 `n` 个高度（或显式生成 `0..=n` 边）；`from_data`／`indexed_from_data` 保留源表以支持 `.baseline(...)`。 |
+| `Rugplot::new(values.view())` / `Rugplot::from_data(view, 0usize)` | 每个原始观测对应一条边缘短线，支持数值、时间与分类轴及 `.side(...)`、`.length(...)`、`.baseline(...)` 读写。 |
 | `Boxplot::columns(view2)` 及 Violin、Raincloud 对应方法 | 列名是类别，单元格是样本；普通的类别／多 y 构造器则把各列当作定位系列。 |
 | `Bar::heights_from_data(view, 0usize, 1usize)?.baseline(2usize)?.bar_width((WidthUnit::Data, 3usize))?` | 按逻辑列绑定有符号高度／跨度记录、基线和宽／间隙控制；另有 `heights_from_data`、`spans_from_data`、误差／偏移形式以及 `heights_matrix`／`estimates_matrix`。 |
 | `Heatmap::new(view2)` 或 `records(x, y, fill)` | 明确表示矩形或分类坐标的单元格记录，不隐式分箱。 |

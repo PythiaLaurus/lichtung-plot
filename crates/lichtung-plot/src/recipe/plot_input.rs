@@ -587,6 +587,19 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Rugplot, "values") => {
+            let mut group = group!()?;
+            let val_type: String = field(group.fields, "value_type", Some("numeric".to_owned()))?;
+            let val_dur = read_duration_unit(group.fields, "value_duration_unit", &val_type)?;
+            let val_bt = axis_binding_type(&val_type, true)?;
+            let value = group.required("value", val_bt)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Rugplot {
+                    values: resolve_axis(&value, &val_type, val_dur, resolver)?,
+                    side: crate::coordinates::AxisSide::Bottom,
+                })
+            }))
+        }
         (
             PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
@@ -1781,6 +1794,18 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             )?;
             put!("records", "value", value, numeric);
             Ok(group_record("records", fields))
+        }
+        PlotInput::Rugplot { values, .. } => {
+            let field_path = format!("{path}.input.values.value");
+            capture_axis_at(
+                values,
+                "value",
+                "value_type",
+                &field_path,
+                &mut fields,
+                context,
+            )?;
+            Ok(group_record("values", fields))
         }
         PlotInput::PointInterval {
             category,

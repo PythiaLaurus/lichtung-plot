@@ -1561,7 +1561,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
         ) && (self.source.input_ref().sample_sets().is_some()
             || matches!(
                 self.source.input_ref(),
-                crate::input::PlotInput::Boxplot { .. } | crate::input::PlotInput::Boxenplot { .. }
+                crate::input::PlotInput::Boxplot { .. }
+                    | crate::input::PlotInput::Boxenplot { .. }
+                    | crate::input::PlotInput::Rugplot { .. }
             ))
         {
             use crate::data::DataRole;

@@ -277,6 +277,7 @@ impl PlotDescription {
                 K::Histogram
                 | K::Density
                 | K::Ecdf
+                | K::Rugplot
                 | K::Stairs
                 | K::Heatmap
                 | K::Bar
@@ -301,6 +302,7 @@ impl PlotDescription {
                 K::Coefficient | K::Forest => AlphaRoleOwnership::SingleRole(R::ErrorBar),
                 K::Dumbbell => AlphaRoleOwnership::SingleRole(R::Connector),
                 K::Stem => AlphaRoleOwnership::SingleRole(R::Stem),
+                K::Rugplot => AlphaRoleOwnership::SingleRole(R::Rug),
                 K::Regression => AlphaRoleOwnership::SingleRole(R::FitLine),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::Median),
                 K::PointInterval
@@ -343,6 +345,7 @@ impl PlotDescription {
             K::Scatter
             | K::Qq
             | K::Ecdf
+            | K::Rugplot
             | K::PointInterval
             | K::Step
             | K::Stem
@@ -409,9 +412,12 @@ impl PlotDescription {
                 K::Histogram | K::Qq | K::Regression | K::Stairs => {
                     Some((AlphaUnitKind::Single, Vec::new()))
                 }
-                K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell | K::Stem => {
-                    Some((AlphaUnitKind::Observation, Vec::new()))
-                }
+                K::PointInterval
+                | K::Coefficient
+                | K::Forest
+                | K::Dumbbell
+                | K::Stem
+                | K::Rugplot => Some((AlphaUnitKind::Observation, Vec::new())),
                 K::Density | K::Ecdf | K::Line | K::SummaryLine | K::Step | K::Interaction => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
@@ -456,6 +462,7 @@ impl PlotDescription {
                 K::Scatter
                 | K::Qq
                 | K::Ecdf
+                | K::Rugplot
                 | K::PointInterval
                 | K::Step
                 | K::Trajectory
@@ -703,6 +710,7 @@ impl PlotDescription {
             } => axis_ok(position) && num_ok(value),
             PlotInput::SummaryLine { x, value, .. } => axis_ok(x) && num_ok(value),
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
+            PlotInput::Rugplot { values, .. } => axis_ok(values),
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
             PlotInput::Interaction {

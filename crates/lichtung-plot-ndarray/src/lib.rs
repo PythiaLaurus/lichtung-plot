@@ -62,8 +62,8 @@ pub use frontend::PanelIdInput;
 pub use frontend::{
     Bar, Beeswarm, Boxenplot, Boxplot, Coefficient, Density, Dumbbell, Ecdf, Forest, Heatmap,
     Histogram, HorizontalBar, Interaction, Line, LinePath, MappedMarginal, MappedMatrix, Marginal,
-    Matrix, MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression, Scatter,
-    StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step, SummaryLine, Table,
+    Matrix, MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression, Rugplot,
+    Scatter, StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step, SummaryLine, Table,
     Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;

@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [32 families](#families), add labels and export it. The same plot can serve
+the [33 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -397,6 +397,18 @@ are right-continuous, while `at_or_above` is left-continuous;
 no jitter is added. `complementary` and `tail` cannot both be declared. A
 non-default normalization scope is named on the automatic statistic axis unless
 an explicit `y_label` is supplied.
+
+`rugplot(data=None, *, value=..., side="bottom", length=None, baseline="edge", hue=None, group=None)`
+draws one marginal tick (`ElementRole.RUG`) per observation at its original
+`DataRole.VALUE` without aggregation or jitter. `value` accepts numeric,
+temporal, categorical, or raw-key inputs; `side` (`"bottom"`, `"top"`,
+`"left"`, `"right"`) selects the hosting edge and value axis, `length` selects
+the theme `sampled_rug_height` (`None`/`"theme"`) or an explicit fraction in
+`[0, 1]` (distinct from stroke `line_width`), and `baseline` selects `"edge"`
+or a finite perpendicular coordinate. Use `.get_side()`, `.get_length()`, and
+`.get_baseline()` for readback. Overlaying `lp.rugplot(value=x)` on a scatter
+plot leaves the y range unchanged. A numeric baseline shares the y units
+and scale when the ticks are on the bottom or top edge.
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,

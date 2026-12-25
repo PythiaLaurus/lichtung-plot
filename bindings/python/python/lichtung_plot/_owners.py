@@ -3751,6 +3751,51 @@ class Stem(
         return self._owner.get_stem_orientation()
 
 
+class Rugplot(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def side(self, side: Literal["bottom", "top", "left", "right"]) -> Rugplot:
+        """Select which panel edge hosts the rug ticks (`'bottom'` by default)."""
+        self._owner.rug_side(side)
+        return self
+
+    def get_side(self) -> Literal["bottom", "top", "left", "right"]:
+        """Read the authored rug edge without preparing the plot."""
+        return self._owner.get_rug_side()
+
+    def length(self, length: float | Literal["theme"] | None) -> Rugplot:
+        """Set tick length as a fraction in `[0, 1]`, or `'theme'`/`None` for the theme default."""
+        self._owner.rug_length(length)
+        return self
+
+    def get_length(self) -> float | None:
+        """Read the explicit tick length fraction, or `None` when using the theme default."""
+        return self._owner.get_rug_length()
+
+    def clear_length(self) -> Rugplot:
+        """Restore the theme default tick length."""
+        self._owner.rug_length(None)
+        return self
+
+    def baseline(self, baseline: Literal["edge"] | float) -> Rugplot:
+        """Set the perpendicular baseline anchor (`'edge'` or finite coordinate)."""
+        self._owner.rug_baseline(baseline)
+        return self
+
+    def get_baseline(self) -> Literal["edge"] | float:
+        """Read the authored rug baseline without preparing the plot."""
+        return self._owner.get_rug_baseline()
+
+    def clear_baseline(self) -> Rugplot:
+        """Restore the default panel-edge baseline (`'edge'`)."""
+        self._owner.rug_baseline("edge")
+        return self
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -5616,6 +5661,24 @@ def stackplot(
         data, x=x, value=value, series=series, series_keys=series_keys, thickness=thickness,
     )
     return Stackplot._from_owner(owner).alignment(alignment).normalization(normalization).baseline(baseline)
+
+
+def rugplot(
+    data: _DataSource | None = None,
+    *,
+    value: _PositionColumn,
+    side: Literal["bottom", "top", "left", "right"] = "bottom",
+    length: float | Literal["theme"] | None = None,
+    baseline: Literal["edge"] | float = "edge",
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Rugplot:
+    """Construct a standalone one-dimensional marginal rugplot."""
+    plot = Rugplot._from_owner(
+        _native._PlotOwner.rugplot(data, value=value, hue=hue, group=group)
+    )
+    plot.side(side).length(length).baseline(baseline)
+    return plot
 
 
 def stem(

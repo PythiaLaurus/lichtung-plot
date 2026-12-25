@@ -1567,6 +1567,64 @@ impl PlotAdapter<'_, kind::Stem> {
     }
 }
 
+impl PlotAdapter<'_, kind::Rugplot> {
+    /// Select which panel edge hosts the rug ticks (`Bottom` by default).
+    #[must_use]
+    pub fn side(mut self, side: lichtung_plot::coordinates::AxisSide) -> Self {
+        self.plot = self.plot.side(side);
+        self
+    }
+
+    /// Read the authored rug edge.
+    #[must_use]
+    pub fn get_side(&self) -> lichtung_plot::coordinates::AxisSide {
+        self.plot.get_side()
+    }
+
+    /// Set the tick length as a fraction of the perpendicular panel extent.
+    #[must_use]
+    pub fn length(
+        mut self,
+        length: impl Into<Option<lichtung_plot::layout::RelativeSpacing>>,
+    ) -> Self {
+        self.plot = self.plot.length(length);
+        self
+    }
+
+    /// Read the explicit tick length fraction, or `None` for the theme default.
+    #[must_use]
+    pub fn get_length(&self) -> Option<&lichtung_plot::layout::RelativeSpacing> {
+        self.plot.get_length()
+    }
+
+    /// Restore the theme default tick length.
+    #[must_use]
+    pub fn clear_length(mut self) -> Self {
+        self.plot = self.plot.clear_length();
+        self
+    }
+
+    /// Set the perpendicular baseline anchor (`RugBaseline::Edge` by default).
+    #[must_use]
+    pub fn baseline(mut self, baseline: lichtung_plot::plots::RugBaseline) -> Self {
+        self.plot = self.plot.baseline(baseline);
+        self
+    }
+
+    /// Read the authored rug baseline.
+    #[must_use]
+    pub fn get_baseline(&self) -> lichtung_plot::plots::RugBaseline {
+        self.plot.get_baseline()
+    }
+
+    /// Restore the default panel-edge baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+}
+
 impl PlotAdapter<'_, kind::SummaryLine> {
     /// Select the per-position summary statistic.
     pub fn statistic(mut self, statistic: lichtung_plot::stats::Summary) -> BindingResult<Self> {

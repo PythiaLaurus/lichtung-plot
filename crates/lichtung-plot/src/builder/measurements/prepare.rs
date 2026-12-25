@@ -1085,6 +1085,15 @@ impl PlotDescription {
                             *value = source.converter_in(target, relation)?.convert(*value)?;
                         }
                     }
+                    if let PlotInput::Rugplot { side: rug_side, .. } = input {
+                        if logical == 1 - crate::plots::rugplot::value_axis_index(*rug_side) {
+                            if let crate::plots::RugBaseline::Coordinate(coord) =
+                                &mut payload.rug_baseline
+                            {
+                                *coord = source.converter_in(target, relation)?.convert(*coord)?;
+                            }
+                        }
+                    }
                     if matches!(
                         input,
                         PlotInput::Bar { .. } | PlotInput::HorizontalBar { .. }
@@ -1361,6 +1370,16 @@ impl PlotInput {
                     convert(value, source, target, relation)?;
                 } else if let AxisValues::Numeric(pos) = position {
                     convert(pos, source, target, relation)?;
+                }
+            }
+            Self::Rugplot {
+                values,
+                side: rug_side,
+            } => {
+                if side == crate::plots::rugplot::value_axis_index(*rug_side) {
+                    if let AxisValues::Numeric(val) = values {
+                        convert(val, source, target, relation)?;
+                    }
                 }
             }
             Self::SummaryLine { x, value, .. } => {

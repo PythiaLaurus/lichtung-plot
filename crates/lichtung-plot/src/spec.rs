@@ -55,6 +55,35 @@ pub enum StemHead {
     None,
 }
 
+/// Baseline anchor along the perpendicular axis for a standalone rugplot.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum RugBaseline {
+    /// Anchor each tick on the chosen panel edge (`side`), extending inward by `length`.
+    #[default]
+    Edge,
+    /// Anchor each tick at an explicit coordinate on the perpendicular axis, extending inward
+    /// from `side` by `length`.
+    Coordinate(f64),
+}
+
+impl RugBaseline {
+    /// Validate that an explicit coordinate baseline is finite.
+    pub fn validate(self) -> crate::Result<()> {
+        match self {
+            Self::Edge => Ok(()),
+            Self::Coordinate(value) => {
+                if value.is_finite() {
+                    Ok(())
+                } else {
+                    Err(crate::Error::Data(
+                        "rugplot baseline coordinate must be finite".into(),
+                    ))
+                }
+            }
+        }
+    }
+}
+
 impl StemHead {
     /// Canonical serialized spelling.
     #[must_use]
@@ -1311,6 +1340,7 @@ define_plot_kinds! {
     Histogram => "Single-series numeric histogram with an optional KDE-and-rug density composite.",
     Density => "One-dimensional kernel density estimate.",
     Ecdf => "One-dimensional empirical cumulative distribution function.",
+    Rugplot => "One-dimensional marginal tick marks placed at each original observation.",
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
@@ -1351,6 +1381,7 @@ impl PlotKind {
             Self::Histogram => "histogram",
             Self::Density => "density",
             Self::Ecdf => "ecdf",
+            Self::Rugplot => "rugplot",
             Self::Qq => "qq",
             Self::PointInterval => "point_interval",
             Self::Line => "line",
