@@ -4529,6 +4529,92 @@ class Boxplot(
         """Prepare the actual scientific result without rendering."""
         return cast(BoxSummary, self._owner.stat_result(panel=panel, cancel=cancel))
 
+    def quartile_method(
+        self,
+        method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    ) -> Boxplot:
+        """Select the sample quartile estimation algorithm."""
+        self._owner.boxplot_quartile_method(method)
+        return self
+
+    def get_quartile_method(self) -> Literal["linear", "plotly_linear", "inclusive", "exclusive"]:
+        return self._owner.get_boxplot_quartile_method()
+
+    def whiskers(
+        self,
+        whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+        | tuple[Literal["iqr", "theoretical_fences"], float]
+        | tuple[Literal["percentiles"], float, float] = "iqr",
+        *,
+        factor: float | None = None,
+        lower: float | None = None,
+        upper: float | None = None,
+    ) -> Boxplot:
+        """Configure the whisker extent policy (IQR observed, theoretical fences, or percentiles)."""
+        self._owner.boxplot_whiskers(whiskers, factor=factor, lower=lower, upper=upper)
+        return self
+
+    def get_whiskers(self) -> str | dict[str, object]:
+        return self._owner.get_boxplot_whiskers()
+
+    def auto_range(self, enabled: bool = True) -> Boxplot:
+        """Extend observed IQR whiskers across the full data range when IQR == 0."""
+        self._owner.boxplot_auto_range(enabled)
+        return self
+
+    def get_auto_range(self) -> bool:
+        return self._owner.get_boxplot_auto_range()
+
+    def notch(
+        self,
+        notch: Literal["none", "asymptotic", "bootstrap", "supplied"] = "asymptotic",
+        *,
+        resamples: int = 1000,
+        seed: int | None = None,
+    ) -> Boxplot:
+        """Configure the median confidence-interval notch policy."""
+        self._owner.boxplot_notch(notch, resamples=resamples, seed=seed)
+        return self
+
+    def get_notch(self) -> str | dict[str, object]:
+        return self._owner.get_boxplot_notch()
+
+    def show_means(self, enabled: bool = True) -> Boxplot:
+        """Toggle the independent group mean mark."""
+        self._owner.boxplot_show_means(enabled)
+        return self
+
+    def get_show_means(self) -> bool:
+        return self._owner.get_boxplot_show_means()
+
+    def mean_style(self, style: Literal["point", "line"] = "point") -> Boxplot:
+        """Select whether the independent group mean mark is rendered as a point or a line."""
+        self._owner.boxplot_mean_style(style)
+        return self
+
+    def get_mean_style(self) -> Literal["point", "line"]:
+        return self._owner.get_boxplot_mean_style()
+
+    def show_fliers(self, enabled: bool = True) -> Boxplot:
+        """Toggle outlier marker visibility independently of raw_overlay."""
+        self._owner.boxplot_show_fliers(enabled)
+        return self
+
+    def get_show_fliers(self) -> bool:
+        return self._owner.get_boxplot_show_fliers()
+
+    def fliers(self, fliers: Literal["all", "classified", "none"] = "all") -> Boxplot:
+        """Configure outlier display and 3-IQR severity classification."""
+        self._owner.boxplot_fliers(fliers)
+        return self
+
+    def get_fliers(self) -> Literal["all", "classified", "none"]:
+        return self._owner.get_boxplot_fliers()
+
+    def get_summary(self) -> BoxSummary | None:
+        """Return the caller-supplied BoxSummary when constructed in supplied-summary mode."""
+        return self._owner.boxplot_get_summary()
+
 
 class Violin(
     _SeriesPlacement, _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
@@ -6250,6 +6336,50 @@ def boxplot(
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
     numeric_only: Literal[False] = False,
     native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
+) -> Boxplot: ...
+
+
+@overload
+def boxplot(
+    *, summary: BoxSummary,
+    native_scale: bool = False,
+    notch: Literal["none", "supplied"] | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
+) -> Boxplot: ...
+
+
+@overload
+def boxplot(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    q1: _NumericInput, median: _NumericInput, q3: _NumericInput,
+    low: _NumericInput, high: _NumericInput,
+    series: _CategoryInput | None = None,
+    mean: _NumericInput | None = None,
+    notch_lower: _NumericInput | None = None,
+    notch_upper: _NumericInput | None = None,
+    lower_fence: _NumericInput | None = None,
+    upper_fence: _NumericInput | None = None,
+    native_scale: bool = False,
+    notch: Literal["none", "supplied"] | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot: ...
 
 
@@ -6259,6 +6389,18 @@ def boxplot(
     by_column_name: Literal[True], series: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
     native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot: ...
 
 
@@ -6267,6 +6409,18 @@ def boxplot(
     data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
     series: _CategoryInput | None = None,
     native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot: ...
 
 
@@ -6275,6 +6429,18 @@ def boxplot(
     *, sample_sets: _SampleSets,
     series: _CategoryInput | None = None,
     native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot: ...
 
 
@@ -6285,20 +6451,126 @@ def boxplot(
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
+    summary: BoxSummary | None = None,
+    q1: object = _UNSET,
+    median: object = _UNSET,
+    q3: object = _UNSET,
+    low: object = _UNSET,
+    high: object = _UNSET,
+    mean: _NumericInput | None = None,
+    notch_lower: _NumericInput | None = None,
+    notch_upper: _NumericInput | None = None,
+    lower_fence: _NumericInput | None = None,
+    upper_fence: _NumericInput | None = None,
     native_scale: bool = False,
+    quartile_method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
+    whiskers: Literal["iqr", "theoretical_fences", "percentiles"]
+    | tuple[Literal["iqr", "theoretical_fences"], float]
+    | tuple[Literal["percentiles"], float, float] = "iqr",
+    auto_range: bool = False,
+    notch: Literal["none", "asymptotic", "bootstrap", "supplied"] | None = None,
+    notch_resamples: int = 1000,
+    notch_seed: int | None = None,
+    show_means: bool = False,
+    mean_style: Literal["point", "line"] = "point",
+    show_fliers: bool = True,
+    fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot:
-    if sample_sets is not None:
-        if (data is not None or category is not _UNSET or value is not _UNSET
-                or by_column_name or numeric_only):
-            raise TypeError("sample_sets supplies both categories and observations")
-        plot = Boxplot._from_owner(_native._PlotOwner.boxplot_sample_sets(sample_sets))
-        if series is not None:
-            plot.series(series)
-        return plot.native_scale(native_scale)
-    return Boxplot._from_owner(_native._PlotOwner.boxplot(
-        data, category=category, value=value, series=series,
-        by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
-    )).native_scale(native_scale)
+    has_summary_cols = any(col is not _UNSET for col in (q1, median, q3, low, high))
+    has_summary_aux = any(
+        col is not None for col in (mean, notch_lower, notch_upper, lower_fence, upper_fence)
+    )
+    if not show_fliers and fliers is not None and fliers != "none":
+        raise ValueError(
+            f"boxplot: show_fliers=False conflicts with fliers={fliers!r}; "
+            "pass fliers='none' or omit show_fliers=False"
+        )
+    if sample_sets is not None and (
+        data is not None or category is not _UNSET or value is not _UNSET
+        or by_column_name or numeric_only or summary is not None or has_summary_cols
+    ):
+        raise TypeError("sample_sets supplies both categories and observations")
+    if summary is not None:
+        if (
+            data is not None
+            or category is not _UNSET
+            or value is not _UNSET
+            or series is not None
+            or by_column_name
+            or numeric_only
+            or has_summary_cols
+            or has_summary_aux
+        ):
+            raise ValueError(
+                "boxplot(summary=...) does not accept data, category, value, series, "
+                "by_column_name, numeric_only, or flat summary column arguments"
+            )
+        if quartile_method != "linear" or whiskers != "iqr" or auto_range:
+            raise ValueError(
+                "boxplot(summary=...) does not accept sample quartile_method, whiskers, or auto_range"
+            )
+        if notch in ("asymptotic", "bootstrap") or notch_seed is not None or notch_resamples != 1000:
+            raise ValueError(
+                "boxplot(summary=...) does not estimate asymptotic or bootstrap notches; "
+                "attach BoxSummary.notches and use notch='supplied' or notch='none'"
+            )
+        plot = Boxplot._from_owner(_native._PlotOwner.boxplot_summary(summary))
+    elif has_summary_cols:
+        if value is not _UNSET or by_column_name or numeric_only:
+            raise ValueError(
+                "boxplot summary columns do not accept value, by_column_name, or numeric_only"
+            )
+        if quartile_method != "linear" or whiskers != "iqr" or auto_range:
+            raise ValueError(
+                "boxplot summary columns do not accept sample quartile_method, whiskers, or auto_range"
+            )
+        if notch in ("asymptotic", "bootstrap") or notch_seed is not None or notch_resamples != 1000:
+            raise ValueError(
+                "boxplot summary columns do not estimate asymptotic or bootstrap notches; "
+                "supply notch_lower/notch_upper and use notch='supplied' or notch='none'"
+            )
+        if any(col is _UNSET for col in (category, q1, median, q3, low, high)):
+            raise ValueError(
+                "boxplot summary columns require category, q1, median, q3, low, and high"
+            )
+        plot = Boxplot._from_owner(_native._PlotOwner.boxplot_summary_data(
+            data, category=category, q1=q1, median=median, q3=q3, low=low, high=high,
+            series=series, mean=mean, notch_lower=notch_lower, notch_upper=notch_upper,
+            lower_fence=lower_fence, upper_fence=upper_fence,
+        ))
+    else:
+        if has_summary_aux:
+            raise ValueError(
+                "boxplot sample mode does not accept summary-only column arguments "
+                "(mean, notch_lower, notch_upper, lower_fence, upper_fence)"
+            )
+        if sample_sets is not None:
+            plot = Boxplot._from_owner(_native._PlotOwner.boxplot_sample_sets(sample_sets))
+            if series is not None:
+                plot.series(series)
+        else:
+            plot = Boxplot._from_owner(_native._PlotOwner.boxplot(
+                data, category=category, value=value, series=series,
+                by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
+            ))
+        if quartile_method != "linear":
+            plot.quartile_method(quartile_method)
+        if whiskers != "iqr":
+            plot.whiskers(whiskers)
+        if auto_range:
+            plot.auto_range(True)
+    plot.native_scale(native_scale)
+    if notch is not None:
+        plot.notch(notch, resamples=notch_resamples, seed=notch_seed)
+    if show_means:
+        plot.show_means(True)
+    if mean_style != "point":
+        plot.mean_style(mean_style)
+    if fliers is not None:
+        plot.fliers(fliers)
+    elif not show_fliers:
+        plot.show_fliers(False)
+    return plot
 
 
 @overload

@@ -180,6 +180,53 @@ macro_rules! grouped_result {
     };
 }
 
+fn py_box_group_keys(
+    category: &Bound<'_, PyAny>,
+    series: Option<&Bound<'_, PyAny>>,
+    facet_row: Option<&Bound<'_, PyAny>>,
+    facet_column: Option<&Bound<'_, PyAny>>,
+) -> PyResult<lichtung_plot::data::GroupKeys> {
+    let has_extra = series.is_some() || facet_row.is_some() || facet_column.is_some();
+    if let Ok(keys) = category.cast::<super::data::access::PyGroupKeys>() {
+        if has_extra {
+            return Err(PyTypeError::new_err(
+                "pass either GroupKeys or (category, series, facet_row, facet_column), not both",
+            ));
+        }
+        return Ok(keys.get().native.clone());
+    }
+    let cat = crate::input::direct_profile_axis(category, "category")?;
+    let cat_dim = lichtung_plot::data::GroupDimensionRef::Named(lichtung_plot::data::RawKey::from(
+        cat.name(),
+    ));
+    let mut dims = vec![cat_dim];
+    let mut cols = vec![cat];
+    for (opt, role, label) in [
+        (
+            series,
+            lichtung_plot::data::GroupDimension::Series,
+            "series",
+        ),
+        (
+            facet_row,
+            lichtung_plot::data::GroupDimension::FacetRow,
+            "facet_row",
+        ),
+        (
+            facet_column,
+            lichtung_plot::data::GroupDimension::FacetColumn,
+            "facet_column",
+        ),
+    ] {
+        if let Some(arg) = opt.filter(|a| !a.is_none()) {
+            let col = crate::input::direct_profile_axis(arg, label)?;
+            dims.push(role.into());
+            cols.push(col);
+        }
+    }
+    lichtung_plot::data::GroupKeys::new(dims, cols).map_err(native_error)
+}
+
 fn py_profile_group_keys(
     category: &Bound<'_, PyAny>,
     series: Option<&Bound<'_, PyAny>>,
@@ -238,7 +285,8 @@ grouped_result!(PyBoxSummary,
     q1 => PyNumericValues, median => PyNumericValues, q3 => PyNumericValues,
     low => PyNumericValues, high => PyNumericValues;
     #[new]
-    #[pyo3(signature = (category, q1, median, q3, low, high, *, series=None))]
+    #[expect(clippy::too_many_arguments, reason = "mirrors BoxSummary required columns and optional grouping dimensions")]
+    #[pyo3(signature = (category, q1, median, q3, low, high, *, series=None, facet_row=None, facet_column=None))]
     fn py_new(
         category: &Bound<'_, PyAny>,
         q1: &Bound<'_, PyAny>,
@@ -247,8 +295,10 @@ grouped_result!(PyBoxSummary,
         low: &Bound<'_, PyAny>,
         high: &Bound<'_, PyAny>,
         series: Option<&Bound<'_, PyAny>>,
+        facet_row: Option<&Bound<'_, PyAny>>,
+        facet_column: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let groups = py_profile_group_keys(category, series)?;
+        let groups = py_box_group_keys(category, series, facet_row, facet_column)?;
         let q1 = py_profile_numeric(q1, "q1")?;
         let median = py_profile_numeric(median, "median")?;
         let q3 = py_profile_numeric(q3, "q3")?;
@@ -260,6 +310,46 @@ grouped_result!(PyBoxSummary,
         Ok(Self { native })
     }
 
+    #[staticmethod]
+    #[expect(clippy::too_many_arguments, reason = "mirrors BoxSummary required columns and optional grouping dimensions")]
+    #[pyo3(signature = (category, q1, median, q3, low, high, *, series=None, facet_row=None, facet_column=None))]
+    fn new(
+        category: &Bound<'_, PyAny>,
+        q1: &Bound<'_, PyAny>,
+        median: &Bound<'_, PyAny>,
+        q3: &Bound<'_, PyAny>,
+        low: &Bound<'_, PyAny>,
+        high: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+        facet_row: Option<&Bound<'_, PyAny>>,
+        facet_column: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::py_new(
+            category,
+            q1,
+            median,
+            q3,
+            low,
+            high,
+            series,
+            facet_row,
+            facet_column,
+        )
+    }
+
+    fn means(&self, means: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let m = py_profile_numeric(means, "means")?;
+        let native = self.native.means(m).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    fn notches(&self, lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let lo = py_profile_numeric(lower, "lower")?;
+        let hi = py_profile_numeric(upper, "upper")?;
+        let native = self.native.notches(lo, hi).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
     fn fences(&self, lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>) -> PyResult<Self> {
         let lo = py_profile_numeric(lower, "lower")?;
         let hi = py_profile_numeric(upper, "upper")?;
@@ -267,17 +357,35 @@ grouped_result!(PyBoxSummary,
         Ok(Self { native })
     }
 
-    #[pyo3(signature = (category, values, *, series=None))]
+    #[pyo3(signature = (category, values, *, series=None, facet_row=None, facet_column=None, source_rows=None))]
     fn outliers(
         &self,
         category: &Bound<'_, PyAny>,
         values: &Bound<'_, PyAny>,
         series: Option<&Bound<'_, PyAny>>,
+        facet_row: Option<&Bound<'_, PyAny>>,
+        facet_column: Option<&Bound<'_, PyAny>>,
+        source_rows: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let keys = py_profile_group_keys(category, series)?;
+        let keys = py_box_group_keys(category, series, facet_row, facet_column)?;
         let vals = py_profile_numeric(values, "values")?;
-        let native = self.native.outliers(keys, vals).map_err(native_error)?;
+        let ids = source_rows.map(crate::input::independent_rows).transpose()?;
+        let native = self.native.outliers_with_source_rows(keys, vals, ids).map_err(native_error)?;
         Ok(Self { native })
+    }
+
+    fn get_means(&self) -> Option<PyNumericValues> {
+        self.native
+            .get_means()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+
+    fn get_notches(&self) -> Option<PyBounds> {
+        self.native
+            .get_notches()
+            .cloned()
+            .map(|native| PyBounds { native })
     }
 
     fn get_fences(&self) -> Option<PyBounds> {
@@ -290,6 +398,13 @@ grouped_result!(PyBoxSummary,
     fn get_outliers(&self) -> Option<PyGroupedObservations> {
         self.native
             .get_outliers()
+            .cloned()
+            .map(|native| PyGroupedObservations { native })
+    }
+
+    fn get_far_outliers(&self) -> Option<PyGroupedObservations> {
+        self.native
+            .get_far_outliers()
             .cloned()
             .map(|native| PyGroupedObservations { native })
     }

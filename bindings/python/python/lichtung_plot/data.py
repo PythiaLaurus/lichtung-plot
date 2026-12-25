@@ -317,6 +317,7 @@ class DataValueType(_Enum):
     HISTOGRAM_KDE = "histogram_kde"
     HISTOGRAM_GEOMETRY = "histogram_geometry"
     RAINCLOUD_GEOMETRY = "raincloud_geometry"
+    BOX_SUMMARY = "box_summary"
     VARIABLES = "variables"
     KEY_COLUMNS = "key_columns"
     ALPHA_ENCODING = "alpha_encoding"
@@ -404,7 +405,7 @@ DataSelector: _TypeAlias = DataRole | DataRoleRef | str
 if _TYPE_CHECKING:
     from ._owners import Plot as _Plot
     from .scales import Alpha
-    from .plots import BarSpacing, Baseline, HistogramGeometry, HistogramKde, MarkWidth, RaincloudGeometry
+    from .plots import BarSpacing, Baseline, BoxSummary, HistogramGeometry, HistogramKde, MarkWidth, RaincloudGeometry
     from ._native import Color, Text
 
 DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus, WaterfallMeasure]
@@ -412,7 +413,7 @@ NativeDataValue: _TypeAlias = _Union[
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
-    "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "Alpha",
+    "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "BoxSummary", "Alpha",
     "MarkWidth", "Baseline", "BarSpacing",
 ]
 

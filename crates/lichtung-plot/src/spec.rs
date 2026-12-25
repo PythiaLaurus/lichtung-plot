@@ -6,6 +6,7 @@ use crate::NumericValues;
 
 mod bar;
 mod bar_extent;
+mod boxplot;
 mod categorical;
 mod estimate;
 mod facet;
@@ -19,6 +20,8 @@ pub use bar::{
     PercentileInterval, StandardDeviation, StandardError,
 };
 pub use bar_extent::{BarAlign, Baseline, GapUnit, MarkWidth, WidthUnit};
+pub(crate) use boxplot::BoxplotSpec;
+pub use boxplot::{BoxFliers, BoxMeanStyle, BoxNotch, BoxWhiskers, QuartileMethod};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
 pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,

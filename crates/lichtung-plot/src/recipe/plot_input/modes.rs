@@ -570,6 +570,47 @@ pub(super) const VIOLIN_CURVE_NODES: &[Field] = &[
     numeric("coordinate", true),
     numeric("density", true),
 ];
+pub(super) const BOXPLOT_SUMMARY_GROUPS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("q1", true),
+    numeric("median", true),
+    numeric("q3", true),
+    numeric("low", true),
+    numeric("high", true),
+    numeric("mean", false),
+    numeric("notch_lower", false),
+    numeric("notch_upper", false),
+    numeric("lower_fence", false),
+    numeric("upper_fence", false),
+];
+pub(super) const BOXPLOT_OUTLIERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("value", true),
+    scoped_role("source_rows", false),
+];
+pub(super) const BOXPLOT_SUMMARY: &[Field] = &[
+    custom("summary", true, |ctx| {
+        super::position::schema(grammar::group(ctx, BOXPLOT_SUMMARY_GROUPS))
+    })
+    .example(Example::Group(BOXPLOT_SUMMARY_GROUPS)),
+    custom("outliers", false, |ctx| {
+        super::position::schema(grammar::group(ctx, BOXPLOT_OUTLIERS))
+    })
+    .example(Example::Group(BOXPLOT_OUTLIERS)),
+];
+
 pub(super) const VIOLIN_CURVE_SUMMARIES: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
@@ -746,6 +787,11 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Boxplot => vec![
             group("samples", DISTRIBUTION),
             group("sample_sets", SAMPLE_SET),
+            Mode {
+                name: "summary",
+                fields: BOXPLOT_SUMMARY,
+                grouped: false,
+            },
             group("wide", WIDE_DISTRIBUTION),
             group("columns", COLUMNS),
         ],

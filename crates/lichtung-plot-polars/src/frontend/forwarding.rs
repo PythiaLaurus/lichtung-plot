@@ -2365,6 +2365,105 @@ stat_result!(Waterfall, crate::stats::StatResult);
 stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Violin, crate::plots::DensityProfiles);
 
+impl PlotAdapter<'_, kind::Boxplot> {
+    /// Select the sample quartile estimation algorithm.
+    #[must_use]
+    pub fn quartile_method(mut self, method: crate::plots::QuartileMethod) -> Self {
+        self.plot = self.plot.quartile_method(method);
+        self
+    }
+    /// Inspect the effective sample quartile estimation algorithm.
+    #[must_use]
+    pub fn get_quartile_method(&self) -> crate::plots::QuartileMethod {
+        self.plot.get_quartile_method()
+    }
+    /// Configure the whisker extent policy for sampled boxplots.
+    pub fn whiskers(mut self, whiskers: crate::plots::BoxWhiskers) -> crate::Result<Self> {
+        self.plot = self.plot.whiskers(whiskers)?;
+        Ok(self)
+    }
+    /// Inspect the effective whisker extent policy.
+    #[must_use]
+    pub fn get_whiskers(&self) -> crate::plots::BoxWhiskers {
+        self.plot.get_whiskers()
+    }
+    /// Extend observed IQR whiskers across the full data range when `IQR == 0`.
+    #[must_use]
+    pub fn auto_range(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.auto_range(enabled);
+        self
+    }
+    /// Inspect whether zero-IQR `auto_range` is enabled.
+    #[must_use]
+    pub fn get_auto_range(&self) -> bool {
+        self.plot.get_auto_range()
+    }
+    /// Configure the median confidence-interval notch policy.
+    pub fn notch(mut self, notch: crate::plots::BoxNotch) -> crate::Result<Self> {
+        self.plot = self.plot.notch(notch)?;
+        Ok(self)
+    }
+    /// Inspect the effective notch policy.
+    #[must_use]
+    pub fn get_notch(&self) -> crate::plots::BoxNotch {
+        self.plot.get_notch()
+    }
+    /// Toggle the independent group mean mark.
+    #[must_use]
+    pub fn show_means(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_means(enabled);
+        self
+    }
+    /// Inspect whether the independent group mean mark is enabled.
+    #[must_use]
+    pub fn get_show_means(&self) -> bool {
+        self.plot.get_show_means()
+    }
+    /// Select whether the independent group mean mark is rendered as a point or a line.
+    #[must_use]
+    pub fn mean_style(mut self, style: crate::plots::BoxMeanStyle) -> Self {
+        self.plot = self.plot.mean_style(style);
+        self
+    }
+    /// Inspect the independent group mean mark style.
+    #[must_use]
+    pub fn get_mean_style(&self) -> crate::plots::BoxMeanStyle {
+        self.plot.get_mean_style()
+    }
+    /// Toggle display of outlier markers independently of `raw_overlay`.
+    #[must_use]
+    pub fn show_fliers(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.show_fliers(enabled);
+        self
+    }
+    /// Inspect whether outlier markers are displayed.
+    #[must_use]
+    pub fn get_show_fliers(&self) -> bool {
+        self.plot.get_show_fliers()
+    }
+    /// Configure outlier display and severity classification.
+    #[must_use]
+    pub fn fliers(mut self, fliers: crate::plots::BoxFliers) -> Self {
+        self.plot = self.plot.fliers(fliers);
+        self
+    }
+    /// Inspect the declared outlier display and severity classification mode.
+    #[must_use]
+    pub fn get_fliers(&self) -> crate::plots::BoxFliers {
+        self.plot.get_fliers()
+    }
+    /// Borrow the caller-supplied box summary when constructed via `Boxplot::summary`.
+    #[must_use]
+    pub fn get_summary(&self) -> Option<&crate::plots::BoxSummary> {
+        self.plot.get_summary()
+    }
+    /// Replace the caller-supplied box summary on a supplied-summary boxplot.
+    pub fn with_summary(mut self, summary: crate::plots::BoxSummary) -> crate::Result<Self> {
+        self.plot = self.plot.with_summary(summary)?;
+        Ok(self)
+    }
+}
+
 impl PlotAdapter<'_, kind::Violin> {
     /// Select whether violins are painted mirrored, on one center-spined half, or split across series.
     #[must_use]

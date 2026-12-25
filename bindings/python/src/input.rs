@@ -31,6 +31,14 @@ pub(crate) use alpha::{
     AlphaInputArgs, AlphaMapArgs, AlphaRequestArgs, AlphaSourceArgs,
 };
 pub(crate) use binding::{scatter, source_rows, source_rows_cells};
+
+pub(crate) fn independent_rows(
+    value: &pyo3::Bound<'_, pyo3::PyAny>,
+) -> pyo3::PyResult<lichtung_plot::data::SourceRows> {
+    binding::capture_rows(&mut InputRoots::default(), value, &mut Vec::new(), |_| {
+        Ok(())
+    })
+}
 pub(crate) use channels::{
     column_labels, direct_numeric, estimate_status, estimate_status_boolean,
     estimate_status_categorical, group, group_cells, group_columns, highlight_cells, hue,
@@ -56,15 +64,16 @@ pub(crate) use families::{
     interaction, line_path, line_path_columns, marginal, point_interval, point_interval_levels, qq,
     regression, sample_sets, scatter_cells, set_weights, stacked_bar, stacked_horizontal_bar,
     stackplot, stairs, stem, step, summary_line, trajectory, waterfall, BarArgs, BarHeightsArgs,
-    BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs, CoefficientArgs, CoordinatePairArgs,
-    DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs, HeatmapArgs, HistogramArgs,
-    HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs,
-    PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, StackedBarArgs,
-    StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs, SummaryLineArgs,
-    TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs, BoxplotSummaryArgs, CoefficientArgs,
+    CoordinatePairArgs, DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs,
+    HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
+    MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs,
+    StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs,
+    SummaryLineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{
-    composite_precomputed_kde, histogram, owned_raincloud, owned_violin_curves, raincloud,
+    composite_precomputed_kde, histogram, owned_boxplot_summary, owned_raincloud,
+    owned_violin_curves, raincloud,
 };
 pub(crate) use layers::{
     bar_point_layer, horizontal_bar_point_layer, line_point_layer, BarPointLayerArgs,
@@ -78,7 +87,8 @@ pub(crate) use significance::{
 pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
 pub(crate) use wide::{
-    boxplot, heatmap, line, line_band, line_band_levels, matrix, violin, violin_curves_data,
+    boxplot, boxplot_summary_data, heatmap, line, line_band, line_band_levels, matrix, violin,
+    violin_curves_data,
 };
 
 use lichtung_plot::{

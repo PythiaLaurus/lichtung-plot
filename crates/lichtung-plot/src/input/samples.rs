@@ -234,7 +234,8 @@ impl SampleSources {
         let chart = registered.source;
         if context.operation.pick_collector.is_none()
             || !chart.primary_present_spec()
-            || chart.input_ref().sample_sets().is_none()
+            || (chart.input_ref().sample_sets().is_none()
+                && !matches!(chart.input_ref(), crate::input::PlotInput::Boxplot { .. }))
         {
             return Ok(None);
         }

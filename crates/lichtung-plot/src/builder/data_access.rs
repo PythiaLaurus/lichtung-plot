@@ -1755,6 +1755,9 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::Category, category.values());
                 self.sample_inputs(Role::Value, value, None);
             }
+            PlotInput::BoxplotSummary { summary, .. } => {
+                self.box_summary(summary);
+            }
             PlotInput::ViolinCurves { profiles, category } => {
                 self.axis(Role::Category, category.values());
                 self.numeric(Role::Value, profiles.coordinate());
@@ -2156,6 +2159,70 @@ impl<'a> RoleInventory<'a> {
         );
     }
 
+    fn box_summary(&mut self, summary: &crate::plots::BoxSummary) {
+        let mut columns = summary.groups().components().unwrap_or_default();
+        columns.push(numeric_field("q1", summary.q1()));
+        columns.push(numeric_field("median", summary.median()));
+        columns.push(numeric_field("q3", summary.q3()));
+        columns.push(numeric_field("low", summary.low()));
+        columns.push(numeric_field("high", summary.high()));
+        if let Some(means) = summary.get_means() {
+            columns.push(numeric_field("get_means", means));
+        }
+        if let Some(notches) = summary.get_notches() {
+            columns.push(DataComponentInfo::numeric(
+                vec!["get_notches".into(), "lower".into()],
+                notches.lower(),
+            ));
+            columns.push(DataComponentInfo::numeric(
+                vec!["get_notches".into(), "upper".into()],
+                notches.upper(),
+            ));
+        }
+        if let Some(fences) = summary.get_fences() {
+            columns.push(DataComponentInfo::numeric(
+                vec!["get_fences".into(), "lower".into()],
+                fences.lower(),
+            ));
+            columns.push(DataComponentInfo::numeric(
+                vec!["get_fences".into(), "upper".into()],
+                fences.upper(),
+            ));
+        }
+        let mut summary_domain = self
+            .domain(DomainSlot::BoxSummary, summary.groups().len(), columns)
+            .with_source_rows(
+                self.description
+                    .and_then(crate::builder::PlotDescription::source_row_map),
+            );
+        if let Ok(keys) = summary.groups().member_keys() {
+            summary_domain = summary_domain.with_keys(&keys);
+        }
+        let mut domains = vec![summary_domain];
+        if let Some(outliers) = summary.get_outliers() {
+            let mut out_cols = outliers.groups().components().unwrap_or_default();
+            out_cols.push(DataComponentInfo::numeric(
+                vec!["get_outliers".into(), "values".into()],
+                outliers.values(),
+            ));
+            let out_domain = self
+                .domain(
+                    DomainSlot::BoxSummaryOutliers,
+                    outliers.values().len(),
+                    out_cols,
+                )
+                .with_source_rows(outliers.source_rows());
+            domains.push(out_domain);
+        }
+        self.push(
+            Role::Summary,
+            DataPayload::BoxSummary(summary.clone()),
+            None,
+            None,
+            domains,
+        );
+    }
+
     fn cells(&mut self, role: Role, cells: &crate::CellValues) {
         let len = cells.keys().len();
         let domain = self
@@ -2197,6 +2264,9 @@ impl<'a> RoleInventory<'a> {
             if let Some(geometry) = description.raincloud_geometry_input() {
                 domain_slot = DomainSlot::RaincloudPoints;
                 length = geometry.point_y().len();
+            } else if let Some(summary) = description.boxplot_summary_input() {
+                domain_slot = DomainSlot::BoxSummaryOutliers;
+                length = summary.get_outliers().map_or(0, |o| o.values().len());
             } else {
                 domain_slot = DomainSlot::Observations;
                 length = self.length;

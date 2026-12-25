@@ -341,8 +341,17 @@ pub(crate) fn active_primary_children_in(
             out.push((R::WhiskerCap, Some(S::Lower), 0));
             out.push((R::WhiskerCap, Some(S::Upper), 0));
             out.push((R::Median, None, 0));
+            if p.boxplot.show_means {
+                out.push((R::Mean, None, 0));
+            }
             if desc.raw_overlay == RawOverlay::Hidden {
-                out.push((R::Outlier, None, 0));
+                if p.boxplot.show_fliers()
+                    && desc
+                        .boxplot_summary_input()
+                        .is_none_or(|s| s.get_outliers().is_some())
+                {
+                    out.push((R::Outlier, None, 0));
+                }
             } else {
                 out.push((R::RawPoint, None, 0));
             }
@@ -438,7 +447,13 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
     use ElementEditField as F;
     use ElementRole as R;
     let mut fields = match role {
-        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint | R::StemHead => vec![
+        R::Point
+        | R::RawPoint
+        | R::StripPoint
+        | R::Outlier
+        | R::Endpoint
+        | R::Mean
+        | R::StemHead => vec![
             F::PointColor,
             F::PointSize,
             F::PointShape,
@@ -750,6 +765,10 @@ pub(crate) fn editable_fields_for_primary_role(
         && desc.histogram_element_spec() != crate::spec::HistogramElement::Bars
     {
         editable_fields_for_role(ElementRole::Line)
+    } else if role == ElementRole::Mean
+        && desc.boxplot_spec().mean_style == crate::spec::BoxMeanStyle::Line
+    {
+        editable_fields_for_role(ElementRole::Median)
     } else {
         editable_fields_for_role(role)
     };
@@ -765,6 +784,7 @@ pub(crate) fn editable_fields_for_primary_role(
             | ElementRole::StripPoint
             | ElementRole::Outlier
             | ElementRole::Endpoint
+            | ElementRole::Mean
             | ElementRole::StemHead
     ) {
         fields.retain(|f| *f != F::PlacementAnchor);
@@ -809,6 +829,11 @@ fn geometry_kinds_for_primary_role(desc: &PlotDescription, role: ElementRole) ->
             | crate::spec::HistogramElement::FrequencyPolygon => vec![GeometryKind::Line],
         };
     }
+    if role == ElementRole::Mean
+        && desc.boxplot_spec().mean_style == crate::spec::BoxMeanStyle::Line
+    {
+        return vec![GeometryKind::Line];
+    }
     geometry_kinds_for_role(role)
 }
 
@@ -816,7 +841,13 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
     use ElementRole as R;
     use GeometryKind as G;
     match role {
-        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint | R::StemHead => {
+        R::Point
+        | R::RawPoint
+        | R::StripPoint
+        | R::Outlier
+        | R::Endpoint
+        | R::Mean
+        | R::StemHead => {
             vec![G::Point]
         }
         R::Line | R::FitLine | R::DensityCurve => vec![G::Line],
@@ -848,6 +879,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
     use ElementRole as R;
     use MemberKind as M;
     match (kind, role) {
+        (PlotKind::Boxplot, R::Mean) => vec![M::Aggregate],
         (PlotKind::Stackplot, R::Area) => vec![M::Segment],
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
@@ -976,6 +1008,9 @@ fn primary_group_columns(
         let (hue, group) = desc.line_group_columns();
         return (hue, group, None);
     }
+    if desc.boxplot_summary_input().is_some() {
+        return (None, None, desc.legend_group_values());
+    }
     let series = desc
         .payload
         .series
@@ -1041,6 +1076,7 @@ fn group_key_columns(desc: &PlotDescription) -> [Option<&CategoryValues>; 3] {
     }
     let category = match desc.payload.input.as_ref() {
         PlotInput::Boxplot { category, .. }
+        | PlotInput::BoxplotSummary { category, .. }
         | PlotInput::Violin { category, .. }
         | PlotInput::ViolinCurves { category, .. }
         | PlotInput::Bar { category, .. }
@@ -1191,7 +1227,9 @@ pub(crate) fn validate_member_key_payload(
             let known = if let Some(source) = subject.filter(|s| {
                 matches!(
                     s.input_ref(),
-                    PlotInput::Boxplot { .. } | PlotInput::Violin { .. }
+                    PlotInput::Boxplot { .. }
+                        | PlotInput::BoxplotSummary { .. }
+                        | PlotInput::Violin { .. }
                 )
             }) {
                 let mut found = false;
@@ -3359,6 +3397,10 @@ pub(crate) fn validate_selection(
         }
     };
 
+    let (source_rows, row_count) = independent_outliers(desc, target)
+        .map_or((source_rows, row_count), |points| {
+            (points.source_rows(), points.values().len())
+        });
     match sel {
         ElementSelection::RowId(id) => {
             let Some(rows) = source_rows else {
@@ -7180,11 +7222,43 @@ fn install_edits(
     Ok(())
 }
 
+/// Outliers supplied with a summary have their own rows, including when
+/// several records refer to the same summary or are in a different order.
+fn independent_outliers<'a>(
+    desc: &'a PlotDescription,
+    target: &ResolvedTarget,
+) -> Option<&'a crate::data::GroupedObservations> {
+    let source = match target {
+        ResolvedTarget::PrimaryChild {
+            role: ElementRole::Outlier,
+            ..
+        } => desc,
+        ResolvedTarget::ScientificChild {
+            role: ElementRole::Outlier,
+            vec_index,
+            ..
+        } => {
+            &desc.payload.added_layers[*vec_index]
+                .as_scientific()?
+                .source
+        }
+        _ => return None,
+    };
+    source.boxplot_summary_input()?.get_outliers()
+}
+
 fn selection_row_slot(
     desc: &PlotDescription,
     target: &ResolvedTarget,
     sel: &ElementSelection,
 ) -> Option<usize> {
+    if let Some(points) = independent_outliers(desc, target) {
+        return match sel {
+            ElementSelection::RowSlot(s) => (*s < points.values().len()).then_some(*s),
+            ElementSelection::RowId(id) => points.source_rows()?.slot(*id),
+            _ => None,
+        };
+    }
     match sel {
         ElementSelection::RowSlot(s) => match target {
             ResolvedTarget::PrimaryRoot | ResolvedTarget::PrimaryChild { .. } => {
@@ -7306,6 +7380,14 @@ fn selection_row_group(
     target: &ResolvedTarget,
     row_slot: usize,
 ) -> Option<GroupKey> {
+    if let Some(points) = independent_outliers(desc, target) {
+        let groups = points.groups();
+        let column =
+            crate::plots::violin::curves::series_dim_index(groups.dimensions()).unwrap_or(0);
+        return Some(GroupKey::single(
+            groups.columns()[column].position_key(row_slot)?,
+        ));
+    }
     match target {
         ResolvedTarget::PrimaryRoot | ResolvedTarget::PrimaryChild { .. } => {
             primary_row_group_key(desc, row_slot)
@@ -8531,6 +8613,7 @@ pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> 
     if keys.is_empty() {
         let cat = match desc.payload.input.as_ref() {
             PlotInput::Boxplot { category, .. }
+            | PlotInput::BoxplotSummary { category, .. }
             | PlotInput::Violin { category, .. }
             | PlotInput::ViolinCurves { category, .. }
             | PlotInput::Bar { category, .. }

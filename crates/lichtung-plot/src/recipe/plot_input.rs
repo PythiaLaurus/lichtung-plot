@@ -956,6 +956,9 @@ pub(crate) fn read(
         (PlotKind::Histogram, "geometry") => {
             read_histogram_geometry(item, &prefix, fallback, requirements)
         }
+        (PlotKind::Boxplot, "summary") => {
+            read_boxplot_summary(item, &prefix, fallback, requirements)
+        }
         (PlotKind::Violin, "curves") => read_violin_curves(item, &prefix, fallback, requirements),
         (PlotKind::Raincloud, "geometry") => {
             read_raincloud_geometry(item, &prefix, fallback, requirements)
@@ -1654,6 +1657,9 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             put_position!("samples", category);
             put!("samples", "value", value, numeric);
             Ok(group_record("samples", fields))
+        }
+        PlotInput::BoxplotSummary { summary, .. } => {
+            capture_boxplot_summary(summary, context, path)
         }
         PlotInput::ViolinCurves { profiles, .. } => capture_violin_curves(profiles, context, path),
         PlotInput::Heatmap { x, y, fill } => {
@@ -2496,6 +2502,157 @@ fn build_profile_group_keys(
         cols.push(AxisValues::Category(c));
     }
     crate::data::GroupKeys::new(dims, cols)
+}
+
+fn read_boxplot_summary(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    use BindingValueType::Numeric;
+    let fields = grammar::record_fields(item, modes::BOXPLOT_SUMMARY)?;
+    let mut g = Group::new(
+        required(fields, "summary")?,
+        &grammar::names(modes::BOXPLOT_SUMMARY_GROUPS),
+        format!("{path}.summary"),
+        format!("{path}.summary.rows"),
+        fallback,
+        requirements,
+    )?;
+    let summary_keys = ProfileKeyRefs::read(&mut g)?;
+    let q1 = g.required("q1", Numeric)?;
+    let median = g.required("median", Numeric)?;
+    let q3 = g.required("q3", Numeric)?;
+    let low = g.required("low", Numeric)?;
+    let high = g.required("high", Numeric)?;
+    let mean = g.optional("mean", Numeric)?;
+    let notch_lo = g.optional("notch_lower", Numeric)?;
+    let notch_hi = g.optional("notch_upper", Numeric)?;
+    if notch_lo.is_some() != notch_hi.is_some() {
+        return Err(invalid(
+            "notch_lower and notch_upper must be supplied together",
+        ));
+    }
+    let fence_lo = g.optional("lower_fence", Numeric)?;
+    let fence_hi = g.optional("upper_fence", Numeric)?;
+    if fence_lo.is_some() != fence_hi.is_some() {
+        return Err(invalid(
+            "lower_fence and upper_fence must be supplied together",
+        ));
+    }
+
+    let outliers_spec = if let Some(sub) = fields.get("outliers") {
+        let mut og = Group::new(
+            sub,
+            &grammar::names(modes::BOXPLOT_OUTLIERS),
+            format!("{path}.outliers"),
+            format!("{path}.outliers.rows"),
+            fallback,
+            requirements,
+        )?;
+        Some((
+            ProfileKeyRefs::read(&mut og)?,
+            og.required("value", Numeric)?,
+            og.optional("source_rows", BindingValueType::RecordId)?,
+        ))
+    } else {
+        None
+    };
+
+    Ok(Box::new(move |resolver| {
+        let (_, keys) = summary_keys.resolve(resolver)?;
+        let mut summary = crate::plots::BoxSummary::from_groups(
+            keys,
+            q1.numeric(resolver)?,
+            median.numeric(resolver)?,
+            q3.numeric(resolver)?,
+            low.numeric(resolver)?,
+            high.numeric(resolver)?,
+        )?;
+        if let Some(m) = &mean {
+            summary = summary.means(m.numeric(resolver)?)?;
+        }
+        if let (Some(nlo), Some(nhi)) = (&notch_lo, &notch_hi) {
+            summary = summary.notches(nlo.numeric(resolver)?, nhi.numeric(resolver)?)?;
+        }
+        if let (Some(flo), Some(fhi)) = (&fence_lo, &fence_hi) {
+            summary = summary.fences(flo.numeric(resolver)?, fhi.numeric(resolver)?)?;
+        }
+        if let Some((ok, ov, ids)) = &outliers_spec {
+            let (_, o_keys) = ok.resolve(resolver)?;
+            let o_vals = ov.numeric(resolver)?;
+            let rows = ids.as_ref().map(|r| r.source_rows(resolver)).transpose()?;
+            summary = summary.outliers_with_source_rows(o_keys, o_vals, rows)?;
+        }
+        let category = crate::input::Positions::new(summary.groups().columns()[0].clone());
+        Ok(PlotInput::BoxplotSummary { summary, category })
+    }))
+}
+
+fn capture_boxplot_summary(
+    summary: &crate::plots::BoxSummary,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let prefix = format!("{path}.input.summary");
+    let mut outer = InlineTable::new();
+
+    let mut sub = InlineTable::new();
+    let p = format!("{prefix}.summary");
+    capture_profile_keys(summary.groups(), &p, &mut sub, context)?;
+    for (name, col) in [
+        ("q1", summary.q1()),
+        ("median", summary.median()),
+        ("q3", summary.q3()),
+        ("low", summary.low()),
+        ("high", summary.high()),
+    ] {
+        sub.insert(name, context.numeric(col, name, &format!("{p}.{name}"))?);
+    }
+    if let Some(mean) = summary.get_means() {
+        sub.insert("mean", context.numeric(mean, "mean", &format!("{p}.mean"))?);
+    }
+    if let Some(notches) = summary.get_notches() {
+        sub.insert(
+            "notch_lower",
+            context.numeric(notches.lower(), "notch_lower", &format!("{p}.notch_lower"))?,
+        );
+        sub.insert(
+            "notch_upper",
+            context.numeric(notches.upper(), "notch_upper", &format!("{p}.notch_upper"))?,
+        );
+    }
+    if let Some(fences) = summary.get_fences() {
+        sub.insert(
+            "lower_fence",
+            context.numeric(fences.lower(), "lower_fence", &format!("{p}.lower_fence"))?,
+        );
+        sub.insert(
+            "upper_fence",
+            context.numeric(fences.upper(), "upper_fence", &format!("{p}.upper_fence"))?,
+        );
+    }
+    outer.insert("summary", Value::InlineTable(sub));
+
+    if let Some(obs) = summary.get_outliers() {
+        let mut osub = InlineTable::new();
+        let op = format!("{prefix}.outliers");
+        capture_profile_keys(obs.groups(), &op, &mut osub, context)?;
+        osub.insert(
+            "value",
+            context.numeric(obs.values(), "value", &format!("{op}.value"))?,
+        );
+        if let Some(ids) = obs.source_rows() {
+            osub.insert(
+                "source_rows",
+                context.rows(ids, "outlier_ids", &format!("{op}.source_rows"))?,
+            );
+        }
+        outer.insert("outliers", Value::InlineTable(osub));
+    }
+
+    Ok(group_record("summary", outer))
 }
 
 #[expect(

@@ -74,6 +74,8 @@ pub enum ElementRole {
     WhiskerCap,
     /// Boxplot or violin median mark.
     Median,
+    /// Mean of a group, drawn as a point or line.
+    Mean,
     /// Boxplot outlier marker.
     Outlier,
     /// Violin or raincloud kernel body.
@@ -149,6 +151,7 @@ impl ElementRole {
             Self::Whisker => "whisker",
             Self::WhiskerCap => "whisker_cap",
             Self::Median => "median",
+            Self::Mean => "mean",
             Self::Outlier => "outlier",
             Self::ViolinBody => "violin_body",
             Self::RawPoint => "raw_point",
@@ -204,6 +207,7 @@ impl ElementRole {
             "whisker" => Self::Whisker,
             "whisker_cap" => Self::WhiskerCap,
             "median" => Self::Median,
+            "mean" => Self::Mean,
             "outlier" => Self::Outlier,
             "violin_body" => Self::ViolinBody,
             "raw_point" => Self::RawPoint,
@@ -2297,6 +2301,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::WhiskerCap, Some(S::Lower), 0),
             (R::WhiskerCap, Some(S::Upper), 0),
             (R::Median, None, 0),
+            (R::Mean, None, 0),
             (R::Outlier, None, 0),
             (R::RawPoint, None, 0),
             (R::Significance, None, 0),

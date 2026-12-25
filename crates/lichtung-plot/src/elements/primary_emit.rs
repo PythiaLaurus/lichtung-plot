@@ -79,6 +79,8 @@ pub(crate) struct PrimaryMarkTag {
     /// Original IDs contributing to an aggregate, distinct from a single row selection.
     pub(crate) member_rows: Option<Arc<SourceRows>>,
     pub(crate) source_members: Option<Arc<crate::data::SourceMembers>>,
+    /// A point batch can address another domain than the primary observations.
+    pub(crate) point_domain: Option<Arc<crate::data::DataDomainInfo>>,
     pub(crate) group_key: Option<GroupKey>,
     pub(crate) member_key: Option<MemberKey>,
     pub(crate) data_pos: Option<DataPosition>,
@@ -123,6 +125,11 @@ fn positioned_observation(source: &PlotDescription, tag: &PrimaryMarkTag) -> Opt
         )
         | (PlotInput::Boxplot { value, .. }, ElementRole::RawPoint | ElementRole::Outlier)
         | (PlotInput::Violin { value, .. }, ElementRole::RawPoint) => value,
+        (PlotInput::BoxplotSummary { summary, .. }, ElementRole::Outlier) => {
+            let outliers = summary.get_outliers()?;
+            positions = &outliers.groups().columns()[0];
+            outliers.values()
+        }
         (PlotInput::Dumbbell { left, right, .. }, ElementRole::Endpoint) => match tag.side? {
             ElementSide::Left => left,
             ElementSide::Right => right,
@@ -256,6 +263,7 @@ impl PrimaryMarkTag {
             row_id: None,
             member_rows: None,
             source_members: None,
+            point_domain: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -347,6 +355,7 @@ impl PrimaryMarkTag {
             row_id: None,
             member_rows: None,
             source_members: None,
+            point_domain: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -368,6 +377,7 @@ impl PrimaryMarkTag {
             row_id: None,
             member_rows: None,
             source_members: None,
+            point_domain: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -1524,6 +1534,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if tag.auxiliary_layer.is_some() || tag.source_members.is_some() {
             return Ok(());
         }
+        if let Some(domain) = &tag.point_domain {
+            tag.source_members = Some(crate::data::source::source_arc(
+                crate::data::SourceMembers::from_domains(&[domain], [slot])?,
+            )?);
+            return Ok(());
+        }
         let inputs = |this: &Self| -> Result<_> {
             let panel = tag.panel_override.as_ref().unwrap_or(&this.ctx.panel_path);
             let (_, declaration, _) =
@@ -1536,7 +1552,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if matches!(
             tag.role,
             ElementRole::RawPoint | ElementRole::Outlier | ElementRole::Whisker | ElementRole::Rug
-        ) && self.source.input_ref().sample_sets().is_some()
+        ) && (self.source.input_ref().sample_sets().is_some()
+            || matches!(
+                self.source.input_ref(),
+                crate::input::PlotInput::Boxplot { .. }
+            ))
         {
             use crate::data::DataRole;
             let sources = if let Some(sources) = &self.sample_sources {

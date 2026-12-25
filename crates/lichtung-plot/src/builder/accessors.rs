@@ -388,6 +388,17 @@ impl PlotDescription {
         .then_some((positions.values(), logical))
     }
 
+    pub(crate) fn boxplot_spec(&self) -> &crate::spec::BoxplotSpec {
+        &self.payload.boxplot
+    }
+
+    pub(crate) fn boxplot_summary_input(&self) -> Option<&crate::plots::BoxSummary> {
+        match self.payload.input.as_ref() {
+            PlotInput::BoxplotSummary { summary, .. } => Some(summary),
+            _ => None,
+        }
+    }
+
     pub(crate) fn violin_spec(&self) -> &crate::spec::ViolinSpec {
         &self.payload.violin
     }
@@ -1349,6 +1360,10 @@ impl PlotDescription {
                 category: condition,
                 ..
             }
+            | PlotInput::BoxplotSummary {
+                category: condition,
+                ..
+            }
             | PlotInput::Violin {
                 category: condition,
                 ..
@@ -1419,6 +1434,9 @@ impl PlotDescription {
             PlotInput::Waterfall { input } => Some(DataColumn::Numeric(input.numeric())),
             PlotInput::ViolinCurves { profiles, .. } => {
                 Some(DataColumn::Numeric(profiles.coordinate()))
+            }
+            PlotInput::BoxplotSummary { summary, .. } => {
+                Some(DataColumn::Numeric(summary.median()))
             }
             PlotInput::Raincloud { input } => input
                 .samples_input()
@@ -1710,7 +1728,10 @@ impl PlotDescription {
                 }
                 cols
             }
-            PlotInput::ViolinCurves { .. } | PlotInput::Drawing | PlotInput::Table(_) => Vec::new(),
+            PlotInput::BoxplotSummary { .. }
+            | PlotInput::ViolinCurves { .. }
+            | PlotInput::Drawing
+            | PlotInput::Table(_) => Vec::new(),
         };
         columns.extend(self.payload.series.iter().map(DataColumn::Category));
         columns.extend(self.payload.hue.iter().map(DataColumn::Category));
@@ -3084,6 +3105,15 @@ impl PlotDescription {
     }
 
     pub(crate) fn legend_group_values(&self) -> Option<&crate::CategoryValues> {
+        if let Some(summary) = self.boxplot_summary_input() {
+            let idx =
+                crate::plots::violin::curves::series_dim_index(summary.groups().dimensions())?;
+            return summary
+                .groups()
+                .columns()
+                .get(idx)
+                .and_then(|c| c.as_category());
+        }
         if let Some(profiles) = self.violin_curves_input() {
             let idx =
                 crate::plots::violin::curves::series_dim_index(profiles.groups().dimensions())?;
@@ -3103,6 +3133,15 @@ impl PlotDescription {
     pub(crate) fn legend_hue_values(&self) -> Option<&crate::CategoryValues> {
         if let Some(input) = self.raincloud_geometry_input() {
             return input.data.hue.as_ref();
+        }
+        if let Some(summary) = self.boxplot_summary_input() {
+            let idx =
+                crate::plots::violin::curves::series_dim_index(summary.groups().dimensions())?;
+            return summary
+                .groups()
+                .columns()
+                .get(idx)
+                .and_then(|c| c.as_category());
         }
         if let Some(profiles) = self.violin_curves_input() {
             let idx =
@@ -3216,6 +3255,14 @@ impl PlotDescription {
             .or_else(|| {
                 self.raincloud_geometry_input()
                     .and_then(|input| input.data.hue_dimension.as_deref())
+            })
+            .or_else(|| {
+                self.boxplot_summary_input().and_then(|summary| {
+                    let idx = crate::plots::violin::curves::series_dim_index(
+                        summary.groups().dimensions(),
+                    )?;
+                    summary.groups().columns().get(idx).map(AxisValues::name)
+                })
             })
             .or_else(|| {
                 self.violin_curves_input().and_then(|profiles| {

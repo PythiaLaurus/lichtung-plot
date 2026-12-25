@@ -143,7 +143,7 @@ from lengths or a similar upstream plotting signature.
 | HorizontalBar | category, samples | Same sample/estimate distinctions, sample statistics and native sign/reference capabilities. |
 | StackedBar | category, value, series | Required positioned-series values and native sums. |
 | StackedHorizontalBar | category, value, series | Same stack semantics and exact native family. |
-| Boxplot | category, value-or-values | Native samples and positioned-series expansion; explicit columns modes. |
+| Boxplot | category, value-or-values, or supplied `BoxSummary` | Native samples (configurable quartile methods, IQR/theoretical-fence/percentile whiskers, `auto_range`, asymptotic/seeded-bootstrap notches, independent means, outlier classification), positioned-series expansion, explicit columns modes, and supplied `BoxSummary` (`summary`/`summary_from_data` with optional `means`, `notches`, `fences`, `outliers_from_data`). |
 | Violin | category, value-or-values, or supplied `DensityProfiles` | Sampled KDE or supplied curves; sides (`both`/`left`/`right`/`split`), inner marks, `width`/`area`/`count` normalization, orientation, `Positioned` slots, and independent auxiliary domains. |
 | Raincloud | category, value-or-values | Samples/columns; geometry binds complete flat summary/density/point columns. |
 | Regression | x, y | Existing native OLS and RegressionBand policy. |

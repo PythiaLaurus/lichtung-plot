@@ -143,6 +143,7 @@ impl CategoricalBinding {
             {
                 if source.has_facets()
                     && source.raincloud_geometry_input().is_none()
+                    && source.boxplot_summary_input().is_none()
                     && source.violin_curves_input().is_none()
                 {
                     CategoricalDomainSource::DistributionFacetCategories

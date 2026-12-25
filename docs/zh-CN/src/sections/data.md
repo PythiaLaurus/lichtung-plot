@@ -1268,3 +1268,47 @@ supplied = violin(curves=profiles).side("left").inner("stick").normalization("co
 极值（`extrema`）与分位（`quantiles`）各为独立域，可分别绑定或重绑；缺少对应
 真实域而请求相应内标或 `count` 归一时会直接报错。`normalization("area" | "count")`
 按 `profile_scope`（默认 `"panel"`，亦可选 `"group"`、`"plot"` 或 `by=[...]`）比较。
+
+### Boxplot 分位算法、须端、缺口、均值与供值摘要
+
+`Plot::boxplot` 与 `boxplot(...)` 保持既有默认：Type-7 线性分位（`linear`）、
+1.5 IQR 阈内最外观测须（`iqr`）、不画均值、无缺口、统一离群点（`all`）。样本箱
+线图可分别选择 `quartile_method("plotly_linear" | "inclusive" | "exclusive")`、
+`whiskers("theoretical_fences" | ("iqr", k) | ("percentiles", lo, hi))`、零 IQR 时的
+`auto_range(True)`、渐近缺口 `notch("asymptotic")` 或显式带种子的
+`notch("bootstrap", resamples=..., seed=...)`、独立均值 `show_means(True)` 与
+`mean_style("point" | "line")`，以及 `show_fliers(False)` 或分级离群
+`fliers("classified")`（严格区分内部围栏外与达到 3 IQR 外界的远离群，等于内部围栏
+不算越界）。
+
+```python
+from lichtung_plot import boxplot
+from lichtung_plot.plots import BoxSummary
+
+sampled = (
+    boxplot(category=["A"] * 5, value=[0., 1., 2., 3., 100.])
+    .quartile_method("exclusive")
+    .whiskers("theoretical_fences")
+    .notch("asymptotic")
+    .show_means(True)
+    .fliers("classified")
+)
+
+summary = (
+    BoxSummary(["A"], [1.0], [2.0], [3.0], [0.0], [3.0])
+    .fences([-2.0], [6.0])
+    .means([2.2])
+    .notches([1.3], [2.7])
+    .outliers(["A"], [100.0], source_rows=[517])
+)
+supplied = boxplot(summary=summary).show_means(True).fliers("classified")
+```
+
+供值 `BoxSummary` 保留原键、实际 `low`/`high` 须端以及独立的 `fences`、`means`、
+`notches` 与 `outliers`，不从五数倒算均值或重新估计。超出 `[q1, q3]` 的给定缺口
+原样保留而不夹回四分位；缺少对应真实域而请求画均值、缺口、分级离群或原始观测叠加
+时会直接报错。
+
+均值点和均值线都用 `ElementRole.MEAN` 选择。按系列编辑会同时影响多个类别；
+只改其中一个箱体时，可用拾取返回的 `member_key` 选择该类别和系列。
+`outliers(..., source_rows=...)` 为离群点指定独立的行号，配方换源时与离群值一起绑定。

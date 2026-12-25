@@ -1065,7 +1065,7 @@ impl Plot<crate::kind::Any> {
         )?))
     }
 
-    /// Construct a box-and-whisker plot.
+    /// Construct a box-and-whisker plot from raw samples.
     #[must_use]
     pub fn boxplot(
         category: impl Into<AxisValues>,
@@ -1076,6 +1076,13 @@ impl Plot<crate::kind::Any> {
             category: crate::input::Positions::new(category),
             value,
         })
+    }
+
+    /// Construct a box-and-whisker plot from caller-supplied or reused [`crate::plots::BoxSummary`].
+    #[must_use]
+    pub fn boxplot_summary(summary: crate::plots::BoxSummary) -> Plot<crate::kind::Boxplot> {
+        let category = crate::input::Positions::new(summary.groups().columns()[0].clone());
+        Self::new(PlotInput::BoxplotSummary { summary, category })
     }
 
     /// Construct a violin plot from raw samples.

@@ -216,6 +216,10 @@ impl PreparedDistribution {
         self.guide_entries_with_colors(chart, binding, theme, &colors)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches guide entry roles across boxplot, violin, and raincloud families"
+    )]
     pub(crate) fn guide_entries_with_colors(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -235,6 +239,49 @@ impl PreparedDistribution {
         };
         let mut entries = Vec::new();
         crate::data::source::reserve_source(&mut entries, binding.local_len())?;
+        if let Self::Boxplot(prepared) = self {
+            if !prepared.series_keys.is_empty()
+                && prepared.series_keys.len() == prepared.sample.group_levels.len()
+            {
+                let field_name = chart.hue_dimension_key().unwrap_or("series");
+                let field = crate::data::category::RawField::new(field_name)?;
+                for (key, label) in prepared
+                    .series_keys
+                    .iter()
+                    .zip(&prepared.sample.group_levels)
+                {
+                    let color = if colors.index_of_key(key).is_some() {
+                        colors.color_key(key)?
+                    } else {
+                        colors.color(label)?
+                    };
+                    let identity = crate::decorations::legend::GuideEntryIdentity::Category {
+                        field: field.clone(),
+                        value: crate::data::category::RawCategory::from_key(
+                            crate::data::category::shared_text(label)?,
+                            key.clone(),
+                        ),
+                    };
+                    let entry = GuideSourceKey::hue_only(identity)?
+                        .with_role_line(
+                            theme
+                                .marks
+                                .get_strokes()
+                                .get_summaries()
+                                .get_summary()
+                                .backend_style(),
+                            LineRole::SummaryStroke,
+                        )
+                        .with_fill(
+                            theme.marks.get_fills().get_bodies().get_box_body(),
+                            color,
+                            FillRole::BoxBody,
+                        );
+                    entries.push(entry);
+                }
+                return Ok(entries);
+            }
+        }
         if let Self::Violin(prepared) = self {
             if !prepared.series_keys.is_empty()
                 && prepared.series_keys.len() == prepared.sample.group_levels.len()
@@ -380,6 +427,20 @@ pub(crate) fn retained(
         })
 }
 
+/// Resolve the installed summary once per occurrence, shared by the
+/// aggregate marks and the independently indexed outlier points.
+pub(crate) fn picked_summary(
+    context: &crate::spec::PlotMeasureContext<'_, '_>,
+) -> crate::Result<Option<crate::data::DataValue>> {
+    let registered = context.registered;
+    if context.operation.pick_collector.is_none() || !registered.source.primary_present_spec() {
+        return Ok(None);
+    }
+    let owner = crate::orchestrator::science::primary(registered, &registered.scope.panel_path())?;
+    let inputs = registered.source.primary_layer_data(&owner.declaration());
+    crate::data::select_value(&inputs, crate::data::DataRole::Summary.into()).map(Some)
+}
+
 #[derive(Debug)]
 pub(crate) enum Mark {
     Polygon(Vec<Point2D>, FillStyle),
@@ -391,6 +452,7 @@ pub(crate) enum Mark {
 pub(crate) struct DistributionPayload {
     member: Option<crate::elements::MemberKey>,
     aggregate: Option<std::sync::Arc<crate::data::SourceMembers>>,
+    outlier_domain: Option<std::sync::Arc<crate::data::DataDomainInfo>>,
     clip: crate::layout::PixelRect,
     pub(crate) marks: Vec<Mark>,
     mark_tags: Vec<Option<crate::elements::primary_emit::PrimaryMarkTag>>,
@@ -406,6 +468,7 @@ impl DistributionPayload {
             mark_tags: Vec::new(),
             member: None,
             aggregate: None,
+            outlier_domain: None,
             scatter_metas: Vec::new(),
             domain_expansions: [None; 2],
         }
@@ -422,13 +485,63 @@ impl DistributionPayload {
         let first = observations
             .first()
             .ok_or_else(|| Error::Render("missing distribution observation".into()))?;
-        let key = chart
-            .distribution_aggregate_key(first.alpha.slot)
-            .ok_or_else(|| Error::Render("missing distribution category or series".into()))?;
-        self.member = Some(crate::elements::MemberKey::aggregate(key)?);
+        self.aggregate_key(chart, first.alpha.slot)?;
         self.aggregate = sources
             .map(|s| s.shared(observations.iter().map(|o| o.alpha.slot)))
             .transpose()?;
+        Ok(())
+    }
+
+    fn aggregate_key(
+        &mut self,
+        chart: &crate::builder::PlotDescription,
+        slot: usize,
+    ) -> crate::Result<()> {
+        let key = chart
+            .distribution_aggregate_key(slot)
+            .ok_or_else(|| Error::Render("missing distribution category or series".into()))?;
+        self.member = Some(crate::elements::MemberKey::aggregate(key)?);
+        Ok(())
+    }
+
+    pub(crate) fn supplied_aggregate(
+        &mut self,
+        chart: &crate::builder::PlotDescription,
+        slot: usize,
+        input: Option<&crate::data::DataValue>,
+    ) -> crate::Result<()> {
+        self.aggregate_key(chart, slot)?;
+        if let Some(value) = input {
+            let domain = value
+                .info()
+                .domains()
+                .first()
+                .ok_or_else(|| Error::Render("missing box summary domain".into()))?;
+            self.aggregate = Some(crate::data::source::source_arc(
+                crate::data::SourceMembers::from_domains(&[domain], [slot])?,
+            )?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn outlier_domain(
+        &mut self,
+        domain: &crate::data::DataDomainInfo,
+    ) -> crate::Result<()> {
+        self.outlier_domain = Some(crate::data::source::source_arc(domain.clone())?);
+        Ok(())
+    }
+
+    pub(crate) fn aggregate_point(
+        &mut self,
+        point: Point2D,
+        style: PointStyle,
+        tag: crate::elements::primary_emit::PrimaryMarkTag,
+    ) -> crate::Result<()> {
+        crate::data::source::reserve_source(&mut self.marks, 1)?;
+        self.marks.push(Mark::Scatter(vec![point], style));
+        self.mark_tags.push(Some(self.attach_group(tag)));
+        self.scatter_metas.push(None);
         Ok(())
     }
 
@@ -505,7 +618,11 @@ impl DistributionPayload {
         crate::data::source::reserve_source(&mut self.marks, batches.len())?;
         for ((pts, st), meta) in batches.into_iter().zip(metas) {
             self.marks.push(Mark::Scatter(pts, st));
-            self.mark_tags.push(Some(base_tag.clone()));
+            let mut tag = base_tag.clone();
+            if tag.role == crate::elements::ElementRole::Outlier {
+                tag.point_domain.clone_from(&self.outlier_domain);
+            }
+            self.mark_tags.push(Some(tag));
             self.scatter_metas.push(Some(meta));
         }
         Ok(())

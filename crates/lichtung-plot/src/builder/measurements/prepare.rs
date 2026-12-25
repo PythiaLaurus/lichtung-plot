@@ -1002,6 +1002,7 @@ impl PlotDescription {
                 || matches!(
                     self.input_ref(),
                     PlotInput::Boxplot { .. }
+                        | PlotInput::BoxplotSummary { .. }
                         | PlotInput::Raincloud { .. }
                         | PlotInput::Violin { .. }
                         | PlotInput::ViolinCurves { .. }
@@ -1510,6 +1511,7 @@ impl PlotInput {
             | Self::DensityCurve { .. }
             | Self::Ecdf { .. }
             | Self::Boxplot { .. }
+            | Self::BoxplotSummary { .. }
             | Self::Violin { .. }
             | Self::ViolinCurves { .. } => {}
             Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {

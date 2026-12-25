@@ -400,6 +400,206 @@ fn violin_group_keys(
     Ok(crate::data::GroupKeys::new(dims, cols)?)
 }
 
+impl<'source> PlotAdapter<'source, kind::Boxplot> {
+    /// Construct a boxplot from caller-supplied or reused [`crate::plots::BoxSummary`].
+    #[must_use]
+    pub fn summary(summary: crate::plots::BoxSummary) -> Self {
+        Self::bound(Plot::boxplot_summary(summary), None, None, None)
+    }
+
+    /// Construct a boxplot from supplied summary columns in a matrix/table source.
+    pub fn summary_from_data(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        q1: impl NumericInput,
+        median: impl NumericInput,
+        q3: impl NumericInput,
+        low: impl NumericInput,
+        high: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::bind_summary(
+            context(source)?,
+            category,
+            None::<crate::CategoryValues>,
+            q1,
+            median,
+            q3,
+            low,
+            high,
+        )
+    }
+
+    /// Construct a grouped boxplot from supplied summary columns including a series column.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors grouped BoxSummary required columns"
+    )]
+    pub fn summary_with_series_from_data(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        series: impl CategoryInput,
+        q1: impl NumericInput,
+        median: impl NumericInput,
+        q3: impl NumericInput,
+        low: impl NumericInput,
+        high: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::bind_summary(
+            context(source)?,
+            category,
+            Some(series),
+            q1,
+            median,
+            q3,
+            low,
+            high,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "binds required BoxSummary columns in one capture pass"
+    )]
+    fn bind_summary(
+        source: Context<'source>,
+        category: impl AxisInput,
+        series: Option<impl CategoryInput>,
+        q1: impl NumericInput,
+        median: impl NumericInput,
+        q3: impl NumericInput,
+        low: impl NumericInput,
+        high: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let ser = series
+            .map(|s| capture.bind(s, 1, |input, src| input.bind_category(src, "series")))
+            .transpose()?;
+        let q1 = capture.bind(q1, 1, |input, s| input.bind_numeric(s, "q1"))?;
+        let median = capture.bind(median, 1, |input, s| input.bind_numeric(s, "median"))?;
+        let q3 = capture.bind(q3, 1, |input, s| input.bind_numeric(s, "q3"))?;
+        let low = capture.bind(low, 1, |input, s| input.bind_numeric(s, "low"))?;
+        let high = capture.bind(high, 1, |input, s| input.bind_numeric(s, "high"))?;
+        let source_ref = capture.reference();
+        let keys = violin_group_keys(cat, ser)?;
+        let summary = crate::plots::BoxSummary::from_groups(keys, q1, median, q3, low, high)?;
+        Ok(Self::bound(
+            Plot::boxplot_summary(summary),
+            source,
+            None,
+            source_ref,
+        ))
+    }
+
+    /// Attach or replace theoretical fences aligned to the supplied summary group domain.
+    pub fn fences(
+        mut self,
+        lower: impl NumericInput,
+        upper: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(self.source.as_deref());
+        let lo = capture.bind(lower, 1, |input, s| input.bind_numeric(s, "lower_fence"))?;
+        let hi = capture.bind(upper, 1, |input, s| input.bind_numeric(s, "upper_fence"))?;
+        let updated = self
+            .plot
+            .get_summary()
+            .ok_or_else(|| {
+                crate::Error::Data("boxplot: fences requires a supplied-summary boxplot".into())
+            })?
+            .fences(lo, hi)?;
+        self.plot = self.plot.with_summary(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace group means aligned to the supplied summary group domain.
+    pub fn means(mut self, mean: impl NumericInput) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(self.source.as_deref());
+        let m = capture.bind(mean, 1, |input, s| input.bind_numeric(s, "mean"))?;
+        let updated = self
+            .plot
+            .get_summary()
+            .ok_or_else(|| {
+                crate::Error::Data("boxplot: means requires a supplied-summary boxplot".into())
+            })?
+            .means(m)?;
+        self.plot = self.plot.with_summary(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace median notch bounds aligned to the supplied summary group domain.
+    pub fn notches(
+        mut self,
+        lower: impl NumericInput,
+        upper: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(self.source.as_deref());
+        let lo = capture.bind(lower, 1, |input, s| input.bind_numeric(s, "notch_lower"))?;
+        let hi = capture.bind(upper, 1, |input, s| input.bind_numeric(s, "notch_upper"))?;
+        let updated = self
+            .plot
+            .get_summary()
+            .ok_or_else(|| {
+                crate::Error::Data("boxplot: notches requires a supplied-summary boxplot".into())
+            })?
+            .notches(lo, hi)?;
+        self.plot = self.plot.with_summary(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent outlier observations from an auxiliary source.
+    pub fn outliers_from_data(
+        mut self,
+        source: impl ArraySource,
+        category: impl AxisInput,
+        value: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        source.validate()?;
+        let capture = Capture::new(Some(&source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let updated = self
+            .plot
+            .get_summary()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "boxplot: outliers_from_data requires a supplied-summary boxplot".into(),
+                )
+            })?
+            .outliers(keys, val)?;
+        self.plot = self.plot.with_summary(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent outlier observations (with series) from an auxiliary source.
+    pub fn outliers_with_series_from_data(
+        mut self,
+        source: impl ArraySource,
+        category: impl AxisInput,
+        series: impl CategoryInput,
+        value: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        source.validate()?;
+        let capture = Capture::new(Some(&source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let ser = capture.bind(series, 1, |input, s| input.bind_category(s, "series"))?;
+        let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
+        let keys = violin_group_keys(cat, Some(ser))?;
+        let updated = self
+            .plot
+            .get_summary()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "boxplot: outliers_with_series_from_data requires a supplied-summary boxplot"
+                        .into(),
+                )
+            })?
+            .outliers(keys, val)?;
+        self.plot = self.plot.with_summary(updated)?;
+        Ok(self)
+    }
+}
+
 impl<'source> PlotAdapter<'source, kind::Violin> {
     /// Construct a violin plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
     #[must_use]
