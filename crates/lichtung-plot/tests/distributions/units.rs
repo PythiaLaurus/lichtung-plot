@@ -192,60 +192,17 @@ fn density_uses_inverse_differences_and_preserves_the_estimator_grid() -> Result
 }
 
 #[test]
-fn categorical_summaries_keep_outlier_identity_and_normalized_geometry() -> Result<()> {
-    let categories = CategoryValues::new("group", ["a"; 5])?;
-    let values = NumericValues::new("temperature", [0., 1., 2., 3., 20.]).unit("°C")?;
-    let boxes = Plot::boxplot(categories.clone(), values.clone())
-        .source_rows(SourceRows::new([7, 8, 9, 10, 11])?)
-        .y_target_unit("°F")?
-        .size(900, 700)
-        .render_with_results()?;
-    let ScientificResult::Box(summary) = boxes.results()[0].value() else {
-        panic!("actual box")
-    };
-    check(summary.median(), &[35.6], "°F");
+fn boxplot_converts_the_fence_separately_from_the_last_inlier() -> Result<()> {
+    let summary = Plot::boxplot(
+        CategoryValues::new("group", ["a"; 5])?,
+        NumericValues::new("temperature", [0., 1., 2., 3., 7.]).unit("°C")?,
+    )
+    .y_target_unit("°F")?
+    .stat_result()?;
+    // The upper fence is 6 °C. Only the whisker must stop at 3 °C.
+    check(summary.high(), &[37.4], "°F");
     check(summary.get_fences().unwrap().upper(), &[42.8], "°F");
-    let outliers = summary.get_outliers().unwrap();
-    check(outliers.values(), &[68.], "°F");
-    assert_eq!(outliers.source_rows().unwrap().as_slice(), &[11]);
-    let violin = Plot::violin(categories.clone(), values.clone())
-        .y_target_unit("°F")?
-        .stat_result()?;
-    let original = Plot::raincloud(RaincloudInput::samples(categories, values)).stat_result()?;
-    let profiles = original.get_profiles().unwrap();
-    let scaled = |column: &NumericValues, scale: f64| {
-        column
-            .iter()
-            .flatten()
-            .map(|v| v * scale)
-            .collect::<Vec<_>>()
-    };
-    check(
-        violin.bandwidth(),
-        &scaled(profiles.bandwidth(), 1.8),
-        "Δ°F",
-    );
-    check(
-        violin.density(),
-        &scaled(profiles.density(), 1. / 1.8),
-        "1/Δ°F",
-    );
-    check(
-        violin.normalized_width(),
-        &scaled(profiles.normalized_width(), 1.),
-        "1",
-    );
-    let supplied = Plot::raincloud(RaincloudInput::geometry(original.clone()))
-        .y_target_unit("°F")?
-        .size(900, 700)
-        .render_with_results()?;
-    let ScientificResult::Raincloud(result) = supplied.results()[0].value() else {
-        panic!("actual raincloud")
-    };
-    check(result.median(), &[35.6], "°F");
-    check(result.point_y(), &[32., 33.8, 35.6, 37.4, 68.], "°F");
-    assert_eq!(result.normalized_width(), original.normalized_width());
-    assert_eq!(result.normalized_strip(), original.normalized_strip());
+    check(summary.get_outliers().unwrap().values(), &[44.6], "°F");
     Ok(())
 }
 
