@@ -55,6 +55,19 @@ impl<T, const D: usize> NdArray<T, D> {
         &self.source
     }
 
+    /// Attach a captured source description matching this array's logical shape.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_source(mut self, source: DataSourceInfo) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// Whether any logical slot is null.
+    pub(crate) fn has_nulls(&self) -> bool {
+        self.values.iter().any(Option::is_none)
+    }
+
     /// Original logical shape.
     pub const fn shape(&self) -> [usize; D] {
         self.shape

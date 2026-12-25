@@ -657,6 +657,51 @@ impl PickCollector {
         }
     }
 
+    pub(crate) fn merge_owner_source_members(
+        &mut self,
+        owner_id: u32,
+        extra: &crate::data::SourceMembers,
+    ) {
+        let Some(PickOwner::Element(el)) = self.owners.get_mut(owner_id as usize) else {
+            return;
+        };
+        match &el.source_members {
+            None => {
+                el.source_members = Some(extra.clone());
+            }
+            Some(existing) => {
+                let same = existing.entries().len() == extra.entries().len()
+                    && existing
+                        .entries()
+                        .iter()
+                        .zip(extra.entries())
+                        .all(|(a, b)| {
+                            a.source() == b.source()
+                                && match (a.members(), b.members()) {
+                                    (Some(am), Some(bm)) => {
+                                        am.len() == bm.len()
+                                            && am.iter().zip(bm).all(|(x, y)| {
+                                                x.address() == y.address()
+                                                    && x.key() == y.key()
+                                                    && x.row_id() == y.row_id()
+                                            })
+                                    }
+                                    (None, None) => true,
+                                    _ => false,
+                                }
+                        });
+                if !same {
+                    if let Ok(Some(merged)) = crate::data::SourceMembers::concatenate(&[
+                        Some(existing.clone()),
+                        Some(extra.clone()),
+                    ]) {
+                        el.source_members = Some(merged);
+                    }
+                }
+            }
+        }
+    }
+
     pub(crate) fn set_scene(&mut self, scene: PickScene) {
         self.scene = Some(scene);
     }

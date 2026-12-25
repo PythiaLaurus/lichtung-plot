@@ -80,7 +80,7 @@ mod facet_grid;
 pub(crate) mod group_key;
 mod identity;
 mod integer;
-mod interval_bands;
+pub(crate) mod interval_bands;
 mod key;
 mod labels;
 pub use labels::{IntoLabelValues, LabelValues, TextValues};

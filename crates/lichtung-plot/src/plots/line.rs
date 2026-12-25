@@ -58,6 +58,7 @@ struct ConnectionPiece {
 
 #[derive(Debug)]
 struct LineLevelTrack {
+    level_index: usize,
     level: f64,
     /// Aligned with sorted `group.points`; `None` denotes a missing interval at that point.
     bounds: Vec<Option<(f64, f64)>>,
@@ -1270,6 +1271,7 @@ impl PreparedLine {
                         track_bounds.push(bands.bounds_at(li, point.alpha.slot).flatten());
                     }
                     level_tracks.push(LineLevelTrack {
+                        level_index: li,
                         level,
                         bounds: track_bounds,
                     });
@@ -1634,13 +1636,40 @@ fn project(
                 &root_panel,
             );
             let primary_inputs = chart.primary_layer_data(&primary_owner.declaration());
-            let input_refs: Vec<&crate::data::DataValue> = primary_inputs.iter().collect();
+            let obs_inputs: Vec<&crate::data::DataValue> = primary_inputs
+                .iter()
+                .filter(|v| {
+                    matches!(
+                        v.info().role(),
+                        Some(
+                            crate::data::DataRole::X
+                                | crate::data::DataRole::Group
+                                | crate::data::DataRole::Hue
+                                | crate::data::DataRole::Series
+                                | crate::data::DataRole::FacetRow
+                                | crate::data::DataRole::FacetColumn
+                                | crate::data::DataRole::FacetWrap
+                        )
+                    )
+                })
+                .collect();
+            let intervals_dv = primary_inputs
+                .iter()
+                .find(|v| v.info().role() == Some(crate::data::DataRole::Intervals))
+                .ok_or_else(|| {
+                    Error::Render("line: missing DataRole::Intervals for band_levels".into())
+                })?;
+            let bands = chart
+                .line_band_levels()
+                .ok_or_else(|| Error::Render("line: missing prepared IntervalBands".into()))?;
             for track in &group.level_tracks {
                 let mut mk =
                     crate::elements::MemberKey::level(crate::data::RawKey::Float(track.level))?;
                 if let Some(gk) = group_key {
                     mk = mk.group(gk.clone());
                 }
+                let mut track_polygons: Vec<Vec<Point2D>> = Vec::new();
+                let mut drawn_slots: Vec<usize> = Vec::new();
                 let mut run_start = 0;
                 while run_start < group.points.len() {
                     if track.bounds[run_start].is_none() || in_break(&group.points[run_start]) {
@@ -1666,31 +1695,45 @@ fn project(
                             let (lo, _) = track.bounds[i].expect("present run bound");
                             logical_poly.push(axis_order.pair([predictor(&group.points[i]), lo]));
                         }
-                        let run_slots: Vec<usize> = (run_start..run_end)
-                            .map(|i| group.points[i].alpha.slot)
-                            .collect();
-                        let run_members =
-                            crate::data::SourceMembers::from_slots(&input_refs, run_slots)
-                                .ok()
-                                .map(std::sync::Arc::new);
-                        for piece in crate::plots::summary_line::visible_faces(
+                        let pieces = crate::plots::summary_line::visible_faces(
                             logical_poly,
                             &layout.projection,
-                        )? {
-                            let projected = crate::data::source::collect_source(
-                                piece.into_iter().map(|[px, py]| Ok(project(px, py))),
-                            )?;
-                            crate::data::source::reserve_source(&mut payload.marks, 1)?;
-                            payload.marks.push(LineMark::Ribbon {
-                                polygon: projected,
-                                style: fill.clone(),
-                                group_key: group_key.clone(),
-                                member_key: Some(mk.clone()),
-                                members: run_members.clone(),
-                            });
+                        )?;
+                        if !pieces.is_empty() {
+                            for i in run_start..run_end {
+                                crate::data::source::reserve_source(&mut drawn_slots, 1)?;
+                                drawn_slots.push(group.points[i].alpha.slot);
+                            }
+                            for piece in pieces {
+                                let projected = crate::data::source::collect_source(
+                                    piece.into_iter().map(|[px, py]| Ok(project(px, py))),
+                                )?;
+                                crate::data::source::reserve_source(&mut track_polygons, 1)?;
+                                track_polygons.push(projected);
+                            }
                         }
                     }
                     run_start = run_end;
+                }
+                if !track_polygons.is_empty() {
+                    let merged_members =
+                        std::sync::Arc::new(crate::data::SourceMembers::for_interval_level(
+                            &obs_inputs,
+                            intervals_dv,
+                            bands,
+                            track.level_index,
+                            &drawn_slots,
+                        )?);
+                    for polygon in track_polygons {
+                        crate::data::source::reserve_source(&mut payload.marks, 1)?;
+                        payload.marks.push(LineMark::Ribbon {
+                            polygon,
+                            style: fill.clone(),
+                            group_key: group_key.clone(),
+                            member_key: Some(mk.clone()),
+                            members: Some(std::sync::Arc::clone(&merged_members)),
+                        });
+                    }
                 }
             }
         } else if chart.kind() == PlotKind::Line

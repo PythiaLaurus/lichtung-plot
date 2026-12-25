@@ -543,8 +543,19 @@ impl PlotAdapter<'_, kind::Line> {
             crate::data::DataPayload::Numeric(v) => v.len(),
             _ => 0,
         };
-        let group_val = self.plot.data(DataRole::Group).ok();
-        let expected_keys = 1 + usize::from(group_val.is_some());
+        let mut key_values = vec![x_val];
+        for role in [
+            DataRole::Group,
+            DataRole::Hue,
+            DataRole::FacetRow,
+            DataRole::FacetColumn,
+            DataRole::FacetWrap,
+        ] {
+            if let Ok(val) = self.plot.data(role) {
+                key_values.push(val);
+            }
+        }
+        let expected_keys = key_values.len();
         if key_cols.len() != expected_keys {
             return Err(binding(
                 "band_levels_long",
@@ -556,9 +567,9 @@ impl PlotAdapter<'_, kind::Line> {
         }
         let mut center_index: HashMap<Vec<String>, usize> = HashMap::new();
         for i in 0..n {
-            let mut key = vec![data_value_key_at(&x_val, i)?];
-            if let Some(g) = &group_val {
-                key.push(data_value_key_at(g, i)?);
+            let mut key = Vec::with_capacity(expected_keys);
+            for kv in &key_values {
+                key.push(data_value_key_at(kv, i)?);
             }
             if center_index.insert(key.clone(), i).is_some() {
                 return Err(binding(
@@ -815,7 +826,7 @@ fn long_table_to_interval_bands(
     for &kc in key_cols {
         bound_keys.push(capture.bind(kc, 1, |i, s| i.bind_axis(s, "key"))?);
     }
-    let mut levels: Vec<f64> = Vec::new();
+    let mut first_level_rows: Vec<usize> = Vec::new();
     let mut level_pos: HashMap<u64, usize> = HashMap::new();
     for r in 0..m {
         let Some(p) = level_vals.get(r).flatten() else {
@@ -832,19 +843,21 @@ fn long_table_to_interval_bands(
         }
         let bits = p.to_bits();
         if let std::collections::hash_map::Entry::Vacant(e) = level_pos.entry(bits) {
-            e.insert(levels.len());
-            levels.push(p);
+            e.insert(first_level_rows.len());
+            first_level_rows.push(r);
         }
     }
-    let k = levels.len();
+    let k = first_level_rows.len();
     if k == 0 {
         return Err(binding(
             "interval_bands_long",
             "long-form interval table is empty",
         ));
     }
+    let levels = level_vals.select(&first_level_rows)?;
     let mut lo_flat: Vec<Option<f64>> = vec![None; k * n];
     let mut hi_flat: Vec<Option<f64>> = vec![None; k * n];
+    let mut row_map_flat: Vec<Option<usize>> = vec![None; k * n];
     let mut seen_cells: HashSet<(usize, usize)> = HashSet::new();
     for r in 0..m {
         let p = level_vals.get(r).flatten().expect("validated level");
@@ -867,13 +880,13 @@ fn long_table_to_interval_bands(
         }
         lo_flat[li * n + obs] = lower_vals.get(r).flatten();
         hi_flat[li * n + obs] = upper_vals.get(r).flatten();
+        row_map_flat[li * n + obs] = Some(r);
     }
     let lower = crate::data::NdArray::nullable([k, n], lo_flat)?;
     let upper = crate::data::NdArray::nullable([k, n], hi_flat)?;
-    Ok(crate::data::IntervalBands::new(
-        NumericValues::new("levels", levels),
-        lower,
-        upper,
+    let row_map = crate::data::NdArray::nullable([k, n], row_map_flat)?;
+    Ok(crate::data::IntervalBands::from_long_table(
+        levels, lower, upper, bound_keys, level_vals, lower_vals, upper_vals, row_map,
     )?)
 }
 

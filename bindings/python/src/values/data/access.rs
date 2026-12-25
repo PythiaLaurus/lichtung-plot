@@ -2446,6 +2446,13 @@ impl PyDataValue {
                 .into_any()
                 .unbind());
         }
+        if let DataPayload::IntervalBands(bands) = self.native.value() {
+            let (li, obs) = interval_bands_index(at, bands)?;
+            return match bands.bounds_at(li, obs).flatten() {
+                Some((lo, hi)) => Ok((lo, hi).into_pyobject(at.py())?.into_any().unbind()),
+                None => Ok(at.py().None()),
+            };
+        }
         let object = if matches!(self.native.value(), DataPayload::Array(_)) {
             self.value(at.py())?
         } else {
@@ -2464,6 +2471,10 @@ impl PyDataValue {
         if let DataPayload::Measures(values) = self.native.value() {
             index(at, values.len())?;
             return Ok(true);
+        }
+        if let DataPayload::IntervalBands(bands) = self.native.value() {
+            let (li, obs) = interval_bands_index(at, bands)?;
+            return Ok(bands.is_valid(li, obs).unwrap_or(false));
         }
         let object = if matches!(self.native.value(), DataPayload::Array(_)) {
             self.value(at.py())?
@@ -2523,6 +2534,36 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyIntervalBands>()
 }
 
+fn interval_bands_index(
+    at: &Bound<'_, PyAny>,
+    bands: &data::IntervalBands,
+) -> PyResult<(usize, usize)> {
+    let shape = [bands.level_count(), bands.len()];
+    let mut coords = Vec::with_capacity(2);
+    if let Ok(tuple) = at.cast::<PyTuple>() {
+        for item in tuple.iter() {
+            coords.push(item);
+        }
+    } else if let Ok(iter) = at.try_iter() {
+        for item in iter {
+            coords.push(item?);
+        }
+    } else {
+        return Err(pyo3::exceptions::PyIndexError::new_err(
+            "IntervalBands indexing requires a (level_index, observation) pair",
+        ));
+    }
+    if coords.len() != 2 {
+        return Err(pyo3::exceptions::PyIndexError::new_err(format!(
+            "IntervalBands requires 2 indices, got {}",
+            coords.len()
+        )));
+    }
+    let li = index(&coords[0], shape[0])?;
+    let obs = index(&coords[1], shape[1])?;
+    Ok((li, obs))
+}
+
 fn extract_2d_nullable_f64(
     value: &Bound<'_, PyAny>,
     role: &str,
@@ -2580,6 +2621,11 @@ pub(crate) fn extract_levels_numeric(
 ) -> PyResult<lichtung_plot::NumericValues> {
     if let Ok(nv) = value.extract::<PyRef<'_, PyNumericValues>>() {
         return Ok(nv.native.clone());
+    }
+    if crate::input::instance(value, "polars", "Series")?
+        || crate::input::instance(value, "numpy", "ndarray")?
+    {
+        return crate::input::direct_numeric(value, "levels", "levels");
     }
     let iter = value
         .try_iter()

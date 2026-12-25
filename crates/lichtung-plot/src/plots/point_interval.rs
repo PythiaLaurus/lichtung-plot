@@ -10,6 +10,7 @@ use crate::spec::{CategoryOrder, ValueSort};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LevelInterval {
+    pub(crate) level_index: usize,
     pub(crate) level: f64,
     pub(crate) lower: f64,
     pub(crate) upper: f64,
@@ -123,6 +124,7 @@ pub(crate) fn prepare(
                         }
                         crate::data::source::reserve_source(&mut row_levels, 1)?;
                         row_levels.push(LevelInterval {
+                            level_index: li,
                             level: p,
                             lower,
                             upper,
@@ -152,6 +154,17 @@ pub(crate) fn prepare(
                         "point_interval: source row {source_row} must satisfy lower <= estimate <= upper; got {lower} <= {} <= {upper}",
                         tuple.estimate
                     ).into()));
+                }
+            }
+        } else if let (Some(bands), Some(levels)) = (level_bands, level_values.as_ref()) {
+            for (li, &p) in levels.iter().enumerate() {
+                if bands.bounds_at(li, slot).flatten().is_some() {
+                    return Err(Error::Data(
+                        format!(
+                            "point_interval: EstimateStatus::NotEstimable requires all interval levels to be null at source row {source_row} (level {p} is present)"
+                        )
+                        .into(),
+                    ));
                 }
             }
         }

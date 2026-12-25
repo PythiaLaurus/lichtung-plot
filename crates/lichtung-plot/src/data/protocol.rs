@@ -65,6 +65,10 @@ pub(crate) enum DomainSlot {
     RaincloudSummary,
     RaincloudDensity,
     RaincloudPoints,
+    IntervalLevels,
+    IntervalCells,
+    IntervalWide,
+    IntervalRecords,
     Cells(DataRole),
     Alpha(DataRole),
     Variable(DataRole, usize),
@@ -446,6 +450,64 @@ impl DataComponentInfo {
         );
         info.unit = values.get_unit().cloned().map(Arc::new);
         info
+    }
+
+    pub(crate) fn wide_bound(
+        path: Vec<ComponentPathPart>,
+        name: &str,
+        field: Option<&RawKey>,
+        source: &VectorSource,
+        length: usize,
+        has_nulls: bool,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        let mut info = Self::vector(
+            path,
+            Some(name),
+            DataValueType::Numeric,
+            source,
+            field,
+            length,
+            true,
+            has_nulls,
+        );
+        info.unit = unit.cloned().map(Arc::new);
+        info
+    }
+
+    pub(crate) fn ndarray_2d(
+        path: Vec<ComponentPathPart>,
+        name: Option<&str>,
+        array: &super::NdArray<f64, 2>,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        let shape = array.shape();
+        let has_nulls = array.has_nulls();
+        let source = VectorSource::new(array.get_source().clone())
+            .with_original_validity(array.len(), has_nulls, |slot| {
+                shape[1] != 0
+                    && array
+                        .is_valid([slot / shape[1], slot % shape[1]])
+                        .unwrap_or(false)
+            })
+            .expect("bounded array validity");
+        Self {
+            path: path.into(),
+            name: name.map(str::to_owned),
+            value_type: DataValueType::Array,
+            array_type: Some(array.array_type()),
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from(shape),
+            nullable: true,
+            has_nulls,
+            unit: unit.cloned().map(Arc::new),
+            relation: Some(SourceRelation {
+                source,
+                field: None,
+                length: array.len(),
+            }),
+        }
     }
 
     pub(crate) fn text_values(values: &super::TextValues) -> Self {
@@ -1517,6 +1579,18 @@ impl MemberAccumulator {
         self.append_components(domain, slot, domain.components().iter())
     }
 
+    fn append_address(&mut self, domain: &DataDomainInfo, address: &MemberAddress) -> Result<()> {
+        let slot = domain.resolve(address)?;
+        for component in domain.components() {
+            crate::operation::check()?;
+            let Some(entry) = component.origin(domain, slot) else {
+                continue;
+            };
+            self.append_entry(&entry)?;
+        }
+        Ok(())
+    }
+
     fn append_components<'a>(
         &mut self,
         domain: &DataDomainInfo,
@@ -1804,6 +1878,122 @@ impl SourceMembers {
             accumulator.append_components(domain, slot, std::iter::once(component))?;
         }
         accumulator.finish()
+    }
+
+    /// Build exact contributing [`SourceMembers`] for one probability level
+    /// (`level_index`) and its actual present observation slots (`obs_slots`).
+    ///
+    /// Includes only the observation-side inputs selected in `obs_inputs`,
+    /// this level's probability entry (`levels[level_index]`), and this level's
+    /// actual `lower`/`upper` bounds (whether 2D matrix cells, wide per-level
+    /// columns, or keyed long-table source rows). Never assumes `k == n` and
+    /// never swallows provenance errors.
+    pub(crate) fn for_interval_level(
+        obs_inputs: &[&DataValue],
+        intervals_value: &DataValue,
+        bands: &super::IntervalBands,
+        level_index: usize,
+        obs_slots: &[usize],
+    ) -> Result<Self> {
+        use super::interval_bands::IntervalBandsProvenance;
+
+        if level_index >= bands.level_count() {
+            return Err(Error::Render(
+                format!(
+                    "interval_level_members: level index {level_index} out of bounds for {} levels",
+                    bands.level_count()
+                )
+                .into(),
+            ));
+        }
+        let domains = intervals_value.info().domains();
+        if domains.len() < 2 {
+            return Err(Error::Render(
+                "interval_level_members: DataRole::Intervals must carry separate levels and bounds domains"
+                    .into(),
+            ));
+        }
+        let levels_domain = &domains[0];
+        let bounds_domain = &domains[1];
+
+        let mut parts: Vec<Option<Self>> = Vec::new();
+        if !obs_inputs.is_empty() && !obs_slots.is_empty() {
+            parts.push(Some(Self::from_slots(
+                obs_inputs,
+                obs_slots.iter().copied(),
+            )?));
+        }
+        match bands.provenance() {
+            IntervalBandsProvenance::Matrix => {
+                parts.push(Some(Self::from_domains(&[levels_domain], [level_index])?));
+                let mut accumulator = MemberAccumulator::default();
+                for (index, &obs) in obs_slots.iter().enumerate() {
+                    if index.is_multiple_of(1024) {
+                        crate::operation::checkpoint()?;
+                    }
+                    accumulator.begin_observation();
+                    accumulator.append_address(
+                        bounds_domain,
+                        &MemberAddress::Index(vec![level_index, obs]),
+                    )?;
+                }
+                parts.push(Some(accumulator.finish()?));
+            }
+            IntervalBandsProvenance::Wide(_) => {
+                parts.push(Some(Self::from_domains(&[levels_domain], [level_index])?));
+                let comps = bounds_domain.components();
+                let lo_comp = comps.get(2 * level_index).ok_or_else(|| {
+                    Error::Render(
+                        format!(
+                            "interval_level_members: missing wide lower component for level index {level_index}"
+                        )
+                        .into(),
+                    )
+                })?;
+                let hi_comp = comps.get(2 * level_index + 1).ok_or_else(|| {
+                    Error::Render(
+                        format!(
+                            "interval_level_members: missing wide upper component for level index {level_index}"
+                        )
+                        .into(),
+                    )
+                })?;
+                parts.push(Some(Self::from_component_slots(
+                    bounds_domain,
+                    lo_comp,
+                    obs_slots.iter().copied(),
+                )?));
+                parts.push(Some(Self::from_component_slots(
+                    bounds_domain,
+                    hi_comp,
+                    obs_slots.iter().copied(),
+                )?));
+            }
+            IntervalBandsProvenance::Long(long) => {
+                let mut long_rows = Vec::new();
+                super::source::reserve_source(&mut long_rows, obs_slots.len())?;
+                for &obs in obs_slots {
+                    let row = long
+                        .row_map
+                        .get([level_index, obs])
+                        .flatten()
+                        .copied()
+                        .ok_or_else(|| {
+                            Error::Render(
+                                format!(
+                                    "interval_level_members: missing long-table source row for level index {level_index}, observation {obs}"
+                                )
+                                .into(),
+                            )
+                        })?;
+                    long_rows.push(row);
+                }
+                parts.push(Some(Self::from_domains(&[bounds_domain], long_rows)?));
+            }
+        }
+        Self::concatenate(&parts)?.ok_or_else(|| {
+            Error::Render("interval_level_members: incomplete source relation".into())
+        })
     }
 
     pub(crate) fn prefixes(value: &DataValue, slots: &[usize]) -> Result<Vec<Self>> {

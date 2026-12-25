@@ -4,8 +4,44 @@ use std::collections::HashSet;
 
 use super::arrays::NdArray;
 use super::binding::VectorSource;
+use super::{AxisValues, RawKey};
 use crate::units::{Equivalency, IntoUnit, Unit};
 use crate::{Error, NumericValues, Result};
+
+/// Captured source provenance of [`IntervalBands`], preserving original
+/// matrix, wide-column, or keyed long-table identity without duplicating values.
+#[derive(Debug, Clone)]
+pub(crate) enum IntervalBandsProvenance {
+    /// Direct or 2D array `[k, n]` endpoint matrices paired with `[k]` levels.
+    Matrix,
+    /// Aligned wide per-level lower/upper columns (`from_level_columns`).
+    Wide(Vec<WideLevelColumns>),
+    /// Keyed long-form table joined onto observations (`from_long_table`),
+    /// preserving the original `m`-row table columns and nullable `[k, n]`
+    /// source-row map (absent `(level, observation)` stays `None`).
+    Long(Box<LongTableProvenance>),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WideLevelColumns {
+    pub(crate) lower_name: String,
+    pub(crate) lower_field: Option<RawKey>,
+    pub(crate) lower_source: VectorSource,
+    pub(crate) lower_has_nulls: bool,
+    pub(crate) upper_name: String,
+    pub(crate) upper_field: Option<RawKey>,
+    pub(crate) upper_source: VectorSource,
+    pub(crate) upper_has_nulls: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LongTableProvenance {
+    pub(crate) key_columns: Vec<AxisValues>,
+    pub(crate) level_column: NumericValues,
+    pub(crate) lower_column: NumericValues,
+    pub(crate) upper_column: NumericValues,
+    pub(crate) row_map: NdArray<usize, 2>,
+}
 
 /// Supplied multi-level interval bounds for an ordered or categorical series.
 ///
@@ -20,10 +56,7 @@ pub struct IntervalBands {
     lower: NdArray<f64, 2>,
     upper: NdArray<f64, 2>,
     unit: Option<Unit>,
-    /// Optional per-level `(lower_name, lower_source, upper_name, upper_source)`
-    /// captured when constructed from named/adapter columns so recipes can
-    /// preserve original source bindings without duplicating values.
-    source_columns: Option<Vec<(String, VectorSource, String, VectorSource)>>,
+    provenance: IntervalBandsProvenance,
 }
 
 impl PartialEq for IntervalBands {
@@ -158,7 +191,7 @@ impl IntervalBands {
             lower,
             upper,
             unit: None,
-            source_columns: None,
+            provenance: IntervalBandsProvenance::Matrix,
         })
     }
 
@@ -217,7 +250,6 @@ impl IntervalBands {
                 }
             }
         }
-        // If any column has a unit, ensure all columns carry a compatible unit or none.
         if let Some(ref u) = common_unit {
             for col in lowers.iter().chain(uppers.iter()) {
                 if col.get_unit().is_none() {
@@ -248,18 +280,123 @@ impl IntervalBands {
         let upper = NdArray::nullable([k, n], hi_flat)?;
         let mut bands = Self::new(levels, lower, upper)?;
         bands.unit = common_unit;
-        let mut sources = Vec::new();
-        super::source::reserve_source(&mut sources, k)?;
+        let mut wide = Vec::new();
+        super::source::reserve_source(&mut wide, k)?;
         for (lo, hi) in lowers.iter().zip(uppers) {
-            sources.push((
-                lo.name().to_owned(),
-                lo.vector_source().clone(),
-                hi.name().to_owned(),
-                hi.vector_source().clone(),
+            wide.push(WideLevelColumns {
+                lower_name: lo.name().to_owned(),
+                lower_field: lo.field_key().cloned(),
+                lower_source: lo.vector_source().clone(),
+                lower_has_nulls: lo.has_nulls(),
+                upper_name: hi.name().to_owned(),
+                upper_field: hi.field_key().cloned(),
+                upper_source: hi.vector_source().clone(),
+                upper_has_nulls: hi.has_nulls(),
+            });
+        }
+        bands.provenance = IntervalBandsProvenance::Wide(wide);
+        Ok(bands)
+    }
+
+    /// Construct validated multi-level interval bounds joined from a keyed
+    /// long-form table while retaining the original table columns and per-cell
+    /// source row indices (`None` for missing `(level, observation)` entries).
+    #[doc(hidden)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "captures original long-table columns alongside the validated [k, n] matrices and source-row map"
+    )]
+    pub fn from_long_table(
+        levels: NumericValues,
+        lower: NdArray<f64, 2>,
+        upper: NdArray<f64, 2>,
+        key_columns: Vec<AxisValues>,
+        level_column: NumericValues,
+        lower_column: NumericValues,
+        upper_column: NumericValues,
+        row_map: NdArray<usize, 2>,
+    ) -> Result<Self> {
+        let mut bands = Self::new(levels, lower, upper)?;
+        let expected_shape = bands.lower.shape();
+        if row_map.shape() != expected_shape {
+            return Err(Error::Data(
+                format!(
+                    "interval_bands: long-table row map shape {:?} does not match bounds shape {expected_shape:?}",
+                    row_map.shape()
+                )
+                .into(),
             ));
         }
-        bands.source_columns = Some(sources);
+        let m = level_column.len();
+        if lower_column.len() != m
+            || upper_column.len() != m
+            || key_columns.iter().any(|k| k.len() != m)
+        {
+            return Err(Error::Data(
+                "interval_bands: long-table key/level/lower/upper columns must have equal lengths"
+                    .into(),
+            ));
+        }
+        for li in 0..expected_shape[0] {
+            for obs in 0..expected_shape[1] {
+                let present = bands.bounds_at(li, obs).flatten().is_some();
+                let mapped = row_map.get([li, obs]).flatten().copied();
+                if present {
+                    let Some(row) = mapped else {
+                        return Err(Error::Data(
+                            format!(
+                                "interval_bands: present bound at ({li}, {obs}) has no long-table source row"
+                            )
+                            .into(),
+                        ));
+                    };
+                    if row >= m {
+                        return Err(Error::Data(
+                            format!(
+                                "interval_bands: long-table source row {row} out of bounds for table length {m}"
+                            )
+                            .into(),
+                        ));
+                    }
+                } else if let Some(row) = mapped {
+                    if row >= m {
+                        return Err(Error::Data(
+                            format!(
+                                "interval_bands: long-table source row {row} out of bounds for table length {m}"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(u) = lower_column.get_unit().or_else(|| upper_column.get_unit()) {
+            if let (Some(lu), Some(hu)) = (lower_column.get_unit(), upper_column.get_unit()) {
+                if !lu.same_representation(hu) {
+                    return Err(Error::Data(
+                        format!(
+                            "interval_bands: conflicting units {:?} and {:?} in long-table lower/upper columns",
+                            lu.expression(),
+                            hu.expression()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            bands.unit = Some(u.clone());
+        }
+        bands.provenance = IntervalBandsProvenance::Long(Box::new(LongTableProvenance {
+            key_columns,
+            level_column,
+            lower_column,
+            upper_column,
+            row_map,
+        }));
         Ok(bands)
+    }
+
+    pub(crate) fn provenance(&self) -> &IntervalBandsProvenance {
+        &self.provenance
     }
 
     /// Attach a physical measurement unit to the lower and upper endpoints.
@@ -342,7 +479,7 @@ impl IntervalBands {
 
     /// Whether any `(level, observation)` cell is missing/null.
     pub(crate) fn has_nulls(&self) -> bool {
-        self.lower.iter().any(|v| v.is_none())
+        self.lower.has_nulls()
     }
 
     /// Reconstruct per-level nullable [`NumericValues`] columns (preserving
@@ -352,6 +489,10 @@ impl IntervalBands {
         let n = self.len();
         let mut out = Vec::new();
         super::source::reserve_source(&mut out, levels.len())?;
+        let wide_cols = match &self.provenance {
+            IntervalBandsProvenance::Wide(cols) => Some(cols.as_slice()),
+            IntervalBandsProvenance::Matrix | IntervalBandsProvenance::Long(_) => None,
+        };
         for (li, &p) in levels.iter().enumerate() {
             let mut lo_vals = Vec::new();
             let mut hi_vals = Vec::new();
@@ -361,14 +502,17 @@ impl IntervalBands {
                 lo_vals.push(self.lower.get([li, obs]).flatten().copied());
                 hi_vals.push(self.upper.get([li, obs]).flatten().copied());
             }
-            let (lo_name, lo_src, hi_name, hi_src) = self
-                .source_columns
-                .as_ref()
-                .and_then(|s| s.get(li))
-                .map_or_else(
-                    || ("lower".to_owned(), None, "upper".to_owned(), None),
-                    |(ln, ls, hn, hs)| (ln.clone(), Some(ls.clone()), hn.clone(), Some(hs.clone())),
-                );
+            let (lo_name, lo_src, hi_name, hi_src) = wide_cols.and_then(|s| s.get(li)).map_or_else(
+                || ("lower".to_owned(), None, "upper".to_owned(), None),
+                |c| {
+                    (
+                        c.lower_name.clone(),
+                        Some(c.lower_source.clone()),
+                        c.upper_name.clone(),
+                        Some(c.upper_source.clone()),
+                    )
+                },
+            );
             let mut lo = NumericValues::nullable(lo_name, lo_vals);
             let mut hi = NumericValues::nullable(hi_name, hi_vals);
             if let Some(src) = lo_src {
@@ -431,23 +575,75 @@ impl IntervalBands {
         }
         let lower = NdArray::nullable([k, n], lo_flat)?;
         let upper = NdArray::nullable([k, n], hi_flat)?;
+        let provenance = match &self.provenance {
+            IntervalBandsProvenance::Matrix => IntervalBandsProvenance::Matrix,
+            IntervalBandsProvenance::Wide(cols) => {
+                let mut gathered = Vec::new();
+                super::source::reserve_source(&mut gathered, cols.len())?;
+                for (li, c) in cols.iter().enumerate() {
+                    let lo_slots: Vec<usize> =
+                        slots.iter().map(|&s| c.lower_source.slot(s)).collect();
+                    let hi_slots: Vec<usize> =
+                        slots.iter().map(|&s| c.upper_source.slot(s)).collect();
+                    let lo_src =
+                        VectorSource::gathered(c.lower_source.info().clone(), lo_slots, n)?
+                            .with_original_validity(n, c.lower_has_nulls, |obs| {
+                                lower.is_valid([li, obs]).unwrap_or(false)
+                            })?;
+                    let hi_src =
+                        VectorSource::gathered(c.upper_source.info().clone(), hi_slots, n)?
+                            .with_original_validity(n, c.upper_has_nulls, |obs| {
+                                upper.is_valid([li, obs]).unwrap_or(false)
+                            })?;
+                    gathered.push(WideLevelColumns {
+                        lower_name: c.lower_name.clone(),
+                        lower_field: c.lower_field.clone(),
+                        lower_source: lo_src,
+                        lower_has_nulls: c.lower_has_nulls,
+                        upper_name: c.upper_name.clone(),
+                        upper_field: c.upper_field.clone(),
+                        upper_source: hi_src,
+                        upper_has_nulls: c.upper_has_nulls,
+                    });
+                }
+                IntervalBandsProvenance::Wide(gathered)
+            }
+            IntervalBandsProvenance::Long(long) => {
+                let mut map_flat = Vec::new();
+                super::source::reserve_source(&mut map_flat, total)?;
+                for li in 0..k {
+                    for &slot in slots {
+                        map_flat.push(long.row_map.get([li, slot]).flatten().copied());
+                    }
+                }
+                IntervalBandsProvenance::Long(Box::new(LongTableProvenance {
+                    key_columns: long.key_columns.clone(),
+                    level_column: long.level_column.clone(),
+                    lower_column: long.lower_column.clone(),
+                    upper_column: long.upper_column.clone(),
+                    row_map: NdArray::nullable([k, n], map_flat)?,
+                }))
+            }
+        };
         Ok(Self {
             levels: self.levels.clone(),
             lower,
             upper,
             unit: self.unit.clone(),
-            source_columns: None,
+            provenance,
         })
     }
 
     /// Convert endpoint positions to `target` unit using `source` as the fallback
     /// when `self.unit` is unset. Handles order-reversing conversions (e.g. nm -> THz)
-    /// by swapping lower and upper endpoints, and rejects interval collapse.
+    /// by swapping lower and upper endpoints (along with their provenance), restricts
+    /// conversion to `rows` when provided, and rejects interval collapse.
     pub(crate) fn convert_positions(
         &mut self,
         source: &Unit,
         target: &Unit,
         relation: Option<Equivalency>,
+        rows: Option<&[usize]>,
     ) -> Result<()> {
         let from = self.unit.as_ref().unwrap_or(source);
         if from.same_representation(target) {
@@ -457,6 +653,15 @@ impl IntervalBands {
         let converter = from.converter_in(target, relation)?;
         let decreasing = converter.is_decreasing();
         let [k, n] = self.lower.shape();
+        let active: Option<Vec<bool>> = rows.map(|selected| {
+            let mut mask = vec![false; n];
+            for &slot in selected {
+                if slot < n {
+                    mask[slot] = true;
+                }
+            }
+            mask
+        });
         let total = k * n;
         let mut new_lo = Vec::new();
         let mut new_hi = Vec::new();
@@ -466,6 +671,11 @@ impl IntervalBands {
         for (li, &p) in level_vals.iter().enumerate() {
             for obs in 0..n {
                 crate::operation::check()?;
+                if active.as_ref().is_some_and(|mask| !mask[obs]) {
+                    new_lo.push(None);
+                    new_hi.push(None);
+                    continue;
+                }
                 match self.bounds_at(li, obs).flatten() {
                     None => {
                         new_lo.push(None);
@@ -505,8 +715,29 @@ impl IntervalBands {
                 }
             }
         }
-        self.lower = NdArray::nullable([k, n], new_lo)?;
-        self.upper = NdArray::nullable([k, n], new_hi)?;
+        let old_lo_src = self.lower.get_source().clone();
+        let old_hi_src = self.upper.get_source().clone();
+        if decreasing {
+            self.lower = NdArray::nullable([k, n], new_lo)?.with_source(old_hi_src);
+            self.upper = NdArray::nullable([k, n], new_hi)?.with_source(old_lo_src);
+            match &mut self.provenance {
+                IntervalBandsProvenance::Matrix => {}
+                IntervalBandsProvenance::Wide(cols) => {
+                    for c in cols {
+                        std::mem::swap(&mut c.lower_name, &mut c.upper_name);
+                        std::mem::swap(&mut c.lower_field, &mut c.upper_field);
+                        std::mem::swap(&mut c.lower_source, &mut c.upper_source);
+                        std::mem::swap(&mut c.lower_has_nulls, &mut c.upper_has_nulls);
+                    }
+                }
+                IntervalBandsProvenance::Long(long) => {
+                    std::mem::swap(&mut long.lower_column, &mut long.upper_column);
+                }
+            }
+        } else {
+            self.lower = NdArray::nullable([k, n], new_lo)?.with_source(old_lo_src);
+            self.upper = NdArray::nullable([k, n], new_hi)?.with_source(old_hi_src);
+        }
         self.unit = Some(target.clone());
         Ok(())
     }

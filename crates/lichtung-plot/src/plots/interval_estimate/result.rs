@@ -68,7 +68,6 @@ fn result_for_slots(
                             | DataRole::Estimate
                             | DataRole::Lower
                             | DataRole::Upper
-                            | DataRole::Intervals
                             | DataRole::EstimateStatus
                     )
                 )
@@ -100,12 +99,40 @@ fn result_for_slots(
     };
     if let Some(bands) = chart.interval_bands() {
         let levels = bands.level_values()?;
+        let iv_obs_inputs = crate::data::source::collect_source(
+            originals
+                .iter()
+                .filter(|value| {
+                    matches!(
+                        value.info().role(),
+                        Some(
+                            DataRole::Category
+                                | DataRole::FacetRow
+                                | DataRole::FacetColumn
+                                | DataRole::FacetWrap
+                        )
+                    )
+                })
+                .map(Ok),
+        )?;
+        let intervals_dv = originals
+            .iter()
+            .find(|value| value.info().role() == Some(DataRole::Intervals))
+            .ok_or_else(|| {
+                crate::Error::Render(
+                    "point_interval result: missing DataRole::Intervals declaration".into(),
+                )
+            })?;
         let mut iv_slots = Vec::new();
         let mut iv_levels = Vec::new();
         let mut iv_lowers = Vec::new();
         let mut iv_uppers = Vec::new();
         let mut iv_members = Vec::new();
+        let statuses = chart.estimate_status_values();
         for &slot in slots {
+            if statuses.is_some_and(|s| s[slot] == crate::spec::EstimateStatus::NotEstimable) {
+                continue;
+            }
             for (li, &level) in levels.iter().enumerate() {
                 if let Some((lo, hi)) = bands.bounds_at(li, slot).flatten() {
                     crate::data::source::reserve_source(&mut iv_slots, 1)?;
@@ -117,7 +144,13 @@ fn result_for_slots(
                     iv_levels.push(level);
                     iv_lowers.push(lo);
                     iv_uppers.push(hi);
-                    iv_members.push(Some(SourceMembers::from_slots(&inputs, [slot])?));
+                    iv_members.push(Some(SourceMembers::for_interval_level(
+                        &iv_obs_inputs,
+                        intervals_dv,
+                        bands,
+                        li,
+                        &[slot],
+                    )?));
                 }
             }
         }
@@ -134,9 +167,13 @@ fn result_for_slots(
         };
         let mut lower_col = NumericValues::new("lower", iv_lowers);
         let mut upper_col = NumericValues::new("upper", iv_uppers);
-        if let Some(unit) = bands.get_unit() {
+        let effective_unit = bands
+            .get_unit()
+            .cloned()
+            .or_else(|| chart.source_unit(0).cloned());
+        if let Some(unit) = effective_unit {
             lower_col = lower_col.unit(unit.clone())?;
-            upper_col = upper_col.unit(unit.clone())?;
+            upper_col = upper_col.unit(unit)?;
         }
         let iv_columns = vec![
             (IntervalField::X.into(), iv_category),
@@ -147,16 +184,6 @@ fn result_for_slots(
             (IntervalField::Lower.into(), DataPayload::Numeric(lower_col)),
             (IntervalField::Upper.into(), DataPayload::Numeric(upper_col)),
         ];
-        let iv_rows = chart
-            .source_row_map()
-            .map(|rows| {
-                SourceRows::new(
-                    iv_slots
-                        .iter()
-                        .map(|&slot| rows.get(slot).expect("actual source row")),
-                )
-            })
-            .transpose()?;
         let iv_keys = crate::stats::results::result_keys(
             &iv_columns,
             &[IntervalField::X.into(), IntervalField::Level.into()],
@@ -170,7 +197,7 @@ fn result_for_slots(
                     members: iv_members,
                     group: None,
                     keys: Some(iv_keys),
-                    rows: iv_rows,
+                    rows: None,
                 },
             ],
         );

@@ -882,16 +882,28 @@ pub(crate) fn line_band_levels(
             .ok_or_else(|| crate::data_error("line.band_levels: upper is required"))?;
         let polars = matches!(config.origin, Origin::Polars(_));
         let lv = crate::values::data::access::extract_levels_numeric(levels)?;
-        // If lower/upper are sequences of column names bound against a source, resolve via fresh_series.
-        let mut is_col_names = false;
-        if let Ok(mut it) = lower.try_iter() {
-            if let Some(Ok(first)) = it.next() {
-                if first.extract::<String>().is_ok() {
-                    is_col_names = true;
+        // If lower/upper are sequences of column names, Polars Series, or NumericValues,
+        // resolve each column via fresh_series to preserve wide-column provenance.
+        let mut is_wide_columns = false;
+        if !crate::input::instance(lower, "numpy", "ndarray")?
+            && lower
+                .extract::<PyRef<'_, crate::values::data::PyNdArray>>()
+                .is_err()
+        {
+            if let Ok(mut it) = lower.try_iter() {
+                if let Some(Ok(first)) = it.next() {
+                    if first.extract::<String>().is_ok()
+                        || first
+                            .extract::<PyRef<'_, crate::values::data::PyNumericValues>>()
+                            .is_ok()
+                        || crate::input::instance(&first, "polars", "Series")?
+                    {
+                        is_wide_columns = true;
+                    }
                 }
             }
         }
-        let mut parsed = if is_col_names {
+        let mut parsed = if is_wide_columns {
             let mut lo_cols = Vec::new();
             for item in lower.try_iter()? {
                 let item = item?;

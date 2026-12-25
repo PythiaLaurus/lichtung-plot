@@ -487,11 +487,19 @@ enum EstimateLabel {
 }
 
 #[derive(Debug)]
+struct LevelIntervalMark {
+    level: f64,
+    line: [Point2D; 2],
+    style: LineStyle,
+    members: Option<std::sync::Arc<crate::data::SourceMembers>>,
+}
+
+#[derive(Debug)]
 struct EstimateRowPayload {
     row_slot: usize,
     row_id: Option<usize>,
     interval: Option<[Point2D; 2]>,
-    level_intervals: Vec<(f64, [Point2D; 2], LineStyle)>,
+    level_intervals: Vec<LevelIntervalMark>,
     caps: [Option<[Point2D; 2]>; 2],
     point: Option<Point2D>,
     point_style: crate::render::backend::PointStyle,
@@ -516,8 +524,8 @@ impl EstimatePayload {
             if let Some(line) = &row.interval {
                 full.line(line, &row.interval_style, None)?;
             }
-            for (_, line, style) in &row.level_intervals {
-                full.line(line, style, None)?;
+            for mark in &row.level_intervals {
+                full.line(&mark.line, &mark.style, None)?;
             }
             for cap in row.caps.iter().flatten() {
                 full.line(cap, &row.interval_style, None)?;
@@ -553,15 +561,16 @@ impl EstimatePayload {
                         |b| b.draw_line(line, &row.interval_style),
                     )?;
                 }
-                for (level, line, style) in &row.level_intervals {
-                    let mk = crate::elements::MemberKey::level(crate::data::RawKey::Float(*level))?;
-                    with_mark_tag(
-                        backend,
-                        &PrimaryMarkTag::role(ElementRole::ErrorBar)
-                            .with_row(row.row_slot, row.row_id)
-                            .with_member(mk),
-                        |b| b.draw_line(line, style),
-                    )?;
+                for mark in &row.level_intervals {
+                    let mk =
+                        crate::elements::MemberKey::level(crate::data::RawKey::Float(mark.level))?;
+                    let mut tag = PrimaryMarkTag::role(ElementRole::ErrorBar)
+                        .with_row(row.row_slot, row.row_id)
+                        .with_member(mk);
+                    if let Some(m) = &mark.members {
+                        tag = tag.with_source_members(std::sync::Arc::clone(m));
+                    }
+                    with_mark_tag(backend, &tag, |b| b.draw_line(&mark.line, &mark.style))?;
                 }
                 for cap in row.caps.iter().flatten() {
                     with_mark_tag(
@@ -1337,6 +1346,31 @@ fn project(
     crate::data::source::reserve_source(&mut payload.rows, estimates.len())?;
     let source_rows = chart.source_row_map();
     let mut deferred_annotation_text = Vec::new();
+    let level_member_context = if point_interval {
+        if let Some(bands) = chart.interval_bands() {
+            let root_panel = crate::layout::PanelPath::root();
+            let primary_owner = crate::elements::ElementRef::layer(
+                &chart.identity,
+                &crate::elements::AncestorChain::EMPTY,
+                &chart.identity,
+                &chart.identity,
+                crate::elements::LayerSlot::Primary,
+                &root_panel,
+                &root_panel,
+            );
+            let primary_inputs = chart.primary_layer_data(&primary_owner.declaration());
+            Some((primary_inputs, bands))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let (x_lo_lim, x_hi_lim) = if x_range.0 <= x_range.1 {
+        (x_range.0, x_range.1)
+    } else {
+        (x_range.1, x_range.0)
+    };
     for (index, adjacent) in adjacent_label_plans.into_iter().enumerate() {
         let y = row_count - index as f64 - 0.5;
         let alpha = prepared.alphas[index];
@@ -1369,8 +1403,8 @@ fn project(
             {
                 let k = prepared.all_levels.len();
                 for lv in levels {
-                    let visible_lower = lv.lower.max(x_range.0);
-                    let visible_upper = lv.upper.min(x_range.1);
+                    let visible_lower = lv.lower.max(x_lo_lim);
+                    let visible_upper = lv.upper.min(x_hi_lim);
                     if visible_lower <= visible_upper {
                         let (left, py) = layout.projection.project(visible_lower, y);
                         let (right, _) = layout.projection.project(visible_upper, y);
@@ -1399,12 +1433,48 @@ fn project(
                         {
                             style.width = (f64::from(style.width) * factor) as f32;
                         }
+                        let members = if let Some((primary_inputs, bands)) = &level_member_context {
+                            let obs_inputs: Vec<&crate::data::DataValue> = primary_inputs
+                                .iter()
+                                .filter(|v| {
+                                    matches!(
+                                        v.info().role(),
+                                        Some(
+                                            crate::data::DataRole::Category
+                                                | crate::data::DataRole::FacetRow
+                                                | crate::data::DataRole::FacetColumn
+                                                | crate::data::DataRole::FacetWrap
+                                        )
+                                    )
+                                })
+                                .collect();
+                            let intervals_dv = primary_inputs
+                                .iter()
+                                .find(|v| v.info().role() == Some(crate::data::DataRole::Intervals))
+                                .ok_or_else(|| {
+                                    Error::Render(
+                                        "point_interval: missing DataRole::Intervals".into(),
+                                    )
+                                })?;
+                            Some(std::sync::Arc::new(
+                                crate::data::SourceMembers::for_interval_level(
+                                    &obs_inputs,
+                                    intervals_dv,
+                                    bands,
+                                    lv.level_index,
+                                    &[alpha.slot],
+                                )?,
+                            ))
+                        } else {
+                            None
+                        };
                         crate::data::source::reserve_source(&mut row.level_intervals, 1)?;
-                        row.level_intervals.push((
-                            lv.level,
-                            [Point2D::new(left, py), Point2D::new(right, py)],
+                        row.level_intervals.push(LevelIntervalMark {
+                            level: lv.level,
+                            line: [Point2D::new(left, py), Point2D::new(right, py)],
                             style,
-                        ));
+                            members,
+                        });
                     }
                 }
             }
@@ -1597,8 +1667,8 @@ fn project(
         if let Some(line) = &row.interval {
             geometry.line(line, &row.interval_style, Some(clip))?;
         }
-        for (_, line, style) in &row.level_intervals {
-            geometry.line(line, style, Some(clip))?;
+        for mark in &row.level_intervals {
+            geometry.line(&mark.line, &mark.style, Some(clip))?;
         }
         for cap in row.caps.iter().flatten() {
             geometry.line(cap, &row.interval_style, Some(clip))?;

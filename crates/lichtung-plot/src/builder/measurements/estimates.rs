@@ -147,18 +147,21 @@ impl PlotDescription {
         ]
     }
 
-    pub(super) fn supplied_positions_have_units(&self, side: usize) -> bool {
+    pub(super) fn supplied_interval_bands(
+        &self,
+        side: usize,
+    ) -> Option<&crate::data::IntervalBands> {
         let logical = self.payload.axis_order.pair([0, 1])[side];
-        let bands_have_unit = match (self.input_ref(), logical) {
-            (PlotInput::PointInterval { bounds, .. }, 0) => {
-                bounds.as_levels().is_some_and(|b| b.get_unit().is_some())
-            }
-            (PlotInput::Line { .. }, 1) => self
-                .line_band_levels()
-                .is_some_and(|b| b.get_unit().is_some()),
-            _ => false,
-        };
-        bands_have_unit
+        match (self.input_ref(), logical) {
+            (PlotInput::PointInterval { bounds, .. }, 0) => bounds.as_levels(),
+            (PlotInput::Line { .. }, 1) => self.line_band_levels(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn supplied_positions_have_units(&self, side: usize) -> bool {
+        self.supplied_interval_bands(side)
+            .is_some_and(|b| b.get_unit().is_some())
             || self
                 .estimate_positions(side)
                 .into_iter()

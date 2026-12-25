@@ -1457,6 +1457,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if let Some(&existing) = self.pick_owner_cache.get(&key) {
             if let Ok(mut guard) = pick_arc.lock() {
                 guard.add_owner_geometry_kind(existing, geom_kind);
+                if let Some(members) = tag.source_members.as_deref() {
+                    guard.merge_owner_source_members(existing, members);
+                }
             }
             return Some(existing);
         }
