@@ -442,7 +442,7 @@ pub(crate) fn prepare_curves(
         }
     }
 
-    let mut quantiles_by_key: HashMap<GroupKey, Vec<(usize, f64, f64)>> = HashMap::new();
+    let mut quantiles_by_key: HashMap<GroupKey, HashMap<u64, (usize, f64)>> = HashMap::new();
     if let Some(quantiles) = profiles.get_quantiles() {
         for row in 0..quantiles.groups().len() {
             let key = quantiles.groups().keys()[row].clone();
@@ -458,7 +458,10 @@ pub(crate) fn prepare_curves(
             let v = quantiles.values().get(row).flatten().ok_or_else(|| {
                 Error::Data(format!("violin curves: missing quantile value at row {row}").into())
             })?;
-            quantiles_by_key.entry(key).or_default().push((row, p, v));
+            quantiles_by_key
+                .entry(key)
+                .or_default()
+                .insert(p.to_bits(), (row, v));
         }
     }
 
@@ -559,10 +562,7 @@ pub(crate) fn prepare_curves(
         let available_q = quantiles_by_key.remove(&acc.key).unwrap_or_default();
         let mut resolved_q = Vec::with_capacity(requested_quantiles.len());
         for &p in requested_quantiles {
-            if let Some(&(row, _, v)) = available_q
-                .iter()
-                .find(|&&(_, qp, _)| qp.to_bits() == p.to_bits())
-            {
+            if let Some(&(row, v)) = available_q.get(&p.to_bits()) {
                 slots.quantiles.push(row);
                 resolved_q.push((p, v));
             } else {

@@ -2960,25 +2960,6 @@ fn capture_boxplot_summary(
     Ok(group_record("summary", outer))
 }
 
-fn validate_boxenplot_probability_unit(
-    col: &crate::NumericValues,
-    field: &str,
-    context: &str,
-) -> Result<()> {
-    if let Some(u) = col.get_unit() {
-        let one = crate::units::Unit::parse("1")?;
-        if !u.same_representation(&one) {
-            return Err(crate::Error::Data(
-                format!(
-                    "{context}: {field} must be a bare fraction or dimensionless unit 1, got incompatible unit {u:?}"
-                )
-                .into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn parse_boxenplot_levels(
     expected_len: usize,
     lp_col: &crate::NumericValues,
@@ -2988,8 +2969,8 @@ fn parse_boxenplot_levels(
     level_key_col: Option<&crate::CategoryValues>,
     context: &str,
 ) -> Result<Vec<crate::plots::LetterLevel>> {
-    validate_boxenplot_probability_unit(lp_col, "lower_probability", context)?;
-    validate_boxenplot_probability_unit(up_col, "upper_probability", context)?;
+    lp_col.check_probability_unit(&format!("{context}: lower_probability"))?;
+    up_col.check_probability_unit(&format!("{context}: upper_probability"))?;
 
     if lp_col.len() != expected_len
         || up_col.len() != expected_len

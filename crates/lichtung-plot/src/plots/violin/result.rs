@@ -288,13 +288,24 @@ impl ProfileQuantiles {
             "values",
             &DataPayload::Numeric(values.clone()),
         )?);
+        let keys = crate::data::source::collect_source(groups.keys().iter().enumerate().map(
+            |(row, group)| {
+                let mut key = group.keys().to_vec();
+                key.push(crate::data::RawKey::Float(read_finite(
+                    &probabilities,
+                    row,
+                    "quantiles.probabilities",
+                )?));
+                Ok(crate::data::RawKey::Tuple(key))
+            },
+        ))?;
         let info = DataDomainInfo::bound(
             DataDomainRef::scientific(owner, None),
             groups.len(),
             None,
             components,
         )
-        .with_keys(&groups.member_keys()?);
+        .with_keys(&crate::data::RawKeyValues::new("quantile", keys)?);
         let mut domains = ResultDomains::default();
         domains.push_info(info, members)?;
         Ok(Self(crate::data::source::source_arc(QuantilesData {
@@ -630,6 +641,7 @@ impl DensityProfiles {
                 .into(),
             ));
         }
+        probabilities.check_probability_unit("density profiles: quantile probabilities")?;
         validate_auxiliary_keys(&self.0.groups, &keys, "quantiles", false)?;
         let mut seen = HashSet::new();
         for row in 0..keys.len() {
@@ -800,6 +812,37 @@ impl super::PreparedViolin {
         )
     }
 
+    fn sample_quantiles(
+        &self,
+        owner: &ElementRef,
+        groups: &GroupKeys,
+        members: &[Option<SourceMembers>],
+    ) -> Result<Option<ProfileQuantiles>> {
+        if self.profiles.iter().all(|p| p.quantiles.is_empty()) {
+            return Ok(None);
+        }
+        let rows = crate::data::source::collect_source(
+            self.profiles
+                .iter()
+                .enumerate()
+                .flat_map(|(row, p)| std::iter::repeat_n(row, p.quantiles.len()).map(Ok)),
+        )?;
+        let entries = self.profiles.iter().flat_map(|p| &p.quantiles);
+        let probabilities = numeric_column("probability", entries.clone().map(|&(p, _)| p))?;
+        let values = numeric_column("value", entries.map(|&(_, v)| v))?;
+        let unit = self.measure.as_ref().map(|u| u.position.target());
+        ProfileQuantiles::from_result(
+            owner,
+            select_group_keys(groups, &rows)?,
+            probabilities,
+            measured(values, unit)?,
+            crate::data::source::collect_source(
+                rows.into_iter().map(|row| Ok(members[row].clone())),
+            )?,
+        )
+        .map(Some)
+    }
+
     pub(crate) fn scientific_result(
         &self,
         chart: &PlotDescription,
@@ -815,6 +858,7 @@ impl super::PreparedViolin {
         let group_keys = keys_for_slots(chart, &slots)?;
         let members = group_members(sample, &input)?;
         let is_ridgeline = chart.kind() == crate::plots::PlotKind::Ridgeline;
+        let quantiles = self.sample_quantiles(owner, &group_keys, &members)?;
         let summaries = (!is_ridgeline)
             .then(|| self.summaries(owner, group_keys.clone(), members.clone()))
             .transpose()?;
@@ -845,26 +889,12 @@ impl super::PreparedViolin {
             measured(means_col, point)?,
             members.clone(),
         )?;
-        let low_col = numeric_column(
-            "low",
-            sample.groups.iter().map(|group| {
-                group
-                    .observations
-                    .iter()
-                    .map(|o| o.value)
-                    .fold(f64::INFINITY, f64::min)
-            }),
-        )?;
-        let high_col = numeric_column(
-            "high",
-            sample.groups.iter().map(|group| {
-                group
-                    .observations
-                    .iter()
-                    .map(|o| o.value)
-                    .fold(f64::NEG_INFINITY, f64::max)
-            }),
-        )?;
+        let limits = self
+            .profiles
+            .iter()
+            .map(|p| p.extrema.expect("sample extrema prepared for each profile"));
+        let low_col = numeric_column("low", limits.clone().map(|(lo, _)| lo))?;
+        let high_col = numeric_column("high", limits.map(|(_, hi)| hi))?;
         let extrema = ProfileExtrema::from_result(
             owner,
             group_keys,
@@ -951,6 +981,9 @@ impl super::PreparedViolin {
         domains.extend(&counts.0.domains)?;
         domains.extend(&means.0.domains)?;
         domains.extend(&extrema.0.domains)?;
+        if let Some(q) = &quantiles {
+            domains.extend(&q.0.domains)?;
+        }
         Ok(DensityProfiles(crate::data::source::source_arc(
             ProfileData {
                 groups,
@@ -965,7 +998,7 @@ impl super::PreparedViolin {
                 counts: Some(counts),
                 means: Some(means),
                 extrema: Some(extrema),
-                quantiles: None,
+                quantiles,
                 domains,
             },
         )?))

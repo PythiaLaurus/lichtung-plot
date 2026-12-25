@@ -458,6 +458,23 @@ impl NumericValues {
         }
     }
 
+    /// Probability keys are literal fractions. A scaled representation
+    /// would silently join a different level to the same numeric key.
+    pub(crate) fn check_probability_unit(&self, context: &str) -> crate::Result<()> {
+        if let Some(unit) = self.get_unit() {
+            if !unit.same_representation(&crate::units::Unit::parse("1")?) {
+                return Err(crate::Error::Data(
+                    format!(
+                        "{context} must be dimensionless probability fractions in unit 1, got {:?}",
+                        unit.expression()
+                    )
+                    .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// A Matrix constructor is shared by cells with distinct physical roles.
     /// Its exemplar supplies the shape, keys and alignment, never a unit.
     pub(crate) fn matrix_role_template(&self) -> Self {

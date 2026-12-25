@@ -4301,6 +4301,13 @@ one prepared slot, side, spine, orientation and inner-mark geometry:
   by `MemberKey::level(p).group(key)`; distinct probabilities must not be
   joined by a tolerance. An inner quartile uses the supplied summary or the
   original sample. The median uses `Median`.
+  A sampled violin retains each requested quantile in `get_quantiles()`
+  in group order, then request order. Each row has the original sample
+  members and a key consisting of the group components followed by the
+  probability. Repeated requests for the same probability retain one row.
+  Supplied probabilities are bare fractions or have the representation of
+  unit `1`. A decreasing projection preserves the original probability of
+  each quantile and inner quartile.
 - **Ridgeline baselines**: each series in a category shares that category's
   measured baseline. Project the density on X and the category or physical
   position on Y. The peak height in slots is `1 / (1 - overlap)`, with

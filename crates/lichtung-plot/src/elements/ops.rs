@@ -1427,7 +1427,7 @@ fn validate_member_key_payload(
                         "qualify the violin quantile with the actual group key",
                     ));
                 };
-                if !matches!(lv,RawKey::Float(p) if spec.quantiles.contains(p) || (spec.inner==crate::plots::ViolinInner::Quartiles && [0.25,0.75].contains(p)))
+                if !matches!(lv, RawKey::Float(p) if spec.has_quantile(*p))
                     || !(0..src.row_count())
                         .any(|row| src.distribution_aggregate_key(row).as_ref() == Some(gk))
                 {

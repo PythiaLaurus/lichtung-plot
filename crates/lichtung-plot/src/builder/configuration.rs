@@ -4912,21 +4912,7 @@ impl Plot<crate::kind::Violin> {
         mut self,
         probabilities: impl IntoIterator<Item = f64>,
     ) -> crate::Result<Self> {
-        let mut probs = Vec::new();
-        for p in probabilities {
-            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
-                return Err(crate::Error::Data(
-                    format!("violin quantiles: probability {p} must be finite and in [0, 1]")
-                        .into(),
-                ));
-            }
-            if !probs
-                .iter()
-                .any(|existing: &f64| existing.to_bits() == p.to_bits())
-            {
-                probs.push(p);
-            }
-        }
+        let probs = crate::spec::ViolinSpec::quantile_levels(probabilities)?;
         self.description.payload_mut().violin.quantiles = probs;
         Ok(self)
     }

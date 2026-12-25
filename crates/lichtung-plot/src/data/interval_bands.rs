@@ -194,17 +194,6 @@ impl PartialEq for IntervalBands {
     }
 }
 
-fn check_probability_unit(levels: &NumericValues) -> Result<()> {
-    if let Some(unit) = levels.get_unit() {
-        if !unit.same_representation(&Unit::parse("1")?) {
-            return Err(Error::Data(
-                format!("interval_bands: levels must be dimensionless probability fractions in unit 1, got {:?}", unit.expression()).into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 impl IntervalBands {
     /// Construct validated multi-level interval bounds from `[k]` probability
     /// levels and `[k, n]` nullable lower/upper endpoint matrices.
@@ -223,7 +212,7 @@ impl IntervalBands {
                 "interval_bands: levels must contain at least one probability level".into(),
             ));
         }
-        check_probability_unit(&levels)?;
+        levels.check_probability_unit("interval_bands: levels")?;
         let mut seen = HashSet::new();
         seen.try_reserve(k)
             .map_err(|e| Error::Data(format!("interval_bands level set: {e}").into()))?;
@@ -495,7 +484,7 @@ impl IntervalBands {
         for (col_idx, (ck, lk)) in center_keys.iter().zip(&key_columns).enumerate() {
             check_key_axis_compatibility(ck, lk, col_idx, "long-table join")?;
         }
-        check_probability_unit(&level_column)?;
+        level_column.check_probability_unit("interval_bands: levels")?;
         let common_unit = match (lower_column.get_unit(), upper_column.get_unit()) {
             (Some(lu), Some(hu)) => {
                 if !lu.same_representation(hu) {

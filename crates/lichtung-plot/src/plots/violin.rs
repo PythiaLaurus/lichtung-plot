@@ -729,15 +729,20 @@ pub(crate) fn prepare(
         }
     }
 
-    let mut densities =
-        crate::data::source::collect_source(extent_groups.iter().zip(&widths).enumerate().map(
-            |(index, (values, &bandwidth))| {
-                let summary = violin_summary_with_source(values)?;
+    let mut densities = crate::data::source::collect_source(
+        extent_groups
+            .iter_mut()
+            .zip(&widths)
+            .enumerate()
+            .map(|(index, (values, &bandwidth))| {
                 let eval_grid = &group_grids[index];
                 let densities = evaluate_fitted(&kernels[index], values, eval_grid, bandwidth)
                     .map_err(|e| {
                         e.with_prefix(&format!("{family}: group {:?}", sample.groups[index].label))
                     })?;
+                // The KDE consumes the original order. Sort its working copy
+                // once for the summary, extrema and all requested quantiles.
+                let summary = sort_and_summarize(values)?;
                 // Closure at the support boundary is a paint rule; retain the actual KDE.
                 let maximum = interior_peak(&densities);
                 Ok(ViolinDensity {
@@ -746,8 +751,8 @@ pub(crate) fn prepare(
                     maximum,
                     bandwidth,
                 })
-            },
-        ))?;
+            }),
+    )?;
     if densities.iter().any(|density| density.maximum <= 0.0) {
         return Err(Error::Data(
             "categorical density cannot represent a positive interior width".into(),
@@ -853,8 +858,7 @@ pub(crate) fn prepare(
                 series_keys[group.group_index] = sk.clone();
             }
         }
-        let sorted = &mut extent_groups[i];
-        crate::data::source::sort_numeric_source(sorted)?;
+        let sorted = &extent_groups[i];
         let mut mean = crate::numeric::binary::exact_mean(sorted)?;
         let mut extrema = (sorted[0], sorted[sorted.len() - 1]);
         let mut quantiles: Vec<(f64, f64)> = requested_quantiles
@@ -1316,19 +1320,16 @@ fn group_color(
     colors.color(group.hue_label.as_deref().unwrap_or(&group.label))
 }
 
-fn violin_summary_with_source(values: &[f64]) -> Result<ViolinSummary, Error> {
+fn sort_and_summarize(values: &mut [f64]) -> Result<ViolinSummary, Error> {
     if values.is_empty() || values.iter().any(|v| !v.is_finite()) {
         return Err(Error::Data(
             "violin: samples must be finite and nonempty".into(),
         ));
     }
-    let mut sorted = Vec::new();
-    crate::data::source::reserve_source(&mut sorted, values.len())?;
-    sorted.extend_from_slice(values);
-    crate::data::source::sort_numeric_source(&mut sorted)?;
-    let q1 = crate::stats::distribution::sorted_quantile(&sorted, 0.25);
-    let median = crate::stats::distribution::sorted_quantile(&sorted, 0.5);
-    let q3 = crate::stats::distribution::sorted_quantile(&sorted, 0.75);
+    crate::data::source::sort_numeric_source(values)?;
+    let q1 = crate::stats::distribution::sorted_quantile(values, 0.25);
+    let median = crate::stats::distribution::sorted_quantile(values, 0.5);
+    let q3 = crate::stats::distribution::sorted_quantile(values, 0.75);
 
     let (lo_fence, hi_fence) = crate::stats::distribution::tukey_fences(q1, q3)?;
     let lo_whisker = values
@@ -1755,10 +1756,19 @@ fn measure_violin_marks(
             }
             ViolinInner::Quartiles => {
                 if let Some(summary) = &profile.summary {
+                    let (lo, hi) = if prepared
+                        .measure
+                        .as_ref()
+                        .is_some_and(|u| u.position.is_decreasing())
+                    {
+                        (0.75, 0.25)
+                    } else {
+                        (0.25, 0.75)
+                    };
                     for (val, probability) in [
-                        (summary.q1, Some(0.25)),
+                        (summary.q1, Some(lo)),
                         (summary.median, None),
-                        (summary.q3, Some(0.75)),
+                        (summary.q3, Some(hi)),
                     ] {
                         let q = interpolate_width(&profile.grid, &profile.display_widths, val);
                         let (lo, hi) = slot.bounds_at(q);

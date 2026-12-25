@@ -1401,15 +1401,12 @@ impl Blueprint {
             .get("violin_series_order")
             .map(|item| Vec::<String>::decode(item, None))
             .transpose()?;
-        let violin_quantiles: Vec<f64> =
-            field(fields, "violin_quantiles", Some(Vec::<f64>::new()))?;
-        for &p in &violin_quantiles {
-            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
-                return Err(invalid(
-                    "violin_quantiles probabilities must be finite and in [0, 1]",
-                ));
-            }
-        }
+        let violin_quantiles = crate::spec::ViolinSpec::quantile_levels(field(
+            fields,
+            "violin_quantiles",
+            Some(Vec::<f64>::new()),
+        )?)
+        .map_err(|e| invalid(e.to_string()))?;
         let violin_spec = crate::spec::ViolinSpec {
             side: field(fields, "violin_side", Some(crate::plots::ViolinSide::Both))?,
             inner: field(
