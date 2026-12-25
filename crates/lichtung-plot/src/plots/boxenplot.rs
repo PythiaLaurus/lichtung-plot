@@ -480,6 +480,37 @@ pub(crate) fn measure_marks(
         None,
     ) || context.operation.pick_collector.is_some();
 
+    // When picking is active, resolve original source_members from the actual installed
+    // primary layer owner on `context.registered` (never fabricating slots or IDs).
+    let pick_originals =
+        if context.operation.pick_collector.is_some() && chart.primary_present_spec() {
+            let owner = crate::orchestrator::science::primary(
+                context.registered,
+                &context.registered.scope.panel_path(),
+            )?;
+            Some(chart.primary_layer_data(&owner.declaration()))
+        } else {
+            None
+        };
+    let pick_supplied_value =
+        if let (Some(originals), Some(_)) = (pick_originals.as_ref(), prepared.supplied.as_ref()) {
+            Some(crate::data::select_value(
+                originals,
+                crate::data::DataRole::Summary.into(),
+            )?)
+        } else {
+            None
+        };
+    let pick_sample_value =
+        if let (Some(originals), None) = (pick_originals.as_ref(), prepared.supplied.as_ref()) {
+            Some(crate::data::select_value(
+                originals,
+                crate::data::DataRole::Value.into(),
+            )?)
+        } else {
+            None
+        };
+
     let mut payload = DistributionPayload::new(layout.projection.panel_box());
     for (i, stat) in stats.iter().enumerate() {
         let group = &sample.groups[i];
@@ -524,7 +555,51 @@ pub(crate) fn measure_marks(
         let box_w_px = (x_edge(1.0)? - x_edge(-1.0)?).abs();
 
         let gk = chart.resolve_mark_group_key(group.hue_label.as_deref(), None, Some(&group.label));
-        let agg_member = crate::elements::MemberKey::aggregate(gk.clone().expect("group key"))?;
+        let agg_member = crate::elements::MemberKey::aggregate(stat.actual_group_key.clone())?;
+
+        // Build real source_members for this group when picking is active:
+        // - Supplied LetterValues: center points to its actual center record (or all repeated
+        //   input rows for flat LetterValues::new), and each layer points to its actual layer row.
+        // - Sampled Boxenplot: median and all layers of the group share one Arc<SourceMembers>
+        //   containing the group's actual valid observations.
+        let (group_sample_members, group_center_members) =
+            if let (Some(supplied), Some(supplied_val)) =
+                (prepared.supplied.as_ref(), pick_supplied_value.as_ref())
+            {
+                let orig_center_row = prepared.selected_center_rows[i];
+                let domains = supplied_val.info().domains();
+                let center_m = if let Some(flat_rows) = supplied.flat_center_rows() {
+                    if let Some(layer_domain) = domains.get(1) {
+                        Some(crate::data::source::source_arc(
+                            crate::data::SourceMembers::from_domains(
+                                &[layer_domain],
+                                flat_rows[orig_center_row].iter().copied(),
+                            )?,
+                        )?)
+                    } else {
+                        None
+                    }
+                } else if let Some(center_domain) = domains.first() {
+                    Some(crate::data::source::source_arc(
+                        crate::data::SourceMembers::from_domains(
+                            &[center_domain],
+                            [orig_center_row],
+                        )?,
+                    )?)
+                } else {
+                    None
+                };
+                (None, center_m)
+            } else if let Some(sample_val) = pick_sample_value.as_ref() {
+                let shared =
+                    crate::data::source::source_arc(crate::data::SourceMembers::from_slots(
+                        &[sample_val],
+                        group.observations.iter().map(|obs| obs.alpha.slot),
+                    )?)?;
+                (Some(std::sync::Arc::clone(&shared)), Some(shared))
+            } else {
+                (None, None)
+            };
 
         // Paint nested letter-value bands without overlapping outer rectangles into inner layers:
         // - Layer 0 (innermost core) paints [layer.lower, layer.upper].
@@ -532,7 +607,8 @@ pub(crate) fn measure_marks(
         //   [layer.lower, inner.lower] and upper wing [inner.upper, layer.upper] using their
         //   respective per-wing width ratios (no artificial 0.05 floor).
         // - Each layer is tagged with its own `(actual_group_key, level.key)` MemberKey for
-        //   independent per-layer picking and editing.
+        //   independent per-layer picking and editing, and carries its real source_members
+        //   (shared across both wings of the same layer).
         let total = stat.layers.len();
         for depth_idx in (0..total).rev() {
             if depth_idx % 16 == 0 {
@@ -551,11 +627,29 @@ pub(crate) fn measure_marks(
             );
             let layer_member = crate::elements::MemberKey::level(layer.level.key().clone())?
                 .group(stat.actual_group_key.clone());
-            let tag = crate::elements::primary_emit::PrimaryMarkTag::role(
+            let layer_source_members = if let Some(supplied_val) = pick_supplied_value.as_ref() {
+                if let Some(layer_domain) = supplied_val.info().domains().get(1) {
+                    let orig_layer_row = stat.layer_source_rows[depth_idx];
+                    Some(crate::data::source::source_arc(
+                        crate::data::SourceMembers::from_domains(
+                            &[layer_domain],
+                            [orig_layer_row],
+                        )?,
+                    )?)
+                } else {
+                    None
+                }
+            } else {
+                group_sample_members.clone()
+            };
+            let mut tag = crate::elements::primary_emit::PrimaryMarkTag::role(
                 crate::elements::ElementRole::BoxBody,
             )
             .with_group(gk.clone())
             .with_member(layer_member);
+            if let Some(members) = layer_source_members {
+                tag = tag.with_source_members(members);
+            }
 
             if depth_idx == 0 {
                 let (_, y_lo) = proj.project(x_center_data, layer.lower);
@@ -635,17 +729,21 @@ pub(crate) fn measure_marks(
         // Median line across the innermost box width.
         let inner_ratio = stat.layers.first().map_or(1.0, |l| l.lower_width_ratio);
         let med_half_w = (box_w_px * inner_ratio) / 2.0;
+        let mut med_tag = crate::elements::primary_emit::PrimaryMarkTag::role(
+            crate::elements::ElementRole::Median,
+        )
+        .with_group(gk.clone())
+        .with_member(agg_member.clone());
+        if let Some(members) = group_center_members {
+            med_tag = med_tag.with_source_members(members);
+        }
         payload.line_tagged(
             &[
                 Point2D::new(xc - med_half_w, y_med),
                 Point2D::new(xc + med_half_w, y_med),
             ],
             &style,
-            crate::elements::primary_emit::PrimaryMarkTag::role(
-                crate::elements::ElementRole::Median,
-            )
-            .with_group(gk.clone())
-            .with_member(agg_member.clone()),
+            med_tag,
         )?;
 
         // Outliers strictly outside the outermost letter-value layer.

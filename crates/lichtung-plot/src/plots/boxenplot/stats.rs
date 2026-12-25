@@ -165,12 +165,31 @@ pub(crate) fn is_outlier(value: f64, outer_lower: f64, outer_upper: f64) -> bool
     value < outer_lower || value > outer_upper
 }
 
-/// Assign normalized relative widths in `(0, 1]` and per-wing coincident-quantile flags to
+/// Compute `ln(b - a)` for any finite strictly ordered span `a < b` without
+/// overflowing `f64::MAX` on huge spans or misclassifying subnormal positive spans as zero.
+fn log_positive_span(a: f64, b: f64) -> Option<f64> {
+    if !matches!(a.partial_cmp(&b), Some(std::cmp::Ordering::Less)) {
+        return None;
+    }
+    let diff = b - a;
+    if diff.is_finite() && diff > 0.0 {
+        Some(diff.ln())
+    } else {
+        // Finite `a < b` whose difference overflows `f64::MAX`:
+        // `b - a = 2 * (0.5 * b - 0.5 * a)`, which is always finite and positive.
+        let half = 0.5 * b - 0.5 * a;
+        (half.is_finite() && half > 0.0).then(|| half.ln() + std::f64::consts::LN_2)
+    }
+}
+
+/// Assign normalized relative widths in `[0, 1]` and per-wing coincident-quantile flags to
 /// layers ordered from innermost (`idx = 0`) to outermost (`idx = m - 1`).
 ///
 /// Under `BoxenWidthMethod::Area`, each outer layer's lower wing `[layer.lower, inner.lower]`
-/// and upper wing `[inner.upper, layer.upper]` compute their own independent probability
-/// density `delta_p / delta_y` rather than pooling both sides.
+/// and upper wing `[inner.upper, layer.upper]` compute their own independent log-density
+/// `ln(delta_p) - ln(delta_y)` and normalize against the group's maximum log-density so
+/// extreme tiny positive heights (including subnormal spans) and extreme large spans remain
+/// numerically stable without overflow, underflow-to-NaN, or false zero-height classification.
 pub(crate) fn assign_layer_widths(
     layers: &mut [BoxenLayer],
     method: BoxenWidthMethod,
@@ -181,23 +200,25 @@ pub(crate) fn assign_layer_widths(
     }
 
     // Detect zero-height positive-mass wings (coincident quantiles) independently per side.
-    let core_height = layers[0].upper - layers[0].lower;
+    // Strictly ordered finite endpoints (`a < b`) are never treated as zero-height, even for
+    // subnormal spans.
+    let core_log_h = log_positive_span(layers[0].lower, layers[0].upper);
     let core_mass = layers[0].level.mass();
-    let core_coincident = core_mass > 0.0 && core_height <= 0.0;
+    let core_coincident = core_mass > 0.0 && core_log_h.is_none();
     layers[0].lower_coincident = core_coincident;
     layers[0].upper_coincident = core_coincident;
 
     for idx in 1..m {
-        let lower_height = layers[idx - 1].lower - layers[idx].lower;
         let lower_mass = (layers[idx - 1].level.lower_probability()
             - layers[idx].level.lower_probability())
         .max(0.0);
-        let upper_height = layers[idx].upper - layers[idx - 1].upper;
         let upper_mass = (layers[idx].level.upper_probability()
             - layers[idx - 1].level.upper_probability())
         .max(0.0);
-        layers[idx].lower_coincident = lower_mass > 0.0 && lower_height <= 0.0;
-        layers[idx].upper_coincident = upper_mass > 0.0 && upper_height <= 0.0;
+        layers[idx].lower_coincident = lower_mass > 0.0
+            && log_positive_span(layers[idx].lower, layers[idx - 1].lower).is_none();
+        layers[idx].upper_coincident = upper_mass > 0.0
+            && log_positive_span(layers[idx - 1].upper, layers[idx].upper).is_none();
     }
 
     match method {
@@ -222,64 +243,69 @@ pub(crate) fn assign_layer_widths(
             }
         }
         BoxenWidthMethod::Area => {
-            let mut lower_densities = Vec::new();
-            let mut upper_densities = Vec::new();
-            crate::data::source::reserve_source(&mut lower_densities, m)?;
-            crate::data::source::reserve_source(&mut upper_densities, m)?;
-            lower_densities.resize(m, 0.0_f64);
-            upper_densities.resize(m, 0.0_f64);
-            let mut max_density = 0.0_f64;
+            let mut lower_log_densities: Vec<Option<f64>> = Vec::new();
+            let mut upper_log_densities: Vec<Option<f64>> = Vec::new();
+            crate::data::source::reserve_source(&mut lower_log_densities, m)?;
+            crate::data::source::reserve_source(&mut upper_log_densities, m)?;
+            lower_log_densities.resize(m, None);
+            upper_log_densities.resize(m, None);
+            let mut max_log_density: Option<f64> = None;
 
-            if !layers[0].lower_coincident && core_height > 0.0 && core_height.is_finite() {
-                let d = core_mass / core_height;
-                if d.is_finite() && d > 0.0 {
-                    lower_densities[0] = d;
-                    upper_densities[0] = d;
-                    max_density = d;
+            let mut record = |slot: &mut Option<f64>, mass: f64, log_h: Option<f64>| {
+                if mass > 0.0 {
+                    if let Some(lh) = log_h {
+                        let ld = mass.ln() - lh;
+                        if ld.is_finite() {
+                            *slot = Some(ld);
+                            max_log_density = Some(match max_log_density {
+                                Some(prev) => prev.max(ld),
+                                None => ld,
+                            });
+                        }
+                    }
                 }
+            };
+
+            if !layers[0].lower_coincident {
+                record(&mut lower_log_densities[0], core_mass, core_log_h);
+                upper_log_densities[0] = lower_log_densities[0];
             }
             for idx in 1..m {
                 if !layers[idx].lower_coincident {
-                    let lower_height = layers[idx - 1].lower - layers[idx].lower;
                     let lower_mass = (layers[idx - 1].level.lower_probability()
                         - layers[idx].level.lower_probability())
                     .max(0.0);
-                    if lower_height > 0.0 && lower_height.is_finite() {
-                        let d = lower_mass / lower_height;
-                        if d.is_finite() && d > 0.0 {
-                            lower_densities[idx] = d;
-                            if d > max_density {
-                                max_density = d;
-                            }
-                        }
-                    }
+                    let log_h = log_positive_span(layers[idx].lower, layers[idx - 1].lower);
+                    record(&mut lower_log_densities[idx], lower_mass, log_h);
                 }
                 if !layers[idx].upper_coincident {
-                    let upper_height = layers[idx].upper - layers[idx - 1].upper;
                     let upper_mass = (layers[idx].level.upper_probability()
                         - layers[idx - 1].level.upper_probability())
                     .max(0.0);
-                    if upper_height > 0.0 && upper_height.is_finite() {
-                        let d = upper_mass / upper_height;
-                        if d.is_finite() && d > 0.0 {
-                            upper_densities[idx] = d;
-                            if d > max_density {
-                                max_density = d;
-                            }
-                        }
-                    }
+                    let log_h = log_positive_span(layers[idx - 1].upper, layers[idx].upper);
+                    record(&mut upper_log_densities[idx], upper_mass, log_h);
                 }
             }
             for (idx, layer) in layers.iter_mut().enumerate() {
-                layer.lower_width_ratio = if layer.lower_coincident || max_density <= 0.0 {
+                layer.lower_width_ratio = if layer.lower_coincident {
+                    1.0
+                } else if let (Some(ld), Some(max_ld)) = (lower_log_densities[idx], max_log_density)
+                {
+                    (ld - max_ld).exp().clamp(0.0, 1.0)
+                } else if max_log_density.is_none() {
                     1.0
                 } else {
-                    (lower_densities[idx] / max_density).clamp(0.0, 1.0)
+                    0.0
                 };
-                layer.upper_width_ratio = if layer.upper_coincident || max_density <= 0.0 {
+                layer.upper_width_ratio = if layer.upper_coincident {
+                    1.0
+                } else if let (Some(ld), Some(max_ld)) = (upper_log_densities[idx], max_log_density)
+                {
+                    (ld - max_ld).exp().clamp(0.0, 1.0)
+                } else if max_log_density.is_none() {
                     1.0
                 } else {
-                    (upper_densities[idx] / max_density).clamp(0.0, 1.0)
+                    0.0
                 };
             }
         }
