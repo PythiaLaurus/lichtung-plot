@@ -582,23 +582,27 @@ inspect the plot; full recipes store `input.records` (`category`, `value`,
 optional `category_type`), optional `position`, `native_scale`, and
 `orientation`.
 
-`ridgeline(data=None, *, category=..., value=..., series=None, kernel="gaussian", bandwidth="scott", adjust=1.0, overlap=0.5, normalization="area")`
+`ridgeline(data=None, *, category=..., value=..., series=None, kernel="gaussian", bandwidth="scott", adjust=1.0, native_scale=False, overlap=0.5, normalization="area")`
 constructs a `Ridgeline` plot stacking horizontal density profiles along
-vertical category baselines. Supply precomputed profiles with
+vertical category or `native_scale` baselines. Supply precomputed profiles with
 `ridgeline(curves=profiles)` or `ridgeline(data, category=..., coordinate=..., density=..., series=...)`;
-supplied curves preserve their own grid nodes, counts, and densities without
-re-running KDE or accepting `kernel`, `bandwidth`, `adjust`, or `grid_scope`.
-Defaults are `normalization="area"` and `overlap=0.5` (`0 <= overlap < 1`),
-keeping `baseline_spacing / peak_height == 1 - overlap` without clipping the
-top ridge or altering scientific densities, grids, divisors, or counts.
-`.overlap(...)`, `.get_overlap()`, `.normalization(...)`, `.get_normalization()`,
-`.profile_scope(...)`, `.get_profile_scope()`, `.grid_scope(...)`,
-`.get_grid_scope()`, `.series_order(...)`, `.get_series_order()`,
+supplied curves are exposed as `DataRole.CURVES` and preserve their own grid
+nodes, counts, and densities without re-running KDE or accepting `kernel`,
+`bandwidth`, `adjust`, or `grid_scope`. Defaults are `normalization="area"` and
+`overlap=0.5` (`0 <= overlap < 1`), keeping
+`baseline_spacing / peak_height == 1 - overlap` (relative to minimum positive
+anchor spacing under `native_scale=True` without shifting anchors), without
+clipping the top ridge or altering scientific densities, grids, divisors, or
+counts. `.overlap(...)`, `.get_overlap()`, `.normalization(...)`,
+`.get_normalization()`, `.profile_scope(...)`, `.get_profile_scope()`,
+`.grid_scope(...)`, `.get_grid_scope()`, `.series_order(...)`,
+`.get_series_order()`, `.native_scale(...)`, `.get_native_scale()`,
 `.get_profiles()`, and `.stat_result()` configure and inspect the plot. Each
-profile emits `ElementRole.DENSITY_FILL`. Full recipes store `input.samples`
-or `input.curves` plus `ridgeline_overlap`, `ridgeline_normalization`,
-`ridgeline_profile_scope`, optional `ridgeline_grid_scope`, and optional
-`ridgeline_series_order`.
+profile emits `ElementRole.DENSITY_FILL` clipped across open `x_breaks`. Full
+recipes store `input.samples` or `input.curves` plus `ridgeline_overlap`,
+`ridgeline_normalization`, `ridgeline_profile_scope`, optional
+`ridgeline_grid_scope`, optional `ridgeline_series_order`, and optional
+`native_scale`.
 
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean

@@ -401,16 +401,19 @@ p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], inter
 默认 jitter 与 dodge 沿类别轴位移。可用 `.get_position()`、`.get_orientation()`、
 `.get_native_scale()` 读回声明。
 
-`ridgeline(data=None, *, category=..., value=..., series=None, kernel="gaussian", bandwidth="scott", adjust=1.0, overlap=0.5, normalization="area")`
-以水平测量轴 x、沿垂直类别基线 y 叠排密度轮廓，与 `violin` 共用同一份
-`DensityProfiles`、样本 KDE 准备、`grid_scope`、`profile_scope` 与精确梯形积分归一。
-已有密度轮廓时可直接传 `ridgeline(curves=profiles)` 或
+`ridgeline(data=None, *, category=..., value=..., series=None, kernel="gaussian", bandwidth="scott", adjust=1.0, native_scale=False, overlap=0.5, normalization="area")`
+以水平测量轴 x、沿垂直类别或 `native_scale` 原量基线 y 叠排密度轮廓，与 `violin`
+共用同一份 `DensityProfiles`、样本 KDE 准备、`grid_scope`、`profile_scope` 与精确
+梯形积分归一。已有密度轮廓时可直接传 `ridgeline(curves=profiles)` 或
 `ridgeline(data, category=..., coordinate=..., density=..., series=...)`，
-不重算 KDE 也不伪造人数、带宽或观测。`overlap` 为有限值且满足 `0 <= overlap < 1`，
-保持相邻基线间距与单槽峰高之比为 `1 - overlap` 且不裁切顶层山脊，改变 `overlap`
-不改变密度、网格、显示倍率或人数。各山脊轮廓以 `ElementRole.DENSITY_FILL` 发出。
-可用 `.get_overlap()`、`.get_normalization()`、`.get_profile_scope()`、
-`.get_grid_scope()`、`.get_series_order()` 与 `.get_profiles()` 读回声明。
+以 `DataRole.CURVES` 暴露真实轮廓与子域，不重算 KDE 也不伪造人数、带宽或观测。
+`overlap` 为有限值且满足 `0 <= overlap < 1`，保持相邻基线间距与单槽峰高之比为
+`1 - overlap`（`native_scale=True` 时按最小正基线间隔定标峰高且不移动原量锚）且
+不裁切顶层山脊，改变 `overlap` 不改变密度、网格、显示倍率或人数。各山脊轮廓以
+`ElementRole.DENSITY_FILL` 发出并在 `x_breaks` 开区间处正确裁切。可用
+`.get_overlap()`、`.get_normalization()`、`.get_profile_scope()`、
+`.get_grid_scope()`、`.get_series_order()`、`.get_native_scale()` 与
+`.get_profiles()` 读回声明。
 
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、

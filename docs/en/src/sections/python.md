@@ -434,18 +434,21 @@ changing data meaning, with default jitter and dodge displacing along the
 category axis. Use `.get_position()`, `.get_orientation()`, and
 `.get_native_scale()` for readback.
 
-`ridgeline(data=None, *, category=..., value=..., series=None, kernel="gaussian", bandwidth="scott", adjust=1.0, overlap=0.5, normalization="area")`
-stacks horizontal density profiles along vertical category baselines, sharing
-underlying KDE preparation, `grid_scope`, `profile_scope`, exact trapezoidal
-area integrals, and `DensityProfiles` results with `violin`. Supply precomputed
-profiles with `ridgeline(curves=profiles)` or
+`ridgeline(data=None, *, category=..., value=..., series=None, kernel="gaussian", bandwidth="scott", adjust=1.0, native_scale=False, overlap=0.5, normalization="area")`
+stacks horizontal density profiles along vertical category or `native_scale`
+baselines, sharing underlying KDE preparation, `grid_scope`, `profile_scope`,
+exact trapezoidal area integrals, and `DensityProfiles` results with `violin`.
+Supply precomputed profiles with `ridgeline(curves=profiles)` or
 `ridgeline(data, category=..., coordinate=..., density=..., series=...)`
-without running KDE or fabricating counts or bandwidths. `overlap` is finite in
-`[0, 1)` and sets the baseline-spacing-to-peak-height ratio to `1 - overlap`
+without running KDE or fabricating counts or bandwidths; supplied curves are
+exposed as `DataRole.CURVES`. `overlap` is finite in `[0, 1)` and sets the
+baseline-spacing-to-peak-height ratio to `1 - overlap` (relative to the minimum
+positive anchor spacing under `native_scale=True` without shifting anchors),
 without modifying densities, grids, normalization divisors, or counts, and
 without clipping the top ridge. Each profile is emitted as
-`ElementRole.DENSITY_FILL`. Use `.get_overlap()`, `.get_normalization()`,
-`.get_profile_scope()`, `.get_grid_scope()`, `.get_series_order()`, and
+`ElementRole.DENSITY_FILL` and clipped cleanly at open `x_breaks` intervals. Use
+`.get_overlap()`, `.get_normalization()`, `.get_profile_scope()`,
+`.get_grid_scope()`, `.get_series_order()`, `.get_native_scale()`, and
 `.get_profiles()` for readback.
 
 `summary_line(data, x=..., value=...)` summarizes repeated observations per
