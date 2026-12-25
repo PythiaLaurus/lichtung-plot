@@ -27,6 +27,7 @@ use super::{
 
 mod cf_time;
 mod collection;
+pub(crate) mod errorbar;
 mod function;
 pub(crate) mod position;
 mod profile_keys;
@@ -668,6 +669,38 @@ pub(crate) fn read(
                     position: resolve_axis(&position, &pos_type, pos_dur, resolver)?,
                     value: value.numeric(resolver)?,
                     orientation: crate::coordinates::Orientation::Vertical,
+                })
+            }))
+        }
+        (PlotKind::Errorbar, "records") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
+            let y_dur = read_duration_unit(group.fields, "y_duration_unit", &y_type)?;
+            let y_bt = axis_binding_type(&y_type, true)?;
+            let y = group.required("y", y_bt)?;
+            let x_err = errorbar::read_range_errors(&mut group, "x_error", &x_type)?;
+            let y_err = errorbar::read_range_errors(&mut group, "y_error", &y_type)?;
+            if x_err.is_none() && y_err.is_none() {
+                return Err(invalid(
+                    "errorbar input requires at least one of x_error or y_error",
+                ));
+            }
+            Ok(Box::new(move |resolver| {
+                let x = resolve_axis(&x, &x_type, x_dur, resolver)?;
+                let y = resolve_axis(&y, &y_type, y_dur, resolver)?;
+                let mut arms = errorbar::build_error_arms(x_err, y_err, resolver)?;
+                arms.bind_scalar_units(
+                    x.as_numeric().and_then(crate::NumericValues::get_unit),
+                    y.as_numeric().and_then(crate::NumericValues::get_unit),
+                );
+                Ok(PlotInput::Errorbar {
+                    x,
+                    y,
+                    arms: Box::new(arms),
                 })
             }))
         }
@@ -1892,7 +1925,12 @@ fn read_raincloud_components(
     clippy::too_many_lines,
     reason = "exhaustively extract the native input variants without a second input model"
 )]
-pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> Result<Value> {
+pub(crate) fn capture(
+    input: &PlotInput,
+    context: &mut Capture,
+    path: &str,
+    errorbar_source_units: [Option<&crate::units::Unit>; 2],
+) -> Result<Value> {
     if let Some(sets) = input.sample_sets() {
         let mut entries = toml_edit::Array::new();
         for (i, set) in sets.iter().enumerate() {
@@ -2176,6 +2214,36 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             put!("records", "second", second, numeric);
             if let Some(crate::plots::FillCondition::Mask(mask)) = condition {
                 put!("records", "where", mask, boolean);
+            }
+            Ok(group_record("records", fields))
+        }
+        PlotInput::Errorbar { x, y, arms } => {
+            let base = format!("{path}.input.records");
+            capture_axis_at(x, "x", "x_type", &format!("{base}.x"), &mut fields, context)?;
+            capture_axis_at(y, "y", "y_type", &format!("{base}.y"), &mut fields, context)?;
+            if let Some(x_err) = arms.get_x() {
+                fields.insert(
+                    "x_error",
+                    errorbar::capture_range_errors(
+                        x_err,
+                        "x_error",
+                        &base,
+                        errorbar_source_units[0],
+                        context,
+                    )?,
+                );
+            }
+            if let Some(y_err) = arms.get_y() {
+                fields.insert(
+                    "y_error",
+                    errorbar::capture_range_errors(
+                        y_err,
+                        "y_error",
+                        &base,
+                        errorbar_source_units[1],
+                        context,
+                    )?,
+                );
             }
             Ok(group_record("records", fields))
         }

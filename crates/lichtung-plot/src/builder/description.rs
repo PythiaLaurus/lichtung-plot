@@ -1880,6 +1880,7 @@ pub(crate) struct SharedPayload {
     pub(crate) boxenplot: crate::spec::BoxenplotSpec,
     pub(crate) violin: crate::spec::ViolinSpec,
     pub(crate) ridgeline: crate::spec::RidgelineSpec,
+    pub(crate) errorbar: crate::spec::ErrorbarSpec,
     pub(crate) summary_line_spec: crate::stats::grouped::SummarySpec,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
@@ -1907,6 +1908,7 @@ pub(crate) struct SharedPayload {
     pub(crate) markers_visible: bool,
     pub(crate) coefficient_reference_line: Option<f64>,
     pub(crate) interval_selection: Option<crate::elements::IntervalSelection>,
+    pub(crate) axis_interval_selections: [Option<crate::elements::IntervalSelection>; 2],
     pub(super) aspect: crate::coordinates::Aspect,
     pub(super) secondary_axes: Vec<crate::coordinates::SecondaryAxis>,
     pub(super) coordinates: crate::coordinates::Coordinates,
@@ -2380,6 +2382,7 @@ impl PlotDescription {
                 boxenplot: crate::spec::BoxenplotSpec::default(),
                 violin: crate::spec::ViolinSpec::default(),
                 ridgeline: crate::spec::RidgelineSpec::default(),
+                errorbar: crate::spec::ErrorbarSpec::default(),
                 summary_line_spec: crate::stats::grouped::SummarySpec::default(),
                 qq_line: QqLine::default(),
                 point_outline_visible: true,
@@ -2407,6 +2410,7 @@ impl PlotDescription {
                 markers_visible: kind != PlotKind::Step,
                 coefficient_reference_line: None,
                 interval_selection: None,
+                axis_interval_selections: [None, None],
                 aspect: crate::coordinates::Aspect::Auto,
                 secondary_axes: Vec::new(),
                 coordinates: crate::coordinates::Coordinates::cartesian(),
@@ -3625,6 +3629,7 @@ pub(crate) const fn primary_single_point_role(
         PlotKind::Scatter
         | PlotKind::Strip
         | PlotKind::Dotplot
+        | PlotKind::Errorbar
         | PlotKind::Qq
         | PlotKind::PointInterval
         | PlotKind::Line

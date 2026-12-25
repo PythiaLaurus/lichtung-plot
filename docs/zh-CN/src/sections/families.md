@@ -8,7 +8,7 @@
 列出可用签名；不适用于某个图族的选项会被拒绝，而不会悄悄忽略。选图族时，先看手里
 的数据和要表达的比较，而不只看图元外形。
 
-下表列出全部 41 个图族及相应的示例和用法：
+下表列出全部 42 个图族及相应的示例和用法：
 
 | 构造函数 | 用途与必需输入 | 图形及源码讲解 |
 | --- | --- | --- |
@@ -22,6 +22,7 @@
 | `timeline` | 基于 `start`/`end` 或 `start`/`duration` 的水平时间区间图，支持单轨／分类多轨（`overlay`/`pack`）或成对逐段 `lane_lower`/`lane_height` 横道 | [时间响应](#time-response) |
 | `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
+| `errorbar` | 二维直角坐标误差棒图，支持水平、竖直或双轴 `ErrorArms`（对称／非对称偏移或显式端点）、单／双侧限界箭头与独立逐轴区间选择 | [Python](#python) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |
 | `area` | 序列与常量或逐行真实基线之间的填面区域（`linear`、`step_pre`、`step_post`、`step_mid`） | [Python](#python) |
 | `ribbon` | 有序填面区间带（`lower <= upper`，无中心线），支持可选布尔 `where` 掩码与方向 | [Python](#python) |
@@ -111,7 +112,7 @@ plot = lp.waterfall(
 整图加入 `facet_series` 时，会保留各自的内部区域；`facet_map` 可按分组行构造
 复合图。参见[分面与 Canvas](#composition)。
 
-[Python 接口](#python)同样以精确类提供这 41 个图族及各自的选项。可按科学问题浏览
+[Python 接口](#python)同样以精确类提供这 42 个图族及各自的选项。可按科学问题浏览
 [图库](#gallery)，找到完整图形和源码。
 
 <a id="stackplot"></a>

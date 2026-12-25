@@ -691,6 +691,17 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
             Ok(PreparedFamily::Stem(marks))
         }
+        PlotKind::Errorbar => {
+            let (marks, ranges, cats, hues) =
+                crate::plots::errorbar::PreparedErrorbar::new(source, data)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+            Ok(PreparedFamily::Errorbar(marks))
+        }
         PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
                 source,
@@ -1027,6 +1038,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Stem
             | PlotKind::Strip
             | PlotKind::PointInterval
+            | PlotKind::Errorbar
             | PlotKind::Coefficient
             | PlotKind::Forest
             | PlotKind::Bar
@@ -1448,6 +1460,17 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Stem(marks)
+                }
+                PlotKind::Errorbar => {
+                    let (marks, ranges, cats, hues) =
+                        crate::plots::errorbar::PreparedErrorbar::new(source, data)?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+                    PreparedFamily::Errorbar(marks)
                 }
                 PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
                     let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
@@ -2099,6 +2122,51 @@ fn prepare(
                     inputs[0].physical_range(ranges[0], "x-axis")?
                 },
                 if temporal_y {
+                    ranges[1]
+                } else {
+                    inputs[1].physical_range(ranges[1], "y-axis")?
+                },
+            ]
+        }
+        PlotKind::Errorbar => {
+            marks!(family, PreparedFamily::Errorbar(marks) => marks, "Errorbar axis inputs require prepared semantics");
+            let axes = prepared_axes.as_mut().expect("prepared Errorbar axes");
+            let mut ranges = axes.ranges();
+            let temporal_x = axes.sources()[0].temporal.is_some();
+            let temporal_y = axes.sources()[1].temporal.is_some();
+            categories[0] = axes.sources_mut()[0]
+                .categories
+                .take()
+                .map(take_host_categories);
+            categories[1] = axes.sources_mut()[1]
+                .categories
+                .take()
+                .map(take_host_categories);
+            if !temporal_x && categories[0].is_none() && windows[0].is_none() {
+                extend_range_with_guides(
+                    chart,
+                    true,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[0],
+                )?;
+            }
+            if !temporal_y && categories[1].is_none() && windows[1].is_none() {
+                extend_range_with_guides(
+                    chart,
+                    false,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[1],
+                )?;
+            }
+            [
+                if temporal_x || categories[0].is_some() {
+                    ranges[0]
+                } else {
+                    inputs[0].physical_range(ranges[0], "x-axis")?
+                },
+                if temporal_y || categories[1].is_some() {
                     ranges[1]
                 } else {
                     inputs[1].physical_range(ranges[1], "y-axis")?

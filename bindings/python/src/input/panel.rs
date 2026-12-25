@@ -561,6 +561,113 @@ pub(crate) fn interval_selection<K: lichtung_plot::kind::IntervalArms>(
     Ok(super::families::finish(next, staged, aliases))
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors interval_selection with an explicit coordinate axis selector"
+)]
+pub(crate) fn interval_selection_on(
+    config: &super::Config<lichtung_plot::kind::Errorbar>,
+    roots: &InputRoots,
+    axis: lichtung_plot::coordinates::AxisRef,
+    rule: &str,
+    value: &Bound<'_, PyAny>,
+    by_series: bool,
+    drawn: bool,
+) -> PyResult<super::Prepared<lichtung_plot::kind::Errorbar>> {
+    use lichtung_plot::elements::{IntervalDomain, IntervalSelection};
+    let mut staged = roots.stage(value.py())?;
+    let mut aliases = Vec::new();
+    let mut next = config.clone();
+    let domain = if drawn {
+        IntervalDomain::Drawn
+    } else {
+        IntervalDomain::Full
+    };
+    let mut selection = match rule {
+        "clear" => {
+            next.native = next
+                .native
+                .clear_interval_selection_on(axis)
+                .map_err(crate::native_error)?;
+            return Ok(super::families::finish(next, staged, aliases));
+        }
+        "selection" => {
+            let selected =
+                value.extract::<PyRef<'_, crate::values::intervals::PyIntervalSelection>>()?;
+            if let lichtung_plot::elements::IntervalRule::Mask(mask) = selected.native.get_rule() {
+                next.native = next
+                    .native
+                    .interval_selection_mask_on(axis.clone(), mask.clone())
+                    .map_err(crate::native_error)?;
+            }
+            next.native = next
+                .native
+                .interval_selection_on(axis, selected.native.clone())
+                .map_err(crate::native_error)?;
+            return Ok(super::families::finish(next, staged, aliases));
+        }
+        "mask" => {
+            let source = retained_source(&staged, value.py())?;
+            let mask = capture_boolean(
+                source.as_ref(),
+                value,
+                "interval_mask",
+                "interval_selection mask",
+                &mut staged,
+                &mut aliases,
+            )?;
+            next.native = next
+                .native
+                .interval_selection_mask_on(axis.clone(), mask)
+                .map_err(crate::native_error)?;
+            next.native
+                .get_interval_selection_on(axis.clone())
+                .map_err(crate::native_error)?
+                .expect("assigned mask")
+                .clone()
+        }
+        "every" => {
+            let (step, start) = value.extract::<(usize, usize)>()?;
+            IntervalSelection::every(step)
+                .map_err(crate::native_error)?
+                .start(start)
+        }
+        "slice" => {
+            let (start, end, step) = value.extract::<(usize, usize, usize)>()?;
+            IntervalSelection::slice(start, end, step).map_err(crate::native_error)?
+        }
+        "indices" => IntervalSelection::indices(value.extract::<Vec<usize>>()?),
+        "source_rows" => IntervalSelection::source_rows(value.extract::<Vec<usize>>()?),
+        "cells" => {
+            let keys = super::entries(value, "interval_selection cells")?
+                .iter()
+                .map(crate::values::object_model::extract_group_key)
+                .collect::<PyResult<Vec<_>>>()?;
+            IntervalSelection::cells(keys)
+        }
+        "center" | "intersects" => {
+            let (lower, upper) = value.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
+            let lo = super::numeric_argument(&lower)?;
+            let hi = super::numeric_argument(&upper)?;
+            if rule == "center" {
+                IntervalSelection::center(lo, hi)
+            } else {
+                IntervalSelection::intersects(lo, hi)
+            }
+            .map_err(crate::native_error)?
+        }
+        _ => return Err(PyTypeError::new_err("unknown interval_selection rule")),
+    };
+    if by_series {
+        selection = selection.by_series().map_err(crate::native_error)?;
+    }
+    next.native = next
+        .native
+        .interval_selection_on(axis, selection.domain(domain))
+        .map_err(crate::native_error)?;
+    Ok(super::families::finish(next, staged, aliases))
+}
+
 pub(crate) fn distribution_weights<K: lichtung_plot::kind::DistributionSamples>(
     config: &super::Config<K>,
     roots: &InputRoots,
@@ -697,7 +804,7 @@ fn capture_numeric(
     scalar.numeric_on_route("numeric", 1, polars)
 }
 
-fn capture_boolean(
+pub(super) fn capture_boolean(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     alias: &str,
@@ -725,6 +832,12 @@ fn capture_boolean(
         values = values.unnamed_when_empty(alias);
     }
     values.native()
+}
+
+pub(crate) fn direct_boolean(value: &Bound<'_, PyAny>, role: &str) -> PyResult<BooleanValues> {
+    let mut roots = InputRoots::default();
+    let mut aliases = Vec::new();
+    capture_boolean(None, value, role, role, &mut roots, &mut aliases)
 }
 
 fn parse_status_mapping(

@@ -1758,6 +1758,130 @@ impl PlotAdapter<'_, kind::FillBetween> {
     }
 }
 
+impl PlotAdapter<'_, kind::Errorbar> {
+    /// Select the center representation (`Point`, `Line`, `LinePoints`, or `None`).
+    #[must_use]
+    pub fn center(mut self, center: lichtung_plot::plots::ErrorbarCenter) -> Self {
+        self.plot = self.plot.center(center);
+        self
+    }
+
+    /// Read the authored center representation.
+    #[must_use]
+    pub fn get_center(&self) -> lichtung_plot::plots::ErrorbarCenter {
+        self.plot.get_center()
+    }
+
+    /// Select the cap policy (`Theme`, `None`, or `Px(width)`).
+    pub fn caps(mut self, caps: lichtung_plot::plots::ErrorbarCaps) -> lichtung_plot::Result<Self> {
+        self.plot = self.plot.caps(caps)?;
+        Ok(self)
+    }
+
+    /// Read the authored cap policy.
+    #[must_use]
+    pub fn get_caps(&self) -> lichtung_plot::plots::ErrorbarCaps {
+        self.plot.get_caps()
+    }
+
+    /// Control whether arms draw below or above centers.
+    #[must_use]
+    pub fn arm_order(mut self, order: lichtung_plot::plots::ErrorbarArmOrder) -> Self {
+        self.plot = self.plot.arm_order(order);
+        self
+    }
+
+    /// Read the authored arm draw order.
+    #[must_use]
+    pub fn get_arm_order(&self) -> lichtung_plot::plots::ErrorbarArmOrder {
+        self.plot.get_arm_order()
+    }
+
+    /// Override the stroke color of error arms, caps, and limit markers.
+    #[must_use]
+    pub fn arm_color(mut self, color: lichtung_plot::Color) -> Self {
+        self.plot = self.plot.arm_color(color);
+        self
+    }
+
+    /// Restore series/theme-inherited arm color.
+    #[must_use]
+    pub fn clear_arm_color(mut self) -> Self {
+        self.plot = self.plot.clear_arm_color();
+        self
+    }
+
+    /// Read the explicit arm color override, if any.
+    #[must_use]
+    pub fn get_arm_color(&self) -> Option<lichtung_plot::Color> {
+        self.plot.get_arm_color()
+    }
+
+    /// Override the error arm stroke width in CSS pixels.
+    pub fn arm_width(mut self, width_px: f64) -> lichtung_plot::Result<Self> {
+        self.plot = self.plot.arm_width(width_px)?;
+        Ok(self)
+    }
+
+    /// Restore the theme arm stroke width.
+    #[must_use]
+    pub fn clear_arm_width(mut self) -> Self {
+        self.plot = self.plot.clear_arm_width();
+        self
+    }
+
+    /// Read the explicit arm stroke width override in CSS pixels, if any.
+    #[must_use]
+    pub fn get_arm_width(&self) -> Option<f64> {
+        self.plot.get_arm_width()
+    }
+
+    /// Override the error arm dash pattern.
+    #[must_use]
+    pub fn arm_pattern(mut self, pattern: lichtung_plot::style::LinePattern) -> Self {
+        self.plot = self.plot.arm_pattern(pattern);
+        self
+    }
+
+    /// Restore the theme arm dash pattern.
+    #[must_use]
+    pub fn clear_arm_pattern(mut self) -> Self {
+        self.plot = self.plot.clear_arm_pattern();
+        self
+    }
+
+    /// Read the explicit arm dash pattern override, if any.
+    #[must_use]
+    pub fn get_arm_pattern(&self) -> Option<&lichtung_plot::style::LinePattern> {
+        self.plot.get_arm_pattern()
+    }
+
+    /// Override the cap and limit-marker stroke width in CSS pixels.
+    pub fn cap_width(mut self, width_px: f64) -> lichtung_plot::Result<Self> {
+        self.plot = self.plot.cap_width(width_px)?;
+        Ok(self)
+    }
+
+    /// Restore the cap stroke width to inherit the arm width.
+    #[must_use]
+    pub fn clear_cap_width(mut self) -> Self {
+        self.plot = self.plot.clear_cap_width();
+        self
+    }
+
+    /// Read the explicit cap stroke width override in CSS pixels, if any.
+    #[must_use]
+    pub fn get_cap_width(&self) -> Option<f64> {
+        self.plot.get_cap_width()
+    }
+
+    /// Read the original composite [`lichtung_plot::data::ErrorArms`] declaration.
+    #[must_use]
+    pub fn get_arms(&self) -> &lichtung_plot::data::ErrorArms {
+        self.plot.get_arms()
+    }
+}
+
 impl PlotAdapter<'_, kind::Rugplot> {
     /// Select which panel edge hosts the rug ticks (`Bottom` by default).
     #[must_use]

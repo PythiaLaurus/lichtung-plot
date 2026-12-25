@@ -348,6 +348,18 @@ const SUMMARY_LINE_FIELDS: &[&str] = &[
     "summary_output_unit",
 ];
 
+const ERRORBAR_FIELDS: &[&str] = &[
+    "errorbar_center",
+    "errorbar_caps",
+    "errorbar_arm_order",
+    "errorbar_arm_color",
+    "errorbar_arm_width",
+    "errorbar_arm_pattern",
+    "errorbar_cap_width",
+    "x_interval_selection",
+    "y_interval_selection",
+];
+
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
     let filled_region = matches!(
@@ -397,6 +409,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Stem, &["stem_head"]),
+        (kind == PlotKind::Errorbar, ERRORBAR_FIELDS),
         (
             filled_region
                 || matches!(

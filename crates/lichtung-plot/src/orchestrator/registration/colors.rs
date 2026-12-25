@@ -108,6 +108,7 @@ impl CategoricalBinding {
                 | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Errorbar
                 | PlotKind::Scatter
                 | PlotKind::Strip
                 | PlotKind::Histogram

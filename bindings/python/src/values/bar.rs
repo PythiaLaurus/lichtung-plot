@@ -9,7 +9,10 @@ use crate::input::bar_controls;
 use crate::native_error;
 use crate::values::data::{enum_member, enum_value};
 
-fn quantity_object(py: Python<'_>, values: &core::data::QuantityValues) -> PyResult<Py<PyAny>> {
+pub(crate) fn quantity_object(
+    py: Python<'_>,
+    values: &core::data::QuantityValues,
+) -> PyResult<Py<PyAny>> {
     use core::data::QuantityValues;
     match values {
         QuantityValues::Scalar(value) => crate::values::data::axis_value_object(py, value),

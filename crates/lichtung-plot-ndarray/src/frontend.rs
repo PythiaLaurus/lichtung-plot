@@ -216,6 +216,7 @@ families!(
     FillBetween,
     Qq,
     PointInterval,
+    Errorbar,
     Line,
     Step,
     Stairs,

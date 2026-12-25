@@ -2,7 +2,7 @@
 
 from enum import Enum as _Enum
 
-from .data import IntervalBands, WaterfallMeasure
+from .data import BooleanBinding, ErrorArms, IntervalBands, RangeErrors, WaterfallMeasure
 from ._native import (
     BarSpacing,
     Baseline,
@@ -55,6 +55,7 @@ from ._owners import (
     Dotplot,
     Dumbbell,
     Ecdf,
+    Errorbar,
     Eventplot,
     FillBetween,
     Forest,
@@ -127,6 +128,7 @@ class PlotKind(_Enum):
     TIMELINE = "timeline"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
+    ERRORBAR = "errorbar"
     LINE = "line"
     STEP = "step"
     STAIRS = "stairs"
@@ -165,8 +167,12 @@ class PlotKind(_Enum):
 __all__ = [
     "BarSpacing",
     "Baseline",
+    "BooleanBinding",
+    "ErrorArms",
+    "Errorbar",
     "GapUnit",
     "MarkWidth",
+    "RangeErrors",
     "WidthUnit",
     "Cell",
     "CellSide",

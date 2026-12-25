@@ -1,6 +1,10 @@
 //! Types and traits for native bindings to polars data.
 
 pub use crate::alpha::{AlphaInput, AlphaValuesInput};
+pub use crate::error_arms::{
+    BooleanBindingInput, ErrorArmsInput, ErrorArmsSpec, QuantityInput, RangeErrorsInput,
+    RangeErrorsSpec,
+};
 pub use crate::frontend::{
     cell_values, BindingMetadata, CellAnnotations, CellMask, EvaluationGridInput, WeightInput,
 };

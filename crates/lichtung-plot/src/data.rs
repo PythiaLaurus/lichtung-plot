@@ -35,6 +35,8 @@ pub use binding::{
 #[doc(hidden)]
 pub use binding::{ColumnKeyLookup, ColumnKeySource, GeneratedColumns};
 pub use cf_time::{CfTimeOffset, CfTimeReference};
+mod error_arms;
+pub use error_arms::{BooleanBinding, ErrorArms, IntoBooleanBinding, RangeErrors};
 #[doc(hidden)]
 pub use identity::InstanceId;
 pub use integer::{ExactInteger, IntegerValues};

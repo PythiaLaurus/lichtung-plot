@@ -237,6 +237,7 @@ pub(super) fn parent_orders(
             | PlotKind::Ribbon
             | PlotKind::FillBetween
             | PlotKind::Stem
+            | PlotKind::Errorbar
             | PlotKind::Strip
             | PlotKind::SummaryLine
             | PlotKind::Interaction

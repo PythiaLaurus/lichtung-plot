@@ -175,6 +175,9 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
         }
     }
     scalar_fields(text, mode.fields, "")?;
+    if kind == PlotKind::Errorbar {
+        text.push_str("# Supply at least one of x_error or y_error (symmetric, minus+plus, or lower+upper).\ny_error = { minus = 1.0, plus = 3.0 }\n");
+    }
     for field in mode.fields {
         if let Some(Example::Group(fields)) = field.example {
             let prefix = if field.needed { "" } else { "# " };

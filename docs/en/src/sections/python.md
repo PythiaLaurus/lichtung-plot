@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [41 families](#families), add labels and export it. The same plot can serve
+the [42 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -459,6 +459,26 @@ nonlinear value axes (such as `log10`) require an explicit in-domain baseline.
 `head="none"` draws stem segments only (`ElementRole.STEM`) without emitting
 `ElementRole.STEM_HEAD`; `orientation="horizontal"` swaps the displayed axes.
 Use `.get_baseline()`, `.get_head()`, and `.get_orientation()` for readback.
+
+`errorbar(data=None, *, x=..., y=..., arms=None, xerr=None, x_minus=None, x_plus=None, x_lower=None, x_upper=None, x_lower_only=None, x_upper_only=None, x_error_unit=None, yerr=None, y_minus=None, y_plus=None, y_lower=None, y_upper=None, y_lower_only=None, y_upper_only=None, y_error_unit=None, hue=None, group=None, center="point", caps="theme", arm_order="below_center", arm_color=None, arm_width=None, arm_pattern=None, cap_width=None)`
+draws a standalone two-dimensional Cartesian errorbar plot with `DataRole.X`,
+`DataRole.Y`, and one composite `DataRole.ERROR_ARMS` (`ErrorArms` /
+`RangeErrors` / `BooleanBinding`). Each error axis selects exactly one of
+symmetric (`*err`), asymmetric offsets (`*_minus` + `*_plus`), or explicit
+endpoints (`*_lower` + `*_upper`), and at least one axis is required. Only
+explicit scalar magnitudes broadcast; length-1 sequences must match the
+observation count. Temporal offsets use real `Duration` values and endpoints
+use real dates/timestamps/durations; numeric offsets compute endpoints in
+source units (separating absolute and temperature-difference units) before
+display conversion and nonlinear transforms. `.interval_selection(..., axis=...)`
+supports shared or independent X/Y arm selection (`domain="full" | "drawn"`),
+validating all parent rows before selection. Window and axis-break clipping
+draws only visible interval pieces without fabricating centers, caps, or limit
+arrows, while `ElementRole.POINT`, `ElementRole.LINE`, `ElementRole.ERROR_BAR`,
+`ElementRole.ERROR_CAP`, and `ElementRole.LIMIT_MARKER` preserve axis and
+lower/upper side identity for inspection, editing, and picking.
+A shared `center` or `intersects` range applies only to axes with error arms.
+Each axis keeps its own source unit when a recipe binds replacement columns.
 
 `strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
 draws individual observations on a categorical or `native_scale` axis with real

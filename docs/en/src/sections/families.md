@@ -9,7 +9,7 @@ lists the available signatures, and options that do not apply to a family are
 rejected rather than silently ignored. Choose a family from the data you have
 and the comparison you want to show, not just from the shape of a mark.
 
-The table lists all 41 families with links to examples and usage notes:
+The table lists all 42 families with links to examples and usage notes:
 
 | Constructor | Use and required input | Figure and code walkthrough |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ The table lists all 41 families with links to examples and usage notes:
 | `timeline` | Horizontal interval spans from `start`/`end` or `start`/`duration` across categorical lanes (`overlay`/`pack`) or per-entity `lane_lower`/`lane_height` bar extents | [Response over time](#time-response) |
 | `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
+| `errorbar` | Two-dimensional Cartesian centers with horizontal, vertical, or dual-axis `ErrorArms` (symmetric, asymmetric offsets, or endpoints), optional limit arrows, and per-axis interval selection | [Python](#python) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
 | `area` | Filled region between a series and a constant or per-row baseline (`linear`, `step_pre`, `step_post`, `step_mid`) | [Python](#python) |
 | `ribbon` | Ordered filled envelope (`lower <= upper`) with no center and optional boolean `where` mask | [Python](#python) |
@@ -120,7 +121,7 @@ afterward. Configure the exact plot before erasing it or placing it in a Canvas.
 used as whole plots in `facet_series`; `facet_map` builds a composite from a
 table grouped by rows. See [facets and Canvas](#composition).
 
-The [Python interface](#python) provides the same 41 families as exact classes
+The [Python interface](#python) provides the same 42 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
 

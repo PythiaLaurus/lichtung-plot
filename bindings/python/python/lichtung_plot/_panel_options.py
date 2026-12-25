@@ -34,6 +34,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "point_interval": {
         "category": "category", "estimate": "numeric", "lower": "numeric", "upper": "numeric",
     },
+    "errorbar": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
     "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
     "stackplot": {"x": "axis", "value": "numeric", "series": "category"},
     "area": {

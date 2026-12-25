@@ -109,6 +109,7 @@ enum DomainIdentity {
         coordinate: SourceCoordinate,
         row_identity: Option<InstanceId>,
     },
+    Standalone(InstanceId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -154,6 +155,10 @@ impl DataDomainRef {
         self
     }
 
+    pub(crate) fn standalone(identity: InstanceId) -> Self {
+        Self(DomainIdentity::Standalone(identity))
+    }
+
     /// Actual group associated with an independent input or result domain.
     pub fn group_key(&self) -> Option<&super::GroupKey> {
         match &self.0 {
@@ -185,7 +190,9 @@ impl DataDomainRef {
             DomainIdentity::Bound { owner, .. } | DomainIdentity::Scientific { owner, .. } => {
                 Some(owner)
             }
-            DomainIdentity::Source { .. } | DomainIdentity::Panel { .. } => None,
+            DomainIdentity::Source { .. }
+            | DomainIdentity::Panel { .. }
+            | DomainIdentity::Standalone(_) => None,
         }
     }
 }
@@ -452,6 +459,61 @@ impl DataComponentInfo {
     /// Original scientific unit of this field, if supplied.
     pub fn unit(&self) -> Option<&crate::units::Unit> {
         self.unit.as_deref()
+    }
+
+    pub(crate) fn with_unit(mut self, unit: Option<crate::units::Unit>) -> Self {
+        self.unit = unit.map(Arc::new);
+        self
+    }
+
+    pub(crate) fn axis_scalar(
+        path: Vec<ComponentPathPart>,
+        value: &crate::coordinates::AxisValue,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        let (value_type, axis_type) = match value {
+            crate::coordinates::AxisValue::Numeric(_) => {
+                (DataValueType::Numeric, Some(AxisValueType::Numeric))
+            }
+            crate::coordinates::AxisValue::Date(_) => {
+                (DataValueType::Date, Some(AxisValueType::Date))
+            }
+            crate::coordinates::AxisValue::Instant(_) => {
+                (DataValueType::Instant, Some(AxisValueType::Instant))
+            }
+            crate::coordinates::AxisValue::Duration(_) => {
+                (DataValueType::Duration, Some(AxisValueType::Duration))
+            }
+        };
+        Self {
+            path: path.into(),
+            name: None,
+            value_type,
+            array_type: None,
+            axis_type,
+            cf_reference: None,
+            shape: Arc::from([]),
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: unit.cloned().map(Arc::new),
+        }
+    }
+
+    pub(crate) fn boolean_scalar(path: Vec<ComponentPathPart>) -> Self {
+        Self {
+            path: path.into(),
+            name: None,
+            value_type: DataValueType::Boolean,
+            array_type: None,
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from([]),
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: None,
+        }
     }
 
     pub(super) fn group_column(path: Vec<ComponentPathPart>, values: &AxisValues) -> Self {
@@ -789,6 +851,21 @@ impl DataComponentInfo {
                 relation: None,
                 unit: bands.get_unit().cloned().map(Arc::new),
             },
+            DataPayload::ErrorArms(arms) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::ErrorArms,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: arms
+                    .first_vector_len()
+                    .map_or_else(|| Arc::from([]), |len| Arc::from([len])),
+                nullable: true,
+                has_nulls: false,
+                relation: None,
+                unit: arms.unique_unit().cloned().map(Arc::new),
+            },
             _ => return Err(Error::Render("unsupported scientific field payload".into())),
         };
         component.value_type = value.value_type();
@@ -894,6 +971,20 @@ impl DataDomainInfo {
             shape: Arc::from([length]),
             keys: None,
             source_rows: rows.filter(|rows| rows.len() == length).cloned(),
+            components: components.into(),
+        }
+    }
+
+    pub(crate) fn standalone(
+        identity: InstanceId,
+        shape: Vec<usize>,
+        components: Vec<DataComponentInfo>,
+    ) -> Self {
+        Self {
+            reference: DataDomainRef::standalone(identity),
+            shape: shape.into(),
+            keys: None,
+            source_rows: None,
             components: components.into(),
         }
     }

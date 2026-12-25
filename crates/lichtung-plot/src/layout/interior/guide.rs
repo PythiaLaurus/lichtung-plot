@@ -237,6 +237,11 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::Errorbar(marks) => {
+                for value in marks.color_keys() {
+                    include(value)?;
+                }
+            }
             F::Rugplot(marks) => {
                 for value in marks.ticks.color_keys() {
                     include(value)?;
@@ -342,6 +347,15 @@ pub(crate) fn guide_sources(
         PlotKind::Stem => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Stem(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            let order = marks.group_order(binding)?;
+            marks.guide_entries_in_order(chart, binding, theme, operation, &order)
+        }
+        PlotKind::Errorbar => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Errorbar(marks) => Some(marks),
                 _ => None,
             })?;
             let binding = categorical.expect("prepared color binding");
@@ -1166,6 +1180,7 @@ pub(crate) fn alpha_sources(
             standard!(F::Line { marks, .. } => marks);
         }
         PlotKind::Stem => standard!(F::Stem(marks) => marks),
+        PlotKind::Errorbar => standard!(F::Errorbar(marks) => marks),
         PlotKind::SummaryLine => standard!(F::SummaryLine(marks) => marks),
         PlotKind::Density => standard!(F::Density(marks) => marks),
         PlotKind::Ecdf => standard!(F::Ecdf(marks) => marks),

@@ -72,7 +72,10 @@ pub(super) fn source_columns(chart: &PlotDescription) -> Result<[DataColumn<'_>;
     // Slots belong to the declaration. Keep the other facets even when
     // this panel's working columns were restricted for a unit conversion.
     let original = match chart.payload.position_input.as_deref() {
-        Some(crate::input::PlotInput::Scatter { x, y, .. }) => Some([
+        Some(
+            crate::input::PlotInput::Scatter { x, y, .. }
+            | crate::input::PlotInput::Errorbar { x, y, .. },
+        ) => Some([
             PlotDescription::axis_column(x),
             PlotDescription::axis_column(y),
         ]),

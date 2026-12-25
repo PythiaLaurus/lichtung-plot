@@ -1511,6 +1511,21 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::X, x);
                 self.axis(Role::Y, y);
             }
+            PlotInput::Errorbar { x, y, arms } => {
+                self.axis(Role::X, x);
+                self.axis(Role::Y, y);
+                let mut components = Vec::new();
+                arms.push_components(&mut components);
+                let shape = arms.first_vector_len().map(|len| vec![len]);
+                let domain = self.domain(DomainSlot::Observations, self.length, components);
+                self.push(
+                    Role::ErrorArms,
+                    DataPayload::ErrorArms(arms.as_ref().clone()),
+                    shape,
+                    None,
+                    vec![domain],
+                );
+            }
             PlotInput::Step { x, y } => {
                 self.axis(Role::X, x);
                 self.numeric(Role::Y, y);

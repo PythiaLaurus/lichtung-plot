@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -184,6 +184,7 @@ pub(crate) fn measure_selected_interior(
             crate::plots::line::measure_marks(plot, context, request, layout)
         }
         PlotKind::Stem => crate::plots::stem::measure_marks(plot, context, request, layout),
+        PlotKind::Errorbar => crate::plots::errorbar::measure_marks(plot, context, request, layout),
         PlotKind::SummaryLine => {
             crate::plots::summary_line::measure_marks(context, request, layout)
         }
@@ -346,7 +347,7 @@ impl PlotDescription {
         theme: &crate::text::TextRequestContext<'_, '_>,
         ranges: Option<[(f64, f64); 2]>,
     ) -> Result<(f64, f64), Error> {
-        let mut minimum = self.intrinsic_axes_minimum(registered, intrinsic, operation, theme)?;
+        let minimum = self.intrinsic_axes_minimum(registered, intrinsic, operation, theme)?;
         let mark = match self.kind() {
             PlotKind::Table => return Err(Error::Data("Table has no scientific marks".into())),
             PlotKind::Scatter | PlotKind::Strip => Some(
@@ -366,6 +367,9 @@ impl PlotDescription {
                 crate::plots::line::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Stem => Some(crate::plots::stem::intrinsic_body_minimum(
+                self, registered, theme,
+            )?),
+            PlotKind::Errorbar => Some(crate::plots::errorbar::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
             PlotKind::SummaryLine => Some(crate::plots::summary_line::intrinsic_body_minimum(
@@ -439,11 +443,9 @@ impl PlotDescription {
                 self, registered, operation, theme,
             )?),
         };
-        if let Some(mark) = mark {
-            minimum.0 = minimum.0.max(mark.0);
-            minimum.1 = minimum.1.max(mark.1);
-        }
-        Ok(minimum)
+        Ok(mark.map_or(minimum, |(width, height)| {
+            (minimum.0.max(width), minimum.1.max(height))
+        }))
     }
 }
 
@@ -730,6 +732,7 @@ pub(crate) enum MarkPayload {
     Scatter(crate::plots::scatter::ScatterPayload),
     Line(crate::plots::line::LinePayload),
     Stem(crate::plots::stem::StemPayload),
+    Errorbar(crate::plots::errorbar::ErrorbarPayload),
     SummaryLine(crate::plots::summary_line::SummaryLinePayload),
     Histogram(crate::plots::histogram::HistogramPayload),
     Density(crate::plots::density::DensityPayload),
@@ -799,6 +802,7 @@ impl SelectedMarkPlan {
             MarkPayload::Dumbbell(payload) => payload.draw(backend),
             MarkPayload::Scatter(payload) => payload.draw(backend),
             MarkPayload::Stem(payload) => payload.draw(backend),
+            MarkPayload::Errorbar(payload) => payload.draw(backend),
             MarkPayload::Histogram(payload) => payload.draw(backend),
             MarkPayload::Density(payload) => payload.draw(backend),
             MarkPayload::Ecdf(payload) => payload.draw(backend),

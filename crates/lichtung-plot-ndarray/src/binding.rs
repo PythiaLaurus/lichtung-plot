@@ -4,6 +4,10 @@ pub use crate::alpha::{AlphaInput, AlphaValuesInput};
 pub use crate::element::{
     ArrayElement, BooleanElement, CategoryElement, NumericElement, SourceRowElement,
 };
+pub use crate::error_arms::{
+    BooleanBindingInput, ErrorArmsInput, ErrorArmsSpec, QuantityInput, RangeErrorsInput,
+    RangeErrorsSpec,
+};
 pub use crate::frontend::{
     cell_values, BindingMetadata, CellAnnotations, CellMask, EvaluationGridInput, WeightInput,
 };

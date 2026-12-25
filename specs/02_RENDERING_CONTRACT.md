@@ -251,8 +251,10 @@ estimates or estimates_with_intervals. Validate aligned finite drawable endpoint
 and `lower<=estimate<=upper`; unavailable rows retain explicit status semantics.
 Ordinary Line alone accepts optional band geometry via `Plot::band`.
 
-PointInterval, Forest, Coefficient with bounds, Interaction and ordinary Bar
-and HorizontalBar accept an `elements::IntervalSelection`. Validate the entire
+PointInterval, Errorbar, Forest, Coefficient with bounds, Interaction and ordinary Bar
+and HorizontalBar accept an `elements::IntervalSelection`. `Errorbar` also
+accepts independent per-axis overrides via `interval_selection_on` /
+`interval_selection_mask_on` (`AxisRef::X` or `AxisRef::Y`). Validate the entire
 scientific input and compute every estimate and interval before selecting arms.
 Preserve every center, connector, reference, status, result field and member.
 Exclude omitted arms and caps from ink, picking, clearance and alpha guides.
@@ -3801,6 +3803,69 @@ rather than a bound data role.
   `(row_slot, row_id)` and group/hue keys with no pseudo members, and connect to
   shared picking, local edits, clipping, freezing, faceting, cross-layer
   overlays, and full recipe roundtrip / source rebinding.
+
+### Two-Dimensional Errorbar (`Plot::errorbar`)
+
+`Plot::errorbar(x, y, arms)` constructs a standalone two-dimensional Cartesian
+errorbar plot with authored `DataRole::X`, `DataRole::Y` (`AxisValues`: numeric,
+Gregorian date, exact UTC instant, exact duration, categorical, or raw-key), and
+one composite `DataRole::ErrorArms` (`ErrorArms` / `RangeErrors` /
+`BooleanBinding`, distinct from `stats::ErrorBar`). At least one error axis (`X`
+or `Y`) is required, and each axis selects exactly one of `RangeErrors::symmetric`,
+`RangeErrors::offsets(minus, plus)`, or `RangeErrors::endpoints(lower, upper)`,
+plus optional `BooleanBinding` censoring flags (`lower_only`, `upper_only`) and
+optional fallback physical unit. Only explicit scalar magnitudes broadcast;
+aligned vector and Boolean inputs must match the observation count. Composite
+readback preserves actual axes, branches, scalar/column forms, Boolean flags,
+source domains/members, and units without flattening into synthetic roles or
+presenting computed endpoints as original inputs.
+
+- **Center, Caps, Order & Styling.** `ErrorbarCenter` defaults to `Point` and
+  also supports `Line`, `LinePoints`, and `None`; `ErrorbarCenter::None` retains
+  all parent source records and validates every row before interval selection.
+  `ErrorbarCaps` selects `Theme`, `None`, or `Px(width)` in CSS pixels.
+  `ErrorbarArmOrder` selects `BelowCenter` (default) or `AboveCenter`. Explicit
+  `arm_color`, `arm_width` (CSS px), `arm_pattern`, and `cap_width` (CSS px)
+  configure arms, caps, and limit markers with full getter readback.
+- **Validation, Per-Axis Interval Selection & Domains.** Every parent row's
+  error values, limit flags, units, temporal arithmetic, precision-collapse
+  checks (rejecting any nonzero error or distinct endpoint pair that collapses
+  to the center in source space or display conversion while allowing true zero),
+  and nonlinear endpoints validate prior to `IntervalSelection` (so a negative
+  offset or collapsed arm on an unselected row is rejected even when
+  `center = None`). Bare numeric scalar operands capture their physical
+  `reference_unit` from the axis's source unit (`U.difference()` for offsets,
+  `U` for endpoints) without governing bound columns, preserving scalar units
+  across recipe round-trip and compatible source replacement. Shared
+  `interval_selection` and per-axis `interval_selection_on`
+  (`AxisRef::X` / `AxisRef::Y`) select arms by original observation slot, ID,
+  mask, or coordinate rule, with `IntervalDomain::Full` vs
+  `IntervalDomain::Drawn` controlling whether omitted arm extents contribute to
+  automatic axis limits.
+  Shared `center` and `intersects` rules apply in each armed axis's source
+  coordinates. When the references differ, recipes retain each axis's own
+  unit for rebinding. A scientific overlay that contributes to an automatic
+  temporal axis includes its eligible arm endpoints in the exact time domain.
+- **Clipping, Censoring Limits & Reversed / Decreasing Axes.** Window bounds and
+  open axis breaks clip arm segments through the shared break-splitting engine;
+  a visible arm spanning a window emits only the clipped interval segment with
+  no fabricated center mark, cap, or limit arrow at clip boundaries. `lower_only`
+  and `upper_only` choose their active arm half, one-sided automatic domain,
+  limit identity (`ElementSide::Lower` / `Upper`), and directional
+  `ElementRole::LimitMarker` arrowhead in the original source quantity
+  direction (reversing screen direction on reversed axes and reversing display
+  direction under decreasing unit conversions via `Converter::is_decreasing()`;
+  two-sided `ElementRole::ErrorCap` retains original source-lower / source-upper
+  sides; when both limit flags are true, both halves carry limit markers).
+- **Elements, Position, Facets & Recipes.** `ElementRole::Point`,
+  `ElementRole::Line`, `ElementRole::ErrorBar`, `ElementRole::ErrorCap`
+  (`ElementSide::Lower` / `Upper`), and `ElementRole::LimitMarker`
+  (`ElementSide::Lower` / `Upper`) carry distinct `axis` (`AxisRef::X` /
+  `AxisRef::Y`), `side`, `(row_slot, row_id)`, and group/hue keys across
+  `elements()`, `edit_element()`, `render_for_picking()`, `Position` (dodge /
+  nudge / jitter), row/column/wrap facets (including non-contiguous facets),
+  overlays, `Canvas`, frozen replay, and full recipe round-trip / source
+  replacement.
 
 ### Standalone Rugplot (`Plot::rugplot`)
 

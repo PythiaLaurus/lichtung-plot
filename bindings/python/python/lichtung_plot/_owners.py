@@ -96,6 +96,7 @@ from ._native import (
     AxisScale,
     BarSpacing,
     Baseline,
+    BooleanBinding,
     CategoricalColorMap,
     CategoricalColorScale,
     Color,
@@ -106,6 +107,7 @@ from ._native import (
     ContinuousColorScale,
     Coordinates,
     Element,
+    ErrorArms,
     GridLines,
     Inverse2D,
     HistogramGeometry,
@@ -128,6 +130,7 @@ from ._native import (
     Labels,
     Layer,
     MarkWidth,
+    RangeErrors,
     MinorTicks,
     NumericFormat,
     Output,
@@ -331,6 +334,9 @@ if TYPE_CHECKING:
     _BooleanColumnInput: TypeAlias = (
         _NativeBooleanColumn | _Array | _Series | _SingleColumn | _native.BooleanValues
     )
+    _ErrorQuantityInput: TypeAlias = AxisValueInput | _NumericInput
+    _ErrorBooleanInput: TypeAlias = bool | BooleanBinding | _BooleanColumnInput
+    _ErrorAxis: TypeAlias = Literal["x", "y"] | AxisRef
     _BooleanInput: TypeAlias = (
         _BooleanColumnInput | _NativeBooleanRectangle | _Table | ColumnsSelector
     )
@@ -3965,6 +3971,185 @@ class Stem(
         return self._owner.get_stem_orientation()
 
 
+class Errorbar(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet, _SeriesKey,
+    _Guides, _Annotations, _Outline, _CategoricalScale, _Gaps, _PointAlpha, _LineAlpha,
+    _IntervalSelection, Plot,
+):
+    """Two-dimensional Cartesian errorbar plot with horizontal, vertical, or dual-axis arms."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def position(self, position: Position | None) -> Errorbar:
+        """Apply position adjustments (such as dodge or nudge) across centers and arms."""
+        self._owner.position(position)
+        return self
+
+    def center(self, center: Literal["point", "line", "line_points", "none"]) -> Errorbar:
+        """Select the center representation (`'point'`, `'line'`, `'line_points'`, or `'none'`)."""
+        self._owner.errorbar_center(center)
+        return self
+
+    def get_center(self) -> Literal["point", "line", "line_points", "none"]:
+        """Read the authored center representation without preparing the plot."""
+        return self._owner.get_errorbar_center()
+
+    def caps(self, caps: Literal["theme", "none"] | float) -> Errorbar:
+        """Select error-cap policy (`'theme'`, `'none'`, or explicit CSS pixel cap width)."""
+        self._owner.errorbar_caps(caps)
+        return self
+
+    def get_caps(self) -> Literal["theme", "none"] | float:
+        """Read the authored cap policy without preparing the plot."""
+        return self._owner.get_errorbar_caps()
+
+    def arm_order(self, order: Literal["below_center", "above_center"]) -> Errorbar:
+        """Control whether error arms draw below or above center marks."""
+        self._owner.errorbar_arm_order(order)
+        return self
+
+    def get_arm_order(self) -> Literal["below_center", "above_center"]:
+        """Read the authored arm draw order."""
+        return self._owner.get_errorbar_arm_order()
+
+    def arm_color(self, color: Color | None) -> Errorbar:
+        """Override the stroke color of error arms, caps, and limit markers."""
+        self._owner.errorbar_arm_color(color)
+        return self
+
+    def clear_arm_color(self) -> Errorbar:
+        """Restore series/theme-inherited arm color."""
+        self._owner.errorbar_arm_color(None)
+        return self
+
+    def get_arm_color(self) -> Color | None:
+        """Read the explicit arm color override, if any."""
+        return self._owner.get_errorbar_arm_color()
+
+    def arm_width(self, width_px: float | None) -> Errorbar:
+        """Override the error arm stroke width in CSS pixels."""
+        self._owner.errorbar_arm_width(width_px)
+        return self
+
+    def clear_arm_width(self) -> Errorbar:
+        """Restore the theme arm stroke width."""
+        self._owner.errorbar_arm_width(None)
+        return self
+
+    def get_arm_width(self) -> float | None:
+        """Read the explicit arm stroke width override in CSS pixels, if any."""
+        return self._owner.get_errorbar_arm_width()
+
+    def arm_pattern(self, pattern: LinePattern | str | None) -> Errorbar:
+        """Override the error arm dash pattern."""
+        self._owner.errorbar_arm_pattern(pattern)
+        return self
+
+    def clear_arm_pattern(self) -> Errorbar:
+        """Restore the theme arm dash pattern."""
+        self._owner.errorbar_arm_pattern(None)
+        return self
+
+    def get_arm_pattern(self) -> LinePattern | None:
+        """Read the explicit arm dash pattern override, if any."""
+        return self._owner.get_errorbar_arm_pattern()
+
+    def cap_width(self, width_px: float | None) -> Errorbar:
+        """Override the cap and limit-marker stroke width in CSS pixels."""
+        self._owner.errorbar_cap_width(width_px)
+        return self
+
+    def clear_cap_width(self) -> Errorbar:
+        """Restore the cap stroke width to inherit the arm stroke width."""
+        self._owner.errorbar_cap_width(None)
+        return self
+
+    def get_cap_width(self) -> float | None:
+        """Read the explicit cap stroke width override in CSS pixels, if any."""
+        return self._owner.get_errorbar_cap_width()
+
+    def get_arms(self) -> ErrorArms:
+        """Read the original composite ErrorArms declaration."""
+        return self._owner.get_errorbar_arms()
+
+    def interval_selection(
+        self, selection: _native.IntervalSelection | None = None, /, *,
+        axis: _ErrorAxis | None = None,
+        every: int | None = None, start: int | None = None,
+        slice: _Slice | tuple[int, int, int] | None = None,
+        indices: Sequence[int] | None = None, mask: _BooleanColumnInput | None = None,
+        source_rows: Sequence[int] | None = None,
+        cells: Sequence[GroupKey | RawKey | tuple[RawKey, ...]] | None = None,
+        center: tuple[float, float] | None = None,
+        intersects: tuple[float, float] | None = None,
+        by: Literal["series"] | None = None,
+        domain: Literal["full", "drawn"] = "full",
+    ) -> Errorbar:
+        """Select error arms globally or independently on one axis (`axis='x'` or `axis='y'`)."""
+        if axis is None:
+            return super().interval_selection(
+                selection,
+                every=every,
+                start=start,
+                slice=slice,
+                indices=indices,
+                mask=mask,
+                source_rows=source_rows,
+                cells=cells,
+                center=center,
+                intersects=intersects,
+                by=by,
+                domain=domain,
+            )
+        rules: list[tuple[str, object]] = [
+            ("selection", selection), ("every", every), ("slice", slice),
+            ("indices", indices), ("mask", mask), ("source_rows", source_rows),
+            ("cells", cells), ("center", center), ("intersects", intersects),
+        ]
+        selected = [(name, arg) for name, arg in rules if arg is not None]
+        if len(selected) > 1:
+            raise TypeError("interval_selection requires one rule at a time")
+        rule, value = selected[0] if selected else ("clear", None)
+        if start is not None and rule != "every":
+            raise TypeError("interval_selection start requires every")
+        if by not in (None, "series") or domain not in ("full", "drawn"):
+            raise ValueError("interval_selection accepts by='series' and domain='full' or 'drawn'")
+        if rule in ("clear", "selection") and (by is not None or domain != "full"):
+            raise TypeError("interval_selection modifiers require an explicit rule")
+
+        def slot(item: object) -> int:
+            if isinstance(item, bool) or not isinstance(item, Integral) or item < 0:
+                raise ValueError(f"interval_selection requires nonnegative integer slots, got {item!r}")
+            return int(item)
+
+        if every is not None:
+            value = slot(every), slot(0 if start is None else start)
+        elif slice is not None:
+            if isinstance(slice, _Slice):
+                first = slot(0 if slice.start is None else slice.start)
+                step = slot(1 if slice.step is None else slice.step)
+                if slice.stop is None:
+                    rule, value = "every", (step, first)
+                else:
+                    value = first, slot(slice.stop), step
+            else:
+                value = tuple(slot(i) for i in slice)
+        elif indices is not None or source_rows is not None:
+            value = tuple(slot(i) for i in (indices if indices is not None else cast(Sequence[int], source_rows)))
+        elif cells is not None:
+            value = tuple(cells)
+        self._owner.interval_selection_on(axis, rule, value, by == "series", domain == "drawn")
+        return self
+
+    def get_interval_selection(
+        self, *, axis: _ErrorAxis | None = None,
+    ) -> _native.IntervalSelection | None:
+        """Read the declared interval selection, globally or for one axis (`'x'` or `'y'`)."""
+        if axis is None:
+            return super().get_interval_selection()
+        return self._owner.get_interval_selection_on(axis)
+
+
 class Rugplot(
     _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
     _Guides, _Annotations, _CategoricalScale, _LineAlpha, Plot,
@@ -6578,6 +6763,82 @@ def stem(
     if baseline is not None:
         plot.baseline(baseline)
     plot.head(head).orientation(orientation)
+    return plot
+
+
+def errorbar(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    y: _PositionColumn,
+    arms: ErrorArms | None = None,
+    xerr: _ErrorQuantityInput | RangeErrors | None = None,
+    x_minus: _ErrorQuantityInput | None = None,
+    x_plus: _ErrorQuantityInput | None = None,
+    x_lower: _ErrorQuantityInput | None = None,
+    x_upper: _ErrorQuantityInput | None = None,
+    x_lower_only: _ErrorBooleanInput | None = None,
+    x_upper_only: _ErrorBooleanInput | None = None,
+    x_error_unit: Unit | str | None = None,
+    yerr: _ErrorQuantityInput | RangeErrors | None = None,
+    y_minus: _ErrorQuantityInput | None = None,
+    y_plus: _ErrorQuantityInput | None = None,
+    y_lower: _ErrorQuantityInput | None = None,
+    y_upper: _ErrorQuantityInput | None = None,
+    y_lower_only: _ErrorBooleanInput | None = None,
+    y_upper_only: _ErrorBooleanInput | None = None,
+    y_error_unit: Unit | str | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+    center: Literal["point", "line", "line_points", "none"] = "point",
+    caps: Literal["theme", "none"] | float = "theme",
+    arm_order: Literal["below_center", "above_center"] = "below_center",
+    arm_color: Color | None = None,
+    arm_width: float | None = None,
+    arm_pattern: LinePattern | str | None = None,
+    cap_width: float | None = None,
+) -> Errorbar:
+    """Construct a two-dimensional Cartesian errorbar plot."""
+    plot = Errorbar._from_owner(
+        _native._PlotOwner.errorbar(
+            data,
+            x=x,
+            y=y,
+            arms=arms,
+            xerr=xerr,
+            x_minus=x_minus,
+            x_plus=x_plus,
+            x_lower=x_lower,
+            x_upper=x_upper,
+            x_lower_only=x_lower_only,
+            x_upper_only=x_upper_only,
+            x_error_unit=x_error_unit,
+            yerr=yerr,
+            y_minus=y_minus,
+            y_plus=y_plus,
+            y_lower=y_lower,
+            y_upper=y_upper,
+            y_lower_only=y_lower_only,
+            y_upper_only=y_upper_only,
+            y_error_unit=y_error_unit,
+            hue=hue,
+            group=group,
+        )
+    )
+    if center != "point":
+        plot.center(center)
+    if caps != "theme":
+        plot.caps(caps)
+    if arm_order != "below_center":
+        plot.arm_order(arm_order)
+    if arm_color is not None:
+        plot.arm_color(arm_color)
+    if arm_width is not None:
+        plot.arm_width(arm_width)
+    if arm_pattern is not None:
+        plot.arm_pattern(arm_pattern)
+    if cap_width is not None:
+        plot.cap_width(cap_width)
     return plot
 
 

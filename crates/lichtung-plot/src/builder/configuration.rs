@@ -4324,6 +4324,136 @@ impl Plot<crate::kind::Rugplot> {
     }
 }
 
+impl Plot<crate::kind::Errorbar> {
+    /// Select how observation centers are rendered (`Point` by default).
+    #[must_use]
+    pub fn center(mut self, center: crate::plots::ErrorbarCenter) -> Self {
+        self.description.payload_mut().errorbar.center = center;
+        self
+    }
+
+    /// Read the declared center rendering mode.
+    #[must_use]
+    pub fn get_center(&self) -> crate::plots::ErrorbarCenter {
+        self.description.payload.errorbar.center
+    }
+
+    /// Configure endpoint caps for normal (non-limit) error arms (`Theme` by default).
+    pub fn caps(mut self, caps: crate::plots::ErrorbarCaps) -> crate::Result<Self> {
+        caps.validate()?;
+        self.description.payload_mut().errorbar.caps = caps;
+        Ok(self)
+    }
+
+    /// Read the declared endpoint cap policy.
+    #[must_use]
+    pub fn get_caps(&self) -> crate::plots::ErrorbarCaps {
+        self.description.payload.errorbar.caps
+    }
+
+    /// Set whether error arms and caps are drawn below or above center marks.
+    #[must_use]
+    pub fn arm_order(mut self, order: crate::plots::ErrorbarArmOrder) -> Self {
+        self.description.payload_mut().errorbar.arm_order = order;
+        self
+    }
+
+    /// Read the declared draw order of error arms relative to center marks.
+    #[must_use]
+    pub fn get_arm_order(&self) -> crate::plots::ErrorbarArmOrder {
+        self.description.payload.errorbar.arm_order
+    }
+
+    /// Set an explicit stroke color for error arms, caps, and limit markers.
+    #[must_use]
+    pub fn arm_color(mut self, color: crate::Color) -> Self {
+        self.description.payload_mut().errorbar.arm_color = Some(color);
+        self
+    }
+
+    /// Restore theme/group-derived stroke color for error arms.
+    #[must_use]
+    pub fn clear_arm_color(mut self) -> Self {
+        self.description.payload_mut().errorbar.arm_color = None;
+        self
+    }
+
+    /// Read the explicit error arm color override, if configured.
+    #[must_use]
+    pub fn get_arm_color(&self) -> Option<crate::Color> {
+        self.description.payload.errorbar.arm_color
+    }
+
+    /// Set an explicit error arm stroke width in CSS pixels.
+    pub fn arm_width(mut self, width_px: f64) -> crate::Result<Self> {
+        let width = crate::spec::ErrorbarSpec::validate_stroke_width("arm_width", width_px)?;
+        self.description.payload_mut().errorbar.arm_width = Some(width);
+        Ok(self)
+    }
+
+    /// Restore the theme error arm stroke width.
+    #[must_use]
+    pub fn clear_arm_width(mut self) -> Self {
+        self.description.payload_mut().errorbar.arm_width = None;
+        self
+    }
+
+    /// Read the explicit error arm stroke width in CSS pixels, if configured.
+    #[must_use]
+    pub fn get_arm_width(&self) -> Option<f64> {
+        self.description.payload.errorbar.arm_width
+    }
+
+    /// Set an explicit dash pattern for error arm strokes.
+    #[must_use]
+    pub fn arm_pattern(mut self, pattern: crate::style::LinePattern) -> Self {
+        self.description.payload_mut().errorbar.arm_pattern = Some(pattern);
+        self
+    }
+
+    /// Restore the theme stroke pattern for error arms.
+    #[must_use]
+    pub fn clear_arm_pattern(mut self) -> Self {
+        self.description.payload_mut().errorbar.arm_pattern = None;
+        self
+    }
+
+    /// Read the explicit error arm dash pattern, if configured.
+    #[must_use]
+    pub fn get_arm_pattern(&self) -> Option<&crate::style::LinePattern> {
+        self.description.payload.errorbar.arm_pattern.as_ref()
+    }
+
+    /// Set an explicit stroke width in CSS pixels for endpoint caps and limit markers.
+    pub fn cap_width(mut self, width_px: f64) -> crate::Result<Self> {
+        let width = crate::spec::ErrorbarSpec::validate_stroke_width("cap_width", width_px)?;
+        self.description.payload_mut().errorbar.cap_width = Some(width);
+        Ok(self)
+    }
+
+    /// Restore cap stroke width to inherit the arm stroke width.
+    #[must_use]
+    pub fn clear_cap_width(mut self) -> Self {
+        self.description.payload_mut().errorbar.cap_width = None;
+        self
+    }
+
+    /// Read the explicit cap stroke width in CSS pixels, if configured.
+    #[must_use]
+    pub fn get_cap_width(&self) -> Option<f64> {
+        self.description.payload.errorbar.cap_width
+    }
+
+    /// Read the authored reusable [`crate::data::ErrorArms`] declaration.
+    #[must_use]
+    pub fn get_arms(&self) -> &crate::data::ErrorArms {
+        match self.description.input_ref() {
+            PlotInput::Errorbar { arms, .. } => arms,
+            _ => unreachable!("Errorbar marker guarantees Errorbar input"),
+        }
+    }
+}
+
 impl Plot<crate::kind::Eventplot> {
     /// Bind categorical lane identities on a flat `Plot::eventplot(time)` input.
     ///

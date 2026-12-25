@@ -1060,6 +1060,7 @@ impl PlotDescription {
                 | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Errorbar
                 | PlotKind::Strip
                 | PlotKind::Interaction
                 | PlotKind::Bar
@@ -1093,6 +1094,7 @@ impl PlotDescription {
                 | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Errorbar
                 | PlotKind::Strip
                 | PlotKind::Interaction
                 | PlotKind::Histogram

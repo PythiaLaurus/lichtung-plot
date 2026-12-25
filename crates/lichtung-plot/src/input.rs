@@ -601,6 +601,11 @@ pub(crate) enum PlotInput {
         category: Positions,
         bounds: SuppliedIntervals,
     },
+    Errorbar {
+        x: AxisValues,
+        y: AxisValues,
+        arms: Box<crate::data::ErrorArms>,
+    },
     Line {
         x: AxisValues,
         y: AxisValues,
@@ -952,6 +957,7 @@ impl PlotInput {
             | Self::Area { x, .. }
             | Self::Ribbon { x, .. }
             | Self::FillBetween { x, .. }
+            | Self::Errorbar { x, .. }
             | Self::Line { x, .. }
             | Self::Step { x, .. }
             | Self::SummaryLine { x, .. }
@@ -1020,6 +1026,7 @@ impl PlotInput {
             | Self::Area { x, .. }
             | Self::Ribbon { x, .. }
             | Self::FillBetween { x, .. }
+            | Self::Errorbar { x, .. }
             | Self::Line { x, .. }
             | Self::Step { x, .. }
             | Self::SummaryLine { x, .. }
@@ -1119,6 +1126,7 @@ impl PlotInput {
     pub(crate) fn y_name(&self) -> Option<&str> {
         match self {
             Self::Scatter { y, .. }
+            | Self::Errorbar { y, .. }
             | Self::Line { y, .. }
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),

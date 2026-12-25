@@ -373,6 +373,35 @@ fn build_overlay_scope(
     })
 }
 
+/// Intervals can extend the exact clock domain beyond every observed center.
+/// Layers excluded from domain training still establish the axis kind and zone.
+fn observe_interval_domain(
+    source: &PlotDescription,
+    side: usize,
+    selected: Option<&[usize]>,
+    include_bounds: bool,
+    collector: &mut crate::coordinates::time::TemporalDomainCollector,
+    axis_name: &str,
+) -> Result<bool> {
+    if source.observe_timeline_temporal_domain(
+        side,
+        selected,
+        include_bounds,
+        collector,
+        axis_name,
+    )? {
+        return Ok(true);
+    }
+    crate::plots::errorbar::observe_errorbar_temporal_domain(
+        source,
+        side,
+        selected,
+        include_bounds,
+        collector,
+        axis_name,
+    )
+}
+
 /// Collect exact `i128` temporal domain, display zone, and effective explicit window for one
 /// primary axis (`side`: `0 = X`, `1 = Y`) across `source` and all eligible attached
 /// `Authored` and `Scientific` layers before any floating conversion.
@@ -403,12 +432,9 @@ pub(crate) fn collect_primary_temporal_domain(
     let selected = host_rows.and_then(RowSelection::selected).map(|(s, _)| s);
     let bar_temporal =
         source.observe_bar_temporal_domain(side, selected, &mut collector, axis_name)?;
-    let timeline_temporal = if bar_temporal {
-        false
-    } else {
-        source.observe_timeline_temporal_domain(side, selected, true, &mut collector, axis_name)?
-    };
-    if !bar_temporal && !timeline_temporal {
+    if !bar_temporal
+        && !observe_interval_domain(source, side, selected, true, &mut collector, axis_name)?
+    {
         if let Some(values) = source.temporal_axis_values(is_x) {
             let _ = collector.observe_axis_values(values, selected, None, true, axis_name)?;
         } else if source.kind() == PlotKind::Drawing {
@@ -482,14 +508,15 @@ pub(crate) fn collect_primary_temporal_domain(
                 let ov_rows = build_row_selection(sci, facet_cell, None)?;
                 if let Some(ov_rows) = ov_rows {
                     let selected = ov_rows.selected().map(|(s, _)| s);
-                    let timeline_ov = sci.source.observe_timeline_temporal_domain(
+                    let interval = observe_interval_domain(
+                        &sci.source,
                         side,
                         selected,
                         include_bounds,
                         &mut collector,
                         axis_name,
                     )?;
-                    if !timeline_ov {
+                    if !interval {
                         if let Some(values) = sci.source.temporal_axis_values(is_x) {
                             let _ = collector.observe_axis_values(
                                 values,
@@ -618,14 +645,15 @@ pub(crate) fn collect_secondary_temporal_domain(
                 };
                 if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
                     let selected = ov_rows.selected().map(|(s, _)| s);
-                    let timeline_ov = sci.source.observe_timeline_temporal_domain(
+                    let interval = observe_interval_domain(
+                        &sci.source,
                         usize::from(!horiz),
                         selected,
                         include_bounds,
                         &mut collector,
                         &axis_name,
                     )?;
-                    if !timeline_ov {
+                    if !interval {
                         if let Some(values) = sci.source.temporal_axis_values(horiz) {
                             let _ = collector.observe_axis_values(
                                 values,
@@ -1112,6 +1140,18 @@ fn prepare_overlay_registration<'src>(
                 .set_local_keys(hues)?;
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Stem(marks));
+        }
+        PlotKind::Errorbar => {
+            let data = panel.data(operation)?;
+            let (marks, ranges, cats, hues) =
+                crate::plots::errorbar::PreparedErrorbar::new(source, data)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
+            panel.family = Some(PreparedFamily::Errorbar(marks));
         }
         PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             let data = panel.data(operation)?;

@@ -139,6 +139,7 @@ class ElementRole(_Enum):
     BAR = "bar"
     ERROR_BAR = "error_bar"
     ERROR_CAP = "error_cap"
+    LIMIT_MARKER = "limit_marker"
     REFERENCE_LINE = "reference_line"
     REFERENCE_BAND = "reference_band"
     SCALE_BAR = "scale_bar"

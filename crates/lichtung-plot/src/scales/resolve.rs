@@ -361,6 +361,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Trajectory
         | PlotKind::LinePath
         | PlotKind::Stem
+        | PlotKind::Errorbar
         | PlotKind::Interaction
         | PlotKind::Ecdf
         | PlotKind::Rugplot

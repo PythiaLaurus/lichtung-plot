@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[41 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[42 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -390,6 +390,20 @@ output = profiles.render()
 线性交点与 `step_mid` 中点均先在原量空间精确求值后再转换到显示单位与投影；
 `step_mid` 在分类轴报错，拒收 `±inf`，缺值分段不插值，提供 `.get_baseline()`、
 `.get_where()`、`.get_condition()`、`.get_interpolate()` 与 `.get_orientation()` 读回。
+
+`errorbar(data=None, *, x=..., y=..., arms=None, xerr=None, x_minus=None, x_plus=None, x_lower=None, x_upper=None, x_lower_only=None, x_upper_only=None, x_error_unit=None, yerr=None, y_minus=None, y_plus=None, y_lower=None, y_upper=None, y_lower_only=None, y_upper_only=None, y_error_unit=None, hue=None, group=None, center="point", caps="theme", arm_order="below_center", arm_color=None, arm_width=None, arm_pattern=None, cap_width=None)`
+绘制独立的二维直角坐标误差棒图，暴露 `DataRole.X`、`DataRole.Y` 与单个复合
+`DataRole.ERROR_ARMS`（`ErrorArms` / `RangeErrors` / `BooleanBinding`）。每轴在对称
+（`*err`）、非对称偏移（`*_minus` + `*_plus`）与显式端点（`*_lower` + `*_upper`）
+之间三选一，且至少声明一轴；只有显式标量大小才广播，长度为 1 的序列仍按观测数校验。
+时间偏移采用 `Duration`，端点采用日期、时刻或时长；数值偏移先在原单位下求端点
+（区分绝对量与温度差量单位），再做目标单位换算与非线性刻度变换。
+`.interval_selection(..., axis=...)` 支持整图或 X/Y 独立逐轴区间选择（区分
+`domain="full"` 与 `"drawn"`），并在选择前校验全部源行。窗口与断轴裁切只绘制可见段，
+绝不伪造中心点、假帽或限界箭头；`ElementRole.POINT`、`LINE`、`ERROR_BAR`、`ERROR_CAP`
+与 `LIMIT_MARKER` 在检查、编辑与拾取中区分所属轴与上下侧。
+共用的 `center` 或 `intersects` 范围只约束带误差臂的轴。配方换绑数据列时，
+各轴分别保留选择范围的原单位。
 
 `summary_line(data, x=..., value=...)` 复用 `Stat.summary` 的归约与区间引擎，
 在每个实际 `(group, hue, x)` 单元处汇总重复观测，不改变普通 `line` 的唯一 x

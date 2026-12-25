@@ -60,7 +60,7 @@ pub(crate) use facets::{
 };
 pub(crate) use families::{
     area, bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
-    dotplot, dumbbell, ecdf, eventplot, eventplot_lane, eventplot_line_lengths,
+    dotplot, dumbbell, ecdf, errorbar, eventplot, eventplot_lane, eventplot_line_lengths,
     eventplot_line_offsets, fill_between, fill_between_where, forest, horizontal_bar,
     horizontal_bar_heights, horizontal_bar_spans, interaction, line_path, line_path_columns,
     marginal, point_interval, point_interval_levels, qq, regression, ribbon, ribbon_where,
@@ -69,9 +69,9 @@ pub(crate) use families::{
     timeline_lane, timeline_lane_extent, trajectory, waterfall, AreaArgs, BarArgs, BarHeightsArgs,
     BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs,
     BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs, DensityArgs, DensityCurveArgs,
-    DotplotArgs, DumbbellArgs, EcdfArgs, EventplotArgs, FillBetweenArgs, ForestArgs, HeatmapArgs,
-    HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs,
-    MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, RibbonArgs,
+    DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs, EventplotArgs, FillBetweenArgs, ForestArgs,
+    HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
+    MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, RibbonArgs,
     RidgelineArgs, RugplotArgs, StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs,
     StairsArgs, StemArgs, StepArgs, StripArgs, SummaryLineArgs, TimelineArgs, TrajectoryArgs,
     ViolinArgs, ViolinCurvesArgs, WaterfallArgs,

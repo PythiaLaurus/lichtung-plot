@@ -437,6 +437,49 @@ converted to the effective target display unit; per-observation
 `Baseline::values` columns with compatible units convert first to the value
 source unit and then to the display unit, rejecting incompatible units.
 
+## Errorbar arm offsets, endpoints, and temperature differences
+
+`Plot::errorbar(x, y, arms)` retains each axis's source unit during preparation
+so error intervals are always computed in the original quantity domain before
+display unit conversion or nonlinear scale transforms:
+
+- **Offsets (`RangeErrors::symmetric`, `RangeErrors::offsets`).** Numeric
+  offsets are difference quantities. On an axis with source unit `U` (including
+  affine temperature scales such as `°C` or `°F`), bare numeric scalar offsets
+  capture `U.difference()` as `RangeErrors::reference_unit` (preserved across
+  recipe round trips and compatible source replacements, and updated when a
+  post-construction source declaration binds a bare axis); bound error columns
+  keep their own unit metadata (or default to the active axis's `U.difference()`)
+  and are never governed by scalar `reference_unit`. Explicit
+  `RangeErrors::unit` supersedes `reference_unit` for both scalars and bare
+  columns. Unit-bearing offsets convert via difference-unit conversion into
+  `U.difference()` (rejecting affine temperature-point units such as `°C` for
+  offsets and requiring `Δ°C`, `Δ°F`, or `ΔK`). Endpoints
+  `[center_src - minus_src, center_src + plus_src]` are computed in `U` first
+  and then converted to the axis's target display unit as absolute quantities.
+- **Endpoints (`RangeErrors::endpoints`).** Explicit lower and upper endpoints
+  are absolute quantities in the axis domain; bare numeric scalar endpoints
+  capture `U` as `RangeErrors::reference_unit` without affecting bound columns,
+  and unit-bearing endpoints convert directly to `U` (and then to the target
+  display unit), preserving affine temperature-point conversions.
+- **Decreasing Conversions & Precision Collapse.** Under a decreasing display
+  conversion (`Converter::is_decreasing()`, such as `s` to `Hz` via
+  `Equivalency::period_frequency()`), error arms preserve original source-lower
+  and source-upper identity for caps (`ElementSide::Lower` / `Upper`),
+  one-sided limit direction (`lower_only` points toward larger source values,
+  `upper_only` toward smaller source values), bidirectional limit arrows, and
+  one-sided automatic domains, taking ordered min/max only where a geometric
+  display interval is needed. A nonzero error magnitude or distinct endpoint
+  pair whose source arithmetic or display conversion collapses back to the
+  center (or collapses distinct endpoints together) is rejected with the source
+  observation slot; true zero magnitudes remain valid.
+- **Temporal Axes & Nonlinear Scales.** On `Date`, `Instant`, and `Duration`
+  axes, offsets require real `Duration` scalars or `DurationValues` (nonnegative)
+  and add/subtract exact nanoseconds/days; endpoints require matching real
+  temporal values. On nonlinear scales (such as `Log10`, `Log`, or `Logit`),
+  original endpoints are computed first and validated against the nonlinear
+  scale domain rather than adding offsets in transformed space.
+
 ## Rugplot value axis and coordinate baseline units
 
 `Plot::rugplot(value)` converts numeric `value` observations along the active

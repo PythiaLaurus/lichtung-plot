@@ -96,3 +96,53 @@ impl<K: kind::IntervalArms> PlotAdapter<'_, K> {
         self.plot.get_interval_selection()
     }
 }
+
+impl PlotAdapter<'_, kind::Errorbar> {
+    /// Choose discrete error arms independently on one coordinate axis (`AxisRef::X` or `AxisRef::Y`).
+    pub fn interval_selection_on(
+        mut self,
+        axis: crate::coordinates::AxisRef,
+        selection: impl Into<crate::elements::IntervalSelection>,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.plot = self.plot.interval_selection_on(axis, selection)?;
+        Ok(self)
+    }
+
+    /// Choose records on one coordinate axis by an aligned Boolean selector or direct vector.
+    pub fn interval_selection_mask_on(
+        mut self,
+        axis: crate::coordinates::AxisRef,
+        input: impl BooleanInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        if input.cell_shape(self.source)?.is_some() {
+            return Err(crate::error::binding(
+                "interval_selection mask",
+                "expected one Boolean variable, not a cell grid",
+            ));
+        }
+        let capture = self.capture();
+        let values = capture.bind(input, 1, |input, source| {
+            input.bind_boolean(source, "interval_selection mask")
+        })?;
+        self.aligned("interval_selection mask", values.name(), values.len())?;
+        self.plot = self.plot.interval_selection_mask_on(axis, values)?;
+        Ok(self)
+    }
+
+    /// Clear any per-axis interval selection on `axis`.
+    pub fn clear_interval_selection_on(
+        mut self,
+        axis: crate::coordinates::AxisRef,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.plot = self.plot.clear_interval_selection_on(axis)?;
+        Ok(self)
+    }
+
+    /// Read the per-axis interval selection override for `axis`, if set.
+    pub fn get_interval_selection_on(
+        &self,
+        axis: crate::coordinates::AxisRef,
+    ) -> lichtung_plot::Result<Option<&crate::elements::IntervalSelection>> {
+        self.plot.get_interval_selection_on(axis)
+    }
+}

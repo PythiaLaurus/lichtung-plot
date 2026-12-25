@@ -9,6 +9,7 @@ mod bar_extent;
 mod boxenplot;
 mod boxplot;
 mod categorical;
+mod errorbar;
 mod estimate;
 mod facet;
 mod output;
@@ -27,6 +28,8 @@ pub(crate) use boxenplot::{BoxenplotSpec, MAX_BOXEN_DEPTH};
 pub(crate) use boxplot::BoxplotSpec;
 pub use boxplot::{BoxFliers, BoxMeanStyle, BoxNotch, BoxWhiskers, QuartileMethod};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
+pub(crate) use errorbar::ErrorbarSpec;
+pub use errorbar::{ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter};
 pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,
     PointShape, QqLine, RegressionBand, SignificanceMarkStyle, TextWeight,
@@ -1381,6 +1384,7 @@ define_plot_kinds! {
     Timeline => "Interval spans across categorical lanes or per-entity horizontal bar extents.",
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
+    Errorbar => "Two-dimensional Cartesian errorbar plot with horizontal, vertical, or dual-axis error arms.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
     Step => "Ordered observation step plot with pre, post, or mid transitions.",
     Stairs => "Stepped interval plot defined by n+1 monotonic edges and n supplied values.",
@@ -1430,6 +1434,7 @@ impl PlotKind {
             Self::Timeline => "timeline",
             Self::Qq => "qq",
             Self::PointInterval => "point_interval",
+            Self::Errorbar => "errorbar",
             Self::Line => "line",
             Self::Step => "step",
             Self::Stairs => "stairs",

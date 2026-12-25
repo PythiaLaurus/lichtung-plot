@@ -1167,6 +1167,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("function", super::function::LINE_PATH_FUNCTION_FIELDS),
         ],
         K::Stem => vec![group("records", STEM_RECORDS)],
+        K::Errorbar => vec![group("records", super::errorbar::ERRORBAR_RECORDS)],
         K::Rugplot => vec![group("values", RUGPLOT_VALUES)],
         K::Eventplot => vec![
             group("events", EVENTPLOT_EVENTS),

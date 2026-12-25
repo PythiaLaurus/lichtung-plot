@@ -360,6 +360,12 @@ impl PlotDescription {
             } | PlotInput::Scatter {
                 y: AxisValues::Keys(_),
                 ..
+            } | PlotInput::Errorbar {
+                x: AxisValues::Keys(_),
+                ..
+            } | PlotInput::Errorbar {
+                y: AxisValues::Keys(_),
+                ..
             } | PlotInput::Step {
                 x: AxisValues::Keys(_),
                 ..
@@ -429,6 +435,17 @@ impl PlotDescription {
 
     pub(crate) fn ridgeline_spec(&self) -> &crate::spec::RidgelineSpec {
         &self.payload.ridgeline
+    }
+
+    pub(crate) fn errorbar_spec(&self) -> &crate::spec::ErrorbarSpec {
+        &self.payload.errorbar
+    }
+
+    pub(crate) fn errorbar_arms(&self) -> Option<&crate::data::ErrorArms> {
+        match self.payload.input.as_ref() {
+            PlotInput::Errorbar { arms, .. } => Some(arms),
+            _ => None,
+        }
     }
 
     pub(crate) fn ridgeline_curves_input(&self) -> Option<&crate::plots::DensityProfiles> {
@@ -526,6 +543,7 @@ impl PlotDescription {
             }
             (
                 PlotInput::Scatter { x, .. }
+                | PlotInput::Errorbar { x, .. }
                 | PlotInput::Line { x, .. }
                 | PlotInput::Step { x, .. }
                 | PlotInput::SummaryLine { x, .. }
@@ -535,6 +553,7 @@ impl PlotDescription {
             ) => x,
             (
                 PlotInput::Scatter { y, .. }
+                | PlotInput::Errorbar { y, .. }
                 | PlotInput::Line { y, .. }
                 | PlotInput::Trajectory { y, .. }
                 | PlotInput::LinePath { y, .. },
@@ -1600,6 +1619,7 @@ impl PlotDescription {
                 Some(DataColumn::Numeric(x))
             }
             PlotInput::Scatter { x, .. }
+            | PlotInput::Errorbar { x, .. }
             | PlotInput::Line { x, .. }
             | PlotInput::Step { x, .. }
             | PlotInput::SummaryLine { x, .. }
@@ -1724,6 +1744,7 @@ impl PlotDescription {
                 crate::coordinates::Orientation::Horizontal => Self::axis_column(x),
             },
             PlotInput::Scatter { y, .. }
+            | PlotInput::Errorbar { y, .. }
             | PlotInput::Line { y, .. }
             | PlotInput::Trajectory { y, .. }
             | PlotInput::LinePath { y, .. } => Self::axis_column(y),
@@ -1870,6 +1891,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Line
+                | PlotKind::Errorbar
                 | PlotKind::Step
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
@@ -1893,6 +1915,7 @@ impl PlotDescription {
         } else {
             match kind {
                 PlotKind::PointInterval
+                | PlotKind::Errorbar
                 | PlotKind::Coefficient
                 | PlotKind::Forest
                 | PlotKind::Beeswarm
@@ -1943,6 +1966,21 @@ impl PlotDescription {
                 .into_iter()
                 .chain(Self::axis_column(y))
                 .collect(),
+            PlotInput::Errorbar { x, y, arms } => {
+                let mut cols: Vec<DataColumn<'_>> = Self::axis_column(x)
+                    .into_iter()
+                    .chain(Self::axis_column(y))
+                    .collect();
+                for vec in arms.aligned_vectors() {
+                    if let Some(col) = Self::axis_column(vec) {
+                        cols.push(col);
+                    }
+                }
+                for mask in arms.aligned_booleans() {
+                    cols.push(DataColumn::Boolean(mask));
+                }
+                cols
+            }
             PlotInput::Stem {
                 position, value, ..
             } => Self::axis_column(position)

@@ -188,6 +188,7 @@ impl PlotInput {
                 [x.as_numeric(), Some(response)]
             }
             P::Scatter { x, y, .. }
+            | P::Errorbar { x, y, .. }
             | P::Line { x, y }
             | P::LinePath { x, y, .. }
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],
@@ -483,6 +484,22 @@ impl PlotDescription {
                 selection.bind_range(unit.as_ref());
             }
         }
+        if self.kind() == crate::plots::PlotKind::Errorbar {
+            let logical = self.payload.axis_order.pair([0, 1])[side];
+            let unit = self.errorbar_axis_source_unit(logical).cloned();
+            if self.payload.axis_interval_selections[logical].is_some() {
+                if let Some(selection) = &mut self.payload_mut().axis_interval_selections[logical] {
+                    selection.bind_range(unit.as_ref());
+                }
+            }
+            if let Some(unit) = unit.as_ref() {
+                if let PlotInput::Errorbar { arms, .. } =
+                    std::sync::Arc::make_mut(&mut self.payload_mut().input)
+                {
+                    arms.bind_scalar_unit_for_axis(logical, Some(unit));
+                }
+            }
+        }
         // The default density reference follows its position target, even
         // when supplied heights retained a different original inverse unit.
         let reference = self
@@ -541,6 +558,14 @@ impl PlotDescription {
             })
         {
             self.payload_mut().axes[side].units_mut().analysis = None;
+            if self.kind() == crate::plots::PlotKind::Errorbar {
+                let logical = self.payload.axis_order.pair([0, 1])[side];
+                if let PlotInput::Errorbar { arms, .. } =
+                    std::sync::Arc::make_mut(&mut self.payload_mut().input)
+                {
+                    arms.clear_scalar_reference_unit_for_axis(logical);
+                }
+            }
         }
         self.validate_measurement_declaration(side)?;
         self.capture_axis_config(side);
