@@ -349,6 +349,15 @@ output = profiles.render()
 `line_lengths`（`DataRole.LINE_LENGTHS`）为独立逐轨原量（位置与差量单位），
 先求端点 `[center - length/2, center + length/2]` 再转换到显示单位。
 
+`timeline(data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None)`
+按互斥的 `end`（`DataRole.END`）或非负 `duration`（`DataRole.DURATION`，不捏造
+`End`）绘制水平区间（`ElementRole.TIMELINE_SPAN`）。零时长保留为可见可拾取的瞬时
+刻线，负值或反向区间报原始行号。省略 `lane` 时所有区间位于单轨；`overlap="pack"`
+只在各自类别轨内按稳定顺序无重叠分配子行，不修改时间也不影响其他轨。成对逐段的
+`lane_lower` 与正值 `lane_height`（`DataRole.LANE_LOWER`、`DataRole.LANE_HEIGHT`）
+按实际纵域 `[lo, lo + ht]` 绘制横道，与分类 `lane` 及 `pack` 互斥，其纵轴单位来自
+纵向定位而非时间轴。
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
 逐点 `DataRole.BASELINE` 数据角色。`position` 接受分类、原键、数值、日期、时刻

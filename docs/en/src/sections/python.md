@@ -420,6 +420,20 @@ or more lanes, preserving duplicates, empty lanes, original keys, and per-lane
 whose endpoints `[center - length/2, center + length/2]` convert to display
 units after computation.
 
+`timeline(data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None)`
+draws horizontal interval spans (`ElementRole.TIMELINE_SPAN`) from mutually
+exclusive `end` (`DataRole.END`) or nonnegative `duration`
+(`DataRole.DURATION`, never fabricating `End`). Zero-duration intervals stay
+visible and pickable as instantaneous ticks, while reversed intervals or
+negative durations report their source row. Omitting `lane` places all spans on
+one implicit lane; `overlap="pack"` assigns deterministic non-overlapping
+sub-rows independently within each categorical lane without altering times.
+Paired per-entity `lane_lower` and positive `lane_height`
+(`DataRole.LANE_LOWER`, `DataRole.LANE_HEIGHT`) draw explicit vertical bar
+extents (`[lo, lo + ht]`), are mutually exclusive with `lane` and
+`overlap="pack"`, and take Y-axis units from vertical positioning rather than
+the horizontal time axis.
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
 `DataRole.VALUE`, and optional per-observation `DataRole.BASELINE` roles.

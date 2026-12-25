@@ -468,6 +468,23 @@ unit, endpoints `[center_i - length_i / 2, center_i + length_i / 2]` are
 computed in that source unit first, and only the resulting endpoints convert to
 the lane axis display unit.
 
+## Timeline interval and lane-extent units
+
+`Plot::timeline(start, end)` and `Plot::timeline_durations(start, duration)`
+keep raw inputs in their source units until span endpoints are formed. For
+numeric `start` + `end`, both endpoints convert as absolute point quantities
+(including affine temperature scales). For numeric `start` + `duration`,
+`duration` converts strictly as a difference unit (`Unit::difference`) into
+`start`'s source unit, `end_raw = start_raw + duration_in_start` is computed
+and checked against negative values, overflow, and collapse in source space,
+and both resulting endpoints then convert as absolute points to the X display
+unit. Exact temporal `Date`, `Timestamp` (including CF time), and `Duration`
+spans compute endpoints in exact integer units before temporal axis projection.
+When `.lane_extent(lane_lower, lane_height)` is supplied, Y-axis units derive
+solely from vertical positioning (`lane_lower` as point, `lane_height` as
+positive difference or `DurationValues`), never from the X time axis, following
+the same source-endpoint-first conversion rule before Y projection.
+
 ## Function curve source-quantity evaluation and display units
 
 Univariate function lines (`Plot::line_function`) and 2D parametric curves

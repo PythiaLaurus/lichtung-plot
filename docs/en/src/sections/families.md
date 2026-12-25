@@ -19,6 +19,7 @@ The table lists all 36 families with links to examples and usage notes:
 | `ecdf` | Empirical cumulative distribution with optional weights and tails | [Distribution diagnostics](#distribution-diagnostics) |
 | `rugplot` | A tick at each observation on one axis | [Marginal ticks](#python) |
 | `eventplot` | Event raster tick marks at observed times across one or more lanes, including ragged and empty lanes | [Response over time](#time-response) |
+| `timeline` | Horizontal interval spans from `start`/`end` or `start`/`duration` across categorical lanes (`overlay`/`pack`) or per-entity `lane_lower`/`lane_height` bar extents | [Response over time](#time-response) |
 | `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |

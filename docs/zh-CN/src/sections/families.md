@@ -18,6 +18,7 @@
 | `ecdf` | 经验累计分布，可带权重与尾部方向 | [分布诊断](#distribution-diagnostics) |
 | `rugplot` | 在同一轴上按每条观测的位置绘制短线 | [边缘短线](#python) |
 | `eventplot` | 按原始观测时刻在单轨或多轨（含异长与空轨）绘制事件刻痕的事件栅图 | [时间响应](#time-response) |
+| `timeline` | 基于 `start`/`end` 或 `start`/`duration` 的水平时间区间图，支持单轨／分类多轨（`overlay`/`pack`）或成对逐段 `lane_lower`/`lane_height` 横道 | [时间响应](#time-response) |
 | `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |

@@ -55,6 +55,7 @@
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | 绑定 `n + 1` 条单调边界与 `n` 个高度（或显式生成 `0..=n` 边）；`from_data`／`indexed_from_data` 保留源表以支持 `.baseline(...)`。 |
 | `Rugplot::new(values.view())` / `Rugplot::from_data(view, 0usize)` | 每个原始观测对应一条边缘短线，支持数值、时间与分类轴及 `.side(...)`、`.length(...)`、`.baseline(...)` 读写。 |
 | `Eventplot::new(times.view())` / `Eventplot::from_data(view, 0usize)?.lane(1usize)?` / `Eventplot::sets(sets)?.line_offsets(o.view())?.line_lengths(l.view())?` | 绑定平表或异长原键事件轨（保留空轨与原键），支持独立逐轨中心 `line_offsets`、全长 `line_lengths`、`orientation` 与样式 `length`。 |
+| `Timeline::new(s.view(), e.view())` / `Timeline::durations_from_data(a.view(), 0, 1)?.lane_extent(2, 3)?` | 绑定 `start`+`end` 或 `start`+`duration` 水平时间区间，支持可选分类 `.lane(...)`／`.overlap(...)`，或与之互斥的成对逐段 `.lane_extent(lo, ht)?`。 |
 | `Boxplot::columns(view2)` 及 Violin、Raincloud 对应方法 | 列名是类别，单元格是样本；普通的类别／多 y 构造器则把各列当作定位系列。 |
 | `Bar::heights_from_data(view, 0usize, 1usize)?.baseline(2usize)?.bar_width((WidthUnit::Data, 3usize))?` | 按逻辑列绑定有符号高度／跨度记录、基线和宽／间隙控制；另有 `heights_from_data`、`spans_from_data`、误差／偏移形式以及 `heights_matrix`／`estimates_matrix`。 |
 | `Heatmap::new(view2)` 或 `records(x, y, fill)` | 明确表示矩形或分类坐标的单元格记录，不隐式分箱。 |
