@@ -2985,6 +2985,9 @@ impl PlotDescription {
         if let Some(summary) = self.boxenplot_summary_input() {
             return summary.get_centers().groups().keys().get(slot).cloned();
         }
+        if let Some(profiles) = self.supplied_profiles_input() {
+            return profiles.groups().keys().get(slot).cloned();
+        }
         let (positions, _) = self.input_ref().positions()?;
         let category = positions.values().position_key(slot)?;
         Some(match self.legend_group_values() {

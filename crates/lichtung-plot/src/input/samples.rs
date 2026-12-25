@@ -239,6 +239,8 @@ impl SampleSources {
                     chart.input_ref(),
                     crate::input::PlotInput::Boxplot { .. }
                         | crate::input::PlotInput::Boxenplot { .. }
+                        | crate::input::PlotInput::Violin { .. }
+                        | crate::input::PlotInput::Ridgeline { .. }
                 ))
         {
             return Ok(None);

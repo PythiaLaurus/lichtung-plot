@@ -437,8 +437,9 @@ pub(crate) fn retained(
 
 /// Resolve the installed summary once per occurrence, shared by the
 /// aggregate marks and the independently indexed outlier points.
-pub(crate) fn picked_summary(
+pub(crate) fn picked_role(
     context: &crate::spec::PlotMeasureContext<'_, '_>,
+    role: crate::data::DataRole,
 ) -> crate::Result<Option<crate::data::DataValue>> {
     let registered = context.registered;
     if context.operation.pick_collector.is_none() || !registered.source.primary_present_spec() {
@@ -446,7 +447,13 @@ pub(crate) fn picked_summary(
     }
     let owner = crate::orchestrator::science::primary(registered, &registered.scope.panel_path())?;
     let inputs = registered.source.primary_layer_data(&owner.declaration());
-    crate::data::select_value(&inputs, crate::data::DataRole::Summary.into()).map(Some)
+    crate::data::select_value(&inputs, role.into()).map(Some)
+}
+
+pub(crate) fn picked_summary(
+    context: &crate::spec::PlotMeasureContext<'_, '_>,
+) -> crate::Result<Option<crate::data::DataValue>> {
+    picked_role(context, crate::data::DataRole::Summary)
 }
 
 #[derive(Debug)]
@@ -529,6 +536,27 @@ impl DistributionPayload {
                 crate::data::SourceMembers::from_domains(&[domain], [slot])?,
             )?);
         }
+        Ok(())
+    }
+
+    pub(crate) fn supplied_profile_aggregate(
+        &mut self,
+        chart: &crate::builder::PlotDescription,
+        slots: &[usize],
+        domain: Option<&crate::data::DataDomainInfo>,
+    ) -> crate::Result<()> {
+        let first = *slots
+            .first()
+            .ok_or_else(|| Error::Render("missing supplied profile node".into()))?;
+        self.aggregate_key(chart, first)?;
+        self.aggregate = domain
+            .map(|d| {
+                crate::data::source::source_arc(crate::data::SourceMembers::from_domains(
+                    &[d],
+                    slots.iter().copied(),
+                )?)
+            })
+            .transpose()?;
         Ok(())
     }
 

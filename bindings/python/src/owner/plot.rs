@@ -381,7 +381,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, PointInterval,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
-            Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
+            Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
     };
     (EstimateStatus, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Coefficient, Forest], $config => $body)
