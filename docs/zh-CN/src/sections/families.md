@@ -40,6 +40,7 @@
 | `boxplot` | 根据样本或供值摘要绘制四分位箱体与须端 | [分布诊断](#distribution-diagnostics) |
 | `boxenplot` | 根据样本或供值分位层绘制嵌套分位区间 | [深分位箱图](#data) |
 | `violin` | 分组的镜像、单侧或 split 样本／供值曲线小提琴及真实内标 | [分布诊断](#distribution-diagnostics) |
+| `ridgeline` | 以水平测量 x、沿垂直类别基线叠排的样本或供值 `DensityProfiles` 山脊密度图，支持 `overlap`、`area`/`width`/`count` 归一与 `profile_scope`/`grid_scope` | [分布诊断](#distribution-diagnostics) |
 | `raincloud` | 带密度、摘要和散点的分组样本，或完整给定的几何 | [不止于均值](#distributions) |
 | `regression` | 数值关系与展示用拟合回归线 | [校准](#calibration) |
 | `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |

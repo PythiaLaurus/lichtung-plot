@@ -4180,9 +4180,10 @@ one prepared slot, side, spine, orientation and inner-mark geometry:
   `quantiles` consume real summary/quantile domains. `raw_overlay` remains
   independent of `inner` and preserves its legacy jitter algorithm.
 - **Width normalization and scopes (`ViolinNormalization`, `DistributionScope`)**:
-  `width` (default) normalizes each group by its own peak; `area` scales unit-
-  area profiles by the maximum unit-area peak across `profile_scope` (default
-  `panel`, also `group`, `plot`, or `by(...)`) using actual piecewise-linear
+  `width` (default for `Violin`) normalizes each group by its own peak; `area`
+  (default for `Ridgeline`) scales unit-area profiles by the maximum unit-area
+  peak across `profile_scope` (default `panel`, also `group`, `plot`, or
+  `by(...)`) using actual piecewise-linear
   curve area; `count` scales peak width by `n_i / max(n)` across `profile_scope`
   using real observation counts. `grid_scope` controls sampled KDE grid sharing
   (`panel` default or `group`). Display windows never recompute normalization.

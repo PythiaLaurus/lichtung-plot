@@ -434,6 +434,20 @@ changing data meaning, with default jitter and dodge displacing along the
 category axis. Use `.get_position()`, `.get_orientation()`, and
 `.get_native_scale()` for readback.
 
+`ridgeline(data=None, *, category=..., value=..., series=None, kernel="gaussian", bandwidth="scott", adjust=1.0, overlap=0.5, normalization="area")`
+stacks horizontal density profiles along vertical category baselines, sharing
+underlying KDE preparation, `grid_scope`, `profile_scope`, exact trapezoidal
+area integrals, and `DensityProfiles` results with `violin`. Supply precomputed
+profiles with `ridgeline(curves=profiles)` or
+`ridgeline(data, category=..., coordinate=..., density=..., series=...)`
+without running KDE or fabricating counts or bandwidths. `overlap` is finite in
+`[0, 1)` and sets the baseline-spacing-to-peak-height ratio to `1 - overlap`
+without modifying densities, grids, normalization divisors, or counts, and
+without clipping the top ridge. Each profile is emitted as
+`ElementRole.DENSITY_FILL`. Use `.get_overlap()`, `.get_normalization()`,
+`.get_profile_scope()`, `.get_grid_scope()`, `.get_series_order()`, and
+`.get_profiles()` for readback.
+
 `summary_line(data, x=..., value=...)` summarizes repeated observations per
 actual `(group, hue, x)` cell using the same engine as `Stat.summary`, without
 changing ordinary `line`'s unique-x contract. It defaults to `statistic="mean"`

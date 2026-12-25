@@ -455,3 +455,12 @@ source/target units, `c` converts with that perpendicular axis.
 category axis retains and converts its declared physical unit on the category
 axis (`X` when `Vertical`, `Y` when `Horizontal`); discrete categorical axes
 accept slot and CSS pixel position offsets and reject numeric data-unit offsets.
+
+## Ridgeline axis units
+
+`Plot::ridgeline(category, value)` and `Plot::ridgeline_curves(profiles)` convert
+measurement coordinates on the horizontal `X` axis using that axis's declared
+source unit, target display unit, and equivalency. Converted densities scale by
+the inverse Jacobian so curve integrals remain invariant, while `overlap`
+controls vertical baseline spacing without altering scientific densities, grids,
+normalization divisors, or counts.
