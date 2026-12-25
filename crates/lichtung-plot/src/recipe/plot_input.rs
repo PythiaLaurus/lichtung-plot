@@ -855,6 +855,7 @@ pub(crate) fn read(
         (PlotKind::Boxenplot, "summary") => {
             read_boxenplot_summary(item, &prefix, fallback, requirements)
         }
+        (PlotKind::Boxenplot, "flat") => read_boxenplot_flat(item, &prefix, fallback, requirements),
         (PlotKind::Violin, "curves") => read_violin_curves(item, &prefix, fallback, requirements),
         (PlotKind::Raincloud, "geometry") => {
             read_raincloud_geometry(item, &prefix, fallback, requirements)
@@ -2477,6 +2478,157 @@ fn capture_boxplot_summary(
     Ok(group_record("summary", outer))
 }
 
+fn validate_boxenplot_probability_unit(
+    col: &crate::NumericValues,
+    field: &str,
+    context: &str,
+) -> Result<()> {
+    if let Some(u) = col.get_unit() {
+        let one = crate::units::Unit::parse("1")?;
+        if !u.same_representation(&one) {
+            return Err(crate::Error::Data(
+                format!(
+                    "{context}: {field} must be a bare fraction or dimensionless unit 1, got incompatible unit {u:?}"
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn parse_boxenplot_levels(
+    expected_len: usize,
+    lp_col: &crate::NumericValues,
+    up_col: &crate::NumericValues,
+    lower_col: &crate::NumericValues,
+    upper_col: &crate::NumericValues,
+    level_key_col: Option<&crate::CategoryValues>,
+    context: &str,
+) -> Result<Vec<crate::plots::LetterLevel>> {
+    validate_boxenplot_probability_unit(lp_col, "lower_probability", context)?;
+    validate_boxenplot_probability_unit(up_col, "upper_probability", context)?;
+
+    if lp_col.len() != expected_len
+        || up_col.len() != expected_len
+        || lower_col.len() != expected_len
+        || upper_col.len() != expected_len
+    {
+        return Err(crate::Error::Data(
+            format!(
+                "{context}: layer column lengths must match group count ({expected_len}): \
+                 lower_probability={}, upper_probability={}, lower={}, upper={}",
+                lp_col.len(),
+                up_col.len(),
+                lower_col.len(),
+                upper_col.len()
+            )
+            .into(),
+        ));
+    }
+    if let Some(lk) = level_key_col {
+        if lk.len() != expected_len {
+            return Err(crate::Error::Data(
+                format!(
+                    "{context}: level_key length ({}) differs from layer row count ({expected_len})",
+                    lk.len()
+                )
+                .into(),
+            ));
+        }
+    }
+
+    let mut levels = Vec::new();
+    crate::data::source::reserve_source(&mut levels, expected_len)?;
+    for idx in 0..expected_len {
+        if idx % 1024 == 0 {
+            crate::operation::checkpoint()?;
+        }
+        let p_lo = lp_col.get(idx).flatten().ok_or_else(|| {
+            crate::Error::Data(format!("{context}: missing lower_probability at row {idx}").into())
+        })?;
+        let p_hi = up_col.get(idx).flatten().ok_or_else(|| {
+            crate::Error::Data(format!("{context}: missing upper_probability at row {idx}").into())
+        })?;
+        let lv = if let Some(raw_key) = level_key_col.and_then(|lk| lk.key_at(idx)) {
+            crate::plots::LetterLevel::keyed(raw_key, p_lo, p_hi)?
+        } else {
+            crate::plots::LetterLevel::probabilities(p_lo, p_hi)?
+        };
+        levels.push(lv);
+    }
+    Ok(levels)
+}
+
+fn capture_boxenplot_levels(
+    layers: &crate::plots::LetterValueLayers,
+    prefix: &str,
+    fields: &mut InlineTable,
+    context: &mut Capture,
+) -> Result<()> {
+    let is_default_prob_key = |lv: &crate::plots::LetterLevel| {
+        lv.key()
+            == &crate::data::RawKey::Tuple(vec![
+                crate::data::RawKey::Float(lv.lower_probability()),
+                crate::data::RawKey::Float(lv.upper_probability()),
+            ])
+    };
+    let has_custom_keys = layers.levels().iter().any(|lv| !is_default_prob_key(lv));
+    if has_custom_keys {
+        let key_opts: Vec<Option<String>> = layers
+            .levels()
+            .iter()
+            .map(|lv| {
+                (!is_default_prob_key(lv)).then(|| crate::labels::format_raw_key_display(lv.key()))
+            })
+            .collect();
+        let lk_cat = crate::CategoryValues::nullable("level_key", key_opts)?;
+        fields.insert(
+            "level_key",
+            context.category(&lk_cat, "level_key", &format!("{prefix}.level_key"))?,
+        );
+    }
+    let lp_col = crate::NumericValues::new(
+        "lower_probability",
+        layers
+            .levels()
+            .iter()
+            .map(crate::plots::LetterLevel::lower_probability),
+    );
+    let up_col = crate::NumericValues::new(
+        "upper_probability",
+        layers
+            .levels()
+            .iter()
+            .map(crate::plots::LetterLevel::upper_probability),
+    );
+    fields.insert(
+        "lower_probability",
+        context.numeric(
+            &lp_col,
+            "lower_probability",
+            &format!("{prefix}.lower_probability"),
+        )?,
+    );
+    fields.insert(
+        "upper_probability",
+        context.numeric(
+            &up_col,
+            "upper_probability",
+            &format!("{prefix}.upper_probability"),
+        )?,
+    );
+    fields.insert(
+        "lower",
+        context.numeric(layers.lower(), "lower", &format!("{prefix}.lower"))?,
+    );
+    fields.insert(
+        "upper",
+        context.numeric(layers.upper(), "upper", &format!("{prefix}.upper"))?,
+    );
+    Ok(())
+}
+
 fn read_boxenplot_summary(
     item: &Item,
     path: &str,
@@ -2542,36 +2694,106 @@ fn read_boxenplot_summary(
             .map(|r| r.category(resolver))
             .transpose()?;
 
-        let mut levels = Vec::with_capacity(lp_col.len());
-        for idx in 0..lp_col.len() {
-            let p_lo = lp_col.get(idx).flatten().ok_or_else(|| {
-                crate::Error::Data(
-                    format!("boxenplot summary recipe: missing lower_probability at row {idx}")
-                        .into(),
-                )
-            })?;
-            let p_hi = up_col.get(idx).flatten().ok_or_else(|| {
-                crate::Error::Data(
-                    format!("boxenplot summary recipe: missing upper_probability at row {idx}")
-                        .into(),
-                )
-            })?;
-            let lv = if let Some(lk) = &level_key_col {
-                let raw_key = lk.key_at(idx).ok_or_else(|| {
-                    crate::Error::Data(
-                        format!("boxenplot summary recipe: missing level_key at row {idx}").into(),
-                    )
-                })?;
-                crate::plots::LetterLevel::keyed(raw_key, p_lo, p_hi)?
-            } else {
-                crate::plots::LetterLevel::probabilities(p_lo, p_hi)?
-            };
-            levels.push(lv);
-        }
+        let levels = parse_boxenplot_levels(
+            l_keys.len(),
+            &lp_col,
+            &up_col,
+            &lower_col,
+            &upper_col,
+            level_key_col.as_ref(),
+            "boxenplot summary recipe",
+        )?;
 
         let mut summary = crate::plots::LetterValues::from_layers(
             c_keys, med_col, l_keys, levels, lower_col, upper_col,
         )?;
+        if let Some((ok, ov)) = &outliers_spec {
+            let (_, o_keys) = ok.resolve(resolver)?;
+            let o_vals = ov.numeric(resolver)?;
+            summary = summary.outliers(o_keys, o_vals)?;
+        }
+        let category =
+            crate::input::Positions::new(summary.get_centers().groups().columns()[0].clone());
+        Ok(PlotInput::BoxenplotSummary { summary, category })
+    }))
+}
+
+fn read_boxenplot_flat(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    use BindingValueType::{Category, Numeric};
+    let fields = grammar::record_fields(item, modes::BOXENPLOT_FLAT)?;
+
+    let mut lg = Group::new(
+        required(fields, "layers")?,
+        &grammar::names(modes::BOXENPLOT_FLAT_LAYERS),
+        format!("{path}.layers"),
+        format!("{path}.layers.rows"),
+        fallback,
+        requirements,
+    )?;
+    let category_ref = position::Position::read(&mut lg, false)?;
+    let level_key = lg.optional("level_key", Category)?;
+    let lower_prob = lg.required("lower_probability", Numeric)?;
+    let upper_prob = lg.required("upper_probability", Numeric)?;
+    let lower = lg.required("lower", Numeric)?;
+    let upper = lg.required("upper", Numeric)?;
+    let median = lg.required("median", Numeric)?;
+
+    let outliers_spec = if let Some(sub) = fields.get("outliers") {
+        let mut og = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_OBSERVATIONS),
+            format!("{path}.outliers"),
+            format!("{path}.outliers.rows"),
+            fallback,
+            requirements,
+        )?;
+        Some((
+            ProfileKeyRefs::read(&mut og)?,
+            og.required("value", Numeric)?,
+        ))
+    } else {
+        None
+    };
+
+    Ok(Box::new(move |resolver| {
+        let cat_col = category_ref.resolve(resolver)?;
+        let lp_col = lower_prob.numeric(resolver)?;
+        let up_col = upper_prob.numeric(resolver)?;
+        let lower_col = lower.numeric(resolver)?;
+        let upper_col = upper.numeric(resolver)?;
+        let med_col = median.numeric(resolver)?;
+        let level_key_col = level_key
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+
+        let expected_len = cat_col.len();
+        if med_col.len() != expected_len {
+            return Err(crate::Error::Data(
+                format!(
+                    "boxenplot flat recipe: median length ({}) differs from layer row count ({expected_len})",
+                    med_col.len()
+                )
+                .into(),
+            ));
+        }
+        let levels = parse_boxenplot_levels(
+            expected_len,
+            &lp_col,
+            &up_col,
+            &lower_col,
+            &upper_col,
+            level_key_col.as_ref(),
+            "boxenplot flat recipe",
+        )?;
+
+        let mut summary =
+            crate::plots::LetterValues::new(cat_col, levels, lower_col, upper_col, med_col)?;
         if let Some((ok, ov)) = &outliers_spec {
             let (_, o_keys) = ok.resolve(resolver)?;
             let o_vals = ov.numeric(resolver)?;
@@ -2588,6 +2810,35 @@ fn capture_boxenplot_summary(
     context: &mut Capture,
     path: &str,
 ) -> Result<Value> {
+    let layers = summary.get_layers();
+    if let Some(flat_median) = summary.flat_median() {
+        let prefix = format!("{path}.input.flat");
+        let mut outer = InlineTable::new();
+        let mut lsub = InlineTable::new();
+        let lp = format!("{prefix}.layers");
+        let pos = crate::input::Positions::new(layers.groups().columns()[0].clone());
+        position::capture(&pos, &lp, &mut lsub, context)?;
+        capture_boxenplot_levels(layers, &lp, &mut lsub, context)?;
+        lsub.insert(
+            "median",
+            context.numeric(flat_median, "median", &format!("{lp}.median"))?,
+        );
+        outer.insert("layers", Value::InlineTable(lsub));
+
+        if let Some(obs) = summary.get_outliers() {
+            let mut osub = InlineTable::new();
+            let op = format!("{prefix}.outliers");
+            capture_profile_keys(obs.groups(), &op, &mut osub, context)?;
+            osub.insert(
+                "value",
+                context.numeric(obs.values(), "value", &format!("{op}.value"))?,
+            );
+            outer.insert("outliers", Value::InlineTable(osub));
+        }
+
+        return Ok(group_record("flat", outer));
+    }
+
     let prefix = format!("{path}.input.summary");
     let mut outer = InlineTable::new();
 
@@ -2601,67 +2852,10 @@ fn capture_boxenplot_summary(
     );
     outer.insert("centers", Value::InlineTable(csub));
 
-    let layers = summary.get_layers();
     let mut lsub = InlineTable::new();
     let lp = format!("{prefix}.layers");
     capture_profile_keys(layers.groups(), &lp, &mut lsub, context)?;
-    let has_custom_keys = layers.levels().iter().any(|lv| {
-        lv.key()
-            != &crate::data::RawKey::Tuple(vec![
-                crate::data::RawKey::Float(lv.lower_probability()),
-                crate::data::RawKey::Float(lv.upper_probability()),
-            ])
-    });
-    if has_custom_keys {
-        let key_strs: Vec<String> = layers
-            .levels()
-            .iter()
-            .map(|lv| crate::labels::format_raw_key_display(lv.key()))
-            .collect();
-        let lk_cat = crate::CategoryValues::new("level_key", key_strs)?;
-        lsub.insert(
-            "level_key",
-            context.category(&lk_cat, "level_key", &format!("{lp}.level_key"))?,
-        );
-    }
-    let lp_col = crate::NumericValues::new(
-        "lower_probability",
-        layers
-            .levels()
-            .iter()
-            .map(crate::plots::LetterLevel::lower_probability),
-    );
-    let up_col = crate::NumericValues::new(
-        "upper_probability",
-        layers
-            .levels()
-            .iter()
-            .map(crate::plots::LetterLevel::upper_probability),
-    );
-    lsub.insert(
-        "lower_probability",
-        context.numeric(
-            &lp_col,
-            "lower_probability",
-            &format!("{lp}.lower_probability"),
-        )?,
-    );
-    lsub.insert(
-        "upper_probability",
-        context.numeric(
-            &up_col,
-            "upper_probability",
-            &format!("{lp}.upper_probability"),
-        )?,
-    );
-    lsub.insert(
-        "lower",
-        context.numeric(layers.lower(), "lower", &format!("{lp}.lower"))?,
-    );
-    lsub.insert(
-        "upper",
-        context.numeric(layers.upper(), "upper", &format!("{lp}.upper"))?,
-    );
+    capture_boxenplot_levels(layers, &lp, &mut lsub, context)?;
     outer.insert("layers", Value::InlineTable(lsub));
 
     if let Some(obs) = summary.get_outliers() {

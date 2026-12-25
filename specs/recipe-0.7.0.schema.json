@@ -66510,6 +66510,210 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "flat": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "layers": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "level_key": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "lower": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "lower_probability": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "median": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "upper": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "upper_probability": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "lower_probability",
+                                "upper_probability",
+                                "lower",
+                                "upper",
+                                "median"
+                              ],
+                              "type": "object"
+                            },
+                            "outliers": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "value": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "value"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "layers"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "flat"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
                         "wide": {
                           "additionalProperties": false,
                           "allOf": [

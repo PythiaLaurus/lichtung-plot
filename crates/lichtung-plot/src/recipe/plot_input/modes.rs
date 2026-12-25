@@ -594,6 +594,28 @@ pub(super) const BOXENPLOT_SUMMARY: &[Field] = &[
     })
     .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
 ];
+pub(super) const BOXENPLOT_FLAT_LAYERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("level_key", false),
+    numeric("lower_probability", true),
+    numeric("upper_probability", true),
+    numeric("lower", true),
+    numeric("upper", true),
+    numeric("median", true),
+];
+pub(super) const BOXENPLOT_FLAT: &[Field] = &[
+    custom("layers", true, |ctx| {
+        super::position::schema(grammar::group(ctx, BOXENPLOT_FLAT_LAYERS))
+    })
+    .example(Example::Group(BOXENPLOT_FLAT_LAYERS)),
+    custom("outliers", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+];
 
 pub(super) const VIOLIN_CURVE_SUMMARIES: &[Field] = &[
     category("category", true),
@@ -750,6 +772,10 @@ pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
 
 pub(super) const DENSITY_CURVE: &[Field] = &[numeric("x", true), numeric("density", true)];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive PlotKind recipe input mode table"
+)]
 pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     use PlotKind as K;
     match kind {
@@ -781,6 +807,11 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             Mode {
                 name: "summary",
                 fields: BOXENPLOT_SUMMARY,
+                grouped: false,
+            },
+            Mode {
+                name: "flat",
+                fields: BOXENPLOT_FLAT,
                 grouped: false,
             },
             group("wide", WIDE_DISTRIBUTION),

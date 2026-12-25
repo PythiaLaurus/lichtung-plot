@@ -3999,8 +3999,13 @@ deep-quantile letter-value plots, supporting both sampled observations
   `LetterValues::new(category, levels, lower, upper, median)` deduplicates
   per-group centers, retains every repeated input row in each center's source
   membership, and rejects conflicting repeated medians or crossing probability
-  or value intervals. Combining supplied `LetterValues` with sample `k_depth`
-  fails with `Error::Data`.
+  or value intervals. In recipes, independent center/layer summaries roundtrip
+  under `summary` (`LetterValues::from_layers`), whereas flat repeated-median
+  tables roundtrip under `flat` (`LetterValues::new`), preserving repeated
+  center provenance, mixed keyed/unkeyed layer identities (via nullable
+  `level_key`), exact row counts across all layer columns, and dimensionless
+  fraction / unit-`1` probability columns. Combining supplied `LetterValues`
+  with sample `k_depth` fails with `Error::Data`.
 
 Violin profiles
 retain the evaluated Gaussian density and bandwidth, including the unmodified
