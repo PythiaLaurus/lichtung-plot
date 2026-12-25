@@ -1266,9 +1266,63 @@ pub(crate) fn direct_profile_axis(
     )
 }
 
+fn profile_native_sequence(
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<AxisValues> {
+    use crate::values::data::capture_key;
+    let entries = super::entries(value, role)?;
+    let mut has_non_none = false;
+    let mut all_strings = true;
+    let mut all_numeric = true;
+    for entry in &entries {
+        if entry.is_none() {
+            continue;
+        }
+        has_non_none = true;
+        if !entry.is_instance_of::<PyString>() {
+            all_strings = false;
+        }
+        let is_num = !entry.is_instance_of::<PyBool>()
+            && (entry.is_instance_of::<pyo3::types::PyInt>()
+                || entry.is_instance_of::<pyo3::types::PyFloat>());
+        if !is_num {
+            all_numeric = false;
+        }
+    }
+    if has_non_none && all_numeric {
+        let scalar = Scalar::prepare(None, value, Role::Numeric, role, roots, aliases)?;
+        return Ok(AxisValues::Numeric(
+            scalar.adopt_rows(scalar.numeric(role)?, false),
+        ));
+    }
+    if has_non_none && !all_strings {
+        let keys = entries
+            .iter()
+            .map(|entry| {
+                if entry.is_none() {
+                    Ok(None)
+                } else {
+                    capture_key(entry).map(Some)
+                }
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let raw =
+            lichtung_plot::data::RawKeyValues::nullable(role, keys).map_err(crate::native_error)?;
+        return Ok(AxisValues::Keys(raw));
+    }
+    let scalar = Scalar::prepare(None, value, Role::Category, role, roots, aliases)?;
+    Ok(AxisValues::Category(
+        scalar.adopt_rows(scalar.category(role)?, false),
+    ))
+}
+
 /// Bind a formal grouping/key column for `DensityProfiles` or `Plot::violin_curves`,
-/// preserving exact `RawKey` identities across `RawKeyValues`, Python sequences
-/// (including mixed int/str keys), pandas (`object` and typed), Polars, and NumPy.
+/// preserving native numeric/temporal axis types for `native_scale=True` while keeping
+/// exact `RawKey` identities for `RawKeyValues`, mixed Python sequences, booleans,
+/// and pandas `object` columns.
 pub(super) fn profile_axis_scoped(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
@@ -1277,120 +1331,74 @@ pub(super) fn profile_axis_scoped(
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
     use crate::values::data::{
-        access::PyAxisValues, capture_key, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+        access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
     };
+    if let Ok(keys) = value.cast::<PyRawKeyValues>() {
+        return Ok(AxisValues::Keys(keys.get().native.clone()));
+    }
+    if let Ok(axis) = value.cast::<PyAxisValues>() {
+        return Ok(axis.get().native.clone());
+    }
+    if let Ok(cat) = value.cast::<PyCategoryValues>() {
+        return Ok(AxisValues::Category(cat.get().native.clone()));
+    }
+    if let Ok(num) = value.cast::<PyNumericValues>() {
+        return Ok(AxisValues::Numeric(num.get().native.clone()));
+    }
     if source.is_none() {
-        if let Ok(keys) = value.cast::<PyRawKeyValues>() {
-            return Ok(AxisValues::Keys(keys.get().native.clone()));
-        }
-        if let Ok(axis) = value.cast::<PyAxisValues>() {
-            return Ok(axis.get().native.clone());
-        }
-        if let Ok(cat) = value.cast::<PyCategoryValues>() {
-            return Ok(AxisValues::Category(cat.get().native.clone()));
-        }
-        if let Ok(num) = value.cast::<PyNumericValues>() {
-            return Ok(AxisValues::Numeric(num.get().native.clone()));
-        }
         super::channels::reject_dataframe(value, role)?;
-        if super::native_sequence(value) {
-            let entries = super::entries(value, role)?;
-            let has_non_string = entries
-                .iter()
-                .any(|entry| !entry.is_none() && !entry.is_instance_of::<PyString>());
-            if has_non_string {
-                let keys = entries
-                    .iter()
-                    .map(|entry| {
-                        if entry.is_none() {
-                            Ok(None)
-                        } else {
-                            capture_key(entry).map(Some)
-                        }
-                    })
-                    .collect::<PyResult<Vec<_>>>()?;
-                let raw = lichtung_plot::data::RawKeyValues::nullable(role, keys)
-                    .map_err(crate::native_error)?;
-                return Ok(AxisValues::Keys(raw));
-            }
-            let scalar = Scalar::prepare(None, value, Role::Category, role, roots, aliases)?;
-            return Ok(AxisValues::Category(
-                scalar.adopt_rows(scalar.category(role)?, false),
-            ));
-        }
+    }
+    if let Some(temporal) = try_temporal_axis_scoped(source, value, role, 1, false, roots, aliases)?
+    {
+        return Ok(temporal);
+    }
+    if source.is_none() && super::native_sequence(value) {
+        return profile_native_sequence(value, role, roots, aliases);
     }
     let selected = source
         .map(|source| source.resolve(value))
         .transpose()?
         .flatten();
     if pandas_object_axis(source, selected.as_ref(), value, roots)? {
-        return pandas_object_raw_keys(source, selected.as_ref(), value, role, roots);
+        let keys = key_values_with_source(value, role, selected, source, roots, aliases)?;
+        return match keys {
+            KeyValues::Strings(values) => Ok(AxisValues::Category(values)),
+            KeyValues::Raw(values) => Ok(AxisValues::Keys(values)),
+            _ => Err(PyTypeError::new_err(format!(
+                "{role}: unsupported object key representation"
+            ))),
+        };
     }
     let scalar = Scalar::prepare(source, value, Role::Category, role, roots, aliases)?;
     if let ScalarValues::Imported(scratch) = &scalar.values {
-        if !matches!(scratch, Scratch::String(_)) {
-            let col_name = if scalar.name.is_empty() {
-                role
-            } else {
-                scalar.name.as_str()
-            };
-            let raw = scratch.raw_keys(col_name)?;
-            return Ok(AxisValues::Keys(raw));
+        match scratch {
+            Scratch::String(_) => {}
+            Scratch::Bool(_) => {
+                let col_name = if scalar.name.is_empty() {
+                    role
+                } else {
+                    scalar.name.as_str()
+                };
+                let raw = scratch
+                    .raw_keys(col_name)?
+                    .with_source(scalar.source.clone())
+                    .map_err(crate::native_error)?;
+                return Ok(AxisValues::Keys(raw));
+            }
+            _ => {
+                if matches!(source, Some(Source::External(_)))
+                    || (source.is_none()
+                        && (super::arrow::is_vector(value)? || super::quantity::is_vector(value)?))
+                {
+                    scalar.check_axis_precision()?;
+                }
+                return axis_values(&scalar, false, None);
+            }
         }
     }
     let polars = matches!(source, Some(Source::Polars { .. }));
     let cat = scalar.adopt_rows(scalar.category_on_route(role, 1, polars)?, false);
     Ok(AxisValues::Category(cat))
-}
-
-fn pandas_object_raw_keys(
-    source: Option<&Source<'_>>,
-    selected: Option<&Selected>,
-    value: &Bound<'_, PyAny>,
-    role: &'static str,
-    roots: &InputRoots,
-) -> PyResult<AxisValues> {
-    let series_obj = if let (Some(Source::Pandas(_)), Some(selected)) = (source, selected) {
-        if selected.collection {
-            return Err(PyTypeError::new_err(format!(
-                "{role} requires one variable, not a collection"
-            )));
-        }
-        let frame = roots
-            .source
-            .as_ref()
-            .expect("constructor source is retained")
-            .bind(value.py());
-        frame
-            .getattr("iloc")?
-            .get_item((pyo3::types::PySlice::full(value.py()), selected.indices[0]))?
-    } else {
-        value.clone()
-    };
-    let col_name = series_obj
-        .getattr("name")
-        .ok()
-        .and_then(|n| n.extract::<String>().ok())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| role.to_owned());
-    let mut keys = Vec::new();
-    for item in series_obj.try_iter()? {
-        let item = item?;
-        if item.is_none() {
-            keys.push(None);
-        } else if let Ok(f) = item.extract::<f64>() {
-            if f.is_nan() && !item.is_instance_of::<pyo3::types::PyBool>() {
-                keys.push(None);
-            } else {
-                keys.push(Some(crate::values::data::capture_key(&item)?));
-            }
-        } else {
-            keys.push(Some(crate::values::data::capture_key(&item)?));
-        }
-    }
-    let raw =
-        lichtung_plot::data::RawKeyValues::nullable(col_name, keys).map_err(crate::native_error)?;
-    Ok(AxisValues::Keys(raw))
 }
 
 /// Bind a standalone numeric column for `DensityProfiles` / `BoxSummary`.
