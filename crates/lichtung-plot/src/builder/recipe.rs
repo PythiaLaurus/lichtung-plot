@@ -1640,7 +1640,7 @@ impl Blueprint {
                     })
                     .transpose()?;
                 if let Some(band_levels) = band_levels {
-                    let center_keys = line_band_center_keys(description)?;
+                    let center_keys = description.supplied_interval_center_keys()?;
                     let bands = band_levels.resolve(resolver, &center_keys)?;
                     description.payload_mut().line_band =
                         Some(crate::input::SuppliedIntervals::Levels(bands));
@@ -1777,58 +1777,6 @@ const BAND_FIELDS: &[grammar::Field] =
 
 fn band_levels_schema(ctx: &mut Schema) -> serde_json::Value {
     crate::recipe::interval_bands::schema(ctx)
-}
-
-fn line_band_primary_data(description: &PlotDescription) -> Vec<crate::data::DataValue> {
-    let root = crate::layout::PanelPath::root();
-    let owner = crate::elements::ElementRef::layer(
-        &description.identity,
-        &crate::elements::AncestorChain::EMPTY,
-        &description.identity,
-        &description.identity,
-        crate::elements::LayerSlot::Primary,
-        &root,
-        &root,
-    );
-    description.primary_layer_data(&owner.declaration())
-}
-
-fn line_band_center_roles(description: &PlotDescription) -> Vec<&'static str> {
-    let mut roles = Vec::new();
-    let data = line_band_primary_data(description);
-    for (role, name) in [
-        (crate::data::DataRole::X, "x"),
-        (crate::data::DataRole::Group, "group"),
-        (crate::data::DataRole::Hue, "hue"),
-        (crate::data::DataRole::FacetRow, "facet_row"),
-        (crate::data::DataRole::FacetColumn, "facet_column"),
-        (crate::data::DataRole::FacetWrap, "facet_wrap"),
-    ] {
-        if data.iter().any(|v| v.info().role() == Some(role)) {
-            roles.push(name);
-        }
-    }
-    roles
-}
-
-fn line_band_center_keys(
-    description: &PlotDescription,
-) -> Result<Vec<(&'static str, crate::data::AxisValues)>> {
-    let mut keys = Vec::new();
-    let data = line_band_primary_data(description);
-    for (role, name) in [
-        (crate::data::DataRole::X, "x"),
-        (crate::data::DataRole::Group, "group"),
-        (crate::data::DataRole::Hue, "hue"),
-        (crate::data::DataRole::FacetRow, "facet_row"),
-        (crate::data::DataRole::FacetColumn, "facet_column"),
-        (crate::data::DataRole::FacetWrap, "facet_wrap"),
-    ] {
-        if let Some(val) = data.iter().find(|v| v.info().role() == Some(role)) {
-            keys.push((name, val.axis()?));
-        }
-    }
-    Ok(keys)
 }
 
 const LABEL_KEY_ALIAS: &[grammar::Field] = &[
@@ -2689,7 +2637,12 @@ impl PlotDescription {
                     fields.insert("band", band.into());
                 }
                 crate::input::SuppliedIntervals::Levels(bands) => {
-                    let center_roles = line_band_center_roles(self);
+                    self.validate_supplied_interval_bands()?;
+                    let center_roles: Vec<&'static str> = self
+                        .supplied_interval_center_keys()?
+                        .into_iter()
+                        .map(|(name, _)| name)
+                        .collect();
                     fields.insert(
                         "band_levels",
                         crate::recipe::interval_bands::capture(

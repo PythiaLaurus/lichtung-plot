@@ -4,15 +4,17 @@ use std::collections::HashSet;
 
 use super::arrays::NdArray;
 use super::binding::VectorSource;
-use super::{AxisValues, Date, Duration, RawKey, Timestamp};
+use super::{AxisValues, Date, Duration, KeyValues, RawKey, Timestamp};
 use crate::units::{Equivalency, IntoUnit, Unit};
 use crate::{Error, NumericValues, Result};
 
 /// Exact typed join key for long-form interval table alignment.
+///
+/// Uses original typed values (never internal category tokens), rejects
+/// non-finite floats, and normalizes `-0.0` to `0.0`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum LongJoinKey {
     Numeric(u64),
-    Category(String),
     Raw(RawKey),
     Date(Date),
     Instant(Timestamp),
@@ -22,23 +24,43 @@ enum LongJoinKey {
 impl LongJoinKey {
     fn from_axis(axis: &AxisValues, index: usize, side: &str) -> Result<Self> {
         match axis {
-            AxisValues::Numeric(v) => v
-                .get(index)
-                .flatten()
-                .map(|x| {
-                    let norm = if x == 0.0 { 0.0_f64 } else { x };
-                    Self::Numeric(norm.to_bits())
-                })
-                .ok_or_else(|| {
-                    Error::Data(format!("interval_bands: null {side} key at row {index}").into())
-                }),
-            AxisValues::Category(v) => v
-                .get(index)
-                .flatten()
-                .map(|s| Self::Category(s.to_owned()))
-                .ok_or_else(|| {
-                    Error::Data(format!("interval_bands: null {side} key at row {index}").into())
-                }),
+            AxisValues::Numeric(v) => {
+                let Some(x) = v.get(index).flatten() else {
+                    return Err(Error::Data(
+                        format!("interval_bands: null {side} key at row {index}").into(),
+                    ));
+                };
+                if !x.is_finite() {
+                    return Err(Error::Data(
+                        format!("interval_bands: non-finite {side} key ({x}) at row {index}")
+                            .into(),
+                    ));
+                }
+                let norm = if x == 0.0 { 0.0_f64 } else { x };
+                Ok(Self::Numeric(norm.to_bits()))
+            }
+            AxisValues::Category(v) => match v.key_values() {
+                KeyValues::Strings(s) => s
+                    .get(index)
+                    .flatten()
+                    .map(|val| Self::Raw(RawKey::String(val.to_owned())))
+                    .ok_or_else(|| {
+                        Error::Data(
+                            format!("interval_bands: null {side} key at row {index}").into(),
+                        )
+                    }),
+                KeyValues::Raw(r) => {
+                    r.get(index)
+                        .flatten()
+                        .cloned()
+                        .map(Self::Raw)
+                        .ok_or_else(|| {
+                            Error::Data(
+                                format!("interval_bands: null {side} key at row {index}").into(),
+                            )
+                        })
+                }
+            },
             AxisValues::Keys(v) => {
                 v.get(index)
                     .flatten()
@@ -70,6 +92,45 @@ impl LongJoinKey {
     }
 }
 
+fn check_key_axis_compatibility(
+    left: &AxisValues,
+    right: &AxisValues,
+    col_idx: usize,
+    context: &str,
+) -> Result<()> {
+    match (left, right) {
+        (AxisValues::Numeric(a), AxisValues::Numeric(b)) => match (a.get_unit(), b.get_unit()) {
+            (None, None) => Ok(()),
+            (Some(ua), Some(ub)) if ua.same_representation(ub) => Ok(()),
+            (Some(ua), Some(ub)) => Err(Error::Data(
+                format!(
+                    "interval_bands: {context} key column {col_idx} unit {:?} does not match {:?}",
+                    ub.expression(),
+                    ua.expression()
+                )
+                .into(),
+            )),
+            (Some(u), None) | (None, Some(u)) => Err(Error::Data(
+                format!(
+                    "interval_bands: {context} key column {col_idx} mixes unitless and unit-bearing ({:?}) keys",
+                    u.expression()
+                )
+                .into(),
+            )),
+        },
+        (
+            AxisValues::Category(_) | AxisValues::Keys(_),
+            AxisValues::Category(_) | AxisValues::Keys(_),
+        )
+        | (AxisValues::Date(_), AxisValues::Date(_))
+        | (AxisValues::Instant(_), AxisValues::Instant(_))
+        | (AxisValues::Duration(_), AxisValues::Duration(_)) => Ok(()),
+        _ => Err(Error::Data(
+            format!("interval_bands: {context} key column {col_idx} value type mismatch").into(),
+        )),
+    }
+}
+
 /// Captured source provenance of [`IntervalBands`], preserving original
 /// matrix, wide-column, or keyed long-table identity without duplicating values.
 #[derive(Debug, Clone)]
@@ -98,6 +159,7 @@ pub(crate) struct WideLevelColumns {
 
 #[derive(Debug, Clone)]
 pub(crate) struct LongTableProvenance {
+    pub(crate) center_keys: Vec<AxisValues>,
     pub(crate) key_columns: Vec<AxisValues>,
     pub(crate) level_column: NumericValues,
     pub(crate) lower_column: NumericValues,
@@ -413,6 +475,9 @@ impl IntervalBands {
                     .into(),
             ));
         }
+        for (col_idx, (ck, lk)) in center_keys.iter().zip(&key_columns).enumerate() {
+            check_key_axis_compatibility(ck, lk, col_idx, "long-table join")?;
+        }
         if let Some(unit) = level_column.get_unit() {
             if unit.dimension().iter().next().is_some() {
                 return Err(Error::Data(
@@ -541,6 +606,7 @@ impl IntervalBands {
         let mut bands = Self::new(levels, lower, upper)?;
         bands.unit = common_unit;
         bands.provenance = IntervalBandsProvenance::Long(Box::new(LongTableProvenance {
+            center_keys: center_keys.to_vec(),
             key_columns,
             level_column,
             lower_column,
@@ -554,9 +620,74 @@ impl IntervalBands {
         &self.provenance
     }
 
+    pub(crate) const fn has_long_center_keys(&self) -> bool {
+        matches!(self.provenance, IntervalBandsProvenance::Long(_))
+    }
+
+    /// Verify that a long-table-joined [`IntervalBands`] matches the target
+    /// plot's actual center keys in order, type, unit, and value at every slot.
+    pub(crate) fn validate_center_keys(&self, actual_keys: &[AxisValues]) -> Result<()> {
+        let IntervalBandsProvenance::Long(long) = &self.provenance else {
+            return Ok(());
+        };
+        if long.center_keys.len() != actual_keys.len() {
+            return Err(Error::Data(
+                format!(
+                    "interval_bands: long-table join was built with {} center key column(s), but plot has {}",
+                    long.center_keys.len(),
+                    actual_keys.len()
+                )
+                .into(),
+            ));
+        }
+        let n = self.len();
+        for (col_idx, (expected, actual)) in long.center_keys.iter().zip(actual_keys).enumerate() {
+            if actual.len() != n {
+                return Err(Error::Data(
+                    format!(
+                        "interval_bands: plot center key column {col_idx} length {} does not match interval length {n}",
+                        actual.len()
+                    )
+                    .into(),
+                ));
+            }
+            check_key_axis_compatibility(expected, actual, col_idx, "plot center")?;
+            for row in 0..n {
+                crate::operation::check()?;
+                let exp_key = LongJoinKey::from_axis(expected, row, "interval_bands center")?;
+                let act_key = LongJoinKey::from_axis(actual, row, "plot center")?;
+                if exp_key != act_key {
+                    return Err(Error::Data(
+                        format!(
+                            "interval_bands: long-table center key mismatch at column {col_idx}, observation {row}; re-join against the target plot's actual keys"
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Attach a physical measurement unit to the lower and upper endpoints.
+    ///
+    /// Rejects conflicting with an existing source unit rather than overwriting it.
     pub fn unit(mut self, unit: impl IntoUnit) -> Result<Self> {
-        self.unit = Some(unit.into_unit()?);
+        let parsed = unit.into_unit()?;
+        if let Some(existing) = &self.unit {
+            if !existing.same_representation(&parsed) {
+                return Err(Error::Data(
+                    format!(
+                        "interval_bands: unit {:?} conflicts with existing source unit {:?}",
+                        parsed.expression(),
+                        existing.expression()
+                    )
+                    .into(),
+                ));
+            }
+            return Ok(self);
+        }
+        self.unit = Some(parsed);
         Ok(self)
     }
 
@@ -677,6 +808,10 @@ impl IntervalBands {
     }
 
     /// Select a subset/reordering of observations by slot indices.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "slices bounds matrices and preserves Matrix, Wide, or Long provenance in one pass"
+    )]
     pub fn select_observations(&self, slots: &[usize]) -> Result<Self> {
         let k = self.level_count();
         let n = slots.len();
@@ -762,7 +897,16 @@ impl IntervalBands {
                         map_flat.push(long.row_map.get([li, slot]).flatten().copied());
                     }
                 }
+                let mut sliced_centers = Vec::with_capacity(long.center_keys.len());
+                for ck in &long.center_keys {
+                    let payload = crate::stats::select_axis(ck, slots)?;
+                    let ax = payload.as_axis().ok_or_else(|| {
+                        Error::Render("interval_bands: failed to slice long center keys".into())
+                    })?;
+                    sliced_centers.push(ax);
+                }
                 IntervalBandsProvenance::Long(Box::new(LongTableProvenance {
+                    center_keys: sliced_centers,
                     key_columns: long.key_columns.clone(),
                     level_column: long.level_column.clone(),
                     lower_column: long.lower_column.clone(),

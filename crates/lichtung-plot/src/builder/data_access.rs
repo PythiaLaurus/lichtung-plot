@@ -90,6 +90,54 @@ impl PlotDescription {
         self.refresh_panel_rows();
     }
 
+    /// Extract the primary plot's actual center key columns in canonical role order
+    /// for supplied multi-level [`data::IntervalBands`] long-table validation and recipes.
+    pub(crate) fn supplied_interval_center_keys(&self) -> Result<Vec<(&'static str, AxisValues)>> {
+        let root = PanelPath::root();
+        let owner = ElementRef::layer(
+            &self.identity,
+            &crate::elements::AncestorChain::EMPTY,
+            &self.identity,
+            &self.identity,
+            LayerSlot::Primary,
+            &root,
+            &root,
+        );
+        let values = self.primary_layer_data(&owner.declaration());
+        let candidates: &[(Role, &'static str)] = match self.kind() {
+            crate::plots::PlotKind::PointInterval => &[(Role::Category, "category")],
+            _ => &[
+                (Role::X, "x"),
+                (Role::Group, "group"),
+                (Role::Hue, "hue"),
+                (Role::FacetRow, "facet_row"),
+                (Role::FacetColumn, "facet_column"),
+                (Role::FacetWrap, "facet_wrap"),
+            ],
+        };
+        let mut keys = Vec::new();
+        for &(role, name) in candidates {
+            if let Some(val) = values.iter().find(|v| v.info().role() == Some(role)) {
+                keys.push((name, val.axis()?));
+            }
+        }
+        Ok(keys)
+    }
+
+    /// Validate any attached long-table [`data::IntervalBands`] against the plot's
+    /// actual center key columns.
+    pub(crate) fn validate_supplied_interval_bands(&self) -> Result<()> {
+        let Some(bands) = self.interval_bands() else {
+            return Ok(());
+        };
+        if !bands.has_long_center_keys() {
+            return Ok(());
+        }
+        let keys = self.supplied_interval_center_keys()?;
+        let axes: Vec<AxisValues> = keys.into_iter().map(|(_, ax)| ax).collect();
+        bands.validate_center_keys(&axes)
+    }
+
     /// Only the actual observation channels participate. Independent overlays,
     /// supplied geometry and keyed (rather than observation) alpha do not.
     fn common_panel_rows(&self) -> Option<&std::sync::Arc<data::PanelRows>> {

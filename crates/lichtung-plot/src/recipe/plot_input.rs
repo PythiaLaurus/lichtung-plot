@@ -1636,6 +1636,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 Ok(group_record("intervals", fields))
             }
             crate::input::SuppliedIntervals::Levels(bands) => {
+                bands.validate_center_keys(std::slice::from_ref(category.values()))?;
                 put_position!("interval_levels", category);
                 put!("interval_levels", "estimate", estimate, numeric);
                 fields.insert(

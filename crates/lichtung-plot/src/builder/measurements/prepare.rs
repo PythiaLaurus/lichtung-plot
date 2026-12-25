@@ -739,6 +739,7 @@ impl PlotDescription {
         &self,
         shared: [Option<&Unit>; 2],
     ) -> Result<Option<Box<Self>>> {
+        self.validate_supplied_interval_bands()?;
         if !self.has_facets()
             || !self
                 .local_axis_overrides_spec()

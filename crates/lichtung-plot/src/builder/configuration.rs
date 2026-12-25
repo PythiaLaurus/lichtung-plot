@@ -3611,6 +3611,11 @@ impl Plot<crate::kind::Line> {
                     .into(),
             ));
         }
+        if bands.has_long_center_keys() {
+            let keys = self.description.supplied_interval_center_keys()?;
+            let axes: Vec<crate::data::AxisValues> = keys.into_iter().map(|(_, ax)| ax).collect();
+            bands.validate_center_keys(&axes)?;
+        }
         self.description.payload_mut().line_band =
             Some(crate::input::SuppliedIntervals::Levels(bands));
         self.description.renew_role(DataRole::Intervals);
