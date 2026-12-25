@@ -3307,6 +3307,115 @@ class Scatter(
         return self
 
 
+_StripPosition = Position | Literal["identity", "jitter", "dodge", "jitter_dodge"]
+
+
+def _strip_position(position: _StripPosition | None) -> Position | None:
+    if position is None or isinstance(position, Position):
+        return position
+    if position == "identity":
+        return Position.identity()
+    if position == "jitter":
+        return Position.jitter()
+    if position == "dodge":
+        return Position.dodge()
+    if position == "jitter_dodge":
+        return Position.jitter_dodge()
+    raise ValueError(
+        f"strip position must be Position, 'identity', 'jitter', 'dodge', 'jitter_dodge', or None, got {position!r}"
+    )
+
+
+class Strip(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _NativeScale, _Hue, _Group, _Facet,
+    _SeriesKey, _Guides, _Annotations, _Outline, _CategoricalScale, _ContinuousColor, _PointAlpha,
+    Plot,
+):
+    """Individual-observation strip plot on a categorical or native-scale axis."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def orientation(self, orientation: Literal["vertical", "horizontal"]) -> Strip:
+        """Select strip orientation (`'vertical'` or `'horizontal'`)."""
+        self._owner.strip_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["vertical", "horizontal"]:
+        """Read the authored strip orientation without preparing the plot."""
+        return self._owner.get_strip_orientation()
+
+    def position(self, position: _StripPosition | None) -> Strip:
+        """Adjust displayed point positions without mutating observations."""
+        self._owner.position(_strip_position(position))
+        return self
+
+    def get_position(self) -> Position | None:
+        return self._owner.get_position()
+
+    def labels_at(
+        self, values: _LabelInput, *, layout: TextLayout | None = None,
+        color: _ColorInput | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
+        repel: LabelRepel | None = None,
+    ) -> Strip:
+        """Bind one label per original observation."""
+        self._owner.labels_at(values, layout, color, alpha, syntax, repel)
+        return self
+
+    def point_size(
+        self,
+        values: _NumericColumnInput,
+        scale: SizeScale | None = None,
+        *,
+        name: str = "Size",
+    ) -> Strip:
+        self._owner.point_size(values, scale, name)
+        return self
+
+    def point_size_legend(self, visible: bool) -> Strip:
+        self._owner.point_size_legend(visible)
+        return self
+
+    def get_point_size_label(self) -> Text | None:
+        return self._owner.get_point_size_label()
+
+    def point_size_label(self, label: TextInput) -> Strip:
+        self._owner.point_size_label(label)
+        return self
+
+    def point_size_label_format(self, format: _NumericFormatInput | None) -> Strip:
+        self._owner.numeric_format(format, target="point_size_label")
+        return self
+
+    def point_color(
+        self,
+        fixed: _ColorInput | None = None,
+        *,
+        numeric: _NumericColumnInput | None = None,
+        categories: _CategoryInput | None = None,
+        colors: Sequence[_ColorInput] | None = None,
+        components: Sequence[_NumericColumnInput] | None = None,
+        scale: _native.ComponentColorScale | None = None,
+        unit: Unit | str | None = None,
+        units: Sequence[Unit | str | None] | None = None,
+        name: str = "",
+    ) -> Strip:
+        """Configure point color as a fixed color, literal sequence, or mapped channel."""
+        if isinstance(colors, (str, bytes)):
+            raise TypeError("point_color colors= expects a sequence of colors, not str or bytes")
+        self._owner.point_color(
+            fixed=fixed,
+            numeric=numeric,
+            categories=categories,
+            colors=list(colors) if colors is not None else None,
+            components=components,
+            scale=scale,
+            unit=unit,
+            units=list(units) if units is not None else None,
+            name=name,
+        )
+        return self
+
+
 class _KernelDensity(_Handle):
     __slots__ = ()
 
@@ -5501,6 +5610,29 @@ def stem(
     if baseline is not None:
         plot.baseline(baseline)
     plot.head(head).orientation(orientation)
+    return plot
+
+
+def strip(
+    data: _DataSource | None = None,
+    *,
+    category: _PositionColumn,
+    value: _NumericInput,
+    position: _StripPosition | None = None,
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    native_scale: bool = False,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Strip:
+    """Construct an individual-observation strip plot."""
+    plot = Strip._from_owner(
+        _native._PlotOwner.strip(data, category=category, value=value, hue=hue, group=group)
+    )
+    if native_scale:
+        plot.native_scale(True)
+    if position is not None:
+        plot.position(position)
+    plot.orientation(orientation)
     return plot
 
 

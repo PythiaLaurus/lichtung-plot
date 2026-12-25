@@ -510,6 +510,25 @@ configure and inspect these settings; full recipes store `input.records`
 (`position`, `value`, optional `position_type`), optional `baseline`,
 `stem_head`, and `orientation`.
 
+`strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
+constructs a `Strip` plot with `DataRole.CATEGORY` and `DataRole.VALUE`,
+retaining every observation's original identity and row ID (`source_rows`).
+`category` accepts categorical, raw-key, numeric, date, instant, or duration
+values; with `native_scale=False` (default) positions are placed in discrete
+category slots, while `native_scale=True` projects numeric or temporal
+positions at their true physical coordinates and units. `position` defaults to
+identity (`None`) and accepts `Position` declarations or `"identity"`,
+`"jitter"`, `"dodge"`, and `"jitter_dodge"` shortcuts, reusing the common
+position and scatter point projection, color, size, label, editing
+(`ElementRole.POINT`), and picking pipelines. `orientation="vertical" | "horizontal"`
+swaps the displayed category and value axes without changing data meaning;
+default jitter and dodge displace along the category axis. `.orientation(...)`,
+`.get_orientation()`, `.position(...)`, `.get_position()`, `.native_scale(...)`,
+`.point_color(...)`, `.point_size(...)`, and `.labels_at(...)` configure and
+inspect the plot; full recipes store `input.records` (`category`, `value`,
+optional `category_type`), optional `position`, `native_scale`, and
+`orientation`.
+
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
 variable or a matching rectangle; true adds a highlight outline and keeps the

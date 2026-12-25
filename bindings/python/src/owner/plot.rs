@@ -195,7 +195,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     }
     selected!(
         [
-            Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+            Scatter, Strip, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
@@ -356,11 +356,14 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+    };
+    (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
+        prepare_kinds!($native, [Scatter, Strip], $config => $body)
     };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
@@ -375,7 +378,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -391,7 +394,7 @@ macro_rules! prepare_capability {
             Boxplot, Violin, Raincloud], $config => $body)
     };
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Strip, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
@@ -1559,6 +1562,11 @@ owner_api! {
             position: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
             hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
         ) => Stem, StemArgs { position, value, hue, group };
+        #[pyo3(signature = (data=None, *, category, value, hue=None, group=None))]
+        fn strip(
+            category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+            hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+        ) => Strip, StripArgs { category, value, hue, group };
         #[pyo3(signature = (data=None, *, condition, estimate, group, lower, upper, hue=None))]
         fn interaction(
             condition: &Bound<'_, PyAny>, estimate: &Bound<'_, PyAny>,
@@ -1733,7 +1741,7 @@ owner_api! {
         fn labels_at(
             values: &Bound<'_, PyAny>, layout: &Bound<'_, PyAny>, color: &Bound<'_, PyAny>,
             alpha: &Bound<'_, PyAny>, syntax: &Bound<'_, PyAny>, repel: &Bound<'_, PyAny>,
-        ): Scatter => input::labels::scatter(config, roots, values, input::labels::options(layout, color, alpha, syntax, repel)?);
+        ): ObservationPoints => input::labels::scatter(config, roots, values, input::labels::options(layout, color, alpha, syntax, repel)?);
 
         fn line_band(lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>): Line => input::line_band(config, roots, lower, upper);
         #[pyo3(signature = (bands=None, *, levels=None, lower=None, upper=None, unit=None))]
@@ -5363,7 +5371,7 @@ owner_api! {
             None => Vec::new(),
         };
         Self::update_callback(slf, |native| {
-            let edited = map_kinds!(native.clone(), [Scatter, Histogram, Density, Bar, HorizontalBar, Violin], plot => plot.position(declaration))?;
+            let edited = map_kinds!(native.clone(), [Scatter, Strip, Histogram, Density, Bar, HorizontalBar, Violin], plot => plot.position(declaration))?;
             Ok((CallbackSlot::Position, roots, edited))
         })
     }
@@ -5372,6 +5380,7 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         let declared = match native.as_ref() {
             NativePlot::Scatter(config) => config.native.get_position(),
+            NativePlot::Strip(config) => config.native.get_position(),
             NativePlot::Histogram(config) => config.native.get_position(),
             NativePlot::Density(config) => config.native.get_position(),
             NativePlot::Bar(config) => config.native.get_position(),
@@ -6291,8 +6300,10 @@ owner_api! {
         Self::prepare_input(slf, |native, roots| match native {
             NativePlot::Scatter(config) => input::point_size(config, roots, values, sc, name)
                 .map(|prepared| PreparedPlot::new(prepared, NativePlot::Scatter)),
+            NativePlot::Strip(config) => input::point_size(config, roots, values, sc, name)
+                .map(|prepared| PreparedPlot::new(prepared, NativePlot::Strip)),
             _ => Err(PyTypeError::new_err(
-                "point_size is only supported on Scatter",
+                "point_size is only supported on Scatter or Strip",
             )),
         })
     }
@@ -6302,14 +6313,17 @@ owner_api! {
             NativePlot::Scatter(config) => {
                 Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_size_legend(visible))))
             }
-            _ => Err(PyTypeError::new_err("point_size_legend is only supported on Scatter")),
+            NativePlot::Strip(config) => {
+                Ok(NativePlot::Strip(config.map_native(|plot| plot.point_size_legend(visible))))
+            }
+            _ => Err(PyTypeError::new_err("point_size_legend is only supported on Scatter or Strip")),
         })
     }
 
     fn series_key(slf: &Bound<'_, Self>, key: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::update(slf, |native| {
             let key = values::object_model::layer_key(key)?;
-            map_kinds!(native, [Scatter, Line], plot => plot.series_key(key))
+            map_kinds!(native, [Scatter, Strip, Line], plot => plot.series_key(key))
         })
     }
 
@@ -6317,8 +6331,9 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         let key = match native.as_ref() {
             NativePlot::Scatter(config) => config.native.get_series_key(),
+            NativePlot::Strip(config) => config.native.get_series_key(),
             NativePlot::Line(config) => config.native.get_series_key(),
-            _ => return Err(PyTypeError::new_err("series_key requires Scatter or Line")),
+            _ => return Err(PyTypeError::new_err("series_key requires Scatter, Strip or Line")),
         };
         values::object_model::layer_key_object(py, key)
     }
@@ -6337,7 +6352,7 @@ owner_api! {
 
     fn get_point_size_label(&self) -> PyResult<Option<values::PyText>> {
         let native = native_snapshot(self.native.as_ref())?;
-        read_text!(Scatter, native.as_ref(), get_point_size_label)
+        read_text!(native.as_ref(), [Scatter, Strip], get_point_size_label)
     }
 
     fn point_size_label(slf: &Bound<'_, Self>, label: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -6346,7 +6361,10 @@ owner_api! {
             NativePlot::Scatter(config) => {
                 Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_size_label(label))))
             }
-            _ => Err(PyTypeError::new_err("point_size_label is only supported on Scatter")),
+            NativePlot::Strip(config) => {
+                Ok(NativePlot::Strip(config.map_native(|plot| plot.point_size_label(label))))
+            }
+            _ => Err(PyTypeError::new_err("point_size_label is only supported on Scatter or Strip")),
         })
     }
 
@@ -6391,8 +6409,13 @@ owner_api! {
                     Vec::new(),
                     NativePlot::Scatter(config.clone().map_native(|plot| plot.point_color(channel))),
                 )),
+                NativePlot::Strip(config) => Ok((
+                    CallbackSlot::PointColor,
+                    Vec::new(),
+                    NativePlot::Strip(config.clone().map_native(|plot| plot.point_color(channel))),
+                )),
                 _ => Err(PyTypeError::new_err(
-                    "point_color is only supported on Scatter",
+                    "point_color is only supported on Scatter or Strip",
                 )),
             });
         }
@@ -6413,44 +6436,56 @@ owner_api! {
                     Vec::new(),
                     NativePlot::Scatter(config.clone().map_native(|plot| plot.point_color(channel))),
                 )),
+                NativePlot::Strip(config) => Ok((
+                    CallbackSlot::PointColor,
+                    Vec::new(),
+                    NativePlot::Strip(config.clone().map_native(|plot| plot.point_color(channel))),
+                )),
                 _ => Err(PyTypeError::new_err(
-                    "point_color is only supported on Scatter",
+                    "point_color is only supported on Scatter or Strip",
                 )),
             });
         }
         Self::prepare_input_with_callback(slf, CallbackSlot::PointColor, |native, roots| {
-            let NativePlot::Scatter(config) = native else {
-                return Err(PyTypeError::new_err(
-                    "point_color is only supported on Scatter",
-                ));
-            };
-            if let Some(comps) = components {
-                let Some(sc) = scale else {
-                    return Err(PyTypeError::new_err(
-                        "point_color(components=...) requires scale=ComponentColorScale",
-                    ));
-                };
-                let (sc_native, sc_roots) = sc.snapshot(py)?;
-                drop(sc);
-                if comps.is_instance_of::<pyo3::types::PyString>()
-                    || comps.is_instance_of::<pyo3::types::PyBytes>()
-                {
-                    return Err(PyTypeError::new_err(
-                        "point_color components must be a sequence of column selectors or numeric vectors, not str or bytes",
-                    ));
-                }
-                let items: Vec<Bound<'_, PyAny>> =
-                    comps.try_iter()?.collect::<PyResult<Vec<_>>>()?;
-                let prepared =
-                    input::point_color_components(config, roots, &items, sc_native, units, py)?;
-                Ok((PreparedPlot::new(prepared, NativePlot::Scatter), sc_roots))
-            } else if let Some(num) = numeric {
-                let prepared = input::point_color_numeric(config, roots, num, unit, name)?;
-                Ok((PreparedPlot::new(prepared, NativePlot::Scatter), Vec::new()))
-            } else {
-                let cats = categories.expect("categories present");
-                let prepared = input::point_color_categorical(config, roots, cats, name)?;
-                Ok((PreparedPlot::new(prepared, NativePlot::Scatter), Vec::new()))
+            macro_rules! bind_point_color {
+                ($config:expr, $variant:path) => {{
+                    if let Some(comps) = components {
+                        let Some(sc) = scale else {
+                            return Err(PyTypeError::new_err(
+                                "point_color(components=...) requires scale=ComponentColorScale",
+                            ));
+                        };
+                        let (sc_native, sc_roots) = sc.snapshot(py)?;
+                        drop(sc);
+                        if comps.is_instance_of::<pyo3::types::PyString>()
+                            || comps.is_instance_of::<pyo3::types::PyBytes>()
+                        {
+                            return Err(PyTypeError::new_err(
+                                "point_color components must be a sequence of column selectors or numeric vectors, not str or bytes",
+                            ));
+                        }
+                        let items: Vec<Bound<'_, PyAny>> =
+                            comps.try_iter()?.collect::<PyResult<Vec<_>>>()?;
+                        let prepared = input::point_color_components(
+                            $config, roots, &items, sc_native, units, py,
+                        )?;
+                        Ok((PreparedPlot::new(prepared, $variant), sc_roots))
+                    } else if let Some(num) = numeric {
+                        let prepared = input::point_color_numeric($config, roots, num, unit, name)?;
+                        Ok((PreparedPlot::new(prepared, $variant), Vec::new()))
+                    } else {
+                        let cats = categories.expect("categories present");
+                        let prepared = input::point_color_categorical($config, roots, cats, name)?;
+                        Ok((PreparedPlot::new(prepared, $variant), Vec::new()))
+                    }
+                }};
+            }
+            match native {
+                NativePlot::Scatter(config) => bind_point_color!(config, NativePlot::Scatter),
+                NativePlot::Strip(config) => bind_point_color!(config, NativePlot::Strip),
+                _ => Err(PyTypeError::new_err(
+                    "point_color is only supported on Scatter or Strip",
+                )),
             }
         })
     }
@@ -7897,6 +7932,29 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Stem(config) = native.as_ref() else {
             return Err(PyTypeError::new_err("orientation requires a Stem"));
+        };
+        Ok(config.native.get_orientation().name())
+    }
+
+    fn strip_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let orientation = core::coordinates::Orientation::from_name(orientation).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "strip orientation must be 'vertical' or 'horizontal', got {orientation:?}"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Strip(mut config) = native else {
+                return Err(PyTypeError::new_err("orientation requires a Strip"));
+            };
+            config.native = config.native.orientation(orientation);
+            Ok(NativePlot::Strip(config))
+        })
+    }
+
+    fn get_strip_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Strip(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("orientation requires a Strip"));
         };
         Ok(config.native.get_orientation().name())
     }
