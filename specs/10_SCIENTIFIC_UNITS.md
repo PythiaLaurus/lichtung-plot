@@ -446,3 +446,15 @@ display unit, and equivalency. `RugBaseline::Edge` stays anchored on the
 physical panel edge regardless of perpendicular axis units; when
 `RugBaseline::Coordinate(c)` is used on a perpendicular axis with declared
 source/target units, `c` converts with that perpendicular axis.
+
+## Eventplot time, lane center, and lane length units
+
+`Plot::eventplot` / `Plot::eventplot_sets` converts numeric `time` observations
+along the active time axis (`X` for `Orientation::Horizontal`, `Y` for
+`Orientation::Vertical`). Per-lane `line_offsets` are position quantities on
+the perpendicular lane axis and `line_lengths` are nonnegative difference
+quantities (numeric delta units or exact `DurationValues`). For each lane `i`,
+`line_lengths[i]` converts as a difference unit into `line_offsets`'s source
+unit, endpoints `[center_i - length_i / 2, center_i + length_i / 2]` are
+computed in that source unit first, and only the resulting endpoints convert to
+the lane axis display unit.

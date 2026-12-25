@@ -3761,6 +3761,37 @@ a data weight.
   participates in recipes (`rug_side`, `rug_length`, `rug_baseline`), style
   transfer, scientific overlays, freezing, and all output devices.
 
+### Eventplot (`Plot::eventplot`, `Plot::eventplot_sets`)
+
+`Plot::eventplot(time)` constructs a flat eventplot (`DataRole::Time`, with
+optional `.lane(lanes)` exposing `DataRole::Lane`; single-lane inputs never
+synthesize a fake `DataRole::Lane` column). `Plot::eventplot_sets(sets)`
+constructs an eventplot from independent ragged keyed lanes, preserving empty
+lanes, original `RawKey` order, duplicate timestamps, and per-lane
+`DataRole::Time` domains. Each admitted event emits one tick segment
+(`ElementRole::Event`, `GeometryKind::Segment`) in original observation order,
+retaining `(row_slot, row_id)`, optional `hue`/`group` keys, and exact
+`SourceMembers` for picking.
+
+- **Orientation, Style Length & Per-Lane Raw Extents.** `orientation` defaults
+  to `Orientation::Horizontal` (time on X, lanes on Y) and also supports
+  `Orientation::Vertical` (time on Y, lanes on X). Fixed `.length(...)`
+  (`RelativeSpacing` in `[0, 1]`, or default when omitted) is style-only.
+  Independent per-lane `.line_offsets(offsets)` (`DataRole::LineOffsets`,
+  position coordinates aligned to lane count `k`, not event count `n`) and
+  `.line_lengths(lengths)` (`DataRole::LineLengths`, nonnegative numeric or
+  duration delta lengths aligned to `k`) place lane `i` at `[center_i -
+  length_i / 2, center_i + length_i / 2]` in raw source units before converting
+  endpoints to the lane axis display unit. Empty lanes remain present in the
+  lane axis domain and categorical labels.
+- **Scales, Breaks, Facets, Overlays & Recipes.** Numeric and exact temporal
+  inputs follow their axis scale and unit contracts; events inside open axis
+  breaks are omitted without disturbing surviving observation IDs.
+  `ElementRole::Event` supports stroke/line edits (`line_color`, `line_width`,
+  `line_pattern`, `line_alpha`, `visible`, etc.) and participates in facets,
+  scientific overlays, freezing, all output devices, and recipe capture/rebind
+  (`events` and `sets` input modes, `orientation`, `event_length`).
+
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.
 A standalone query of Density, a native Matrix diagonal or a native Marginal

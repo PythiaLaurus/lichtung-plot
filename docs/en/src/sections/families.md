@@ -19,6 +19,7 @@ source walkthrough in this guide:
 | `density` | Smoothed sample distribution | [Distribution diagnostics](#distribution-diagnostics) |
 | `ecdf` | Empirical cumulative distribution with optional weights and tails | [Distribution diagnostics](#distribution-diagnostics) |
 | `rugplot` | One-dimensional marginal tick marks at each original observation along a chosen panel edge | [Distribution diagnostics](#distribution-diagnostics) |
+| `eventplot` | Event raster tick marks at observed times across one or more lanes, including ragged and empty lanes | [Response over time](#time-response) |
 | `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |

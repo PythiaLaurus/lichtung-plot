@@ -408,6 +408,16 @@ the theme `sampled_rug_height` (`None`/`"theme"`) or an explicit fraction in
 or a finite perpendicular coordinate. Use `.get_side()`, `.get_length()`, and
 `.get_baseline()` for readback.
 
+`eventplot(data=None, *, time=None, lane=None, event_sets=None, line_offsets=None, line_lengths=None, orientation="horizontal", length=None, hue=None, group=None)`
+draws event ticks (`ElementRole.EVENT`) at original observed times across one
+or more lanes, preserving duplicates, empty lanes, original keys, and per-lane
+`DataRole.TIME` domains. Single-lane `eventplot(time=...)` omits `DataRole.LANE`.
+`orientation` defaults to `"horizontal"` and supports `"vertical"`; fixed
+`length` is style-only, whereas `line_offsets` (`DataRole.LINE_OFFSETS`) and
+`line_lengths` (`DataRole.LINE_LENGTHS`) are independent per-lane raw quantities
+whose endpoints `[center - length/2, center + length/2]` convert to display
+units after computation.
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
 `DataRole.VALUE`, and optional per-observation `DataRole.BASELINE` roles.
