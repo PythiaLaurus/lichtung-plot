@@ -229,6 +229,7 @@ fn resolve_exact_tag_data_position(
         && !matches!(
             source.kind(),
             crate::plots::PlotKind::Scatter
+                | crate::plots::PlotKind::Strip
                 | crate::plots::PlotKind::Line
                 | crate::plots::PlotKind::Step
                 | crate::plots::PlotKind::Trajectory
@@ -813,10 +814,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
         source: &'a PlotDescription,
         ctx: &'a PrimaryRenderContext,
     ) -> Self {
-        let scatter_builtin_shape_only = source.kind() == crate::plots::PlotKind::Scatter
-            && source
-                .point_shape_override_spec()
-                .is_some_and(|sh| !matches!(sh, PointShape::Path(_)));
+        let scatter_builtin_shape_only = matches!(
+            source.kind(),
+            crate::plots::PlotKind::Scatter | crate::plots::PlotKind::Strip
+        ) && source
+            .point_shape_override_spec()
+            .is_some_and(|sh| !matches!(sh, PointShape::Path(_)));
         let has_native_style_overrides = (source.point_shape_override_spec().is_some()
             && !scatter_builtin_shape_only)
             || matches!(source.point_outline_stroke_spec(), StyleOverride::Set(_))
@@ -1167,8 +1170,10 @@ impl<'a> PrimaryOverrideBackend<'a> {
         // `plots/scatter.rs` resolves and applies observation-level visual properties itself
         // during measurement; strip those fields here so declaration-level overrides are not
         // double-applied (e.g. squaring `opacity` or overwriting per-row `point_color`).
-        if self.source.kind == crate::spec::PlotKind::Scatter
-            && tag.role == ElementRole::Point
+        if matches!(
+            self.source.kind,
+            crate::spec::PlotKind::Scatter | crate::spec::PlotKind::Strip
+        ) && tag.role == ElementRole::Point
             && tag.auxiliary_layer.is_none()
         {
             rec.visible = None;

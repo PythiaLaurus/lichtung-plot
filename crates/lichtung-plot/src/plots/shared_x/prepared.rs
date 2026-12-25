@@ -1306,6 +1306,21 @@ pub(crate) fn prepare_registered(
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Stem(marks)
                 }
+                PlotKind::Strip => {
+                    let (marks, ranges, cats, hues) =
+                        crate::plots::scatter::PreparedScatter::new_strip(
+                            source,
+                            data,
+                            facet.conditions,
+                        )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+                    PreparedFamily::Strip(marks)
+                }
                 PlotKind::SummaryLine => prepare_summary_line(panel, resources)?,
                 PlotKind::Histogram => {
                     let (marks, ranges) = crate::plots::histogram::HistogramSemantics::with_plan(
@@ -1907,9 +1922,13 @@ fn prepare(
             marks!(reference, PreparedFamily::Marginal(marks) => marks, "marginal axes require retained semantics");
             prepared_axes.as_ref().expect("prepared Marginal axes").ranges()
         }
-        PlotKind::Stem => {
-            marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
-            let axes = prepared_axes.as_mut().expect("prepared Stem axes");
+        PlotKind::Stem | PlotKind::Strip => {
+            if chart.kind() == PlotKind::Stem {
+                marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
+            } else {
+                marks!(family, PreparedFamily::Strip(marks) => marks, "Strip axes require prepared semantics");
+            }
+            let axes = prepared_axes.as_mut().expect("prepared oriented axes");
             categories[0] = axes.sources_mut()[0]
                 .categories
                 .take()
@@ -2207,6 +2226,7 @@ fn prepare(
             chart.kind(),
             PlotKind::Stackplot
                 | PlotKind::Scatter
+                | PlotKind::Strip
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory

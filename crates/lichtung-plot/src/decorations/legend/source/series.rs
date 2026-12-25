@@ -89,7 +89,7 @@ impl GuideSourceKey {
                 }
             }
         }
-        if plot.kind() == PlotKind::Scatter || plot.markers_visible() {
+        if matches!(plot.kind(), PlotKind::Scatter | PlotKind::Strip) || plot.markers_visible() {
             if let Some(point) = series_point(plot, theme, rgb, panel)? {
                 key = key.with_point(point, PointRole::Primary);
             }

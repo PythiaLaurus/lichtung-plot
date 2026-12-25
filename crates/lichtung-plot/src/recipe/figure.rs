@@ -387,7 +387,7 @@ families! {
     Scatter=>"scatter", Histogram=>"histogram", Density=>"density", Ecdf=>"ecdf", Qq=>"qq",
     Stackplot=>"stackplot",
     PointInterval=>"point_interval", Line=>"line", Step=>"step", SummaryLine=>"summary_line", Stairs=>"stairs", Trajectory=>"trajectory", LinePath=>"line_path",
-    Stem=>"stem",
+    Stem=>"stem", Strip=>"strip",
     Interaction=>"interaction", Coefficient=>"coefficient", Forest=>"forest", Dumbbell=>"dumbbell",
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",
     StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Violin=>"violin", Raincloud=>"raincloud",

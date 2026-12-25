@@ -2685,17 +2685,6 @@ impl<K: crate::kind::Positioned> Plot<K> {
 }
 
 impl Plot<crate::kind::Scatter> {
-    /// Bind labels to the original scatter observations, before filtering or faceting.
-    /// Missing labels leave the corresponding points intact.
-    pub fn labels_at(
-        mut self,
-        values: impl crate::data::IntoLabelValues,
-        options: crate::elements::PointLabels,
-    ) -> crate::Result<Self> {
-        self.description.bind_point_labels(values, options)?;
-        Ok(self)
-    }
-
     /// Construct a scatter plot by unpacking arbitrary domain point objects into owned numeric columns.
     pub fn scatter_points<T, F>(
         points: impl IntoIterator<Item = T>,
@@ -2715,6 +2704,19 @@ impl Plot<crate::kind::Scatter> {
             crate::NumericValues::new("x", xs),
             crate::NumericValues::new("y", ys),
         ))
+    }
+}
+
+impl<K: crate::kind::ObservationPoints> Plot<K> {
+    /// Bind labels to the original observations, before filtering or faceting.
+    /// Missing labels leave the corresponding points intact.
+    pub fn labels_at(
+        mut self,
+        values: impl crate::data::IntoLabelValues,
+        options: crate::elements::PointLabels,
+    ) -> crate::Result<Self> {
+        self.description.bind_point_labels(values, options)?;
+        Ok(self)
     }
 
     /// Encode point marker sizes using numeric observation values and a [`crate::scales::SizeScale`].
@@ -2755,7 +2757,7 @@ impl Plot<crate::kind::Scatter> {
         self.with_numeric_format(NumericTarget::POINT_SIZE_LABEL, format.into())
     }
 
-    /// Encode scatter point colors (`Fixed`, per-row `Literal`, `Numeric`, or `Categorical`).
+    /// Encode observation point colors (`Fixed`, per-row `Literal`, `Numeric`, or `Categorical`).
     ///
     /// Accepts [`crate::scales::ColorChannel`], [`crate::Color`] (fixed paint),
     /// `Vec<Color>` (per-row literal paints), [`NumericValues`] (continuous numeric mapping),
@@ -2764,6 +2766,27 @@ impl Plot<crate::kind::Scatter> {
     pub fn point_color(mut self, channel: impl Into<crate::scales::ColorChannel>) -> Self {
         self.description.set_point_color(Some(channel.into()));
         self
+    }
+}
+
+impl Plot<crate::kind::Strip> {
+    /// Select strip orientation (`Vertical` by default, `Horizontal` swaps displayed axes).
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        if let PlotInput::Strip {
+            orientation: current,
+            ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = orientation;
+        }
+        self
+    }
+
+    /// Read the authored strip orientation without preparing the plot.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.strip_orientation_spec()
     }
 }
 

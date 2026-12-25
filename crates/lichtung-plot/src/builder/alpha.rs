@@ -249,6 +249,7 @@ impl PlotDescription {
         match target {
             AlphaTarget::Point => match self.kind {
                 K::Scatter
+                | K::Strip
                 | K::Qq
                 | K::PointInterval
                 | K::Line
@@ -309,6 +310,7 @@ impl PlotDescription {
                 | K::Boxplot
                 | K::Violin => AlphaRoleOwnership::JointRoot,
                 K::Scatter
+                | K::Strip
                 | K::Heatmap
                 | K::StackedBar
                 | K::StackedHorizontalBar
@@ -339,6 +341,7 @@ impl PlotDescription {
             K::Boxplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
             K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
             K::Scatter
+            | K::Strip
             | K::Qq
             | K::Ecdf
             | K::PointInterval
@@ -418,6 +421,7 @@ impl PlotDescription {
                     Some((AlphaUnitKind::Aggregate, aggregate()))
                 }
                 K::Scatter
+                | K::Strip
                 | K::Heatmap
                 | K::StackedBar
                 | K::StackedHorizontalBar
@@ -444,6 +448,7 @@ impl PlotDescription {
                 | K::Violin
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
+                | K::Strip
                 | K::Qq
                 | K::Ecdf
                 | K::PointInterval
@@ -687,6 +692,9 @@ impl PlotDescription {
             PlotInput::Stem {
                 position, value, ..
             } => axis_ok(position) && num_ok(value),
+            PlotInput::Strip {
+                category, value, ..
+            } => axis_ok(category.values()) && num_ok(value),
             PlotInput::SummaryLine { x, value, .. } => axis_ok(x) && num_ok(value),
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),

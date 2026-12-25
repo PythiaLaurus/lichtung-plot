@@ -1072,6 +1072,18 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Stem(marks));
         }
+        PlotKind::Strip => {
+            let data = panel.data(operation)?;
+            let (marks, ranges, cats, hues) =
+                crate::plots::scatter::PreparedScatter::new_strip(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
+            panel.family = Some(PreparedFamily::Strip(marks));
+        }
         PlotKind::Table | PlotKind::Marginal | PlotKind::Matrix | PlotKind::Drawing => {
             return Err(Error::Data(
                 format!(
@@ -1205,10 +1217,11 @@ pub(crate) fn prepare_panel_scientific_overlays(
             ))
         .then(|| panel.appearance.categorical_backgrounds())
         .flatten();
-        let channel_guides_visible = sci.source.kind() == PlotKind::Scatter
-            && crate::orchestrator::registration::channel_guides_visible(panel)
-            && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
-            && sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
+        let channel_guides_visible =
+            matches!(sci.source.kind(), PlotKind::Scatter | PlotKind::Strip)
+                && crate::orchestrator::registration::channel_guides_visible(panel)
+                && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
+                && sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
         let destination = (panel.source.kind() != PlotKind::Heatmap
             && panel.source.payload.element_overrides.is_empty())
         .then_some(&panel.appearance);
@@ -1738,7 +1751,7 @@ fn measure_registered_marks(
 ) -> std::result::Result<Arc<SelectedMarkPlan>, PlanError> {
     let source = registered.source;
     match source.kind() {
-        PlotKind::Scatter => crate::plots::scatter::measure_overlay_marks(
+        PlotKind::Scatter | PlotKind::Strip => crate::plots::scatter::measure_overlay_marks(
             source,
             context,
             request,

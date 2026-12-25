@@ -299,9 +299,9 @@ pub(crate) fn guide_sources(
                 operation,
             )
         }
-        PlotKind::Scatter => {
+        PlotKind::Scatter | PlotKind::Strip => {
             let marks = family_marks(family, scope, kind, |family| match family {
-                F::Scatter(marks) => Some(marks),
+                F::Scatter(marks) | F::Strip(marks) => Some(marks),
                 _ => None,
             })?;
             let binding = categorical.expect("prepared color binding");
@@ -1089,7 +1089,9 @@ pub(crate) fn alpha_sources(
         };
     }
     match chart.kind() {
-        PlotKind::Scatter => standard!(F::Scatter(marks) => marks),
+        PlotKind::Scatter | PlotKind::Strip => {
+            standard!(F::Scatter(marks) | F::Strip(marks) => marks);
+        }
         PlotKind::Qq => standard!(F::Qq(marks) => marks),
         PlotKind::Regression => standard!(F::Regression(marks) => marks),
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {

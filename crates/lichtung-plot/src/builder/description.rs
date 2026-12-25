@@ -3567,6 +3567,7 @@ pub(crate) const fn primary_single_point_role(
     use crate::elements::ElementRole as R;
     match kind {
         PlotKind::Scatter
+        | PlotKind::Strip
         | PlotKind::Qq
         | PlotKind::PointInterval
         | PlotKind::Line

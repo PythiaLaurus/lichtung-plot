@@ -371,12 +371,13 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             ],
         ),
         (
-            kind == PlotKind::Scatter,
+            crate::kind::Capability::ObservationPoints.admits(kind),
             &["labels_at", "point_size_label"],
         ),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Stem, &["stem_head", "orientation"]),
+        (kind == PlotKind::Strip, &["orientation"]),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],

@@ -298,7 +298,7 @@ fn capture_v04_style(description: &PlotDescription, fields: &mut InlineTable) ->
     if let Some(vis) = payload.primary_visible {
         fields.insert("primary_visible", Value::from(vis));
     }
-    if description.kind() == PlotKind::Scatter {
+    if matches!(description.kind(), PlotKind::Scatter | PlotKind::Strip) {
         if let Some(crate::scales::ColorChannel::Fixed(c)) = &payload.point_color {
             let mut pc = InlineTable::new();
             pc.insert("kind", Value::from("fixed"));
@@ -504,7 +504,7 @@ fn apply_v04_channels(
     line_width: Option<ScalarStyle<crate::scales::WidthScale>>,
 ) -> Result<()> {
     use crate::builder::description::{LineWidthDeclaration, PointSizeDeclaration};
-    if kind == PlotKind::Scatter {
+    if matches!(kind, PlotKind::Scatter | PlotKind::Strip) {
         let target_color_mapped = description
             .payload
             .point_color
@@ -579,8 +579,10 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
     let point_color: Option<crate::Color> = fields
         .get("point_color")
         .map(|it| {
-            if kind != PlotKind::Scatter {
-                return Err(invalid("point_color style requires Scatter content"));
+            if !matches!(kind, PlotKind::Scatter | PlotKind::Strip) {
+                return Err(invalid(
+                    "point_color style requires Scatter or Strip content",
+                ));
             }
             let t = table(it, &["kind", "color"])?;
             let k: String = field(t, "kind", None)?;
@@ -596,7 +598,11 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
         super::overrides::decode_size_scale,
         fields,
         "point_size",
-        PlotKind::Scatter,
+        if kind == PlotKind::Strip {
+            PlotKind::Strip
+        } else {
+            PlotKind::Scatter
+        },
         kind,
     )?;
     let line_width = decode_scalar(
@@ -880,7 +886,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                             || (*field == "endpoints" && *kind != PlotKind::Dumbbell)
                             || (*field == "fixed_color" && *kind != PlotKind::Beeswarm)
                             || ((*field == "point_color" || *field == "point_size")
-                                && *kind != PlotKind::Scatter)
+                                && !matches!(*kind, PlotKind::Scatter | PlotKind::Strip))
                             || (*field == "line_width" && *kind != PlotKind::Line)
                     })
                     .collect::<Vec<_>>();
@@ -1036,7 +1042,7 @@ pub(crate) fn apply_plot_recipe<K: Marker>(
 
 fn project_channels(source: &dyn TableLike, kind: PlotKind, style: &mut InlineTable) -> Result<()> {
     use crate::recipe::style::copy_fields;
-    if kind == PlotKind::Scatter {
+    if matches!(kind, PlotKind::Scatter | PlotKind::Strip) {
         if let Some(pc) = source.get("point_color") {
             if pc
                 .as_table_like()
@@ -1049,7 +1055,7 @@ fn project_channels(source: &dyn TableLike, kind: PlotKind, style: &mut InlineTa
         }
     }
     let name = match kind {
-        PlotKind::Scatter => "point_size",
+        PlotKind::Scatter | PlotKind::Strip => "point_size",
         PlotKind::Line => "line_width",
         _ => return Ok(()),
     };

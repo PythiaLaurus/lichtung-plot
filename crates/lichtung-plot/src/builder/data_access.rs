@@ -1459,6 +1459,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::StackedHorizontalBar
                 | crate::plots::PlotKind::Stairs
                 | crate::plots::PlotKind::Stem
+                | crate::plots::PlotKind::Strip
         ) {
             return;
         }
@@ -1569,6 +1570,12 @@ impl<'a> RoleInventory<'a> {
                 position, value, ..
             } => {
                 self.axis(Role::Position, position);
+                self.numeric(Role::Value, value);
+            }
+            PlotInput::Strip {
+                category, value, ..
+            } => {
+                self.axis(Role::Category, category.values());
                 self.numeric(Role::Value, value);
             }
             PlotInput::Histogram { input } => {

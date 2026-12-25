@@ -11,19 +11,29 @@ use crate::{
     Error, Result,
 };
 
-// Equality only: preserve the source tick or the finite source float's bits.
-// A change of units, reprojection or earlier jitter must not split a slot.
-fn anchor_key(column: DataColumn<'_>, slot: usize) -> Option<i128> {
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum AnchorKey {
+    Tick(i128),
+    Category(String),
+}
+
+// Equality only: preserve the source tick, category key, or the finite source
+// float's bits. A change of units, reprojection or earlier jitter must not split a slot.
+fn anchor_key(column: DataColumn<'_>, slot: usize) -> Option<AnchorKey> {
     match column {
         DataColumn::Numeric(values) => {
             let value = values.get(slot).flatten().filter(|v| v.is_finite())?;
-            Some(if value == 0. {
+            Some(AnchorKey::Tick(if value == 0. {
                 0
             } else {
                 i128::from(value.to_bits())
-            })
+            }))
         }
-        other => other.exact_temporal_at(slot).flatten(),
+        DataColumn::Category(values) => values
+            .get(slot)
+            .flatten()
+            .map(|label| AnchorKey::Category(label.to_owned())),
+        other => other.exact_temporal_at(slot).flatten().map(AnchorKey::Tick),
     }
 }
 
@@ -57,7 +67,11 @@ impl Dodge {
         let mut groups = Partition::new(&keys, &scope).map_err(|e| e.with_prefix("dodge by"))?;
         if groups.dimensions().is_empty() {
             return Err(Error::Data(
-                "scatter dodge requires a bound group or hue".into(),
+                format!(
+                    "{} dodge requires a bound group or hue",
+                    chart.kind().name()
+                )
+                .into(),
             ));
         }
         let mut count = 0;

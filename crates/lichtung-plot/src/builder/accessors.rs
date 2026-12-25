@@ -1193,6 +1193,10 @@ impl PlotDescription {
                     crate::coordinates::Orientation::Vertical => Role::Position,
                     crate::coordinates::Orientation::Horizontal => Role::Value,
                 },
+                PlotKind::Strip => match self.strip_orientation_spec() {
+                    crate::coordinates::Orientation::Vertical => Role::Category,
+                    crate::coordinates::Orientation::Horizontal => Role::Value,
+                },
                 PlotKind::Density => {
                     if self.is_supplied_density() {
                         Role::X
@@ -1221,6 +1225,10 @@ impl PlotDescription {
                 PlotKind::Stem => match self.stem_orientation_spec() {
                     crate::coordinates::Orientation::Vertical => Role::Value,
                     crate::coordinates::Orientation::Horizontal => Role::Position,
+                },
+                PlotKind::Strip => match self.strip_orientation_spec() {
+                    crate::coordinates::Orientation::Vertical => Role::Value,
+                    crate::coordinates::Orientation::Horizontal => Role::Category,
                 },
                 PlotKind::Density if self.is_supplied_density() => Role::Density,
                 PlotKind::Forest | PlotKind::Coefficient => Role::Term,
@@ -1312,6 +1320,23 @@ impl PlotDescription {
                 crate::coordinates::Orientation::Vertical => Self::axis_column(position),
                 crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(value)),
             },
+            PlotInput::Strip {
+                category,
+                value,
+                orientation,
+            } => match orientation {
+                crate::coordinates::Orientation::Vertical => {
+                    if self.native_positions().is_some() {
+                        Self::axis_column(category.values())
+                    } else {
+                        category
+                            .groups(self.payload.native_scale)
+                            .ok()
+                            .map(DataColumn::Category)
+                    }
+                }
+                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(value)),
+            },
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
@@ -1391,6 +1416,23 @@ impl PlotDescription {
                 crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(value)),
                 crate::coordinates::Orientation::Horizontal => Self::axis_column(position),
             },
+            PlotInput::Strip {
+                category,
+                value,
+                orientation,
+            } => match orientation {
+                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(value)),
+                crate::coordinates::Orientation::Horizontal => {
+                    if self.native_positions().is_some() {
+                        Self::axis_column(category.values())
+                    } else {
+                        category
+                            .groups(self.payload.native_scale)
+                            .ok()
+                            .map(DataColumn::Category)
+                    }
+                }
+            },
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
@@ -1467,7 +1509,8 @@ impl PlotDescription {
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
-                | PlotKind::Stem => self.x_data_column(),
+                | PlotKind::Stem
+                | PlotKind::Strip => self.x_data_column(),
                 PlotKind::Violin => {
                     if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
                         None
@@ -1484,7 +1527,8 @@ impl PlotDescription {
                 | PlotKind::Forest
                 | PlotKind::Beeswarm
                 | PlotKind::Heatmap
-                | PlotKind::Stem => self.y_data_column(),
+                | PlotKind::Stem
+                | PlotKind::Strip => self.y_data_column(),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedHorizontalBar
@@ -1528,6 +1572,21 @@ impl PlotDescription {
                 .into_iter()
                 .chain(std::iter::once(DataColumn::Numeric(value)))
                 .collect(),
+            PlotInput::Strip {
+                category, value, ..
+            } => {
+                let cat = if self.native_positions().is_some() {
+                    Self::axis_column(category.values())
+                } else {
+                    category
+                        .groups(self.payload.native_scale)
+                        .ok()
+                        .map(DataColumn::Category)
+                };
+                cat.into_iter()
+                    .chain(std::iter::once(DataColumn::Numeric(value)))
+                    .collect()
+            }
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
@@ -1790,6 +1849,7 @@ impl PlotDescription {
             crate::plots::PlotKind::Heatmap => "heatmap",
             crate::plots::PlotKind::Beeswarm => "beeswarm",
             crate::plots::PlotKind::Scatter => "scatter",
+            crate::plots::PlotKind::Strip => "strip",
             _ => {
                 return Err(crate::Error::Render(
                     "continuous selection requires Heatmap, Beeswarm, or Scatter".into(),
@@ -1994,7 +2054,8 @@ impl PlotDescription {
                 })
             }
             Target::PointSizeLabel => {
-                kind == PlotKind::Scatter && self.payload.point_size.is_some()
+                matches!(kind, PlotKind::Scatter | PlotKind::Strip)
+                    && self.payload.point_size.is_some()
             }
             Target::LineWidthLabel => {
                 matches!(
@@ -2347,13 +2408,13 @@ impl PlotDescription {
     pub(crate) fn point_size_spec(
         &self,
     ) -> Option<(&crate::NumericValues, &crate::scales::SizeScale)> {
-        (self.kind == PlotKind::Scatter)
+        matches!(self.kind, PlotKind::Scatter | PlotKind::Strip)
             .then(|| self.payload.point_size.as_ref()?.mapped())
             .flatten()
     }
 
     pub(crate) fn point_size_fixed_spec(&self) -> Option<f64> {
-        (self.kind == PlotKind::Scatter)
+        matches!(self.kind, PlotKind::Scatter | PlotKind::Strip)
             .then(|| self.payload.point_size.as_ref()?.fixed())
             .flatten()
     }
@@ -2371,7 +2432,7 @@ impl PlotDescription {
     }
 
     pub(crate) fn point_color_spec(&self) -> Option<&crate::scales::ColorChannel> {
-        (self.kind == PlotKind::Scatter)
+        matches!(self.kind, PlotKind::Scatter | PlotKind::Strip)
             .then_some(self.payload.point_color.as_ref())
             .flatten()
     }
@@ -3324,6 +3385,13 @@ impl PlotDescription {
     pub(crate) fn stem_orientation_spec(&self) -> crate::coordinates::Orientation {
         match self.payload.input.as_ref() {
             PlotInput::Stem { orientation, .. } => *orientation,
+            _ => crate::coordinates::Orientation::Vertical,
+        }
+    }
+
+    pub(crate) fn strip_orientation_spec(&self) -> crate::coordinates::Orientation {
+        match self.payload.input.as_ref() {
+            PlotInput::Strip { orientation, .. } => *orientation,
             _ => crate::coordinates::Orientation::Vertical,
         }
     }

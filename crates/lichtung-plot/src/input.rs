@@ -614,6 +614,11 @@ pub(crate) enum PlotInput {
         value: NumericValues,
         orientation: crate::coordinates::Orientation,
     },
+    Strip {
+        category: Positions,
+        value: NumericValues,
+        orientation: crate::coordinates::Orientation,
+    },
     Interaction {
         condition: CategoryValues,
         estimate: NumericValues,
@@ -724,6 +729,14 @@ impl PlotInput {
                 .samples_input()
                 .map(|(category, _)| (category, 0))
                 .or_else(|| input.geometry_input().map(|g| (&g.data.category, 0))),
+            Self::Strip {
+                category,
+                orientation,
+                ..
+            } => Some((
+                category,
+                usize::from(*orientation == crate::coordinates::Orientation::Horizontal),
+            )),
             _ => None,
         }
     }
@@ -800,6 +813,7 @@ impl PlotInput {
             | Self::Trajectory { x, .. }
             | Self::LinePath { x, .. } => x.len(),
             Self::Stem { position, .. } => position.len(),
+            Self::Strip { category, .. } => category.values().len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -853,6 +867,14 @@ impl PlotInput {
                 orientation,
             } => Some(match orientation {
                 crate::coordinates::Orientation::Vertical => position.raw_name(),
+                crate::coordinates::Orientation::Horizontal => value.raw_name(),
+            }),
+            Self::Strip {
+                category,
+                value,
+                orientation,
+            } => Some(match orientation {
+                crate::coordinates::Orientation::Vertical => category.values().raw_name(),
                 crate::coordinates::Orientation::Horizontal => value.raw_name(),
             }),
             Self::Dumbbell {
@@ -912,6 +934,14 @@ impl PlotInput {
             } => Some(match orientation {
                 crate::coordinates::Orientation::Vertical => value.raw_name(),
                 crate::coordinates::Orientation::Horizontal => position.raw_name(),
+            }),
+            Self::Strip {
+                category,
+                value,
+                orientation,
+            } => Some(match orientation {
+                crate::coordinates::Orientation::Vertical => value.raw_name(),
+                crate::coordinates::Orientation::Horizontal => category.values().raw_name(),
             }),
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::Stairs { values, .. } => Some(values.raw_name()),

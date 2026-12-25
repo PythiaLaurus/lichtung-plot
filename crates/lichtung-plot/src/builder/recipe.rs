@@ -1513,6 +1513,13 @@ impl Blueprint {
                         return Err(invalid("expected a stem input"));
                     };
                     *orientation = stem_orientation;
+                } else if kind == PlotKind::Strip {
+                    let crate::input::PlotInput::Strip { orientation, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected a strip input"));
+                    };
+                    *orientation = stem_orientation;
                 }
                 payload.position = position;
                 payload.caption = caption;
@@ -2688,6 +2695,13 @@ impl PlotDescription {
                 &mut fields,
                 "orientation",
                 &self.stem_orientation_spec(),
+                &crate::coordinates::Orientation::Vertical,
+            );
+        } else if self.kind() == PlotKind::Strip {
+            authored(
+                &mut fields,
+                "orientation",
+                &self.strip_orientation_spec(),
                 &crate::coordinates::Orientation::Vertical,
             );
         }
