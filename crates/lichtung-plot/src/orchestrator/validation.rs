@@ -1053,6 +1053,9 @@ impl PlotDescription {
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
                 | PlotKind::Strip
@@ -1082,6 +1085,9 @@ impl PlotDescription {
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
                 | PlotKind::Strip

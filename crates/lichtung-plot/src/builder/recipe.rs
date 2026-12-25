@@ -313,6 +313,13 @@ choice!(crate::stats::BinMeasure {Data=>"data", Transformed=>"transformed"});
 choice!(crate::plots::KdeOverlay {MatchArea=>"match_area", ExpectedBinMass=>"expected_bin_mass"});
 choice!(crate::plots::HistogramElement {Bars=>"bars", Step=>"step", FrequencyPolygon=>"frequency_polygon"});
 choice!(crate::plots::GapPolicy {FamilyDefault=>"family_default", Break=>"break", Connect=>"connect"});
+choice!(crate::plots::FillInterpolate {Linear=>"linear", StepPre=>"step_pre", StepPost=>"step_post", StepMid=>"step_mid"});
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FillConditionChoice {
+    Above,
+    Below,
+}
+choice!(FillConditionChoice {Above=>"above", Below=>"below"});
 choice!(crate::plots::StepWhere {Pre=>"pre", Post=>"post", Mid=>"mid"});
 
 impl Encode for crate::stats::BinSpace {
@@ -797,6 +804,8 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
+    grammar::optional::<crate::plots::FillInterpolate>("interpolate"),
+    grammar::optional::<FillConditionChoice>("condition"),
     grammar::optional::<crate::plots::Positions>("position"),
     grammar::optional::<Orientation>("stairs_orientation"),
     grammar::optional::<bool>("stairs_fill"),
@@ -1168,6 +1177,12 @@ impl Blueprint {
             "step_where",
             Some(crate::plots::StepWhere::default()),
         )?;
+        let fill_interpolate = field(
+            fields,
+            "interpolate",
+            Some(crate::plots::FillInterpolate::default()),
+        )?;
+        let fill_condition: Option<FillConditionChoice> = field(fields, "condition", Some(None))?;
         let stairs_orientation = field(fields, "stairs_orientation", Some(Orientation::Vertical))?;
         let stairs_fill = field(fields, "stairs_fill", Some(false))?;
         let stairs_close_chord = field(fields, "stairs_close_chord", Some(false))?;
@@ -1616,6 +1631,28 @@ impl Blueprint {
                         return Err(invalid("expected a strip input"));
                     };
                     *orientation = stem_orientation;
+                } else if matches!(
+                    kind,
+                    PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+                ) {
+                    payload.fill_orientation = stem_orientation;
+                    payload.fill_interpolate = fill_interpolate;
+                    if let Some(choice) = fill_condition {
+                        let crate::input::PlotInput::FillBetween { condition, .. } =
+                            std::sync::Arc::make_mut(&mut payload.input)
+                        else {
+                            return Err(invalid("expected a fill_between input"));
+                        };
+                        if matches!(condition, Some(crate::plots::FillCondition::Mask(_))) {
+                            return Err(invalid(
+                                "fill_between: choose either condition or where, not both",
+                            ));
+                        }
+                        *condition = Some(match choice {
+                            FillConditionChoice::Above => crate::plots::FillCondition::Above,
+                            FillConditionChoice::Below => crate::plots::FillCondition::Below,
+                        });
+                    }
                 }
                 if kind == PlotKind::Rugplot {
                     crate::plots::rugplot::validate_rug_length(rug_length.as_ref())?;
@@ -2824,6 +2861,37 @@ impl PlotDescription {
                 &self.strip_orientation_spec(),
                 &crate::coordinates::Orientation::Vertical,
             );
+        } else if matches!(
+            self.kind(),
+            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+        ) {
+            authored(
+                &mut fields,
+                "orientation",
+                &self.fill_orientation_spec(),
+                &crate::coordinates::Orientation::Vertical,
+            );
+            authored(
+                &mut fields,
+                "interpolate",
+                &self.fill_interpolate_spec(),
+                &crate::plots::FillInterpolate::default(),
+            );
+            if let crate::input::PlotInput::FillBetween {
+                condition: Some(cond),
+                ..
+            } = self.input_ref()
+            {
+                match cond {
+                    crate::plots::FillCondition::Above => {
+                        fields.insert("condition", FillConditionChoice::Above.encode());
+                    }
+                    crate::plots::FillCondition::Below => {
+                        fields.insert("condition", FillConditionChoice::Below.encode());
+                    }
+                    crate::plots::FillCondition::Mask(_) => {}
+                }
+            }
         }
         if self.kind() == PlotKind::Rugplot {
             authored(

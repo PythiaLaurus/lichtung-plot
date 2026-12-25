@@ -854,6 +854,16 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::from_axis_values(&input.x),
             AxisDomainKind::Numeric,
         ],
+        PlotInput::Area { x, .. }
+        | PlotInput::Ribbon { x, .. }
+        | PlotInput::FillBetween { x, .. } => match desc.fill_orientation_spec() {
+            crate::coordinates::Orientation::Vertical => {
+                [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric]
+            }
+            crate::coordinates::Orientation::Horizontal => {
+                [AxisDomainKind::Numeric, AxisDomainKind::from_axis_values(x)]
+            }
+        },
         PlotInput::Scatter { x, y, .. }
         | PlotInput::Line { x, y }
         | PlotInput::Trajectory { x, y, .. }

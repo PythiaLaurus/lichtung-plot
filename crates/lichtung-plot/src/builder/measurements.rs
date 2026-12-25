@@ -171,6 +171,27 @@ impl PlotInput {
         use PlotInput as P;
         match self {
             P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
+            P::Area { x, value } | P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
+            P::Ribbon {
+                x, lower, upper, ..
+            } => [
+                x.as_numeric(),
+                Some(if lower.get_unit().is_some() {
+                    lower
+                } else {
+                    upper
+                }),
+            ],
+            P::FillBetween {
+                x, first, second, ..
+            } => [
+                x.as_numeric(),
+                Some(if first.get_unit().is_some() {
+                    first
+                } else {
+                    second
+                }),
+            ],
             P::Scatter { x, y, .. }
             | P::Line { x, y }
             | P::LinePath { x, y, .. }
@@ -210,7 +231,6 @@ impl PlotInput {
                     crate::coordinates::Orientation::Vertical => [off, times.as_numeric()],
                 }
             }
-            P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }
@@ -304,6 +324,17 @@ impl PlotDescription {
             let pair = match self.payload.stairs_orientation {
                 crate::coordinates::Orientation::Vertical => [edges.as_numeric(), Some(values)],
                 crate::coordinates::Orientation::Horizontal => [Some(values), edges.as_numeric()],
+            };
+            return self.payload.axis_order.pair(pair)[side];
+        }
+        if matches!(
+            self.input_ref(),
+            PlotInput::Area { .. } | PlotInput::Ribbon { .. } | PlotInput::FillBetween { .. }
+        ) {
+            let [pred, resp] = self.input_ref().measurements();
+            let pair = match self.payload.fill_orientation {
+                crate::coordinates::Orientation::Vertical => [pred, resp],
+                crate::coordinates::Orientation::Horizontal => [resp, pred],
             };
             return self.payload.axis_order.pair(pair)[side];
         }

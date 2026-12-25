@@ -323,6 +323,10 @@ const HISTOGRAM_FIELDS: &[&str] = &[
     "histogram_element",
 ];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "complete per-family recipe option admission table"
+)]
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
     let bars = matches!(
@@ -338,7 +342,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["bar_spacing", "bar_width", "bar_align", "bar_point_layers"][..],
         ),
         (
-            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem),
+            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem | PlotKind::Area),
             &["baseline"],
         ),
         (kind == PlotKind::Histogram, HISTOGRAM_FIELDS),
@@ -376,9 +380,25 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Stem, &["stem_head"]),
         (
-            matches!(kind, PlotKind::Stem | PlotKind::Strip | PlotKind::Eventplot),
+            matches!(
+                kind,
+                PlotKind::Stem
+                    | PlotKind::Strip
+                    | PlotKind::Eventplot
+                    | PlotKind::Area
+                    | PlotKind::Ribbon
+                    | PlotKind::FillBetween
+            ),
             &["orientation"],
         ),
+        (
+            matches!(
+                kind,
+                PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+            ),
+            &["interpolate"],
+        ),
+        (kind == PlotKind::FillBetween, &["condition"]),
         (
             kind == PlotKind::Rugplot,
             &["rug_side", "rug_length", "rug_baseline"],

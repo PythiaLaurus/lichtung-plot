@@ -103,6 +103,9 @@ impl CategoricalBinding {
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
                 | PlotKind::Scatter

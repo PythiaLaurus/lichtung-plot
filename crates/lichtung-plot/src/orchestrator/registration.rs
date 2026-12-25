@@ -757,11 +757,19 @@ impl PlotRegistration<'_> {
                 };
                 (AlphaTarget::Fill, a)
             }
-            PlotKind::Density | PlotKind::Stairs => {
+            PlotKind::Density | PlotKind::Stairs | PlotKind::Area | PlotKind::FillBetween => {
                 let a = marks
                     .get_fills()
                     .get_densities()
                     .get_density_area()
+                    .get_fill_alpha();
+                (AlphaTarget::Fill, a)
+            }
+            PlotKind::Ribbon => {
+                let a = marks
+                    .get_fills()
+                    .get_bands()
+                    .get_line_band()
                     .get_fill_alpha();
                 (AlphaTarget::Fill, a)
             }
@@ -1752,6 +1760,10 @@ pub(crate) enum PreparedFamily {
     Rugplot(crate::plots::rugplot::PreparedRugplot),
     Eventplot(crate::plots::eventplot::PreparedEventplot),
     Stackplot(crate::plots::stackplot::PreparedStack),
+    Fills {
+        kind: crate::plots::PlotKind,
+        marks: Box<crate::plots::fills::PreparedFill>,
+    },
     Stairs(crate::plots::stairs::PreparedStairs),
     Qq(crate::plots::qq::PreparedQq),
     Regression(crate::plots::regression::PreparedRegression),
@@ -1791,6 +1803,7 @@ impl PreparedFamily {
             Self::Density(marks) => Some(marks.mark_ranges()[side]),
             Self::Ecdf(marks) => Some(marks.mark_ranges()[side]),
             Self::Stackplot(marks) => Some(marks.ranges[side]),
+            Self::Fills { marks, .. } => Some(marks.ranges[side]),
             Self::Stairs(marks) => Some(marks.mark_ranges()[side]),
             Self::Qq(marks) => Some(marks.mark_ranges()[side]),
             Self::Regression(marks) => Some(marks.mark_ranges[side]),
@@ -1821,6 +1834,7 @@ impl PreparedFamily {
             Self::Rugplot(marks) => FamilyRef::Rugplot(marks),
             Self::Eventplot(marks) => FamilyRef::Eventplot(marks),
             Self::Stackplot(marks) => FamilyRef::Stackplot(marks),
+            Self::Fills { kind, marks } => FamilyRef::Fills { kind: *kind, marks },
             Self::Stairs(marks) => FamilyRef::Stairs(marks),
             Self::Qq(marks) => FamilyRef::Qq(marks),
             Self::Regression(marks) => FamilyRef::Regression(marks),
@@ -1859,6 +1873,10 @@ pub(crate) enum FamilyRef<'v> {
     Rugplot(&'v crate::plots::rugplot::PreparedRugplot),
     Eventplot(&'v crate::plots::eventplot::PreparedEventplot),
     Stackplot(&'v crate::plots::stackplot::PreparedStack),
+    Fills {
+        kind: crate::plots::PlotKind,
+        marks: &'v crate::plots::fills::PreparedFill,
+    },
     Stairs(&'v crate::plots::stairs::PreparedStairs),
     Qq(&'v crate::plots::qq::PreparedQq),
     Regression(&'v crate::plots::regression::PreparedRegression),
@@ -1908,6 +1926,7 @@ impl<'v> FamilyRef<'v> {
             Self::Qq(_) => crate::plots::PlotKind::Qq,
             Self::Regression(_) => crate::plots::PlotKind::Regression,
             Self::Line { kind, .. }
+            | Self::Fills { kind, .. }
             | Self::Bars { kind, .. }
             | Self::Estimate { kind, .. }
             | Self::Distribution { kind, .. } => kind,

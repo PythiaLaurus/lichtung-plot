@@ -625,6 +625,22 @@ pub(crate) enum PlotInput {
         group: CategoryValues,
     },
     Stackplot(Box<crate::plots::stackplot::StackInput>),
+    Area {
+        x: AxisValues,
+        value: NumericValues,
+    },
+    Ribbon {
+        x: AxisValues,
+        lower: NumericValues,
+        upper: NumericValues,
+        mask: Option<crate::BooleanValues>,
+    },
+    FillBetween {
+        x: AxisValues,
+        first: NumericValues,
+        second: NumericValues,
+        condition: Option<crate::plots::FillCondition>,
+    },
     LinePath {
         layout: series::PathLayout,
         x: AxisValues,
@@ -899,6 +915,9 @@ impl PlotInput {
             | Self::Forest { estimate, .. } => estimate.len(),
             Self::Coefficient { input, .. } => input.values().len(),
             Self::Scatter { x, .. }
+            | Self::Area { x, .. }
+            | Self::Ribbon { x, .. }
+            | Self::FillBetween { x, .. }
             | Self::Line { x, .. }
             | Self::Step { x, .. }
             | Self::SummaryLine { x, .. }
@@ -940,6 +959,10 @@ impl PlotInput {
         (crate::plots::rugplot::value_axis_index(*side) == axis).then_some(values)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive closed-input dispatch for x axis default name"
+    )]
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
             Self::Stackplot(input) => Some(input.x.raw_name()),
@@ -955,6 +978,9 @@ impl PlotInput {
             }
             Self::Coefficient { input, .. } => Some(input.values().raw_name()),
             Self::Scatter { x, .. }
+            | Self::Area { x, .. }
+            | Self::Ribbon { x, .. }
+            | Self::FillBetween { x, .. }
             | Self::Line { x, .. }
             | Self::Step { x, .. }
             | Self::SummaryLine { x, .. }
@@ -1048,6 +1074,9 @@ impl PlotInput {
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),
             Self::Stackplot(input) => Some(input.value.raw_name()),
+            Self::Area { value, .. } => Some(value.raw_name()),
+            Self::Ribbon { upper, .. } => Some(upper.raw_name()),
+            Self::FillBetween { first, .. } => Some(first.raw_name()),
             Self::Step { y, .. } | Self::Regression { y, .. } | Self::Marginal { y, .. } => {
                 Some(y.raw_name())
             }

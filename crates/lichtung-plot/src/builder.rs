@@ -717,6 +717,42 @@ impl Plot<crate::kind::Any> {
         )))
     }
 
+    /// Construct a filled area plot between `value` and a baseline (default constant `0.0`).
+    #[must_use]
+    pub fn area(x: impl Into<AxisValues>, value: NumericValues) -> Plot<crate::kind::Area> {
+        Self::new(PlotInput::Area { x: x.into(), value })
+    }
+
+    /// Construct an ordered ribbon band between `lower` and `upper` (`lower <= upper`).
+    #[must_use]
+    pub fn ribbon(
+        x: impl Into<AxisValues>,
+        lower: NumericValues,
+        upper: NumericValues,
+    ) -> Plot<crate::kind::Ribbon> {
+        Self::new(PlotInput::Ribbon {
+            x: x.into(),
+            lower,
+            upper,
+            mask: None,
+        })
+    }
+
+    /// Construct a filled region between two potentially crossing curves `first` and `second`.
+    #[must_use]
+    pub fn fill_between(
+        x: impl Into<AxisValues>,
+        first: NumericValues,
+        second: NumericValues,
+    ) -> Plot<crate::kind::FillBetween> {
+        Self::new(PlotInput::FillBetween {
+            x: x.into(),
+            first,
+            second,
+            condition: None,
+        })
+    }
+
     /// Stack independently sampled series in declaration order.
     pub fn stackplot_series<K: Into<crate::data::RawKey>, X: crate::data::QuantitativeAxis>(
         series: impl IntoIterator<Item = (K, X, NumericValues)>,

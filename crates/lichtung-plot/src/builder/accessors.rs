@@ -446,6 +446,16 @@ impl PlotDescription {
         }
         let axis = match (self.payload.input.as_ref(), x) {
             (PlotInput::Stackplot(input), true) => &input.x,
+            (
+                PlotInput::Area { x, .. }
+                | PlotInput::Ribbon { x, .. }
+                | PlotInput::FillBetween { x, .. },
+                is_x,
+            ) if is_x
+                == (self.payload.fill_orientation == crate::coordinates::Orientation::Vertical) =>
+            {
+                x
+            }
             (PlotInput::Stairs { edges, .. }, is_x)
                 if is_x
                     == (self.payload.stairs_orientation
@@ -1283,6 +1293,7 @@ impl PlotDescription {
                 PlotKind::Eventplot => self.event_axis_role(1),
                 PlotKind::Rugplot
                 | PlotKind::Stackplot
+                | PlotKind::Area
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
@@ -1366,6 +1377,10 @@ impl PlotDescription {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive closed-input dispatch for x data column lookup"
+    )]
     pub(crate) fn x_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Regression { x, .. } | PlotInput::Marginal { x, .. } => {
@@ -1378,6 +1393,18 @@ impl PlotDescription {
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
             PlotInput::Stackplot(input) => Self::axis_column(&input.x),
+            PlotInput::Area { x, value } => match self.payload.fill_orientation {
+                crate::coordinates::Orientation::Vertical => Self::axis_column(x),
+                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(value)),
+            },
+            PlotInput::Ribbon { x, upper, .. } => match self.payload.fill_orientation {
+                crate::coordinates::Orientation::Vertical => Self::axis_column(x),
+                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(upper)),
+            },
+            PlotInput::FillBetween { x, first, .. } => match self.payload.fill_orientation {
+                crate::coordinates::Orientation::Vertical => Self::axis_column(x),
+                crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(first)),
+            },
             PlotInput::Stairs { edges, values, .. } => match self.payload.stairs_orientation {
                 crate::coordinates::Orientation::Vertical => Self::axis_column(edges),
                 crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(values)),
@@ -1469,6 +1496,18 @@ impl PlotDescription {
     pub(crate) fn y_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Stackplot(input) => Some(DataColumn::Numeric(&input.value)),
+            PlotInput::Area { x, value } => match self.payload.fill_orientation {
+                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(value)),
+                crate::coordinates::Orientation::Horizontal => Self::axis_column(x),
+            },
+            PlotInput::Ribbon { x, upper, .. } => match self.payload.fill_orientation {
+                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(upper)),
+                crate::coordinates::Orientation::Horizontal => Self::axis_column(x),
+            },
+            PlotInput::FillBetween { x, first, .. } => match self.payload.fill_orientation {
+                crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(first)),
+                crate::coordinates::Orientation::Horizontal => Self::axis_column(x),
+            },
             PlotInput::Scatter { y, .. }
             | PlotInput::Line { y, .. }
             | PlotInput::Trajectory { y, .. }
@@ -1611,6 +1650,9 @@ impl PlotDescription {
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::Rugplot
                 | PlotKind::Strip => self.x_data_column(),
                 PlotKind::Eventplot => self.eventplot_axis_column(0),
@@ -1631,6 +1673,9 @@ impl PlotDescription {
                 | PlotKind::Beeswarm
                 | PlotKind::Heatmap
                 | PlotKind::Stem
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::Rugplot
                 | PlotKind::Strip => self.y_data_column(),
                 PlotKind::Eventplot => self.eventplot_axis_column(1),
@@ -1759,6 +1804,22 @@ impl PlotDescription {
                     DataColumn::Numeric(&input.value),
                     DataColumn::Category(&input.series),
                 ])
+                .collect(),
+            PlotInput::Area { x, value } => Self::axis_column(x)
+                .into_iter()
+                .chain(std::iter::once(DataColumn::Numeric(value)))
+                .collect(),
+            PlotInput::Ribbon {
+                x, lower, upper, ..
+            } => Self::axis_column(x)
+                .into_iter()
+                .chain([DataColumn::Numeric(lower), DataColumn::Numeric(upper)])
+                .collect(),
+            PlotInput::FillBetween {
+                x, first, second, ..
+            } => Self::axis_column(x)
+                .into_iter()
+                .chain([DataColumn::Numeric(first), DataColumn::Numeric(second)])
                 .collect(),
             PlotInput::Step { x, y } => Self::axis_column(x)
                 .into_iter()
@@ -3603,6 +3664,14 @@ impl PlotDescription {
 
     pub(crate) fn stairs_close_chord_spec(&self) -> bool {
         self.payload.stairs_close_chord
+    }
+
+    pub(crate) fn fill_orientation_spec(&self) -> crate::coordinates::Orientation {
+        self.payload.fill_orientation
+    }
+
+    pub(crate) fn fill_interpolate_spec(&self) -> crate::plots::FillInterpolate {
+        self.payload.fill_interpolate
     }
 
     pub(crate) fn bar_spacing_ref(&self) -> &BarSpacing {
