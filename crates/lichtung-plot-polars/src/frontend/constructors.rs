@@ -166,6 +166,9 @@ records!(LinePath, grouped, grouped_from_data, grouped_coordinates,
 records!(Stem, new, from_data, stem_input,
     (position: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
     Plot::stem(position, value));
+records!(Strip, new, from_data, strip_input,
+    (category: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
+    Plot::strip(category, value));
 records!(Interaction, new, from_data, estimates_input,
     (condition: CategoryInput => bind_category, estimate: NumericInput => bind_numeric, group: CategoryInput => bind_category,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),

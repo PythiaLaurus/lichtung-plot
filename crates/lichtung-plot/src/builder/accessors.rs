@@ -3686,7 +3686,7 @@ impl<K: crate::kind::Facet> Plot<K> {
     }
 }
 
-impl Plot<crate::kind::Scatter> {
+impl<K: crate::kind::ObservationPoints> Plot<K> {
     /// Borrow the authored `point_size_label` declaration, excluding automatic defaults.
     #[must_use]
     pub fn get_point_size_label(&self) -> Option<&crate::Text> {

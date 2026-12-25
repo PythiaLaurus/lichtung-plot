@@ -135,6 +135,7 @@ impl<'source> PlotAdapter<'source, kind::Stairs> {
 }
 records!(LinePath,grouped,grouped_from_data,grouped_coordinates,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis,group:CategoryInput=>bind_category),(),Plot::line_path_grouped(x,y,group));
 records!(Stem,new,from_data,stem_input,(position:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::stem(position,value));
+records!(Strip,new,from_data,strip_input,(category:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::strip(category,value));
 records!(Interaction,new,from_data,estimates_input,(condition:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,group:CategoryInput=>bind_category,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::interaction(condition,estimate,group,Bounds::new(lower,upper)));
 records!(Coefficient,new,from_data,estimates_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric),(),Plot::coefficient(term,CoefficientInput::estimates(estimate)));
 records!(Coefficient,with_intervals,with_intervals_from_data,interval_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::coefficient(term,CoefficientInput::estimates_with_intervals(estimate,Bounds::new(lower,upper))));

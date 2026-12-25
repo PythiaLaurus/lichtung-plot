@@ -758,7 +758,7 @@ impl<K: kind::Positioned> PlotAdapter<'_, K> {
     }
 }
 
-impl PlotAdapter<'_, kind::Scatter> {
+impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
     /// Bind original strings or typed text in observation order, before filtering.
     pub fn labels_at(
         mut self,
@@ -1558,6 +1558,21 @@ impl PlotAdapter<'_, kind::Stem> {
     }
 }
 
+impl PlotAdapter<'_, kind::Strip> {
+    /// Select the strip orientation (`Vertical` or `Horizontal`).
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored strip orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
 impl PlotAdapter<'_, kind::SummaryLine> {
     /// Select the per-position summary statistic.
     pub fn statistic(mut self, statistic: lichtung_plot::stats::Summary) -> BindingResult<Self> {
@@ -1730,7 +1745,7 @@ impl<K: kind::ContinuousColor> PlotAdapter<'_, K> {
     text_getter!(get_color_label);
 }
 
-impl PlotAdapter<'_, kind::Scatter> {
+impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
     text_getter!(get_point_size_label);
 }
 

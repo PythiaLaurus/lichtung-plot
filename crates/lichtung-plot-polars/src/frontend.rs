@@ -171,6 +171,7 @@ families!(
     Trajectory,
     LinePath,
     Stem,
+    Strip,
     Interaction,
     Coefficient,
     Forest,
