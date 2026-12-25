@@ -800,6 +800,22 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Connect each independently supplied pair in its original row order.
+    /// Keys are unique and each pair has its own nonempty observation domain.
+    pub fn line_path_series<
+        K: Into<crate::data::RawKey>,
+        X: crate::data::QuantitativeAxis,
+        Y: crate::data::QuantitativeAxis,
+    >(
+        series: impl IntoIterator<Item = (K, X, Y)>,
+    ) -> crate::Result<Plot<crate::kind::LinePath>> {
+        Ok(Self::new(PlotInput::path_series(
+            series
+                .into_iter()
+                .map(|(key, x, y)| (key.into(), x.into(), y.into())),
+        )?))
+    }
+
     /// Construct a single path in source-row order, with no group key.
     #[must_use]
     pub fn line_path(
@@ -807,6 +823,7 @@ impl Plot<crate::kind::Any> {
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::LinePath> {
         Self::new(PlotInput::LinePath {
+            series: None,
             x: x.into(),
             y: y.into(),
             group: None,
@@ -821,6 +838,7 @@ impl Plot<crate::kind::Any> {
         group: CategoryValues,
     ) -> Plot<crate::kind::LinePath> {
         Self::new(PlotInput::LinePath {
+            series: None,
             x: x.into(),
             y: y.into(),
             group: Some(group),

@@ -1595,7 +1595,7 @@ impl PlotDescription {
                 }
                 columns
             }
-            PlotInput::LinePath { x, y, group } => {
+            PlotInput::LinePath { x, y, group, .. } => {
                 let mut columns: Vec<DataColumn<'_>> = Self::axis_column(x)
                     .into_iter()
                     .chain(Self::axis_column(y))

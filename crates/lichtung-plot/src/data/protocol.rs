@@ -79,6 +79,7 @@ enum DomainIdentity {
     Bound {
         owner: ElementRef,
         slot: DomainSlot,
+        group: Option<Arc<super::GroupKey>>,
         revision: InstanceId,
     },
     Scientific {
@@ -116,6 +117,7 @@ impl DataDomainRef {
         Self(DomainIdentity::Bound {
             owner: owner.clone(),
             slot,
+            group: None,
             revision: revision.clone(),
         })
     }
@@ -128,9 +130,17 @@ impl DataDomainRef {
         })
     }
 
-    /// Actual group associated with this independent result domain.
+    pub(crate) fn in_group(mut self, key: &super::RawKey) -> Self {
+        if let DomainIdentity::Bound { group, .. } = &mut self.0 {
+            *group = Some(Arc::new(super::GroupKey::single(key.clone())));
+        }
+        self
+    }
+
+    /// Actual group associated with an independent input or result domain.
     pub fn group_key(&self) -> Option<&super::GroupKey> {
         match &self.0 {
+            DomainIdentity::Bound { group, .. } => group.as_deref(),
             DomainIdentity::Scientific { group, .. } => group.as_ref(),
             _ => None,
         }
@@ -145,7 +155,9 @@ impl DataDomainRef {
                     slot: other_slot,
                     ..
                 },
-            ) => owner == other_owner && slot == other_slot,
+            ) => {
+                owner == other_owner && slot == other_slot && self.group_key() == other.group_key()
+            }
             _ => self == other,
         }
     }
@@ -194,6 +206,7 @@ impl DataRoleRef {
     pub(crate) fn same_binding(&self, other: &Self) -> bool {
         self.binding == other.binding
             && self.role == other.role
+            && self.group_key() == other.group_key()
             && self.owner().map(ElementRef::instance) == other.owner().map(ElementRef::instance)
     }
 
@@ -283,6 +296,11 @@ impl DataRoleRef {
             context = context.with_panel(path.clone());
         }
         context
+    }
+
+    /// Original group key of a role bound in an independent series.
+    pub fn group_key(&self) -> Option<&super::GroupKey> {
+        self.domain()?.group_key()
     }
 
     /// Its unique domain, if there is one.

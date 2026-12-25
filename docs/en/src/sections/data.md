@@ -1047,6 +1047,14 @@ The positions follow input order, including missing samples. A pandas
 index has no effect. If a recipe receives five samples, the new x runs
 from 0 through 4. Supply x explicitly for irregular sampling times.
 
+Two instruments may record different numbers of observations. Use
+`line_path(series=[("A", xa, ya), ("B", xb, yb)])` or Rust
+`Plot::line_path_series([("A", xa, ya), ("B", xb, yb)])`. Supply x and y
+of equal length within each pair. Paths follow the input order of each
+instrument. You can replace either pair with a longer record in a recipe.
+To read a single x vector, find the matching `reference.group_key` in
+`p.data_roles(role=DataRole.X)` and pass the reference to `p.data`.
+
 Suppose you recorded `x=[3, 1, 2, 4, 5]` and `y=[30, 10, None, 40, 50]`.
 With `line(x=x, y=y, gaps="break")` the missing response falls at x = 2
 after sorting. The first point stands alone, and the line runs from 3

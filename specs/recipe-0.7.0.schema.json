@@ -51354,6 +51354,128 @@
                         "xy"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "series": {
+                          "allOf": [
+                            {
+                              "minItems": 1
+                            }
+                          ],
+                          "items": {
+                            "additionalProperties": false,
+                            "allOf": [
+                              {
+                                "if": {
+                                  "required": [
+                                    "x_cf_time"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "x_type": {
+                                      "const": "instant"
+                                    }
+                                  },
+                                  "required": [
+                                    "x_type"
+                                  ]
+                                }
+                              },
+                              {
+                                "if": {
+                                  "required": [
+                                    "y_cf_time"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "y_type": {
+                                      "const": "instant"
+                                    }
+                                  },
+                                  "required": [
+                                    "y_type"
+                                  ]
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "binding": {
+                                "$ref": "#/$defs/String"
+                              },
+                              "level": {
+                                "$ref": "#/$defs/RawKey"
+                              },
+                              "x": {
+                                "$ref": "#/$defs/VectorReference"
+                              },
+                              "x_cf_time": {
+                                "$ref": "#/$defs/CfTimeReference"
+                              },
+                              "x_duration_unit": {
+                                "enum": [
+                                  "ns",
+                                  "us",
+                                  "ms",
+                                  "s",
+                                  "min",
+                                  "h",
+                                  "d",
+                                  "w"
+                                ]
+                              },
+                              "x_type": {
+                                "enum": [
+                                  "numeric",
+                                  "date",
+                                  "instant",
+                                  "duration"
+                                ]
+                              },
+                              "y": {
+                                "$ref": "#/$defs/VectorReference"
+                              },
+                              "y_cf_time": {
+                                "$ref": "#/$defs/CfTimeReference"
+                              },
+                              "y_duration_unit": {
+                                "enum": [
+                                  "ns",
+                                  "us",
+                                  "ms",
+                                  "s",
+                                  "min",
+                                  "h",
+                                  "d",
+                                  "w"
+                                ]
+                              },
+                              "y_type": {
+                                "enum": [
+                                  "numeric",
+                                  "date",
+                                  "instant",
+                                  "duration"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y",
+                              "level"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "series"
+                      ],
+                      "type": "object"
                     }
                   ]
                 },

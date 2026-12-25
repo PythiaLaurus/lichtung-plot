@@ -62,6 +62,14 @@ row positions and leaves group and hue unset. A column collection such as
 `y=cols["signal"]` keeps the column identity as its group and hue. A
 full recipe regenerated with a longer vector extends the row positions.
 
+For paths from separate instruments, pass
+`line_path(series=[("A", xa, ya), ("B", xb, yb)])`. Each pair can have a
+different length. To select columns per instrument, use
+`("A", table_a, "time", "value")` in place of the first tuple.
+Choose a coordinate by its original key, for example
+`ref = next(i.reference for i in p.data_roles(role=DataRole.X) if i.reference.group_key == GroupKey.single("B"))`,
+then `p.data(ref)`. Import `DataRole` and `GroupKey` from `lichtung_plot.data`.
+
 `line_path(x=..., y=...)` connects a single path in input order, retaining
 repeated x coordinates. For independent paths supply the actual `group=`
 variable. Ordinary `line` keeps its increasing-x and unique-x-per-series

@@ -40,32 +40,31 @@ pub(super) fn require_additive(unit: &Unit) -> Result<()> {
     Ok(())
 }
 
-fn concatenate(parts: &[&NumericValues], thickness: bool) -> Result<NumericValues> {
+fn concatenate_thickness(parts: &[&NumericValues]) -> Result<NumericValues> {
     // An unresolved temperature must remain unresolved until an explicit
     // declaration supplies its role, regardless of series order.
     let first = parts
         .iter()
         .copied()
-        .find(|p| thickness && p.unspecified_temperature())
+        .find(|p| p.unspecified_temperature())
         .unwrap_or(parts[0]);
     let mut values = Vec::new();
     for part in parts {
         let converted;
         let actual = match (first.get_unit(), part.get_unit()) {
             (Some(unit), Some(from))
-                if unit.same_representation(from)
-                    || (thickness && unit.completes_temperature_with(from)) =>
+                if unit.same_representation(from) || unit.completes_temperature_with(from) =>
             {
                 part
             }
             (Some(unit), Some(from)) => {
-                if thickness {
-                    require_additive(from)?;
-                    require_additive(unit)?;
-                }
+                require_additive(from)?;
+                require_additive(unit)?;
                 let transform = from.converter_to(unit)?;
-                if !transform.is_affine() || (thickness && transform.convert(0.)? != 0.) {
-                    return Err(Error::Data("stackplot: independent coordinates must be affine and thickness conversion must preserve zero".into()));
+                if !transform.is_affine() || transform.convert(0.)? != 0. {
+                    return Err(Error::Data(
+                        "stackplot: thickness conversion must be affine and preserve zero".into(),
+                    ));
                 }
                 converted = part.converted(unit.clone())?;
                 &converted
@@ -203,7 +202,7 @@ impl StackInput {
                     "stackplot requires one field per thickness column".into(),
                 ));
             }
-            let combined = concatenate(&columns, true)?;
+            let combined = concatenate_thickness(&columns)?;
             let units = columns
                 .iter()
                 .filter_map(|v| v.get_unit().cloned())
@@ -297,44 +296,9 @@ impl StackInput {
             crate::data::source::reserve_source(&mut keys, x.len())?;
             keys.extend(std::iter::repeat_n(key.clone(), x.len()));
         }
-        let name = first.name();
-        let x = match first {
-            AxisValues::Numeric(_) => concatenate(
-                &parts
-                    .iter()
-                    .filter_map(|(_, x, _)| x.get_numeric())
-                    .collect::<Vec<_>>(),
-                false,
-            )?
-            .into(),
-            AxisValues::Date(_) => crate::data::DateValues::nullable(
-                name,
-                parts
-                    .iter()
-                    .flat_map(|(_, x, _)| x.get_date().unwrap().iter()),
-            )?
-            .into(),
-            AxisValues::Instant(_) => crate::data::TimeValues::nullable(
-                name,
-                parts.iter().flat_map(|(_, x, _)| {
-                    x.get_instant()
-                        .unwrap()
-                        .iter()
-                        .map(Option::<&crate::data::Timestamp>::cloned)
-                }),
-            )?
-            .into(),
-            AxisValues::Duration(d) => crate::data::DurationValues::nullable(
-                name,
-                d.unit(),
-                parts
-                    .iter()
-                    .flat_map(|(_, x, _)| x.get_duration().unwrap().iter()),
-            )?
-            .into(),
-            _ => unreachable!(),
-        };
-        let value = concatenate(&parts.iter().map(|(_, _, v)| v).collect::<Vec<_>>(), true)?;
+        let x =
+            crate::input::series::join_coordinates(parts.iter().map(|(key, x, _)| (key, x)), "x")?;
+        let value = concatenate_thickness(&parts.iter().map(|(_, _, v)| v).collect::<Vec<_>>())?;
         Ok(Self {
             x,
             value,

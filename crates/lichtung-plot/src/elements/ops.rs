@@ -4559,7 +4559,7 @@ fn build_closed_primary_child(
             };
             Ok((el, l))
         }
-        (PlotInput::LinePath { x, y, group }, ElementRole::Line | ElementRole::Point) => {
+        (PlotInput::LinePath { x, y, group, .. }, ElementRole::Line | ElementRole::Point) => {
             let mut l = observation_layer();
             l.x = Some(x.clone());
             l.y = Some(y.clone());

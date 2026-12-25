@@ -1101,6 +1101,27 @@ alone and regenerate positions from the replacement length. Rectangles
 retain `indexed` and their variable collection. Supplying x and selecting
 row positions together is invalid.
 
+`Plot::line_path_series`, both adapters' `LinePath::series` and Python
+`line_path(series=...)` take ordered `(key, x, y)` entries. In a source-bound
+entry, put the local table after the key (`LinePath::series_from_data`).
+Each key is unique. Each pair has matching positive lengths and preserves
+row order; lengths may differ between pairs. Preserve exact temporal axes.
+Numeric units within each axis must agree up to affine conversion. Apply
+`gaps` independently. A declaration has one X and one Y per original key.
+Those two references share a domain; different keys have distinct domains
+even with equal lengths. Use `DataRoleRef::group_key()` or
+`reference.group_key` to choose one. Role-only lookup fails on ambiguity.
+Global source IDs and aligned channels follow declaration order, then local
+row order. A group's original member addresses remain local. Picked paths
+retain ordered segment keys under the default connection too. For independent
+paths, a marker or connector refers to the original coordinates of its own
+group. A field used for both axes counts once per observation. Distinct fields
+keep separate entries, and skipped observations are excluded.
+Recipe mode
+`line_path.input.series` stores an ordered array of `level`, `x` and `y`
+records, each with its own alignment domain. Each replacement pair can
+change length independently.
+
 `columns`/`columns_from_data` on Boxplot/Violin/Raincloud explicitly choose column
 categories with cell samples. `indexed_numeric_from_data`,
 `numeric_columns_from_data` and Matrix `numeric_from_data` explicitly discover

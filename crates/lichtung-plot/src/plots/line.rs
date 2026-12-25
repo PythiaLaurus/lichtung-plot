@@ -222,6 +222,7 @@ pub(crate) struct LinePayload {
     pub(crate) marks: Vec<LineMark>,
     // Includes routes with no drawable connector in this occurrence.
     routes: Vec<(Option<GroupKey>, usize)>,
+    path_sources: Option<crate::input::series::PathSources>,
     connections: std::collections::HashMap<Option<GroupKey>, std::sync::Arc<ConnectionMembers>>,
     layers: Vec<LineOverlayPayload>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
@@ -1463,6 +1464,7 @@ fn project(
         marks: Vec::new(),
         routes: Vec::new(),
         connections: std::collections::HashMap::new(),
+        path_sources: crate::input::series::PathSources::for_picking(context)?,
         layers: Vec::new(),
         domain_expansions: [None; 2],
     };
@@ -1578,7 +1580,9 @@ fn project(
         );
 
         let picking = data.source_resources().pick_collector.is_some()
-            && (chart.line_connection_spec().is_some() || chart.gaps != GapPolicy::FamilyDefault);
+            && (chart.kind() == PlotKind::LinePath
+                || chart.line_connection_spec().is_some()
+                || chart.gaps != GapPolicy::FamilyDefault);
         let mut retained = Vec::new();
         let has_breaks =
             !layout.projection.x_breaks().is_empty() || !layout.projection.y_breaks().is_empty();
@@ -2070,10 +2074,19 @@ fn project(
             }
         }
         if picking {
-            let members =
-                ConnectionMembers::new(retained, group_key.as_ref(), source_rows, None, |slot| {
-                    chart.observation_slot(slot)
-                })?;
+            let members = ConnectionMembers::new(
+                retained,
+                group_key.as_ref(),
+                source_rows,
+                None,
+                |slot| chart.observation_slot(slot),
+                |slots| {
+                    payload
+                        .path_sources
+                        .as_ref()
+                        .map_or(Ok(None), |source| source.members(slots))
+                },
+            )?;
             payload
                 .connections
                 .insert(group_key.clone(), crate::data::source::source_arc(members)?);
@@ -2593,12 +2606,27 @@ impl LinePayload {
                                 )?;
                             }
                             LineMark::Points(points, style, group_key, metas) => {
-                                with_mark_tag(
-                                    backend,
-                                    &PrimaryMarkTag::role(ElementRole::Point)
-                                        .with_group(group_key.clone()),
-                                    |b| b.draw_scatter_tagged(points, style, metas),
-                                )?;
+                                let mut tag = PrimaryMarkTag::role(ElementRole::Point)
+                                    .with_group(group_key.clone());
+                                if let Some(sources) = &self.path_sources {
+                                    // Path markers are emitted individually, after all connectors.
+                                    let [meta] = metas.as_slice() else {
+                                        return Err(Error::Render(
+                                            "expected one path marker".into(),
+                                        ));
+                                    };
+                                    let slot = meta.row_slot.ok_or_else(|| {
+                                        Error::Render("missing path marker observation".into())
+                                    })?;
+                                    if let Some(members) = sources.members(&[slot])? {
+                                        tag = tag.with_source_members(
+                                            crate::data::source::source_arc(members)?,
+                                        );
+                                    }
+                                }
+                                with_mark_tag(backend, &tag, |b| {
+                                    b.draw_scatter_tagged(points, style, metas)
+                                })?;
                             }
                         }
                     }

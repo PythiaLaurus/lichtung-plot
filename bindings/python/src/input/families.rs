@@ -60,6 +60,7 @@ arguments!(TrajectoryArgs {
     hue: Option<&'a Bound<'py, PyAny>>,
 });
 arguments!(LinePathArgs {
+    series: &'a Bound<'py, PyAny>,
     x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, group: Option<&'a Bound<'py, PyAny>>,
     hue: Option<&'a Bound<'py, PyAny>>,
 });
@@ -508,10 +509,54 @@ pub(crate) fn stairs(
     Ok(finish(config, roots, aliases))
 }
 
+fn independent_paths(args: LinePathArgs<'_, '_>) -> PyResult<Prepared<kind::LinePath>> {
+    let mut aliases = Vec::new();
+    let mut parts = Vec::new();
+    for row in args.series.try_iter()? {
+        let items = super::entries(&row?, "line_path series")?;
+        let (key, table, x, y) = match items.as_slice() {
+            [key, x, y] => (key, None, x, y),
+            [key, table, x, y] => (key, Some(table), x, y),
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "line_path series expects (key, x, y) or (key, table, x, y)",
+                ))
+            }
+        };
+        let key = crate::values::data::capture_key(key)?;
+        let (table, mut local) = context(table)?;
+        let x = bind_role!(table.as_ref(), x, &mut local, &mut aliases, x, axis)?;
+        let y = bind_role!(table.as_ref(), y, &mut local, &mut aliases, y, axis)?;
+        if let Some(table) = table {
+            table.verify()?;
+        }
+        parts.push((key, x, y));
+    }
+    let config = Config {
+        native: Plot::line_path_series(parts).map_err(crate::native_error)?,
+        origin: Origin::Core,
+    };
+    let mut roots = InputRoots::default();
+    let config = super::channels::initial_hue(config, None, &mut roots, &mut aliases, args.hue)?;
+    Ok(finish(config, roots, aliases))
+}
+
 pub(crate) fn line_path(
     data: Option<&Bound<'_, PyAny>>,
     args: LinePathArgs<'_, '_>,
 ) -> PyResult<Prepared<kind::LinePath>> {
+    if !args.series.is_none() {
+        if data.is_some_and(|v| !v.is_none())
+            || !args.x.is_none()
+            || !args.y.is_none()
+            || args.group.is_some_and(|v| !v.is_none())
+        {
+            return Err(PyTypeError::new_err(
+                "line_path series supplies its own data, x, y and group",
+            ));
+        }
+        return independent_paths(args);
+    }
     required(&[("x", args.x), ("y", args.y)])?;
     let group = args.group.filter(|value| !value.is_none());
     let mut inputs = vec![args.x, args.y];

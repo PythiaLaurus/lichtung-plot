@@ -54,6 +54,7 @@ one another, while `.labels(...)` replaces the complete label policy.
 | `Scatter::new(x.view(), y.view())` | Direct one-dimensional variables; numeric primitives and their `Option` forms convert to `f64`. |
 | `Scatter::from_data(table.view(), 0, 2)` | Rows are observations; `usize` selectors index logical columns. One call may mix selectors and direct views. |
 | `Line::from_data(table.view(), 0, [2, 1])` | One real x column and ordered many-y columns; keep irregular x coordinates instead of substituting row positions. Direct many-y input may be a 2D view. |
+| `LinePath::series(paths)` / `LinePath::series_from_data([("A", a.view(), 0, 1)])` | Each keyed path keeps its own coordinates and row order. |
 | `Line::indexed(v.view())` with a vector, or `Line::indexed_from_data(a.view(), 1)` | Pair each sample with its row position. Selecting `[1]` keeps the column identity as group and hue. |
 | `Line::indexed(view2)` and equivalent Scatter methods | Use zero-based row positions as x; source-bound forms select indices or `..`. |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | Bind `n + 1` monotonic edges and `n` heights (or explicit `0..=n` indexed edges); `from_data` / `indexed_from_data` retain a source table for `.baseline(...)`. |

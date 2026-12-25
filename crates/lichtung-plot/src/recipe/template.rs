@@ -138,7 +138,7 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
     )
     .expect("write to String");
     let input = format!("{owner}.input.{}", mode.name);
-    if kind == PlotKind::Stackplot && mode.name == "series" {
+    if matches!(kind, PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series" {
         writeln!(text, "\n[[{input}]]").expect("write to String");
     } else {
         writeln!(text, "\n[{input}]").expect("write to String");

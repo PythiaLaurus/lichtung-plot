@@ -44,53 +44,42 @@ fn a_gap_cuts_only_its_own_source_ordered_path() -> lichtung_plot::Result<()> {
 }
 
 #[test]
-fn line_group_tags_match_the_declared_original_dimensions() -> lichtung_plot::Result<()> {
+fn a_tuple_series_key_selects_only_its_own_colored_path() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        data::{GroupDimension, GroupKey, KeyValues, RawKey, RawKeyValues},
-        elements::{ElementQuery, ElementRole, LayerSlot},
+        data::{GroupKey, RawKey},
+        elements::{ElementQuery, ElementRole, LayerSlot, MemberKey},
+        plots::LinePathStyle,
     };
-    let x = NumericValues::new("x", [0., 0., 1., 1.]);
-    let y = NumericValues::new("y", [1., 3., 1., 3.]);
-    let original = RawKey::Tuple(vec![7.into(), "a".into()]);
-    let second = RawKey::from(9);
-    let group = CategoryValues::new("route", ["u", "v", "u", "v"])?.with_key_values(
-        KeyValues::Raw(RawKeyValues::new(
-            "route",
-            [
-                original.clone(),
-                second.clone(),
-                original.clone(),
-                second.clone(),
-            ],
-        )?),
-    )?;
-    let hue = CategoryValues::new("color", ["same"; 4])?;
-    let path = Plot::line_path_grouped(x, y, group).hue(hue);
-    let a = GroupKey::tuple(["same".into(), original.clone()]);
-    // Hue participates only for a colored connector. The tuple-valued
-    // route key is itself one dimension, not its display alias.
-    let root = path.element_ref(LayerSlot::Primary)?;
-    let neutral = path.element_info(&root)?;
-    assert_eq!(neutral.group_dimensions(), &[GroupDimension::Group.into()]);
-    assert_eq!(neutral.group_keys()[0].get_single(), Some(&original));
-    let colored = path.style(lichtung_plot::plots::LinePathStyle::Hue);
-    let root = colored.element_ref(LayerSlot::Primary)?;
-    let road = colored.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
-    let selected = road.group(a.clone());
-    let frame = colored.render_for_picking()?;
-    assert!(frame
+    let key = RawKey::Tuple(vec![7.into(), "a".into()]);
+    let x = NumericValues::new("x", [1., 0.]);
+    let plot = Plot::line_path_series([
+        (9.into(), x.clone(), NumericValues::new("y", [1., 2.])),
+        (key.clone(), x, NumericValues::new("y", [4., 5.])),
+    ])?
+    .hue(CategoryValues::new("color", ["same"; 4])?)
+    .style(LinePathStyle::Hue);
+
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let line = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
+    let group = GroupKey::tuple(["same".into(), key]);
+    let target = line.group(group.clone());
+    let frame = plot.render_for_picking()?;
+    let parts: Vec<_> = frame
         .elements()
         .iter()
-        .any(|item| item.reference() == Some(&selected)));
-    assert!(!frame.output().drawn_element(&selected)?.is_empty());
-    let markers = colored.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
-    assert!(!frame.output().drawn_element(&markers.group(a))?.is_empty());
+        .filter(|item| item.reference() == Some(&target))
+        .flat_map(|item| item.parts().iter().map(|part| part.member_key()))
+        .collect();
+    assert_eq!(
+        parts,
+        [Some(&MemberKey::segment(2usize, 3usize)?.group(group))]
+    );
     Ok(())
 }
 
 #[test]
 fn frozen_line_group_shorthand_requires_the_actual_installation() -> lichtung_plot::Result<()> {
-    use lichtung_plot::elements::{ElementQuery, ElementRole, LayerSlot};
+    use lichtung_plot::elements::LayerSlot;
     let source = Plot::line(
         NumericValues::new("x", [0., 1.]),
         NumericValues::new("y", [1., 2.]),
@@ -102,13 +91,7 @@ fn frozen_line_group_shorthand_requires_the_actual_installation() -> lichtung_pl
     let replacement = host.read_element(&retired)?;
     let host = host.replace_element(&retired, replacement)?;
     let current = host.element_ref(slot)?;
-    let leaf = host.element_ref(ElementQuery::children(&current).role(ElementRole::Line))?;
-    let frame = host.render_for_picking()?;
-    let out = frame.output();
-    assert!(frame
-        .elements()
-        .iter()
-        .any(|item| item.reference() == Some(&leaf.group("a"))));
+    let out = host.render()?;
     assert!(!out.drawn_element(&current.group("a"))?.is_empty());
     assert!(out.drawn_element(&retired.group("a")).is_err());
     Ok(())

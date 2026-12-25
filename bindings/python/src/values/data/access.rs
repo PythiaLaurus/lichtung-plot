@@ -1585,6 +1585,13 @@ impl PyLayer {
 #[pymethods]
 impl PyDataRoleRef {
     #[getter]
+    fn group_key(&self) -> Option<PyGroupKey> {
+        self.native
+            .group_key()
+            .cloned()
+            .map(|native| PyGroupKey { native })
+    }
+    #[getter]
     fn role(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         role_object(py, self.native.role())
     }

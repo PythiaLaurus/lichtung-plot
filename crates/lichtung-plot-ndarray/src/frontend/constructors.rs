@@ -720,6 +720,42 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
     }
 }
 
+impl PlotAdapter<'_, kind::LinePath, kind::LinePath> {
+    /// Bind independent coordinate pairs in declared series order.
+    pub fn series<K: Into<RawKey>, X: AxisInput, Y: AxisInput>(
+        series: impl IntoIterator<Item = (K, X, Y)>,
+    ) -> BindingResult<Self> {
+        let parts = series
+            .into_iter()
+            .map(|(key, x, y)| Ok((key.into(), x.bind_axis(None, "x")?, y.bind_axis(None, "y")?)))
+            .collect::<BindingResult<Vec<_>>>()?;
+        Self::path_parts(parts)
+    }
+    /// Resolve each x/y pair against its own source and retain the original fields.
+    pub fn series_from_data<K: Into<RawKey>, X: AxisInput, Y: AxisInput, S: ArraySource>(
+        series: impl IntoIterator<Item = (K, S, X, Y)>,
+    ) -> BindingResult<Self> {
+        let mut parts = Vec::new();
+        for (key, data, x, y) in series {
+            let data = context(data)?;
+            let capture = Capture::new(data.as_deref());
+            let x = capture.bind(x, 1, |input, source| input.bind_axis(source, "x"))?;
+            let y = capture.bind(y, 1, |input, source| input.bind_axis(source, "y"))?;
+            parts.push((key.into(), x, y));
+        }
+        Self::path_parts(parts)
+    }
+    fn path_parts(parts: Vec<(RawKey, AxisValues, AxisValues)>) -> BindingResult<Self> {
+        let n = parts.iter().map(|(_, x, _)| x.len()).sum();
+        Ok(Self::bound(
+            Plot::line_path_series(parts)?,
+            None,
+            Some(n),
+            None,
+        ))
+    }
+}
+
 impl PlotAdapter<'_, kind::Stackplot, kind::Stackplot> {
     /// Bind independent quantitative vectors in declared series order.
     pub fn series<K: Into<RawKey>, X: AxisInput, V: NumericInput>(

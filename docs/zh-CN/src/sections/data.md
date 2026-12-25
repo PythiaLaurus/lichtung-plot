@@ -916,6 +916,12 @@ x = 0、1、2。Rust 用 `Plot::line_indexed(y)`，其中 y 为 `NumericValues`�
 行位置按输入顺序生成，缺失观测也占一行，pandas 索引不参与计算。
 给同一配方换入五个样本时，新 x 从 0 排到 4。采样间隔不等时请显式给出 x。
 
+两台仪器的采样次数可以不同。用 `line_path(series=[("A", xa, ya), ("B", xb, yb)])`，
+Rust 用 `Plot::line_path_series([("A", xa, ya), ("B", xb, yb)])`。
+同一仪器内的 x 和 y 必须等长；路径沿各自的输入顺序连接。配方换源时，
+可以只加长其中一台的记录。要读回一列 x，在 `p.data_roles(role=DataRole.X)`
+中按 `reference.group_key` 找到相应引用，传给 `p.data`。
+
 假设观测为 `x=[3, 1, 2, 4, 5]`、`y=[30, 10, None, 40, 50]`。
 `line(x=x, y=y, gaps="break")` 排序后在 x = 2 断开，首点独立，
 折线从 3 经 4 连到 5。选 `gaps="connect"` 则将首点连到 x = 3。

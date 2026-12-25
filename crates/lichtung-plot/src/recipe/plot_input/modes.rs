@@ -246,6 +246,17 @@ const LINE_PATH: &[Field] = &[
     }),
     category("group", false),
 ];
+const PATH_SERIES: &[Field] = &[
+    LINE_PATH[0],
+    LINE_PATH[1],
+    LINE_PATH[2],
+    LINE_PATH[3],
+    LINE_PATH[4],
+    LINE_PATH[5],
+    LINE_PATH[6],
+    LINE_PATH[7],
+    mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#)),
+];
 const POINT_INTERVAL: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
@@ -733,7 +744,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("series", STACK_SERIES),
             group("matrix", STACK_MATRIX),
         ],
-        K::LinePath => vec![group("xy", LINE_PATH)],
+        K::LinePath => vec![group("xy", LINE_PATH), group("series", PATH_SERIES)],
         K::Stem => vec![group("records", STEM_RECORDS)],
         K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
         K::Coefficient => vec![
@@ -808,7 +819,7 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         if kind==PlotKind::Beeswarm {
             shape=grammar::with(shape,json!({"not":{"required":["color","fixed_color"],"properties":{"fixed_color":{"not":{"const":false}}}}}));
         }
-        if kind == PlotKind::Stackplot && mode.name == "series" {
+        if matches!(kind,PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series" {
             shape = grammar::with(grammar::array(shape), json!({"minItems":1}));
         }
         grammar::object([(mode.name,shape)],&[mode.name])

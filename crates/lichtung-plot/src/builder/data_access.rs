@@ -695,6 +695,7 @@ struct RoleInventory<'a> {
     owner: &'a ElementRef,
     length: usize,
     explicit_rows: Option<crate::data::SourceRows>,
+    independent: Option<&'a data::RawKey>,
     values: Vec<DataValue>,
     // A panel consumes the complete authored category, including display
     // labels. Ordinary role inspection exposes the original key vector.
@@ -710,6 +711,7 @@ impl<'a> RoleInventory<'a> {
             owner,
             length: description.row_count(),
             explicit_rows: None,
+            independent: None,
             values: Vec::new(),
             for_panel: false,
         }
@@ -723,6 +725,7 @@ impl<'a> RoleInventory<'a> {
             owner,
             length,
             explicit_rows: None,
+            independent: None,
             values: Vec::new(),
             for_panel: false,
         }
@@ -778,12 +781,12 @@ impl<'a> RoleInventory<'a> {
         } else if slot == DomainSlot::EvaluationGrid {
             revision = self.revision(Role::EvaluationGrid);
         }
-        DataDomainInfo::bound(
-            DataDomainRef::bound(self.owner, slot, revision),
-            length,
-            rows,
-            components,
-        )
+        let mut reference = DataDomainRef::bound(self.owner, slot, revision);
+        if let Some(key) = self.independent {
+            reference = reference.in_group(key);
+            rows = self.explicit_rows.as_ref();
+        }
+        DataDomainInfo::bound(reference, length, rows, components)
     }
 
     fn push(
@@ -816,10 +819,14 @@ impl<'a> RoleInventory<'a> {
         let mut payload = payload;
         // Readback after an explicit rebind must not revive the previous IDs
         // when the native column is passed to another constructor.
-        if let Some(panel) = self.description.and_then(|plot| {
-            plot.payload.source_rows.as_ref()?;
-            plot.payload.panel_rows.as_ref()
-        }) {
+        if let Some(panel) = self
+            .description
+            .filter(|_| self.independent.is_none())
+            .and_then(|plot| {
+                plot.payload.source_rows.as_ref()?;
+                plot.payload.panel_rows.as_ref()
+            })
+        {
             match &mut payload {
                 DataPayload::Numeric(v) => v.bind_panel(panel),
                 DataPayload::Category(v) => v.bind_panel(panel),
@@ -996,6 +1003,25 @@ impl<'a> RoleInventory<'a> {
                 DataComponentInfo::duration(vec![], values),
                 values.len(),
             ),
+        }
+    }
+
+    fn independent_paths(&mut self, parts: &[crate::input::series::PathSeries]) {
+        let plot = self.description.expect("independent paths");
+        let [x_side, y_side] = plot.payload.axis_order.pair([0, 1]);
+        let mut offset = 0;
+        for (key, x, y) in parts {
+            let mut group = RoleInventory::new(plot, self.owner);
+            group.independent = Some(key);
+            group.length = x.len();
+            group.authored_sources = [plot.input_unit(x_side), plot.input_unit(y_side)];
+            group.explicit_rows = plot
+                .source_row_map()
+                .and_then(|rows| rows.window(offset, x.len()));
+            group.axis(Role::X, x);
+            group.axis(Role::Y, y);
+            self.values.extend(group.values);
+            offset += x.len();
         }
     }
 
@@ -1247,9 +1273,18 @@ impl<'a> RoleInventory<'a> {
                 self.category(Role::Group, group);
             }
             PlotInput::Stackplot(input) => self.stack_inputs(input),
-            PlotInput::LinePath { x, y, group } => {
-                self.axis(Role::X, x);
-                self.axis(Role::Y, y);
+            PlotInput::LinePath {
+                x,
+                y,
+                group,
+                series,
+            } => {
+                if let Some(parts) = series.as_deref().filter(|_| !self.for_panel) {
+                    self.independent_paths(parts);
+                } else {
+                    self.axis(Role::X, x);
+                    self.axis(Role::Y, y);
+                }
                 if let Some(group) = group {
                     self.category(Role::Group, group);
                 }

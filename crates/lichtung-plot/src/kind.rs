@@ -68,6 +68,7 @@ impl ExactFamily for Table {
 
 macro_rules! markers {
     (@series_mode Stackplot) => { Stackplot };
+    (@series_mode LinePath) => { LinePath };
     (@series_mode $other:ident) => { () };
     ($($name:ident => $documentation:literal),+ $(,)?) => {
         $(

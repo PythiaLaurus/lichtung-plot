@@ -6357,6 +6357,7 @@ fn emit_leaf_element(
                                     layer.source_rows.as_ref(),
                                     layer.mapped_result.as_ref(),
                                     std::convert::identity,
+                                    |_| Ok(None),
                                 )?;
                                 recorder.connections.insert(key.clone(), members);
                             }

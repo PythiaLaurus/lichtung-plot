@@ -1,6 +1,7 @@
 //! Closed semantic inputs for supported plot families.
 
 mod position;
+pub(crate) mod series;
 pub(crate) use position::PositionLookup;
 pub(crate) use position::Positions;
 
@@ -573,6 +574,7 @@ pub(crate) enum PlotInput {
     },
     Stackplot(Box<crate::plots::stackplot::StackInput>),
     LinePath {
+        series: Option<std::sync::Arc<[series::PathSeries]>>,
         x: AxisValues,
         y: AxisValues,
         group: Option<CategoryValues>,

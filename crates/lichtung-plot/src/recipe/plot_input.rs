@@ -466,6 +466,35 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::LinePath, "series") => {
+            let mut series = Vec::new();
+            for (i, entry) in crate::recipe::codec::array_items(item)?.enumerate() {
+                let p = format!("{prefix}[{i}]");
+                let mut group = Group::new(entry, &allowed, &p, &p, fallback, requirements)?
+                    .input_axes(kind, axes);
+                let key = field::<crate::data::RawKey>(group.fields, "level", None)?;
+                let x = read_axis_role(&mut group, "x", false)?;
+                let y = read_axis_role(&mut group, "y", false)?;
+                crate::data::source::push_source(&mut series, (key, x, y))?;
+            }
+            if series.is_empty() {
+                return Err(invalid("line_path requires at least one series"));
+            }
+            Ok(Box::new(move |resolver| {
+                let parts = crate::data::source::collect_source(series.into_iter().map(
+                    |(key, (x, xt, xu), (y, yt, yu))| {
+                        resolver.with_nested_layer(|r| {
+                            Ok((
+                                key,
+                                resolve_axis(&x, &xt, xu, r)?,
+                                resolve_axis(&y, &yt, yu, r)?,
+                            ))
+                        })
+                    },
+                ))?;
+                PlotInput::path_series(parts.into_iter())
+            }))
+        }
         (PlotKind::LinePath, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -479,6 +508,7 @@ pub(crate) fn read(
             let group = group.optional("group", Category)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::LinePath {
+                    series: None,
                     x: resolve_axis(&x, &x_type, x_dur, resolver)?,
                     y: resolve_axis(&y, &y_type, y_dur, resolver)?,
                     group: group
@@ -1586,7 +1616,24 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
             Ok(group_record("samples", fields))
         }
-        PlotInput::LinePath { x, y, group } => {
+        PlotInput::LinePath {
+            series: Some(parts),
+            ..
+        } => {
+            let mut entries = toml_edit::Array::new();
+            for (i, (key, x, y)) in parts.iter().enumerate() {
+                crate::recipe::capture::check_portable_key(key)?;
+                let prefix = format!("{path}.input.series[{i}]");
+                let mut row = InlineTable::new();
+                row.insert("level", key.encode());
+                capture_axis_at(x, "x", "x_type", &format!("{prefix}.x"), &mut row, context)?;
+                capture_axis_at(y, "y", "y_type", &format!("{prefix}.y"), &mut row, context)?;
+                entries.push(row);
+            }
+            fields.insert("series", entries.into());
+            Ok(fields.into())
+        }
+        PlotInput::LinePath { x, y, group, .. } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
             capture_axis(y, "y", "y_type", &mut fields, context, path)?;
             if let Some(group) = group {

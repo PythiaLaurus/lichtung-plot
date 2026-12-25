@@ -5574,13 +5574,29 @@ def trajectory(
     )).gaps(gaps)
 
 
+@overload
 def line_path(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
     group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
     gaps: _GapPolicy = "family_default",
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    *, series: Iterable[tuple[RawKey, _NumericInput, _NumericInput] | tuple[RawKey, _DataSource, _NumericInput, _NumericInput]],
+    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+) -> LinePath: ...
+
+
+def line_path(
+    data: _DataSource | None = None, *, x: _NumericInput | None = None, y: _NumericInput | None = None,
+    series: object = None, group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    gaps: _GapPolicy = "family_default",
 ) -> LinePath:
+    """Connect rows in source order, optionally in independent keyed series."""
     return LinePath._from_owner(_native._PlotOwner.line_path(
-        data, x=x, y=y, group=group, hue=hue,
+        data, x=x, y=y, series=series, group=group, hue=hue,
     )).gaps(gaps)
 
 
