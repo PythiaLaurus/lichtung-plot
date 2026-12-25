@@ -376,8 +376,11 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
-        (kind == PlotKind::Stem, &["stem_head", "orientation"]),
-        (kind == PlotKind::Strip, &["orientation"]),
+        (kind == PlotKind::Stem, &["stem_head"]),
+        (
+            matches!(kind, PlotKind::Stem | PlotKind::Strip),
+            &["orientation"],
+        ),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],

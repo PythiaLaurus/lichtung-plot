@@ -407,6 +407,12 @@ impl InteriorRoute {
                 );
                 inputs.categories(value_side).is_none()
             }
+            Self::StandardCoordinate(StandardCoordinate::Strip) => {
+                let value_side = usize::from(
+                    plot.strip_orientation_spec() == crate::coordinates::Orientation::Vertical,
+                );
+                inputs.categories(value_side).is_none()
+            }
             Self::StandardCoordinate(family) => {
                 !inputs.logarithmic()
                     && inputs.categories(1).is_none()

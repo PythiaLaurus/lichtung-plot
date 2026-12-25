@@ -241,7 +241,6 @@ impl PlotDescription {
             kind,
             PlotKind::Stackplot
                 | PlotKind::Scatter
-                | PlotKind::Strip
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory

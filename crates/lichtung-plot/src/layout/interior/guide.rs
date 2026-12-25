@@ -183,7 +183,7 @@ pub(crate) fn observed_color_levels(
             .expect("prepared family")
             .as_ref()
         {
-            F::Scatter(marks) => {
+            F::Scatter(marks) | F::Strip(marks) => {
                 for value in marks.hue_levels() {
                     include(value)?;
                 }
@@ -622,7 +622,7 @@ fn append_series_key(
         return Ok(());
     }
     let complete_band = match family {
-        F::Scatter(marks) if marks.checked_primary_mark_count()? > 0 => false,
+        F::Scatter(marks) | F::Strip(marks) if marks.checked_primary_mark_count()? > 0 => false,
         F::Line { marks, .. }
             if source.kind() == PlotKind::Line && marks.checked_primary_mark_count()? > 0 =>
         {

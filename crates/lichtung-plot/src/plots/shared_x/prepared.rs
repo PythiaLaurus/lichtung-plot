@@ -699,6 +699,17 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
             Ok(PreparedFamily::Stem(marks))
         }
+        PlotKind::Strip => {
+            let (marks, ranges, cats, hues) =
+                crate::plots::scatter::PreparedScatter::new_strip(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+            Ok(PreparedFamily::Strip(marks))
+        }
         PlotKind::Histogram => {
             let (marks, ranges) =
                 crate::plots::histogram::HistogramSemantics::new(source, data, &panel.appearance)?;
@@ -890,6 +901,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Regression
             | PlotKind::Dumbbell
             | PlotKind::Stem
+            | PlotKind::Strip
             | PlotKind::PointInterval
             | PlotKind::Coefficient
             | PlotKind::Forest
@@ -2157,35 +2169,36 @@ fn prepare(
         }
     };
     if let Some((_, side)) = chart.native_positions() {
-        let entries = categories[side].take().expect("group positions");
-        let source = &mut prepared_axes.as_mut().expect("grouped axes").sources_mut()[side];
-        let groups = group_source(entries, Vec::new());
-        let positions = super::positions::NativePositions::prepare(
-            chart,
-            side,
-            groups,
-            source.temporal.as_ref(),
-            &specs[side].scale,
-        )?;
-        let bars = match reference {
-            Some(PreparedFamily::Bars { marks, .. }) => reference_config
-                .as_ref()
-                .and_then(|config| config.appearance)
-                .map(|appearance| (marks, appearance)),
-            _ => None,
-        };
-        ranges[side] = if let Some(window) = windows[side] {
-            window
-        } else if specs[side].temporal_window.is_some() {
-            source
-                .temporal
-                .as_ref()
-                .expect("typed temporal window")
-                .display_extent()?
-        } else {
-            positions.extent(chart, source.temporal.as_ref(), bars)?
-        };
-        source.positions = Some(Box::new(positions));
+        if let Some(entries) = categories[side].take() {
+            let source = &mut prepared_axes.as_mut().expect("grouped axes").sources_mut()[side];
+            let groups = group_source(entries, Vec::new());
+            let positions = super::positions::NativePositions::prepare(
+                chart,
+                side,
+                groups,
+                source.temporal.as_ref(),
+                &specs[side].scale,
+            )?;
+            let bars = match reference {
+                Some(PreparedFamily::Bars { marks, .. }) => reference_config
+                    .as_ref()
+                    .and_then(|config| config.appearance)
+                    .map(|appearance| (marks, appearance)),
+                _ => None,
+            };
+            ranges[side] = if let Some(window) = windows[side] {
+                window
+            } else if specs[side].temporal_window.is_some() {
+                source
+                    .temporal
+                    .as_ref()
+                    .expect("typed temporal window")
+                    .display_extent()?
+            } else {
+                positions.extent(chart, source.temporal.as_ref(), bars)?
+            };
+            source.positions = Some(Box::new(positions));
+        }
     }
     let ReferenceAxisConfig {
         members,
