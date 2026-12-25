@@ -185,6 +185,7 @@ families!(
     Boxplot,
     Boxenplot,
     Violin,
+    Ridgeline,
     Raincloud,
     Regression,
     Marginal,
