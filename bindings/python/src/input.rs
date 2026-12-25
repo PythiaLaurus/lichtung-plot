@@ -53,13 +53,13 @@ pub(crate) use facets::{
 pub(crate) use families::{
     bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
     dumbbell, ecdf, forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans,
-    interaction, line_path, line_path_columns, marginal, point_interval, qq, regression,
+    interaction, line_path, line_path_columns, marginal, point_interval, qq, regression, rugplot,
     sample_sets, scatter_cells, set_weights, stacked_bar, stacked_horizontal_bar, stackplot,
     stairs, stem, step, summary_line, trajectory, waterfall, BarArgs, BarHeightsArgs,
     BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs, CoefficientArgs, CoordinatePairArgs,
     DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs, HeatmapArgs, HistogramArgs,
     HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs,
-    PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, StackedBarArgs,
+    PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, RugplotArgs, StackedBarArgs,
     StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs, SummaryLineArgs,
     TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
 };

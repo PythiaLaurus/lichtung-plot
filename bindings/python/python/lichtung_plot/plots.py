@@ -60,6 +60,7 @@ from ._owners import (
     Qq,
     Raincloud,
     Regression,
+    Rugplot,
     Scatter,
     StackedBar,
     StackedHorizontalBar,
@@ -105,6 +106,7 @@ class PlotKind(_Enum):
     HISTOGRAM = "histogram"
     DENSITY = "density"
     ECDF = "ecdf"
+    RUGPLOT = "rugplot"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
     LINE = "line"
@@ -196,6 +198,7 @@ __all__ = [
     "Qq",
     "Raincloud",
     "Regression",
+    "Rugplot",
     "Scatter",
     "StackedBar",
     "StackedHorizontalBar",

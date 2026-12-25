@@ -446,6 +446,21 @@ members for `DataRole.X` and `DataRole.DENSITY`, and no `DensityField.CUMULATIVE
 Stacking and filling require matching original `x` coordinates across groups
 in each panel.
 
+### Marginal rugplots
+
+`rugplot(data=None, *, value=..., side="bottom", length=None, baseline="edge", hue=None, group=None)`
+draws one short tick mark (`ElementRole.RUG`) per observation at its original
+value (`DataRole.VALUE`) without deduplication or jitter. `value` accepts
+numeric, date, instant, duration, categorical, or raw-key columns. `side`
+selects `"bottom"` (default), `"top"`, `"left"`, or `"right"` (mapping `value`
+to X for `"bottom"`/`"top"` and Y for `"left"`/`"right"`). `length` accepts a
+fraction in `[0, 1]` or `"theme"`/`None` to use the active theme's
+`sampled_rug_height`; tick length is a layout fraction, distinct from
+`line_width` and never a data weight. `baseline` accepts `"edge"` (default) or
+a finite perpendicular coordinate. Use `.side(...)`, `.get_side()`, `.length(...)`,
+`.get_length()`, `.clear_length()`, `.baseline(...)`, `.get_baseline()`, and
+`.clear_baseline()` on the returned `Rugplot` owner.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal
