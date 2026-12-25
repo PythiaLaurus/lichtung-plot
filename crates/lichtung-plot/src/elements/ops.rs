@@ -339,8 +339,13 @@ pub(crate) fn active_primary_children_in(
             out.push((R::WhiskerCap, Some(S::Lower), 0));
             out.push((R::WhiskerCap, Some(S::Upper), 0));
             out.push((R::Median, None, 0));
+            if p.boxplot.show_means {
+                out.push((R::Endpoint, None, 0));
+            }
             if desc.raw_overlay == RawOverlay::Hidden {
-                out.push((R::Outlier, None, 0));
+                if p.boxplot.show_fliers() {
+                    out.push((R::Outlier, None, 0));
+                }
             } else {
                 out.push((R::RawPoint, None, 0));
             }
