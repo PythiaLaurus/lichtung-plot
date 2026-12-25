@@ -123,6 +123,11 @@ fn positioned_observation(source: &PlotDescription, tag: &PrimaryMarkTag) -> Opt
         )
         | (PlotInput::Boxplot { value, .. }, ElementRole::RawPoint | ElementRole::Outlier)
         | (PlotInput::Violin { value, .. }, ElementRole::RawPoint) => value,
+        (PlotInput::BoxplotSummary { summary, .. }, ElementRole::Outlier) => {
+            let outliers = summary.get_outliers()?;
+            positions = &outliers.groups().columns()[0];
+            outliers.values()
+        }
         (PlotInput::Dumbbell { left, right, .. }, ElementRole::Endpoint) => match tag.side? {
             ElementSide::Left => left,
             ElementSide::Right => right,

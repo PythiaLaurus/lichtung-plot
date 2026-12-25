@@ -5,7 +5,10 @@ use crate::plots::categorical_distribution::result::{
 };
 use crate::{
     builder::PlotDescription,
-    data::{Bounds, GroupKeys, GroupedObservations, PlotData, SourceMembers, SourceRows},
+    data::{
+        AxisValues, Bounds, DataRole, GroupDimension, GroupDimensionRef, GroupKeys,
+        GroupedObservations, PlotData, SourceMembers, SourceRows,
+    },
     elements::ElementRef,
     stats::results::numeric_column,
     Result,
@@ -18,7 +21,7 @@ impl super::PreparedBoxplot {
         owner: &ElementRef,
     ) -> Result<BoxSummary> {
         if let Some(supplied) = &self.supplied {
-            return self.supplied_scientific_result(supplied, owner);
+            return self.supplied_scientific_result(chart, supplied, owner);
         }
         let input = sample_value(chart, owner)?;
         let groups = keys_for_slots(chart, &group_slots(&self.sample)?)?;
@@ -74,19 +77,18 @@ impl super::PreparedBoxplot {
             owner,
             &input,
             self.unit.as_ref(),
-            self.stats.iter().flat_map(|stat| &stat.fliers),
+            self.stats
+                .iter()
+                .flat_map(|stat| stat.fliers.iter().map(|f| &f.obs)),
         )?;
         let far_outliers = observations(
             chart,
             owner,
             &input,
             self.unit.as_ref(),
-            self.stats.iter().flat_map(|stat| {
-                stat.fliers
-                    .iter()
-                    .zip(&stat.far_flier_flags)
-                    .filter_map(|(obs, &far)| far.then_some(obs))
-            }),
+            self.stats
+                .iter()
+                .flat_map(|stat| stat.fliers.iter().filter_map(|f| f.far.then_some(&f.obs))),
         )?;
         BoxSummary::from_result(
             owner,
@@ -100,17 +102,45 @@ impl super::PreparedBoxplot {
 
     fn supplied_scientific_result(
         &self,
+        chart: &PlotDescription,
         supplied: &BoxSummary,
         owner: &ElementRef,
     ) -> Result<BoxSummary> {
+        let originals = chart.primary_layer_data(&owner.declaration());
+        let supplied_value = crate::data::select_value(&originals, DataRole::Summary.into())?;
+        let summary_domain = supplied_value.info().domains().first();
+        let outliers_domain = supplied_value.info().domains().get(1);
+
         let rows = &self.selected_rows;
         let orig_groups = supplied.groups();
-        let cols: Vec<_> = orig_groups
+        let mut dims = orig_groups.dimensions().to_vec();
+        let mut cols: Vec<AxisValues> = orig_groups
             .columns()
             .iter()
             .map(|c| c.select_positions(rows))
             .collect::<Result<Vec<_>>>()?;
-        let groups = GroupKeys::new(orig_groups.dimensions().to_vec(), cols)?;
+
+        // Append active plot-level facet dimensions when not already carried on the summary keys.
+        if let Some(facet) = chart.facet_spec() {
+            for (dim, field) in [
+                (
+                    GroupDimensionRef::Role(GroupDimension::FacetRow),
+                    facet.row_values(),
+                ),
+                (
+                    GroupDimensionRef::Role(GroupDimension::FacetColumn),
+                    facet.column_values().or_else(|| facet.wrap_values()),
+                ),
+            ] {
+                if let Some(field) = field {
+                    if !dims.contains(&dim) && field.len() == orig_groups.len() {
+                        dims.push(dim);
+                        cols.push(AxisValues::Category(field.select(rows)?));
+                    }
+                }
+            }
+        }
+        let groups = GroupKeys::new(dims, cols)?;
 
         let has_fences = self.stats.iter().all(|s| s.fences.is_some());
         let has_notches = self.stats.iter().all(|s| s.notch.is_some());
@@ -164,10 +194,10 @@ impl super::PreparedBoxplot {
                 let mut slots = Vec::new();
                 let mut vals = Vec::new();
                 for stat in &self.stats {
-                    for (obs, &is_far) in stat.fliers.iter().zip(&stat.far_flier_flags) {
-                        if !only_far || is_far {
-                            slots.push(obs.alpha.slot);
-                            vals.push(obs.value);
+                    for flier in &stat.fliers {
+                        if !only_far || flier.far {
+                            slots.push(flier.obs.alpha.slot);
+                            vals.push(flier.obs.value);
                         }
                     }
                 }
@@ -183,24 +213,45 @@ impl super::PreparedBoxplot {
                 if let Some(unit) = &self.unit {
                     o_vals = o_vals.unit(unit)?;
                 }
+                // Only preserve explicit source_rows when supplied; never synthesize row IDs.
                 let o_sr = orig_outliers
                     .source_rows()
-                    .map(|sr| SourceRows::new(slots.iter().map(|&s| sr.get(s).unwrap_or(s))))
+                    .map(|sr| {
+                        SourceRows::new(
+                            slots
+                                .iter()
+                                .map(|&s| sr.get(s).expect("aligned outlier source row")),
+                        )
+                    })
                     .transpose()?;
-                let empty_members: Vec<Option<SourceMembers>> = vec![None; slots.len()];
-                GroupedObservations::from_result(owner, o_groups, o_vals, o_sr, empty_members)
+                let o_members =
+                    if let Some(domain) = outliers_domain {
+                        crate::data::source::collect_source(slots.iter().map(|&slot| {
+                            Ok(Some(SourceMembers::from_domains(&[domain], [slot])?))
+                        }))?
+                    } else {
+                        vec![None; slots.len()]
+                    };
+                GroupedObservations::from_result(owner, o_groups, o_vals, o_sr, o_members)
             };
             (Some(build_obs(false)?), Some(build_obs(true)?))
         } else {
             (None, None)
         };
 
-        let empty_members: Vec<Option<SourceMembers>> = vec![None; rows.len()];
+        let summary_members = if let Some(domain) = summary_domain {
+            crate::data::source::collect_source(
+                rows.iter()
+                    .map(|&row| Ok(Some(SourceMembers::from_domains(&[domain], [row])?))),
+            )?
+        } else {
+            vec![None; rows.len()]
+        };
         BoxSummary::from_result(
             owner,
             groups,
             fields.measured(self.unit.as_ref())?,
-            empty_members,
+            summary_members,
             outliers,
             far_outliers,
         )

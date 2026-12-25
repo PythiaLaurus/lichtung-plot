@@ -1,11 +1,11 @@
-//! Caller-supplied `BoxSummary` preparation without sample estimation (DF16 §27g, §27ce).
+//! Caller-supplied `BoxSummary` preparation without sample estimation.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::alpha::{marks::ObservationAlpha, AlphaTarget, AlphaUnitKind};
 use crate::builder::PlotDescription;
 use crate::data::{GroupKey, PlotData, RawKey};
-use crate::plots::boxplot::{BoxStats, PreparedBoxplot};
+use crate::plots::boxplot::{BoxOutlier, BoxStats, PreparedBoxplot};
 use crate::plots::distribution_sample::{
     DistributionGroup, DistributionObservation, DistributionSample,
 };
@@ -16,12 +16,22 @@ use crate::{Error, Result};
 
 use super::stats::is_far_outlier;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "validates supplied BoxSummary domains, authored-unit classification, and target-unit conversion in one pass"
+)]
 pub(crate) fn prepare_summary(
     chart: &PlotDescription,
     summary: &BoxSummary,
     data: PlotData<'_, '_>,
 ) -> Result<(PreparedBoxplot, Vec<String>, Vec<String>)> {
     let spec = chart.boxplot_spec();
+    if spec.has_sample_estimation_options() {
+        return Err(Error::Data(
+            "boxplot summary: supplied BoxSummary cannot be combined with sample quartile_method, whiskers, or auto_range"
+                .into(),
+        ));
+    }
     if chart.raw_overlay_spec().is_visible() {
         return Err(Error::Data(
             "boxplot summary: raw_overlay requires sample observations; supplied BoxSummary does not fabricate samples"
@@ -63,13 +73,95 @@ pub(crate) fn prepare_summary(
     }
 
     let position = chart.distribution_position(1)?;
+    let authored_unit = chart
+        .input_unit(1)
+        .or_else(|| position.as_ref().map(crate::units::Converter::source))
+        .or_else(|| {
+            [
+                summary.q1(),
+                summary.median(),
+                summary.q3(),
+                summary.low(),
+                summary.high(),
+            ]
+            .into_iter()
+            .chain(summary.get_means())
+            .chain(
+                summary
+                    .get_notches()
+                    .into_iter()
+                    .flat_map(|b| [b.lower(), b.upper()]),
+            )
+            .chain(
+                summary
+                    .get_fences()
+                    .into_iter()
+                    .flat_map(|b| [b.lower(), b.upper()]),
+            )
+            .chain(
+                summary
+                    .get_outliers()
+                    .map(crate::data::GroupedObservations::values),
+            )
+            .find_map(crate::NumericValues::get_unit)
+        });
+
+    // Stage 1 converters align every supplied numeric column into the common authored
+    // analysis unit using strictly compatible affine conversions (no nonlinear equivalency).
+    let authored_conv = |col: &crate::NumericValues| -> Result<Option<crate::units::Converter>> {
+        if let (Some(base), Some(u)) = (authored_unit, col.get_unit()) {
+            if !u.same_representation(base) {
+                return u.converter_to(base).map(Some);
+            }
+        }
+        Ok(None)
+    };
+
+    let q1_auth = authored_conv(summary.q1())?;
+    let med_auth = authored_conv(summary.median())?;
+    let q3_auth = authored_conv(summary.q3())?;
+    let low_auth = authored_conv(summary.low())?;
+    let high_auth = authored_conv(summary.high())?;
+    let mean_auth = summary
+        .get_means()
+        .map(&authored_conv)
+        .transpose()?
+        .flatten();
+    let notch_lo_auth = summary
+        .get_notches()
+        .map(|b| authored_conv(b.lower()))
+        .transpose()?
+        .flatten();
+    let notch_hi_auth = summary
+        .get_notches()
+        .map(|b| authored_conv(b.upper()))
+        .transpose()?
+        .flatten();
+    let fence_lo_auth = summary
+        .get_fences()
+        .map(|b| authored_conv(b.lower()))
+        .transpose()?
+        .flatten();
+    let fence_hi_auth = summary
+        .get_fences()
+        .map(|b| authored_conv(b.upper()))
+        .transpose()?
+        .flatten();
+
+    let convert_opt = |conv: Option<&crate::units::Converter>, v: f64| -> Result<f64> {
+        match conv {
+            Some(c) => c.convert(v),
+            None => Ok(v),
+        }
+    };
+
     let group_keys = summary.groups();
     let dims = group_keys.dimensions();
     let cols = group_keys.columns();
     let series_idx = series_dim_index(dims);
     let n = group_keys.len();
 
-    // Global ordered series keys so faceted panels preserve consistent series colors/slots.
+    // Global ordered series keys so faceted panels preserve consistent series colors and slots.
     let mut full_series_keys: Vec<RawKey> = Vec::new();
     let mut full_series_labels: Vec<String> = Vec::new();
     let mut full_series_index: HashMap<RawKey, usize> = HashMap::new();
@@ -110,73 +202,6 @@ pub(crate) fn prepare_summary(
         all_summary_keys.insert(group_keys.keys()[row].clone());
     }
 
-    // Build converter helper for auxiliary columns that might carry a compatible unit.
-    let target_unit = position.as_ref().map(|c| c.target().clone());
-    let aux_converter = |col: &crate::NumericValues| -> Result<Option<crate::units::Converter>> {
-        if let Some(target) = &target_unit {
-            let source = col
-                .get_unit()
-                .or_else(|| position.as_ref().map(crate::units::Converter::source));
-            if let Some(source) = source {
-                return source
-                    .converter_in(target, chart.axis_equivalency(1))
-                    .map(Some);
-            }
-        }
-        Ok(None)
-    };
-
-    let q1_conv = aux_converter(summary.q1())?;
-    let med_conv = aux_converter(summary.median())?;
-    let q3_conv = aux_converter(summary.q3())?;
-    let low_conv = aux_converter(summary.low())?;
-    let high_conv = aux_converter(summary.high())?;
-    let mean_conv = summary
-        .get_means()
-        .map(&aux_converter)
-        .transpose()?
-        .flatten();
-    let notch_lo_conv = summary
-        .get_notches()
-        .map(|b| aux_converter(b.lower()))
-        .transpose()?
-        .flatten();
-    let notch_hi_conv = summary
-        .get_notches()
-        .map(|b| aux_converter(b.upper()))
-        .transpose()?
-        .flatten();
-    let fence_lo_conv = summary
-        .get_fences()
-        .map(|b| aux_converter(b.lower()))
-        .transpose()?
-        .flatten();
-    let fence_hi_conv = summary
-        .get_fences()
-        .map(|b| aux_converter(b.upper()))
-        .transpose()?
-        .flatten();
-
-    let convert_opt = |conv: Option<&crate::units::Converter>, v: f64| -> Result<f64> {
-        match conv {
-            Some(c) => c.convert(v),
-            None => Ok(v),
-        }
-    };
-    let convert_pair = |lo_c: Option<&crate::units::Converter>,
-                        hi_c: Option<&crate::units::Converter>,
-                        lo: f64,
-                        hi: f64|
-     -> Result<(f64, f64)> {
-        let a = convert_opt(lo_c, lo)?;
-        let b = convert_opt(hi_c, hi)?;
-        if a <= b {
-            Ok((a, b))
-        } else {
-            Ok((b, a))
-        }
-    };
-
     let draw_notch = match spec.notch {
         Some(BoxNotch::None) => false,
         Some(BoxNotch::Supplied) | None => summary.get_notches().is_some(),
@@ -188,6 +213,7 @@ pub(crate) fn prepare_summary(
     crate::data::source::reserve_source(&mut groups, selected_rows.len())?;
     crate::data::source::reserve_source(&mut stats, selected_rows.len())?;
 
+    // Stage 1: assemble every panel summary in the common authored analysis unit.
     for &row in &selected_rows {
         let key = group_keys.keys()[row].clone();
         let cat_key = cols[0].position_key(row).ok_or_else(|| {
@@ -212,55 +238,89 @@ pub(crate) fn prepare_summary(
             (0, None)
         };
 
-        let q1_raw = summary.q1().get(row).flatten().expect("validated q1");
-        let med_raw = summary
-            .median()
-            .get(row)
-            .flatten()
-            .expect("validated median");
-        let q3_raw = summary.q3().get(row).flatten().expect("validated q3");
-        let low_raw = summary.low().get(row).flatten().expect("validated low");
-        let high_raw = summary.high().get(row).flatten().expect("validated high");
+        let q1 = convert_opt(
+            q1_auth.as_ref(),
+            summary.q1().get(row).flatten().expect("validated q1"),
+        )?;
+        let median = convert_opt(
+            med_auth.as_ref(),
+            summary
+                .median()
+                .get(row)
+                .flatten()
+                .expect("validated median"),
+        )?;
+        let q3 = convert_opt(
+            q3_auth.as_ref(),
+            summary.q3().get(row).flatten().expect("validated q3"),
+        )?;
+        let lo_whisker = convert_opt(
+            low_auth.as_ref(),
+            summary.low().get(row).flatten().expect("validated low"),
+        )?;
+        let hi_whisker = convert_opt(
+            high_auth.as_ref(),
+            summary.high().get(row).flatten().expect("validated high"),
+        )?;
+        if !(lo_whisker <= q1 && q1 <= median && median <= q3 && q3 <= hi_whisker) {
+            return Err(Error::Data(
+                format!(
+                    "boxplot summary: row {row} must satisfy low <= q1 <= median <= q3 <= high in common units \
+                     (got {lo_whisker}, {q1}, {median}, {q3}, {hi_whisker})"
+                )
+                .into(),
+            ));
+        }
 
-        let (q1, q3) = convert_pair(q1_conv.as_ref(), q3_conv.as_ref(), q1_raw, q3_raw)?;
-        let median = convert_opt(med_conv.as_ref(), med_raw)?;
-        let (lo_whisker, hi_whisker) =
-            convert_pair(low_conv.as_ref(), high_conv.as_ref(), low_raw, high_raw)?;
         let fences = if let Some(f) = summary.get_fences() {
-            let flo = f.lower().get(row).flatten().expect("validated fence lower");
-            let fhi = f.upper().get(row).flatten().expect("validated fence upper");
-            Some(convert_pair(
-                fence_lo_conv.as_ref(),
-                fence_hi_conv.as_ref(),
-                flo,
-                fhi,
-            )?)
+            let flo = convert_opt(
+                fence_lo_auth.as_ref(),
+                f.lower().get(row).flatten().expect("validated fence lower"),
+            )?;
+            let fhi = convert_opt(
+                fence_hi_auth.as_ref(),
+                f.upper().get(row).flatten().expect("validated fence upper"),
+            )?;
+            if flo > fhi {
+                return Err(Error::Data(
+                    format!("boxplot summary fences: inverted bounds ({flo}, {fhi}) at row {row}")
+                        .into(),
+                ));
+            }
+            Some((flo, fhi))
         } else {
             None
         };
         let mean = if let Some(m) = summary.get_means() {
-            let mv = m.get(row).flatten().expect("validated mean");
-            Some(convert_opt(mean_conv.as_ref(), mv)?)
+            Some(convert_opt(
+                mean_auth.as_ref(),
+                m.get(row).flatten().expect("validated mean"),
+            )?)
         } else {
             None
         };
         let notch = if let Some(nt) = summary.get_notches() {
-            let nlo = nt
-                .lower()
-                .get(row)
-                .flatten()
-                .expect("validated notch lower");
-            let nhi = nt
-                .upper()
-                .get(row)
-                .flatten()
-                .expect("validated notch upper");
-            Some(convert_pair(
-                notch_lo_conv.as_ref(),
-                notch_hi_conv.as_ref(),
-                nlo,
-                nhi,
-            )?)
+            let nlo = convert_opt(
+                notch_lo_auth.as_ref(),
+                nt.lower()
+                    .get(row)
+                    .flatten()
+                    .expect("validated notch lower"),
+            )?;
+            let nhi = convert_opt(
+                notch_hi_auth.as_ref(),
+                nt.upper()
+                    .get(row)
+                    .flatten()
+                    .expect("validated notch upper"),
+            )?;
+            if nlo > nhi {
+                return Err(Error::Data(
+                    format!("boxplot summary notches: inverted bounds ({nlo}, {nhi}) at row {row}")
+                        .into(),
+                ));
+            }
+            Some((nlo, nhi))
         } else {
             None
         };
@@ -290,7 +350,6 @@ pub(crate) fn prepare_summary(
             notch,
             draw_notch,
             fliers: Vec::new(),
-            far_flier_flags: Vec::new(),
         });
     }
 
@@ -298,9 +357,10 @@ pub(crate) fn prepare_summary(
         return Err(Error::Data("boxplot summary: no groups in panel".into()));
     }
 
-    // Attach supplied outliers to their matching summary groups without inventing any.
+    // Attach supplied outliers and classify far outliers in the authored analysis unit
+    // BEFORE any nonlinear target-unit conversion. Never synthesize missing source_rows.
     if let Some(outliers) = summary.get_outliers() {
-        let out_conv = aux_converter(outliers.values())?;
+        let out_auth = authored_conv(outliers.values())?;
         let out_keys = outliers.groups();
         let out_vals = outliers.values();
         let out_rows = outliers.source_rows();
@@ -308,11 +368,7 @@ pub(crate) fn prepare_summary(
         let out_dim_count = out_keys.dimensions().len();
         for o_idx in 0..out_vals.len() {
             let full_key = &out_keys.keys()[o_idx];
-            // Match either full GroupKey or prefix (when summary includes facet dimensions
-            // or outlier keys match summary's group dimensions).
-            let lookup_key = if out_dim_count == summary_dim_count {
-                full_key.clone()
-            } else {
+            if out_dim_count != summary_dim_count {
                 return Err(Error::Data(
                     format!(
                         "boxplot summary outliers: group key dimension count ({out_dim_count}) \
@@ -320,8 +376,8 @@ pub(crate) fn prepare_summary(
                     )
                     .into(),
                 ));
-            };
-            if !all_summary_keys.contains(&lookup_key) {
+            }
+            if !all_summary_keys.contains(full_key) {
                 return Err(Error::Data(
                     format!(
                         "boxplot summary outliers: outlier at row {o_idx} references unknown summary group"
@@ -329,7 +385,7 @@ pub(crate) fn prepare_summary(
                     .into(),
                 ));
             }
-            if let Some(&stat_idx) = panel_key_to_stat.get(&lookup_key) {
+            if let Some(&stat_idx) = panel_key_to_stat.get(full_key) {
                 let raw_v = out_vals.get(o_idx).flatten().ok_or_else(|| {
                     Error::Data(
                         format!("boxplot summary outliers: missing value at row {o_idx}").into(),
@@ -343,7 +399,10 @@ pub(crate) fn prepare_summary(
                         .into(),
                     ));
                 }
-                let v = convert_opt(out_conv.as_ref(), raw_v)?;
+                let v_authored = convert_opt(out_auth.as_ref(), raw_v)?;
+                let far = is_far_outlier(v_authored, stats[stat_idx].q1, stats[stat_idx].q3);
+                // Preserve real explicit source_row when present; otherwise keep source_row == slot
+                // so scatter_tagged emits row_id = None without synthesizing an ID.
                 let source_row = out_rows.and_then(|sr| sr.get(o_idx)).unwrap_or(o_idx);
                 let obs = DistributionObservation {
                     alpha: ObservationAlpha {
@@ -351,24 +410,51 @@ pub(crate) fn prepare_summary(
                         source_row,
                         value: None,
                     },
-                    value: v,
+                    value: v_authored,
                 };
-                stats[stat_idx].fliers.push(obs);
+                stats[stat_idx].fliers.push(BoxOutlier { obs, far });
             }
         }
-        // Sort fliers per group and classify far outliers against q1/q3.
+    }
+
+    // Stage 2: map authored-unit summaries and outliers into the target display unit,
+    // preserving each outlier's authored-unit far classification through sorting.
+    let target_unit = position.as_ref().map(|c| c.target().clone());
+    if let Some(convert) = &position {
         for stat in &mut stats {
-            crate::data::source::sort_source_by(&mut stat.fliers, |a, b| {
-                a.value
-                    .total_cmp(&b.value)
-                    .then_with(|| a.alpha.slot.cmp(&b.alpha.slot))
-            })?;
-            stat.far_flier_flags = stat
-                .fliers
-                .iter()
-                .map(|obs| is_far_outlier(obs.value, stat.q1, stat.q3))
-                .collect();
+            let mut lo_f = stat.fences.map_or(stat.lo_whisker, |f| f.0);
+            let mut hi_f = stat.fences.map_or(stat.hi_whisker, |f| f.1);
+            crate::plots::distribution_units::summary(
+                convert,
+                &mut stat.median,
+                [
+                    (&mut stat.q1, &mut stat.q3),
+                    (&mut stat.lo_whisker, &mut stat.hi_whisker),
+                    (&mut lo_f, &mut hi_f),
+                ],
+            )?;
+            if stat.fences.is_some() {
+                stat.fences = Some((lo_f, hi_f));
+            }
+            if let Some(mean) = &mut stat.mean {
+                *mean = convert.convert(*mean)?;
+            }
+            if let Some((n_lo, n_hi)) = &mut stat.notch {
+                (*n_lo, *n_hi) = convert.convert_interval((*n_lo, *n_hi))?;
+            }
+            for flier in &mut stat.fliers {
+                flier.obs.value = convert.convert(flier.obs.value)?;
+            }
         }
+    }
+
+    for stat in &mut stats {
+        crate::data::source::sort_source_by(&mut stat.fliers, |a, b| {
+            a.obs
+                .value
+                .total_cmp(&b.obs.value)
+                .then_with(|| a.obs.alpha.slot.cmp(&b.obs.alpha.slot))
+        })?;
     }
 
     // Resolve aggregate line/fill alpha when configured.

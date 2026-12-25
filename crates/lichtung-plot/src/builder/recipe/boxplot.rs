@@ -1,4 +1,4 @@
-//! Recipe codecs for Boxplot quartile, whisker, notch, mean, and flier policies (DF16 §27g, §27ce).
+//! Recipe codecs for Boxplot quartile, whisker, notch, mean, and flier policies.
 
 use crate::plots::{BoxFliers, BoxMeanStyle, BoxNotch, BoxWhiskers, QuartileMethod};
 use crate::recipe::codec::{field, invalid, table, Codec, Encode};

@@ -172,7 +172,21 @@ impl PlotInput {
             | P::Interaction {
                 estimate: values, ..
             } => [None, Some(values)],
-            P::BoxplotSummary { summary, .. } => [None, Some(summary.median())],
+            P::BoxplotSummary { summary, .. } => [
+                None,
+                Some(
+                    [
+                        summary.median(),
+                        summary.q1(),
+                        summary.q3(),
+                        summary.low(),
+                        summary.high(),
+                    ]
+                    .into_iter()
+                    .find(|c| c.get_unit().is_some())
+                    .unwrap_or_else(|| summary.median()),
+                ),
+            ],
             P::ViolinCurves { profiles, .. } => [None, Some(profiles.coordinate())],
             P::Raincloud { input } => [None, Some(input.measurement())],
             P::Drawing | P::Matrix { .. } | P::Table(_) | P::Heatmap { .. } => [None, None],

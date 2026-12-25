@@ -65,6 +65,8 @@ pub(crate) enum DomainSlot {
     RaincloudSummary,
     RaincloudDensity,
     RaincloudPoints,
+    BoxSummary,
+    BoxSummaryOutliers,
     Cells(DataRole),
     Alpha(DataRole),
     Variable(DataRole, usize),
@@ -1219,6 +1221,14 @@ impl DataValue {
         self.value()
             .as_axis()
             .ok_or_else(|| self.incompatible(DataValueType::Axis))
+    }
+
+    /// Read a caller-supplied [`crate::plots::BoxSummary`] payload.
+    pub fn box_summary(&self) -> Result<&crate::plots::BoxSummary> {
+        match self.value() {
+            DataPayload::BoxSummary(summary) => Ok(summary),
+            _ => Err(self.incompatible(DataValueType::BoxSummary)),
+        }
     }
 
     fn context(&self) -> ErrorContext {

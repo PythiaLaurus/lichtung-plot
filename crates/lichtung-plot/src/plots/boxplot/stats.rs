@@ -1,8 +1,8 @@
 //! Sample quartile, whisker, notch, mean, and outlier classification algorithms
-//! for sampled boxplots (DF16 §27g, §27ce).
+//! for sampled boxplots.
 
-use crate::data::RawKey;
 use crate::spec::{BoxNotch, BoxWhiskers, QuartileMethod};
+use crate::stats::cell::CellKey;
 use crate::stats::distribution::sorted_quantile;
 use crate::{Error, Result};
 
@@ -85,7 +85,6 @@ pub(crate) fn quartiles(sorted: &[f64], method: QuartileMethod) -> (f64, f64, f6
                     slice_median(&sorted[mid..]),
                 )
             } else {
-                // Plotly v4.1.1 uses full-sample Lib.interp for even n.
                 (
                     plotly_interp(sorted, 0.25),
                     plotly_interp(sorted, 0.5),
@@ -102,7 +101,6 @@ pub(crate) fn quartiles(sorted: &[f64], method: QuartileMethod) -> (f64, f64, f6
                     slice_median(&sorted[mid + 1..]),
                 )
             } else {
-                // Plotly v4.1.1 uses full-sample Lib.interp for even n.
                 (
                     plotly_interp(sorted, 0.25),
                     plotly_interp(sorted, 0.5),
@@ -122,28 +120,26 @@ fn quantile_for_method(sorted: &[f64], p: f64, method: QuartileMethod) -> f64 {
     }
 }
 
-/// Overflow-safe arithmetic mean of a nonempty sorted finite sample.
-fn sorted_mean(sorted: &[f64]) -> Result<f64> {
-    let n = sorted.len();
-    let center = sorted[0].midpoint(sorted[n - 1]);
-    let mut sum = 0.0;
-    for (idx, &v) in sorted.iter().enumerate() {
+/// Exact binary64 arithmetic mean without cancellation or overflow.
+fn exact_mean(values: &[f64]) -> Result<f64> {
+    let mut sum = crate::numeric::binary::BinarySum::new();
+    for (idx, &v) in values.iter().enumerate() {
         if idx % 1024 == 0 {
             crate::operation::checkpoint()?;
         }
-        sum += v - center;
+        sum.add_value(v);
     }
-    #[allow(clippy::cast_precision_loss)]
-    let mean = center + sum / (n as f64);
-    if !mean.is_finite() {
-        return Err(Error::Data(
-            "boxplot: group mean exceeds finite binary64 representation".into(),
-        ));
-    }
-    Ok(mean)
+    crate::numeric::binary::signed_ratio(
+        sum.finish(),
+        num_bigint::BigUint::from(values.len()) << 1074,
+    )
+    .map_err(|_| Error::Data("boxplot: group mean exceeds finite binary64 representation".into()))
 }
 
 fn scaled_fences(q1: f64, q3: f64, factor: f64) -> Result<(f64, f64)> {
+    if factor == 0.0 {
+        return Ok((q1, q3));
+    }
     let iqr = q3 - q1;
     let delta = factor * iqr;
     let lo = q1 - delta;
@@ -156,62 +152,13 @@ fn scaled_fences(q1: f64, q3: f64, factor: f64) -> Result<(f64, f64)> {
     Ok((lo, hi))
 }
 
-/// Deterministic SplitMix64 PRNG for bootstrap median notches.
-struct SplitMix64 {
-    state: u64,
-}
-
-impl SplitMix64 {
-    const fn new(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn index(&mut self, len: usize) -> usize {
-        let bound = len as u64;
-        let threshold = bound.wrapping_neg() % bound;
-        loop {
-            let value = self.next_u64();
-            if value >= threshold {
-                #[allow(clippy::cast_possible_truncation)]
-                return (value % bound) as usize;
-            }
-        }
-    }
-}
-
-fn derive_group_seed(seed: u64, keys: &[RawKey]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mix = |h: &mut u64, bytes: &[u8]| {
-        for &b in bytes {
-            *h ^= u64::from(b);
-            *h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-    };
-    mix(&mut hash, b"lichtung-boxplot-notch");
-    mix(&mut hash, &seed.to_le_bytes());
-    for key in keys {
-        let repr = format!("{key:?}");
-        mix(&mut hash, &(repr.len() as u64).to_le_bytes());
-        mix(&mut hash, repr.as_bytes());
-    }
-    hash
-}
-
 fn compute_notch(
     sorted: &[f64],
     q1: f64,
     median: f64,
     q3: f64,
     notch: BoxNotch,
-    group_keys: &[RawKey],
+    cell_key: Option<CellKey<'_>>,
 ) -> Result<Option<(f64, f64)>> {
     match notch {
         BoxNotch::None => Ok(None),
@@ -219,8 +166,13 @@ fn compute_notch(
             "boxplot: BoxNotch::Supplied requires a supplied BoxSummary with notches".into(),
         )),
         BoxNotch::Asymptotic => {
+            let iqr = q3 - q1;
             #[allow(clippy::cast_precision_loss)]
-            let half = 1.57 * (q3 - q1) / (sorted.len() as f64).sqrt();
+            let half = if iqr == 0.0 {
+                0.0
+            } else {
+                1.57 * iqr / (sorted.len() as f64).sqrt()
+            };
             let lo = median - half;
             let hi = median + half;
             if !lo.is_finite() || !hi.is_finite() {
@@ -231,37 +183,11 @@ fn compute_notch(
             Ok(Some((lo, hi)))
         }
         BoxNotch::Bootstrap { resamples, seed } => {
-            if resamples == 0 {
-                return Err(Error::Data(
-                    "boxplot notch: bootstrap resamples must be positive".into(),
-                ));
-            }
-            let n = sorted.len();
-            let mut rng = SplitMix64::new(derive_group_seed(seed, group_keys));
-            let mut draw = Vec::new();
-            crate::data::source::reserve_source(&mut draw, n)?;
-            let mut medians = Vec::new();
-            crate::data::source::reserve_source(&mut medians, resamples)?;
-            for iter in 0..resamples {
-                if iter % 64 == 0 {
-                    crate::operation::checkpoint()?;
-                }
-                draw.clear();
-                for _ in 0..n {
-                    draw.push(sorted[rng.index(n)]);
-                }
-                draw.sort_by(f64::total_cmp);
-                medians.push(slice_median(&draw));
-            }
-            crate::data::source::sort_numeric_source(&mut medians)?;
-            let lo = sorted_quantile(&medians, 0.025);
-            let hi = sorted_quantile(&medians, 0.975);
-            if !lo.is_finite() || !hi.is_finite() {
-                return Err(Error::Data(
-                    "boxplot: bootstrap notch bounds exceed finite binary64 representation".into(),
-                ));
-            }
-            Ok(Some((lo, hi)))
+            let keys = cell_key.ok_or_else(|| {
+                Error::Render("boxplot: bootstrap notch requires original group keys".into())
+            })?;
+            let bounds = crate::stats::cell::bootstrap_median(sorted, resamples, seed, keys)?;
+            Ok(Some(bounds))
         }
     }
 }
@@ -273,7 +199,7 @@ pub(crate) fn compute_box_stats(
     whiskers: BoxWhiskers,
     auto_range: bool,
     notch: BoxNotch,
-    group_keys: &[RawKey],
+    cell_key: Option<CellKey<'_>>,
 ) -> Result<BoxStatistics> {
     if values.is_empty() || values.iter().any(|v| !v.is_finite()) {
         return Err(Error::Data(
@@ -283,7 +209,7 @@ pub(crate) fn compute_box_stats(
     crate::data::source::sort_numeric_source(values)?;
     let (q1, median, q3) = quartiles(values, method);
     let iqr = q3 - q1;
-    let mean = sorted_mean(values)?;
+    let mean = exact_mean(values)?;
 
     let (lo_whisker, hi_whisker, fences, auto_ranged) = match whiskers {
         BoxWhiskers::Iqr(factor) => {
@@ -296,17 +222,19 @@ pub(crate) fn compute_box_stats(
                     true,
                 )
             } else {
+                // Clamp to [q1, q3] when no observation falls inside [lo_fence, q1] or [q3, hi_fence]
+                // (e.g. factor == 0 on a 2-point sample [0, 100] with Q1 = 25, Q3 = 75).
                 let lo_w = values
                     .iter()
                     .copied()
-                    .find(|v| *v >= lo_fence)
-                    .unwrap_or(q1);
+                    .find(|&v| v >= lo_fence)
+                    .map_or(q1, |v| v.min(q1));
                 let hi_w = values
                     .iter()
                     .rev()
                     .copied()
-                    .find(|v| *v <= hi_fence)
-                    .unwrap_or(q3);
+                    .find(|&v| v <= hi_fence)
+                    .map_or(q3, |v| v.max(q3));
                 (lo_w, hi_w, Some((lo_fence, hi_fence)), false)
             }
         }
@@ -321,7 +249,7 @@ pub(crate) fn compute_box_stats(
         }
     };
 
-    let notch_bounds = compute_notch(values, q1, median, q3, notch, group_keys)?;
+    let notch_bounds = compute_notch(values, q1, median, q3, notch, cell_key)?;
 
     Ok(BoxStatistics {
         q1,
@@ -338,7 +266,7 @@ pub(crate) fn compute_box_stats(
 
 /// Whether `value` is an outlier for a group with `stats`.
 ///
-/// Values strictly equal to the inner fence are NOT outliers (DF16 §27ce).
+/// Values equal to the inner fence are not outliers.
 pub(crate) fn is_outlier(value: f64, stats: &BoxStatistics) -> bool {
     if stats.auto_ranged {
         return false;
@@ -350,7 +278,8 @@ pub(crate) fn is_outlier(value: f64, stats: &BoxStatistics) -> bool {
     }
 }
 
-/// Whether an already-identified outlier `value` reaches the 3-IQR outer fence (DF16 §27ce).
+/// Whether an already-identified outlier `value` reaches the 3-IQR outer fence
+/// in the common authored analysis unit.
 pub(crate) fn is_far_outlier(value: f64, q1: f64, q3: f64) -> bool {
     let iqr = q3 - q1;
     let delta = 3.0 * iqr;

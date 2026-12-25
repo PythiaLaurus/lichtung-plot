@@ -1,18 +1,18 @@
-//! Boxplot quartile, whisker, notch, mean, and outlier declarations (DF16 §27g, §27ce).
+//! Boxplot quartile, whisker, notch, mean, and outlier declarations.
 
 use crate::{Error, Result};
 
-/// Sample quartile estimation algorithm for sampled boxplots (DF16 §27ce).
+/// Sample quartile estimation algorithm for sampled boxplots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum QuartileMethod {
-    /// Type-7 linear interpolation, rank `(n - 1) * p` (default; R/NumPy/legacy).
+    /// Type-7 linear interpolation, rank `(n - 1) * p` (default).
     #[default]
     Linear,
-    /// Plotly.js `Lib.interp` linear interpolation, rank `n * p - 0.5` clamped to `[0, n - 1]`.
+    /// Zero-based linear interpolation, rank `n * p - 0.5` clamped to `[0, n - 1]`.
     PlotlyLinear,
-    /// Plotly inclusive half-sample method (includes median in both halves for odd `n`; `Lib.interp` for even `n`).
+    /// Inclusive half-sample method (includes median in both halves for odd `n`; `n * p - 0.5` for even `n`).
     Inclusive,
-    /// Plotly exclusive half-sample method (excludes median from both halves for odd `n`; `Lib.interp` for even `n`).
+    /// Exclusive half-sample method (excludes median from both halves for odd `n`; `n * p - 0.5` for even `n`).
     Exclusive,
 }
 
@@ -41,12 +41,12 @@ impl QuartileMethod {
     }
 }
 
-/// Whisker extent policy for sampled boxplots (DF16 §27g, §27ce).
+/// Whisker extent policy for sampled boxplots.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BoxWhiskers {
     /// Most extreme observations within `[Q1 - factor * IQR, Q3 + factor * IQR]` (default: `1.5`).
     Iqr(f64),
-    /// Theoretical fence endpoints `[Q1 - factor * IQR, Q3 + factor * IQR]` directly (Plotters convention).
+    /// Theoretical fence endpoints `[Q1 - factor * IQR, Q3 + factor * IQR]` directly.
     TheoreticalFences(f64),
     /// Lower and upper sample percentiles on `[0, 100]`.
     Percentiles(f64, f64),
@@ -127,13 +127,13 @@ impl BoxWhiskers {
     }
 }
 
-/// Median confidence-interval notch policy for boxplots (DF16 §27g).
+/// Median confidence-interval notch policy for boxplots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BoxNotch {
     /// Do not draw notches.
     #[default]
     None,
-    /// Asymptotic Gaussian-based notch `median ± 1.57 * IQR / sqrt(n)` (sampled only).
+    /// Asymptotic notch `median ± 1.57 * IQR / sqrt(n)` (sampled only).
     Asymptotic,
     /// Deterministic seeded percentile bootstrap 95% CI of the median (sampled only).
     Bootstrap {
@@ -189,7 +189,7 @@ impl BoxNotch {
     }
 }
 
-/// Visual representation of the independent group mean mark (DF16 §27g).
+/// Visual representation of the independent group mean mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BoxMeanStyle {
     /// Draw a point marker at the group mean (default when `show_means` is enabled).
@@ -220,7 +220,7 @@ impl BoxMeanStyle {
     }
 }
 
-/// Outlier display and severity classification mode (DF16 §27g, §27ce).
+/// Outlier display and severity classification mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BoxFliers {
     /// Display all identified outliers with a uniform marker (default).
@@ -256,11 +256,11 @@ impl BoxFliers {
 }
 
 /// Complete boxplot-specific configuration stored on `PlotDescriptionPayload`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct BoxplotSpec {
-    pub(crate) quartile_method: QuartileMethod,
-    pub(crate) whiskers: BoxWhiskers,
-    pub(crate) auto_range: bool,
+    pub(crate) quartile_method: Option<QuartileMethod>,
+    pub(crate) whiskers: Option<BoxWhiskers>,
+    pub(crate) auto_range: Option<bool>,
     /// `None` means unset: sampled defaults to no notch; supplied draws notches if attached.
     pub(crate) notch: Option<BoxNotch>,
     pub(crate) show_means: bool,
@@ -268,21 +268,33 @@ pub(crate) struct BoxplotSpec {
     pub(crate) fliers: BoxFliers,
 }
 
-impl Default for BoxplotSpec {
-    fn default() -> Self {
-        Self {
-            quartile_method: QuartileMethod::Linear,
-            whiskers: BoxWhiskers::default(),
-            auto_range: false,
-            notch: None,
-            show_means: false,
-            mean_style: BoxMeanStyle::Point,
-            fliers: BoxFliers::All,
-        }
-    }
-}
-
 impl BoxplotSpec {
+    /// Effective sample quartile method.
+    #[must_use]
+    pub(crate) fn effective_quartile_method(&self) -> QuartileMethod {
+        self.quartile_method.unwrap_or_default()
+    }
+
+    /// Effective sample whisker policy.
+    #[must_use]
+    pub(crate) fn effective_whiskers(&self) -> BoxWhiskers {
+        self.whiskers.unwrap_or_default()
+    }
+
+    /// Effective zero-IQR auto-range setting.
+    #[must_use]
+    pub(crate) fn effective_auto_range(&self) -> bool {
+        self.auto_range.unwrap_or(false)
+    }
+
+    /// Whether any sample-only estimation option was explicitly authored.
+    #[must_use]
+    pub(crate) fn has_sample_estimation_options(&self) -> bool {
+        self.quartile_method.is_some()
+            || self.whiskers.is_some()
+            || self.auto_range.is_some_and(|enabled| enabled)
+    }
+
     /// Whether outlier markers are drawn (independent of `raw_overlay`).
     #[must_use]
     pub(crate) const fn show_fliers(&self) -> bool {

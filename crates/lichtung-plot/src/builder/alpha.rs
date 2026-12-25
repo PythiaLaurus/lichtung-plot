@@ -500,6 +500,8 @@ impl PlotDescription {
         }
         let original_len = if let Some(geometry) = self.raincloud_geometry_input() {
             geometry.data.point_y.len()
+        } else if let Some(summary) = self.boxplot_summary_input() {
+            summary.get_outliers().map_or(0, |o| o.values().len())
         } else {
             self.row_count()
         };
@@ -775,6 +777,8 @@ impl PlotDescription {
         }
         let original_len = if let Some(geometry) = self.raincloud_geometry_input() {
             geometry.data.point_y.len()
+        } else if let Some(summary) = self.boxplot_summary_input() {
+            summary.get_outliers().map_or(0, |o| o.values().len())
         } else {
             self.row_count()
         };

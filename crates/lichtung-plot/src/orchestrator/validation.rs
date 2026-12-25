@@ -737,6 +737,14 @@ impl PlotDescription {
         {
             return Err(Error::Data(format!("{kind:?}: supplied geometry cannot be combined with sample kernel or bandwidth options").into()));
         }
+        if self.boxplot_summary_input().is_some()
+            && self.boxplot_spec().has_sample_estimation_options()
+        {
+            return Err(Error::Data(
+                "boxplot summary: supplied BoxSummary cannot be combined with sample quartile_method, whiskers, or auto_range"
+                    .into(),
+            ));
+        }
         if kind == PlotKind::Ecdf {
             let _ = self.ecdf_tail_spec()?;
         }

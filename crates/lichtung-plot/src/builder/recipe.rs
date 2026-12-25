@@ -1296,17 +1296,18 @@ impl Blueprint {
             },
         )?;
         let boxplot_spec = crate::spec::BoxplotSpec {
-            quartile_method: field(
-                fields,
-                "boxplot_quartile_method",
-                Some(crate::plots::QuartileMethod::Linear),
-            )?,
-            whiskers: field(
-                fields,
-                "boxplot_whiskers",
-                Some(crate::plots::BoxWhiskers::default()),
-            )?,
-            auto_range: field(fields, "boxplot_auto_range", Some(false))?,
+            quartile_method: fields
+                .contains_key("boxplot_quartile_method")
+                .then(|| field(fields, "boxplot_quartile_method", None))
+                .transpose()?,
+            whiskers: fields
+                .contains_key("boxplot_whiskers")
+                .then(|| field(fields, "boxplot_whiskers", None))
+                .transpose()?,
+            auto_range: fields
+                .contains_key("boxplot_auto_range")
+                .then(|| field(fields, "boxplot_auto_range", None))
+                .transpose()?,
             notch: fields
                 .contains_key("boxplot_notch")
                 .then(|| field(fields, "boxplot_notch", None))
@@ -2853,24 +2854,25 @@ impl PlotDescription {
             &crate::plots::StackBaseline::default(),
         );
         let boxplot = &payload.boxplot;
-        authored(
-            &mut fields,
-            "boxplot_quartile_method",
-            &boxplot.quartile_method,
-            &crate::plots::QuartileMethod::Linear,
-        );
-        authored(
-            &mut fields,
-            "boxplot_whiskers",
-            &boxplot.whiskers,
-            &crate::plots::BoxWhiskers::default(),
-        );
-        authored(
-            &mut fields,
-            "boxplot_auto_range",
-            &boxplot.auto_range,
-            &false,
-        );
+        if let Some(method) = &boxplot.quartile_method {
+            authored(
+                &mut fields,
+                "boxplot_quartile_method",
+                method,
+                &crate::plots::QuartileMethod::Linear,
+            );
+        }
+        if let Some(whiskers) = &boxplot.whiskers {
+            authored(
+                &mut fields,
+                "boxplot_whiskers",
+                whiskers,
+                &crate::plots::BoxWhiskers::default(),
+            );
+        }
+        if let Some(auto_range) = &boxplot.auto_range {
+            authored(&mut fields, "boxplot_auto_range", auto_range, &false);
+        }
         if let Some(notch) = &boxplot.notch {
             fields.insert("boxplot_notch", notch.encode());
         }

@@ -4468,46 +4468,46 @@ impl Plot<crate::kind::Violin> {
 }
 
 impl Plot<crate::kind::Boxplot> {
-    /// Select the sample quartile estimation algorithm (DF16 §27ce).
+    /// Select the sample quartile estimation algorithm.
     #[must_use]
     pub fn quartile_method(mut self, method: crate::plots::QuartileMethod) -> Self {
-        self.description.payload_mut().boxplot.quartile_method = method;
+        self.description.payload_mut().boxplot.quartile_method = Some(method);
         self
     }
 
-    /// Inspect the declared sample quartile estimation algorithm.
+    /// Inspect the effective sample quartile estimation algorithm.
     #[must_use]
     pub fn get_quartile_method(&self) -> crate::plots::QuartileMethod {
-        self.description.payload.boxplot.quartile_method
+        self.description.payload.boxplot.effective_quartile_method()
     }
 
-    /// Configure the whisker extent policy for sampled boxplots (DF16 §27g, §27ce).
+    /// Configure the whisker extent policy for sampled boxplots.
     pub fn whiskers(mut self, whiskers: crate::plots::BoxWhiskers) -> crate::Result<Self> {
         whiskers.validate()?;
-        self.description.payload_mut().boxplot.whiskers = whiskers;
+        self.description.payload_mut().boxplot.whiskers = Some(whiskers);
         Ok(self)
     }
 
-    /// Inspect the declared whisker extent policy.
+    /// Inspect the effective whisker extent policy.
     #[must_use]
     pub fn get_whiskers(&self) -> crate::plots::BoxWhiskers {
-        self.description.payload.boxplot.whiskers
+        self.description.payload.boxplot.effective_whiskers()
     }
 
-    /// Extend observed IQR whiskers across the full data range when `IQR == 0` (DF16 §27g).
+    /// Extend observed IQR whiskers across the full data range when `IQR == 0`.
     #[must_use]
     pub fn auto_range(mut self, enabled: bool) -> Self {
-        self.description.payload_mut().boxplot.auto_range = enabled;
+        self.description.payload_mut().boxplot.auto_range = Some(enabled);
         self
     }
 
     /// Inspect whether zero-IQR `auto_range` is enabled.
     #[must_use]
     pub fn get_auto_range(&self) -> bool {
-        self.description.payload.boxplot.auto_range
+        self.description.payload.boxplot.effective_auto_range()
     }
 
-    /// Configure the median confidence-interval notch policy (DF16 §27g).
+    /// Configure the median confidence-interval notch policy.
     pub fn notch(mut self, notch: crate::plots::BoxNotch) -> crate::Result<Self> {
         notch.validate()?;
         self.description.payload_mut().boxplot.notch = Some(notch);
@@ -4530,7 +4530,7 @@ impl Plot<crate::kind::Boxplot> {
         })
     }
 
-    /// Toggle the independent group mean mark (DF16 §27g).
+    /// Toggle the independent group mean mark.
     #[must_use]
     pub fn show_means(mut self, show: bool) -> Self {
         self.description.payload_mut().boxplot.show_means = show;
@@ -4543,7 +4543,7 @@ impl Plot<crate::kind::Boxplot> {
         self.description.payload.boxplot.show_means
     }
 
-    /// Select whether the independent group mean mark is rendered as a point or a line (DF16 §27g).
+    /// Select whether the independent group mean mark is rendered as a point or a line.
     #[must_use]
     pub fn mean_style(mut self, style: crate::plots::BoxMeanStyle) -> Self {
         self.description.payload_mut().boxplot.mean_style = style;
@@ -4556,7 +4556,7 @@ impl Plot<crate::kind::Boxplot> {
         self.description.payload.boxplot.mean_style
     }
 
-    /// Toggle display of outlier markers independently of `raw_overlay` (DF16 §27g).
+    /// Toggle display of outlier markers independently of `raw_overlay`.
     #[must_use]
     pub fn show_fliers(mut self, show: bool) -> Self {
         let fliers = &mut self.description.payload_mut().boxplot.fliers;
@@ -4574,7 +4574,7 @@ impl Plot<crate::kind::Boxplot> {
         self.description.payload.boxplot.show_fliers()
     }
 
-    /// Configure outlier display and severity classification (DF16 §27g, §27ce).
+    /// Configure outlier display and severity classification.
     #[must_use]
     pub fn fliers(mut self, fliers: crate::plots::BoxFliers) -> Self {
         self.description.payload_mut().boxplot.fliers = fliers;
@@ -4603,6 +4603,10 @@ impl Plot<crate::kind::Boxplot> {
         let category = crate::input::Positions::new(summary.groups().columns()[0].clone());
         self.description.payload_mut().input =
             std::sync::Arc::new(crate::input::PlotInput::BoxplotSummary { summary, category });
+        self.description
+            .renew_domain(crate::data::DomainSlot::BoxSummary);
+        self.description
+            .renew_domain(crate::data::DomainSlot::BoxSummaryOutliers);
         Ok(self)
     }
 }

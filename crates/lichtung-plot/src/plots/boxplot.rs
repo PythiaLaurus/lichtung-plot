@@ -1,4 +1,4 @@
-//! `lichtung-plot::plots::boxplot` — box-and-whisker plot (DF16 §27g, §27ce).
+//! `lichtung-plot::plots::boxplot` — box-and-whisker plot.
 //!
 //! Supports both sampled observations (configurable quartile methods, observed
 //! IQR / theoretical fence / percentile whiskers, zero-IQR `auto_range`,
@@ -17,16 +17,25 @@
 use crate::Error;
 
 use crate::builder::PlotDescription;
-use crate::data::{PlotData, RawKey};
+use crate::data::{GroupedObservations, PlotData, RawKey};
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::plots::categorical_distribution::{self, DistributionPayload, PreparedDistribution};
+use crate::plots::distribution_sample::DistributionObservation;
 use crate::plots::{BoxSummary, RawOverlay};
 use crate::render::backend::Point2D;
 use crate::spec::{BoxFliers, BoxMeanStyle, BoxNotch, BoxplotSpec, PlotMeasureContext, PointShape};
+use crate::stats::cell::{CellKey, FacetIdentity};
 
 mod result;
 mod stats;
 mod summary;
+
+/// An identified outlier observation paired with its authored-unit 3-IQR far classification.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BoxOutlier {
+    pub(crate) obs: DistributionObservation,
+    pub(crate) far: bool,
+}
 
 #[derive(Debug)]
 pub(crate) struct BoxStats {
@@ -41,8 +50,7 @@ pub(crate) struct BoxStats {
     pub(crate) mean: Option<f64>,
     pub(crate) notch: Option<(f64, f64)>,
     pub(crate) draw_notch: bool,
-    pub(crate) fliers: Vec<crate::plots::distribution_sample::DistributionObservation>,
-    pub(crate) far_flier_flags: Vec<bool>,
+    pub(crate) fliers: Vec<BoxOutlier>,
 }
 
 #[derive(Debug)]
@@ -80,13 +88,40 @@ pub(crate) fn compute_display_range(
             }
         }
         if !overlay_visible && spec.show_fliers() {
-            for obs in &stat.fliers {
-                y_min = y_min.min(obs.value);
-                y_max = y_max.max(obs.value);
+            for flier in &stat.fliers {
+                y_min = y_min.min(flier.obs.value);
+                y_max = y_max.max(flier.obs.value);
             }
         }
     }
     (y_min, y_max)
+}
+
+fn facet_identity(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result<FacetIdentity, Error> {
+    let (row, column, wrap, _) = chart.facet_columns();
+    let mut identity = Vec::new();
+    for facet_column in [row, column, wrap].into_iter().flatten() {
+        let values = crate::data::strict_strings(data, facet_column, "boxplot facet identity")?;
+        let level = values
+            .first()
+            .ok_or_else(|| Error::Data("boxplot facet cell contains no observations".into()))?;
+        if values.iter().any(|value| value != level) {
+            return Err(Error::Data(
+                "boxplot facet preparation mixed multiple levels in one panel".into(),
+            ));
+        }
+        let crate::data::DataColumn::Category(source) = data.column(facet_column)? else {
+            return Err(Error::Data(
+                "boxplot facet column is not categorical".into(),
+            ));
+        };
+        let key = source
+            .key_for_level(level)
+            .ok_or_else(|| Error::Data("boxplot facet level has no original key".into()))?;
+        crate::data::source::reserve_source(&mut identity, 1)?;
+        identity.push((source.original_field(), key));
+    }
+    Ok(FacetIdentity(identity))
 }
 
 pub(crate) fn intrinsic_body_minimum(
@@ -177,20 +212,21 @@ pub(crate) fn intrinsic_body_minimum(
             pitch = pitch.max(ink.right.max(0.0) / right_room);
         }
         if summary > 0.0 {
+            // The median spans the complete box; its independently resolved
+            // stroke may remain visible when the body has no painted ink.
             pitch = pitch.max((summary / 2.0) / left_room);
             pitch = pitch.max((summary / 2.0) / right_room);
         }
-        let observations: &[crate::plots::distribution_sample::DistributionObservation] =
-            if overlay.is_visible() {
-                &group.observations
-            } else if spec.show_fliers() {
-                &stat.fliers
-            } else {
-                &[]
-            };
+        let point_iter: Vec<DistributionObservation> = if overlay.is_visible() {
+            group.observations.clone()
+        } else if spec.show_fliers() {
+            stat.fliers.iter().map(|f| f.obs).collect()
+        } else {
+            Vec::new()
+        };
         if let Some(ink) = crate::alpha::marks::point_ink(
             &point_style,
-            observations.iter().map(|observation| {
+            point_iter.iter().map(|observation| {
                 let x = crate::plots::distribution_sample::overlay_x(
                     overlay,
                     center,
@@ -240,60 +276,80 @@ pub(crate) fn prepare(
     let (mut sample, categories, hue_levels) =
         crate::plots::distribution_sample::prepare_scoped(chart, data, "boxplot", facet)?;
 
-    let first_slots: Vec<usize> = sample
-        .groups
-        .iter()
-        .map(|g| {
-            g.observations
-                .first()
-                .expect("nonempty sample group")
-                .alpha
-                .slot
-        })
-        .collect();
-    let group_raw_keys = if matches!(notch_policy, BoxNotch::Bootstrap { .. }) {
-        Some(categorical_distribution::result::keys_for_slots(
-            chart,
-            &first_slots,
-        )?)
+    let needs_cell_keys = matches!(notch_policy, BoxNotch::Bootstrap { .. });
+    let facets = if needs_cell_keys {
+        Some(facet_identity(chart, data)?)
     } else {
         None
     };
+    let position_values = chart.input_ref().positions().map(|(pos, _)| pos.values());
+    let series_values = chart.legend_group_values();
 
-    let mut stats = crate::data::source::collect_source(sample.groups.iter().enumerate().map(
-        |(group_idx, group)| -> Result<BoxStats, Error> {
+    let mut stats = crate::data::source::collect_source(sample.groups.iter().map(
+        |group| -> Result<BoxStats, Error> {
             let mut ys = crate::data::source::collect_source(
                 group.observations.iter().map(|o| Ok(o.value)),
             )?;
-            let raw_keys: &[RawKey] = group_raw_keys
-                .as_ref()
-                .map_or(&[], |gk| gk.keys()[group_idx].keys());
+            let first_slot = group
+                .observations
+                .first()
+                .expect("nonempty sample group")
+                .alpha
+                .slot;
+            let pos_key = if needs_cell_keys {
+                Some(
+                    position_values
+                        .and_then(|v| v.position_key(first_slot))
+                        .ok_or_else(|| {
+                            Error::Data("boxplot: category position has no original key".into())
+                        })?,
+                )
+            } else {
+                None
+            };
+            let series_key = if needs_cell_keys {
+                series_values
+                    .map(|s| {
+                        s.key_at(first_slot).ok_or_else(|| {
+                            Error::Data("boxplot: series level has no original key".into())
+                        })
+                    })
+                    .transpose()?
+            } else {
+                None
+            };
+            let cell_key = match (&facets, &pos_key) {
+                (Some(f), Some(p)) => Some(CellKey {
+                    facets: f,
+                    position: p,
+                    series: series_key.as_ref(),
+                }),
+                _ => None,
+            };
             let summary = stats::compute_box_stats(
                 &mut ys,
-                spec.quartile_method,
-                spec.whiskers,
-                spec.auto_range,
+                spec.effective_quartile_method(),
+                spec.effective_whiskers(),
+                spec.effective_auto_range(),
                 notch_policy,
-                raw_keys,
+                cell_key,
             )?;
             let mut fliers = Vec::new();
             crate::data::source::reserve_source(&mut fliers, group.observations.len())?;
-            fliers.extend(
-                group
-                    .observations
-                    .iter()
-                    .copied()
-                    .filter(|observation| stats::is_outlier(observation.value, &summary)),
-            );
+            for &obs in &group.observations {
+                if stats::is_outlier(obs.value, &summary) {
+                    fliers.push(BoxOutlier {
+                        obs,
+                        far: stats::is_far_outlier(obs.value, summary.q1, summary.q3),
+                    });
+                }
+            }
             crate::data::source::sort_source_by(&mut fliers, |a, b| {
-                a.value
-                    .total_cmp(&b.value)
-                    .then_with(|| a.alpha.slot.cmp(&b.alpha.slot))
+                a.obs
+                    .value
+                    .total_cmp(&b.obs.value)
+                    .then_with(|| a.obs.alpha.slot.cmp(&b.obs.alpha.slot))
             })?;
-            let far_flier_flags = fliers
-                .iter()
-                .map(|obs| stats::is_far_outlier(obs.value, summary.q1, summary.q3))
-                .collect();
             Ok(BoxStats {
                 fences: summary.fences,
                 x_index: group.x_index,
@@ -307,7 +363,6 @@ pub(crate) fn prepare(
                 notch: summary.notch,
                 draw_notch: summary.notch.is_some(),
                 fliers,
-                far_flier_flags,
             })
         },
     ))?;
@@ -335,8 +390,16 @@ pub(crate) fn prepare(
                 (*n_lo, *n_hi) = convert.convert_interval((*n_lo, *n_hi))?;
             }
             for flier in &mut stat.fliers {
-                flier.value = convert.convert(flier.value)?;
+                flier.obs.value = convert.convert(flier.obs.value)?;
             }
+            // Maintain displayed ascending paint order while keeping each outlier's
+            // authored-unit far-outlier classification paired with its observation.
+            crate::data::source::sort_source_by(&mut stat.fliers, |a, b| {
+                a.obs
+                    .value
+                    .total_cmp(&b.obs.value)
+                    .then_with(|| a.obs.alpha.slot.cmp(&b.obs.alpha.slot))
+            })?;
         }
         sample.convert_observations(convert)?;
     }
@@ -411,10 +474,10 @@ impl PreparedBoxplot {
                         (0, 0, 0),
                         theme.marks.get_points().get_radii().get_box_flier(),
                     );
-                    for observation in &stat.fliers {
+                    for flier in &stat.fliers {
                         guide.point(
                             AlphaGlyphRole::Outlier,
-                            observation.alpha,
+                            flier.obs.alpha,
                             point.clone(),
                             false,
                         )?;
@@ -491,8 +554,8 @@ pub(crate) fn measure_marks(
                 maximum = maximum.max(obs.value);
             }
         } else if spec.show_fliers() {
-            for obs in &stat.fliers {
-                maximum = maximum.max(obs.value);
+            for flier in &stat.fliers {
+                maximum = maximum.max(flier.obs.value);
             }
         }
         rendered_maxima[stat.x_index] = rendered_maxima[stat.x_index].max(maximum);
@@ -550,8 +613,10 @@ pub(crate) fn measure_marks(
         crate::elements::ElementRole::BoxBody,
     )
     .unwrap_or(default_box_w);
-    let source_rows = if prepared.supplied.is_some() {
-        None
+    let source_rows = if let Some(supplied) = &prepared.supplied {
+        supplied
+            .get_outliers()
+            .and_then(GroupedObservations::source_rows)
     } else {
         chart.source_row_map()
     };
@@ -826,15 +891,15 @@ pub(crate) fn measure_marks(
                 let mut mild_alphas = Vec::new();
                 let mut far_pts = Vec::new();
                 let mut far_alphas = Vec::new();
-                for (obs, &is_far) in stat.fliers.iter().zip(&stat.far_flier_flags) {
-                    let (x_px, y_px) = proj.project(x_center_data, obs.value);
+                for flier in &stat.fliers {
+                    let (x_px, y_px) = proj.project(x_center_data, flier.obs.value);
                     let pt = Point2D::new(x_px, y_px);
-                    if is_far {
+                    if flier.far {
                         far_pts.push(pt);
-                        far_alphas.push(obs.alpha);
+                        far_alphas.push(flier.obs.alpha);
                     } else {
                         mild_pts.push(pt);
-                        mild_alphas.push(obs.alpha);
+                        mild_alphas.push(flier.obs.alpha);
                     }
                 }
                 if !mild_pts.is_empty() {
@@ -868,14 +933,14 @@ pub(crate) fn measure_marks(
                 }
             } else {
                 let flier_points =
-                    crate::data::source::collect_source(stat.fliers.iter().map(|observation| {
-                        let (x_px, y_px) = proj.project(x_center_data, observation.value);
+                    crate::data::source::collect_source(stat.fliers.iter().map(|flier| {
+                        let (x_px, y_px) = proj.project(x_center_data, flier.obs.value);
                         Ok(Point2D::new(x_px, y_px))
                     }))?;
                 payload.scatter_tagged(
                     flier_points,
                     &flier_style,
-                    stat.fliers.iter().map(|observation| observation.alpha),
+                    stat.fliers.iter().map(|flier| flier.obs.alpha),
                     crate::elements::primary_emit::PrimaryMarkTag::role(
                         crate::elements::ElementRole::Outlier,
                     )
