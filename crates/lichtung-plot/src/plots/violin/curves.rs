@@ -166,6 +166,7 @@ pub(crate) fn prepare_curves(
             || chart.violin_orientation() == crate::coordinates::Orientation::Horizontal),
     );
     let measure = super::super::distribution_units::Measure::new(chart, val_axis)?;
+    let profiles = super::units::project_auxiliaries(profiles, measure.as_deref())?;
     let pop_keys = violin_population_keys(chart);
     // Validate profile_scope up front even under default Width normalization.
     let _ = pop_keys.resolve(chart.profile_scope())?;
@@ -461,8 +462,6 @@ pub(crate) fn prepare_curves(
         }
     }
 
-    let mut min_y = f64::INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
     let mut prepared_profiles = Vec::with_capacity(groups_acc.len());
     let mut sample_groups = Vec::with_capacity(groups_acc.len());
 
@@ -541,43 +540,22 @@ pub(crate) fn prepare_curves(
         if let Some(units) = measure.as_deref() {
             units.densities(&acc.grid, &mut acc.densities)?;
             units.grid(&mut acc.grid)?;
-        }
-        for &g in &acc.grid {
-            min_y = min_y.min(g);
-            max_y = max_y.max(g);
-        }
-
-        let mut slots = super::picking::ProfileSlots {
-            nodes: acc.source_rows,
-            ..Default::default()
-        };
-        let (summary_row, summary) = summaries_by_key.remove(&acc.key).unzip();
-        slots.summary = summary_row;
-        if let Some(s) = &summary {
-            min_y = min_y.min(s.lo_whisker);
-            max_y = max_y.max(s.hi_whisker);
-        }
-        let observations = obs_by_key.remove(&acc.key);
-        if let Some(obs) = &observations {
-            for o in obs {
-                min_y = min_y.min(o.value);
-                max_y = max_y.max(o.value);
+            if units.position.is_decreasing() {
+                acc.source_rows.reverse();
             }
         }
-        let count = counts_by_key.remove(&acc.key);
+        let (summary_row, summary) = summaries_by_key.remove(&acc.key).unzip();
         let (mean_row, mean) = means_by_key.remove(&acc.key).unzip();
-        slots.mean = mean_row;
-        if let Some(m) = mean {
-            min_y = min_y.min(m);
-            max_y = max_y.max(m);
-        }
         let (extrema_row, extrema) = extrema_by_key.remove(&acc.key).unzip();
-        slots.extrema = extrema_row;
-        if let Some((lo, hi)) = extrema {
-            min_y = min_y.min(lo);
-            max_y = max_y.max(hi);
-        }
-
+        let mut slots = super::picking::ProfileSlots {
+            nodes: acc.source_rows,
+            summary: summary_row,
+            mean: mean_row,
+            extrema: extrema_row,
+            quantiles: Vec::new(),
+        };
+        let observations = obs_by_key.remove(&acc.key);
+        let count = counts_by_key.remove(&acc.key);
         let available_q = quantiles_by_key.remove(&acc.key).unwrap_or_default();
         let mut resolved_q = Vec::with_capacity(requested_quantiles.len());
         for &p in requested_quantiles {
@@ -586,8 +564,6 @@ pub(crate) fn prepare_curves(
                 .find(|&&(_, qp, _)| qp.to_bits() == p.to_bits())
             {
                 slots.quantiles.push(row);
-                min_y = min_y.min(v);
-                max_y = max_y.max(v);
                 resolved_q.push((p, v));
             } else {
                 return Err(Error::Data(
@@ -655,6 +631,13 @@ pub(crate) fn prepare_curves(
     validate_profile_requirements(chart, &prepared_profiles, true)?;
     apply_panel_normalization(chart, &pop_keys, &mut prepared_profiles)?;
 
+    let support_range = prepared_profiles
+        .iter()
+        .map(|profile| super::profile_extent(profile, chart))
+        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+        .ok_or_else(|| {
+            Error::Data(format!("{family}: no density profiles in this panel").into())
+        })?;
     let hue_levels = full_series_levels.clone();
     let sample = DistributionSample {
         group_levels: full_series_levels,
@@ -666,11 +649,11 @@ pub(crate) fn prepare_curves(
             sample,
             category_keys,
             series_keys: full_series_keys,
-            support_range: (min_y, max_y),
+            support_range,
             grid: Vec::new(),
             densities: Vec::new(),
             profiles: prepared_profiles,
-            supplied: Some(profiles.clone()),
+            supplied: Some(profiles),
             measure,
         },
         category_labels,

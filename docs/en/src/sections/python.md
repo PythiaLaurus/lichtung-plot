@@ -460,6 +460,14 @@ For count normalization, attach actual sample sizes with `profiles.counts(...)`.
 Use `profiles.observations(..., source_rows=...)` to identify individual
 observations independently of the curve nodes.
 
+For a supplied violin, `inner="points"` and `inner="stick"` use the
+observation table's IDs and appear as `INNER_POINT` and `INNER_STICK`.
+The optional raw overlay uses `RAW_POINT`. A mean has role `MEAN`.
+Select a requested quantile with `MemberKey.level(p).group(key)`.
+A measured auxiliary column may use a compatible unit. For example, a
+curve in milliseconds can carry observations in seconds. A bare mean
+of 1000 on that curve is displayed as 1 when the target unit is seconds.
+
 `DataRole.CURVES` exposes the node table and each supplied auxiliary table
 in its own domain. A recipe stores the original category dimension in
 `category_dimension`. The ordered `group_columns` form preserves extra

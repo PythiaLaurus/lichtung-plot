@@ -29,6 +29,7 @@ pub(crate) mod geometry;
 mod measure;
 pub(crate) mod picking;
 pub(crate) mod precomputed;
+mod units;
 
 use crate::Error;
 
@@ -598,9 +599,10 @@ pub(crate) fn prepare(
         ));
     }
 
-    let extent_groups = crate::data::source::collect_source(sample.groups.iter().map(|group| {
-        crate::data::source::collect_source(group.observations.iter().map(|o| Ok(o.value)))
-    }))?;
+    let mut extent_groups =
+        crate::data::source::collect_source(sample.groups.iter().map(|group| {
+            crate::data::source::collect_source(group.observations.iter().map(|o| Ok(o.value)))
+        }))?;
 
     let fit = super::kde::WidthFit::axis(chart, val_axis);
     let widths =
@@ -851,14 +853,21 @@ pub(crate) fn prepare(
                 series_keys[group.group_index] = sk.clone();
             }
         }
-        let mut sorted: Vec<f64> = group.observations.iter().map(|o| o.value).collect();
-        crate::data::source::sort_numeric_source(&mut sorted)?;
-        let mean = crate::numeric::binary::exact_mean(&sorted)?;
-        let extrema = (sorted[0], sorted[sorted.len() - 1]);
-        let quantiles: Vec<(f64, f64)> = requested_quantiles
+        let sorted = &mut extent_groups[i];
+        crate::data::source::sort_numeric_source(sorted)?;
+        let mut mean = crate::numeric::binary::exact_mean(sorted)?;
+        let mut extrema = (sorted[0], sorted[sorted.len() - 1]);
+        let mut quantiles: Vec<(f64, f64)> = requested_quantiles
             .iter()
-            .map(|&p| (p, crate::stats::distribution::sorted_quantile(&sorted, p)))
+            .map(|&p| (p, crate::stats::distribution::sorted_quantile(sorted, p)))
             .collect();
+        if let Some(units) = measure.as_deref() {
+            mean = units.position.convert(mean)?;
+            extrema = units.position.convert_interval(extrema)?;
+            for (_, value) in &mut quantiles {
+                *value = units.position.convert(*value)?;
+            }
+        }
         let display_widths: Vec<f64> = density
             .display_values()
             .map(|v| v / density.maximum)
@@ -1492,7 +1501,7 @@ fn measure_violin_marks(
                 profile.slot_series_count,
                 body_width_override,
             );
-            let outer = profile_outer_extent(profile, spec, overlay);
+            let outer = profile_extent(profile, chart).1;
             let col = if group_levels.is_empty() {
                 0
             } else {
@@ -1945,43 +1954,56 @@ fn measure_violin_marks(
     Ok(result)
 }
 
-fn profile_outer_extent(
-    profile: &PreparedViolinProfile,
-    spec: &crate::spec::ViolinSpec,
-    overlay: crate::spec::RawOverlay,
-) -> f64 {
-    let mut hi = profile.grid.last().copied().unwrap_or(f64::NEG_INFINITY);
-    if !matches!(spec.inner, crate::plots::ViolinInner::None) {
-        if let Some(summary) = &profile.summary {
-            hi = hi
-                .max(summary.hi_whisker)
-                .max(summary.q3)
-                .max(summary.median);
+/// Include only measurements used by the declared marks. The same upper
+/// extent sets clearance for significance brackets.
+fn profile_extent(profile: &PreparedViolinProfile, chart: &PlotDescription) -> (f64, f64) {
+    use crate::plots::ViolinInner;
+    let mut lo = profile.grid[0];
+    let mut hi = profile.grid[profile.grid.len() - 1];
+    if chart.kind() == crate::plots::PlotKind::Ridgeline {
+        return (lo, hi);
+    }
+    let spec = chart.violin_spec();
+    let mut include = |v: f64| {
+        lo = lo.min(v);
+        hi = hi.max(v);
+    };
+    if let Some(summary) = &profile.summary {
+        match spec.inner {
+            ViolinInner::Box | ViolinInner::Auto => {
+                include(summary.lo_whisker);
+                include(summary.hi_whisker);
+            }
+            ViolinInner::Quartiles => {
+                include(summary.q1);
+                include(summary.q3);
+            }
+            _ if spec.show_medians => include(summary.median),
+            _ => {}
         }
     }
     if spec.show_extrema {
-        if let Some((_, ext_hi)) = profile.extrema {
-            hi = hi.max(ext_hi);
+        if let Some((a, b)) = profile.extrema {
+            include(a);
+            include(b);
         }
     }
     if spec.show_means {
-        if let Some(mean) = profile.mean {
-            hi = hi.max(mean);
+        if let Some(m) = profile.mean {
+            include(m);
         }
     }
-    if matches!(
-        spec.inner,
-        crate::plots::ViolinInner::Points | crate::plots::ViolinInner::Stick
-    ) || overlay.is_visible()
+    if matches!(spec.inner, ViolinInner::Points | ViolinInner::Stick)
+        || chart.raw_overlay_spec().is_visible()
     {
-        if let Some(obs_list) = &profile.observations {
-            for obs in obs_list {
-                hi = hi.max(obs.value);
+        if let Some(obs) = &profile.observations {
+            for o in obs {
+                include(o.value);
             }
         }
     }
-    for &(_, qv) in &profile.quantiles {
-        hi = hi.max(qv);
+    for &(_, q) in &profile.quantiles {
+        include(q);
     }
-    hi
+    (lo, hi)
 }

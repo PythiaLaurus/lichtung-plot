@@ -495,3 +495,15 @@ normalization divisors, or counts. When `native_scale(true)` is enabled on
 numeric or temporal `category` baselines, the vertical `Y` axis preserves and
 converts its physical coordinate or exact temporal unit while scaling ridge peak
 height relative to the minimum positive baseline spacing without shifting anchors.
+
+For both supplied violins and ridgelines, a density column with its own unit
+is converted from that unit. A bare density uses the reciprocal of the
+coordinate's difference unit. An auxiliary measurement without a unit uses
+the original coordinate unit. Convert an explicitly measured auxiliary
+column to the original coordinate unit before applying the position axis's
+equivalency. A measured density or auxiliary needs a coordinate unit.
+A decreasing conversion reverses each profile's node order together with
+its input membership and exchanges lower and upper bounds. A quantile keeps
+its original probability key. Compute sample means and quantiles in the
+original measurement before projecting them. Unused auxiliary tables do
+not expand the axis range.

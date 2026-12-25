@@ -422,6 +422,12 @@ p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], inter
 按人数归一时，用 `profiles.counts(...)` 提供各组实际样本数。
 用 `profiles.observations(..., source_rows=...)` 单独标识观测行，与曲线节点分开。
 
+供值小提琴图中，`inner="points"` 和 `inner="stick"` 分别使用
+`INNER_POINT` 和 `INNER_STICK`，行 ID 来自观测表。独立叠加的原始点使用
+`RAW_POINT`，均值标记使用 `MEAN`。用 `MemberKey.level(p).group(key)`
+选择指定组的分位线。辅助列可以使用兼容单位。例如，曲线坐标以毫秒计时，
+观测可以用秒；未单独注明单位的均值 1000 在目标单位为秒时显示为 1。
+
 `DataRole.CURVES` 分别列出曲线节点表和各张已提供的辅助表的成员域。
 配方用 `category_dimension` 保存原类别维度，用有序的 `group_columns` 保存
 其余维度及列类型。例如，`dimension="hue"` 指名为 hue 的变量，
