@@ -1428,3 +1428,35 @@ endpoints, and independent `fences`, `means`, `notches`, and `outliers` without
 estimating from samples. Unclamped notches extending beyond `[q1, q3]` are
 retained as supplied; requesting means, notches, classified fliers, or raw
 overlays without their real domain fails with a role-specific error.
+
+For deep-quantile distributions, `boxenplot` is an independent family supporting
+both sampled observations (`k_depth` in `"tukey"`, `"full"`, `"proportion"`,
+`"trustworthy"`, or an explicit positive integer; `width_method` in
+`"exponential"`, `"linear"`, or `"area"`; `show_fliers`) and caller-supplied
+`LetterValues`:
+
+```python
+from lichtung_plot import boxenplot
+from lichtung_plot.plots import LetterLevel, LetterValues
+
+sampled = (
+    boxenplot(category=["A"] * 256, value=list(range(256)))
+    .k_depth("trustworthy", trust_alpha=0.05)
+    .width_method("area")
+)
+
+lv = LetterValues.from_layers(
+    center_keys=["A"],
+    median=[50.0],
+    layer_keys=["A", "A"],
+    levels=[LetterLevel.probabilities(0.25, 0.75), LetterLevel.probabilities(0.125, 0.875)],
+    lower=[25.0, 12.5],
+    upper=[75.0, 87.5],
+).outliers(["A"], [150.0])
+supplied = boxenplot(summary=lv).width_method("linear")
+```
+
+Supplied `LetterValues` retains separate center, nested layer, and optional
+outlier domains under `DataRole.SUMMARY` without running `k_depth` or
+synthesizing missing row identities; crossing layers and conflicting repeated
+medians are rejected.

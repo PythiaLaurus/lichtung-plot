@@ -3957,6 +3957,39 @@ estimation strictly separated from caller-supplied values:
   `raw_overlay` without the required real domain fails with a role-specific
   error.
 
+### Boxenplot Letter Values, Depth Rules, Width Scaling And Supplied Summaries
+
+`PlotKind::Boxenplot` is an independent categorical distribution family for
+deep-quantile letter-value plots, supporting both sampled observations
+(`Plot::boxenplot(category, value)`) and caller-supplied nested summaries
+(`Plot::boxenplot_summary(LetterValues)`):
+
+- **Depth stopping rules (`KDepth`)**: With `I = trunc` (truncation toward
+  zero) and `k = max(1, k_0)`: `tukey` (`k_0 = I(log2(n)) - 3`, default),
+  `full` (`k_0 = I(log2(n)) + 1`), `count(k)` (explicit positive `k`),
+  `proportion(p)` (`k_0 = I(log2(n)) - I(log2(n * p)) + 1`, default
+  `p = 0.007`), and `trustworthy(alpha)` (`k_0 = I(log2(n / (2 * z^2))) + 1`
+  with `z = Phi^-1(1 - alpha / 2)`, default `alpha = 0.05`). Layers use paired
+  tail probabilities `2^-2 .. 2^-(k+1)` and their mirror `1 - 2^-(i+1)`; under
+  `full`, the outermost layer replaces its tail pair with `(0.0, 1.0)` (0/100
+  percentiles). Outliers are observations strictly outside the outermost layer
+  endpoints (values equal to an outer endpoint are not outliers).
+- **Width scaling (`BoxenWidthMethod`)**: `exponential` (`2^-j`, default),
+  `linear` (`(m - j) / m`), and `area` (adjacent band probability mass divided
+  by actual band height, uniformly normalized across positive-height bands).
+  Zero-height positive-mass bands are retained as coincident quantiles without
+  producing infinite widths or synthetic continuous areas.
+- **Supplied `LetterValues`**: `LetterValues::from_layers(center_keys, median,
+  layer_keys, levels, lower, upper)` retains independent center (`groups`,
+  `median`), layer (`groups`, `levels` via `LetterLevel::probabilities` or
+  `LetterLevel::keyed`, `lower`, `upper`), and optional `.outliers(keys,
+  values)` domains under `DataRole::Summary` without re-running `k_depth` or
+  synthesizing missing `SourceRows`. The flat convenience constructor
+  `LetterValues::new(category, levels, lower, upper, median)` deduplicates
+  per-group centers and rejects conflicting repeated medians while rejecting
+  crossing probability or value intervals. Combining supplied `LetterValues`
+  with sample `k_depth` fails with `Error::Data`.
+
 Violin profiles
 retain the evaluated Gaussian density and bandwidth, including the unmodified
 support endpoints. Closing the painted profile at zero and normalizing by the

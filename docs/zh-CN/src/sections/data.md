@@ -1272,3 +1272,32 @@ supplied = boxplot(summary=summary).show_means(True).fliers("classified")
 `notches` 与 `outliers`，不从五数倒算均值或重新估计。超出 `[q1, q3]` 的给定缺口
 原样保留而不夹回四分位；缺少对应真实域而请求画均值、缺口、分级离群或原始观测叠加
 时会直接报错。
+
+深分位箱图 `boxenplot` 是独立科学图族，支持样本模式（`k_depth` 可选 `"tukey"`、
+`"full"`、`"proportion"`、`"trustworthy"` 或正整数深度；`width_method` 可选
+`"exponential"`、`"linear"` 或 `"area"`；`show_fliers` 控制离群点显示）和供值
+`LetterValues` 模式：
+
+```python
+from lichtung_plot import boxenplot
+from lichtung_plot.plots import LetterLevel, LetterValues
+
+sampled = (
+    boxenplot(category=["A"] * 256, value=list(range(256)))
+    .k_depth("trustworthy", trust_alpha=0.05)
+    .width_method("area")
+)
+
+lv = LetterValues.from_layers(
+    center_keys=["A"],
+    median=[50.0],
+    layer_keys=["A", "A"],
+    levels=[LetterLevel.probabilities(0.25, 0.75), LetterLevel.probabilities(0.125, 0.875)],
+    lower=[25.0, 12.5],
+    upper=[75.0, 87.5],
+).outliers(["A"], [150.0])
+supplied = boxenplot(summary=lv).width_method("linear")
+```
+
+供值 `LetterValues` 在 `DataRole.SUMMARY` 下分别保留中心域、嵌套层域及可选独立离群
+域，不运行 `k_depth` 也不合成缺失源行号；交错分位层与平表重复中位冲突会被直接拒绝。
