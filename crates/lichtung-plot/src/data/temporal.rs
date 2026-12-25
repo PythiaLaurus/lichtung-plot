@@ -773,11 +773,6 @@ macro_rules! temporal_column {
                 self
             }
 
-            pub(crate) fn into_direct_source(mut self) -> Self {
-                self.source = super::binding::VectorSource::direct(self.values.len());
-                self
-            }
-
             pub(crate) const fn vector_source(&self) -> &super::binding::VectorSource {
                 &self.source
             }

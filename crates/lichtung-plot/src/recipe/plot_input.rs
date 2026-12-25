@@ -1010,10 +1010,10 @@ pub(crate) fn read(
         }
         (PlotKind::Boxenplot, "flat") => read_boxenplot_flat(item, &prefix, fallback, requirements),
         (PlotKind::Violin, "curves") => {
-            read_violin_curves(item, &prefix, fallback, requirements, false)
+            read_density_profiles(item, &prefix, fallback, requirements, false)
         }
         (PlotKind::Ridgeline, "curves") => {
-            read_violin_curves(item, &prefix, fallback, requirements, true)
+            read_density_profiles(item, &prefix, fallback, requirements, true)
         }
         (PlotKind::Raincloud, "geometry") => {
             read_raincloud_geometry(item, &prefix, fallback, requirements)
@@ -1722,7 +1722,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             capture_boxenplot_summary(summary, context, path)
         }
         PlotInput::ViolinCurves { profiles, .. } | PlotInput::RidgelineCurves { profiles, .. } => {
-            capture_violin_curves(profiles, context, path)
+            capture_density_profiles(profiles, context, path)
         }
         PlotInput::Heatmap { x, y, fill } => {
             group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
@@ -2593,29 +2593,30 @@ fn build_profile_group_keys(
     crate::data::GroupKeys::new(dims, cols)
 }
 
-/// Summary boxes and letter values bind their outliers to an independent row domain.
-struct BoxOutlierRefs {
+/// Observations and outliers have their own keys, values and optional original row IDs.
+struct ObservationRefs {
     keys: ProfileKeyRefs,
     values: BindingRequirement,
     ids: Option<BindingRequirement>,
 }
 
-impl BoxOutlierRefs {
+impl ObservationRefs {
     fn read(
+        name: &str,
         fields: &dyn toml_edit::TableLike,
         path: &str,
         fallback: Option<&str>,
         requirements: &mut Vec<BindingRequirement>,
     ) -> Result<Option<Self>> {
-        let Some(sub) = fields.get("outliers") else {
+        let Some(sub) = fields.get(name) else {
             return Ok(None);
         };
 
         let mut og = Group::new(
             sub,
-            &grammar::names(modes::BOX_OUTLIERS),
-            format!("{path}.outliers"),
-            format!("{path}.outliers.rows"),
+            &grammar::names(modes::GROUPED_OBSERVATIONS),
+            format!("{path}.{name}"),
+            format!("{path}.{name}.rows"),
             fallback,
             requirements,
         )?;
@@ -2645,13 +2646,14 @@ impl BoxOutlierRefs {
     }
 }
 
-fn capture_box_outliers(
+fn capture_observations(
+    name: &str,
     obs: &crate::data::GroupedObservations,
     prefix: &str,
     outer: &mut InlineTable,
     context: &mut Capture,
 ) -> Result<()> {
-    let path = format!("{prefix}.outliers");
+    let path = format!("{prefix}.{name}");
     let mut fields = InlineTable::new();
     capture_profile_keys(obs.groups(), &path, &mut fields, context)?;
     fields.insert(
@@ -2661,26 +2663,34 @@ fn capture_box_outliers(
     if let Some(rows) = obs.source_rows() {
         fields.insert(
             "source_rows",
-            context.rows(rows, "outlier_ids", &format!("{path}.source_rows"))?,
+            context.rows(
+                rows,
+                if name == "outliers" {
+                    "outlier_ids"
+                } else {
+                    "observation_ids"
+                },
+                &format!("{path}.source_rows"),
+            )?,
         );
     }
-    outer.insert("outliers", Value::InlineTable(fields));
+    outer.insert(name, Value::InlineTable(fields));
     Ok(())
 }
 
-fn read_boxplot_summary(
+fn read_summary_columns(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
-) -> Result<BuildInput> {
+    outliers_spec: Option<ObservationRefs>,
+) -> Result<impl Fn(&mut Resolver<'_>) -> Result<crate::plots::BoxSummary> + 'static> {
     use BindingValueType::Numeric;
-    let fields = grammar::record_fields(item, modes::BOXPLOT_SUMMARY)?;
     let mut g = Group::new(
-        required(fields, "summary")?,
+        item,
         &grammar::names(modes::BOXPLOT_SUMMARY_GROUPS),
-        format!("{path}.summary"),
-        format!("{path}.summary.rows"),
+        path.to_owned(),
+        format!("{path}.rows"),
         fallback,
         requirements,
     )?;
@@ -2706,9 +2716,7 @@ fn read_boxplot_summary(
         ));
     }
 
-    let outliers_spec = BoxOutlierRefs::read(fields, path, fallback, requirements)?;
-
-    Ok(Box::new(move |resolver| {
+    Ok(move |resolver: &mut Resolver<'_>| {
         let (_, keys) = summary_keys.resolve(resolver)?;
         let mut summary = crate::plots::BoxSummary::from_groups(
             keys,
@@ -2731,20 +2739,39 @@ fn read_boxplot_summary(
             let (keys, values, ids) = outliers.resolve(resolver)?;
             summary = summary.outliers_with_source_rows(keys, values, ids)?;
         }
-        Ok(PlotInput::boxplot_summary(summary))
+        Ok(summary)
+    })
+}
+
+fn read_boxplot_summary(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    let fields = grammar::record_fields(item, modes::BOXPLOT_SUMMARY)?;
+    let outliers = ObservationRefs::read("outliers", fields, path, fallback, requirements)?;
+    let summary = read_summary_columns(
+        required(fields, "summary")?,
+        &format!("{path}.summary"),
+        fallback,
+        requirements,
+        outliers,
+    )?;
+    Ok(Box::new(move |resolver| {
+        Ok(PlotInput::boxplot_summary(summary(resolver)?))
     }))
 }
 
-fn capture_boxplot_summary(
+fn capture_summary_columns(
     summary: &crate::plots::BoxSummary,
     context: &mut Capture,
-    path: &str,
-) -> Result<Value> {
-    let prefix = format!("{path}.input.summary");
-    let mut outer = InlineTable::new();
-
+    prefix: &str,
+    name: &str,
+    outer: &mut InlineTable,
+) -> Result<()> {
     let mut sub = InlineTable::new();
-    let p = format!("{prefix}.summary");
+    let p = format!("{prefix}.{name}");
     capture_profile_keys(summary.groups(), &p, &mut sub, context)?;
     for (name, col) in [
         ("q1", summary.q1()),
@@ -2778,12 +2805,28 @@ fn capture_boxplot_summary(
             context.numeric(fences.upper(), "upper_fence", &format!("{p}.upper_fence"))?,
         );
     }
-    outer.insert("summary", Value::InlineTable(sub));
+    outer.insert(name, Value::InlineTable(sub));
 
     if let Some(obs) = summary.get_outliers() {
-        capture_box_outliers(obs, &prefix, &mut outer, context)?;
+        capture_observations("outliers", obs, prefix, outer, context)?;
     }
 
+    Ok(())
+}
+
+fn capture_boxplot_summary(
+    summary: &crate::plots::BoxSummary,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let mut outer = InlineTable::new();
+    capture_summary_columns(
+        summary,
+        context,
+        &format!("{path}.input.summary"),
+        "summary",
+        &mut outer,
+    )?;
     Ok(group_record("summary", outer))
 }
 
@@ -2973,7 +3016,7 @@ fn read_boxenplot_summary(
     let lower = lg.required("lower", Numeric)?;
     let upper = lg.required("upper", Numeric)?;
 
-    let outliers_spec = BoxOutlierRefs::read(fields, path, fallback, requirements)?;
+    let outliers_spec = ObservationRefs::read("outliers", fields, path, fallback, requirements)?;
 
     Ok(Box::new(move |resolver| {
         let (_, c_keys) = center_keys.resolve(resolver)?;
@@ -3034,7 +3077,7 @@ fn read_boxenplot_flat(
     let upper = lg.required("upper", Numeric)?;
     let median = lg.required("median", Numeric)?;
 
-    let outliers_spec = BoxOutlierRefs::read(fields, path, fallback, requirements)?;
+    let outliers_spec = ObservationRefs::read("outliers", fields, path, fallback, requirements)?;
 
     Ok(Box::new(move |resolver| {
         let cat_col = category_ref.resolve(resolver)?;
@@ -3099,7 +3142,7 @@ fn capture_boxenplot_summary(
         outer.insert("layers", Value::InlineTable(lsub));
 
         if let Some(obs) = summary.get_outliers() {
-            capture_box_outliers(obs, &prefix, &mut outer, context)?;
+            capture_observations("outliers", obs, &prefix, &mut outer, context)?;
         }
 
         return Ok(group_record("flat", outer));
@@ -3125,17 +3168,43 @@ fn capture_boxenplot_summary(
     outer.insert("layers", Value::InlineTable(lsub));
 
     if let Some(obs) = summary.get_outliers() {
-        capture_box_outliers(obs, &prefix, &mut outer, context)?;
+        capture_observations("outliers", obs, &prefix, &mut outer, context)?;
     }
 
     Ok(group_record("summary", outer))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "reads independent curve and auxiliary domains in one declarative pass"
-)]
-fn read_violin_curves(
+struct ProfileTables<'a, 'r> {
+    fields: &'a dyn toml_edit::TableLike,
+    path: &'a str,
+    fallback: Option<&'a str>,
+    requirements: &'r mut Vec<BindingRequirement>,
+}
+
+impl ProfileTables<'_, '_> {
+    fn optional<T>(
+        &mut self,
+        name: &str,
+        fields: &[grammar::Field],
+        read: impl FnOnce(&mut Group<'_, '_>) -> Result<T>,
+    ) -> Result<Option<(ProfileKeyRefs, T)>> {
+        let Some(table) = self.fields.get(name) else {
+            return Ok(None);
+        };
+        let path = format!("{}.{name}", self.path);
+        let mut group = Group::new(
+            table,
+            &grammar::names(fields),
+            &path,
+            format!("{path}.rows"),
+            self.fallback,
+            self.requirements,
+        )?;
+        Ok(Some((ProfileKeyRefs::read(&mut group)?, read(&mut group)?)))
+    }
+}
+
+fn read_density_profiles(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
@@ -3156,121 +3225,45 @@ fn read_violin_curves(
     let coordinate = curves.required("coordinate", Numeric)?;
     let density = curves.required("density", Numeric)?;
 
-    let summaries_spec = if let Some(sub) = fields.get("summaries") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_SUMMARIES),
-            format!("{path}.summaries"),
-            format!("{path}.summaries.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let q1 = g.required("q1", Numeric)?;
-        let median = g.required("median", Numeric)?;
-        let q3 = g.required("q3", Numeric)?;
-        let low = g.required("low", Numeric)?;
-        let high = g.required("high", Numeric)?;
-        let lo_fence = g.optional("lower_fence", Numeric)?;
-        let hi_fence = g.optional("upper_fence", Numeric)?;
-        if lo_fence.is_some() != hi_fence.is_some() {
-            return Err(invalid(
-                "lower_fence and upper_fence must be supplied together",
-            ));
-        }
-        Some((keys, q1, median, q3, low, high, lo_fence, hi_fence))
-    } else {
-        None
-    };
-
-    let mut observations = |name: &str| -> Result<Option<(ProfileKeyRefs, BindingRequirement)>> {
-        let Some(sub) = fields.get(name) else {
-            return Ok(None);
-        };
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_OBSERVATIONS),
-            format!("{path}.{name}"),
-            format!("{path}.{name}.rows"),
-            fallback,
-            requirements,
-        )?;
-        Ok(Some((
-            ProfileKeyRefs::read(&mut g)?,
-            g.required("value", Numeric)?,
-        )))
-    };
-    let obs_spec = observations("observations")?;
-    let outliers = observations("outliers")?;
-    if outliers.is_some() && summaries_spec.is_none() {
-        return Err(invalid("violin outliers require summaries"));
+    let outliers = ObservationRefs::read("outliers", fields, path, fallback, requirements)?;
+    if outliers.is_some() && !fields.contains_key("summaries") {
+        return Err(invalid("profile outliers require summaries"));
     }
+    let summaries_spec = fields
+        .get("summaries")
+        .map(|sub| {
+            read_summary_columns(
+                sub,
+                &format!("{path}.summaries"),
+                fallback,
+                requirements,
+                outliers,
+            )
+        })
+        .transpose()?;
+    let obs_spec = ObservationRefs::read("observations", fields, path, fallback, requirements)?;
 
-    let counts_spec = if let Some(sub) = fields.get("counts") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_COUNTS),
-            format!("{path}.counts"),
-            format!("{path}.counts.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let cnt = g.required("count", RecordId)?;
-        Some((keys, cnt))
-    } else {
-        None
+    let mut aux = ProfileTables {
+        fields,
+        path,
+        fallback,
+        requirements,
     };
-
-    let means_spec = if let Some(sub) = fields.get("means") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_MEANS),
-            format!("{path}.means"),
-            format!("{path}.means.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let mean = g.required("mean", Numeric)?;
-        Some((keys, mean))
-    } else {
-        None
-    };
-
-    let extrema_spec = if let Some(sub) = fields.get("extrema") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_EXTREMA),
-            format!("{path}.extrema"),
-            format!("{path}.extrema.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let low = g.required("low", Numeric)?;
-        let high = g.required("high", Numeric)?;
-        Some((keys, low, high))
-    } else {
-        None
-    };
-
-    let quantiles_spec = if let Some(sub) = fields.get("quantiles") {
-        let mut g = Group::new(
-            sub,
-            &grammar::names(modes::VIOLIN_CURVE_QUANTILES),
-            format!("{path}.quantiles"),
-            format!("{path}.quantiles.rows"),
-            fallback,
-            requirements,
-        )?;
-        let keys = ProfileKeyRefs::read(&mut g)?;
-        let prob = g.required("probability", Numeric)?;
-        let val = g.required("value", Numeric)?;
-        Some((keys, prob, val))
-    } else {
-        None
-    };
+    let counts_spec = aux.optional("counts", modes::VIOLIN_CURVE_COUNTS, |g| {
+        g.required("count", RecordId)
+    })?;
+    let means_spec = aux.optional("means", modes::VIOLIN_CURVE_MEANS, |g| {
+        g.required("mean", Numeric)
+    })?;
+    let extrema_spec = aux.optional("extrema", modes::VIOLIN_CURVE_EXTREMA, |g| {
+        Ok((g.required("low", Numeric)?, g.required("high", Numeric)?))
+    })?;
+    let quantiles_spec = aux.optional("quantiles", modes::VIOLIN_CURVE_QUANTILES, |g| {
+        Ok((
+            g.required("probability", Numeric)?,
+            g.required("value", Numeric)?,
+        ))
+    })?;
 
     Ok(Box::new(move |resolver| {
         let (_, keys) = curve_keys.resolve(resolver)?;
@@ -3278,28 +3271,15 @@ fn read_violin_curves(
         let dens = density.numeric(resolver)?;
         let mut profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
 
-        if let Some((k, q1, med, q3, lo, hi, lf, hf)) = &summaries_spec {
-            let (_, sk) = k.resolve(resolver)?;
-            let mut summary = crate::plots::BoxSummary::from_groups(
-                sk,
-                q1.numeric(resolver)?,
-                med.numeric(resolver)?,
-                q3.numeric(resolver)?,
-                lo.numeric(resolver)?,
-                hi.numeric(resolver)?,
-            )?;
-            if let (Some(lf), Some(hf)) = (lf, hf) {
-                summary = summary.fences(lf.numeric(resolver)?, hf.numeric(resolver)?)?;
-            }
-            if let Some((keys, values)) = &outliers {
-                let (_, keys) = keys.resolve(resolver)?;
-                summary = summary.outliers(keys, values.numeric(resolver)?)?;
-            }
-            profiles = profiles.summaries(summary)?;
+        if let Some(summary) = &summaries_spec {
+            profiles = profiles.summaries(summary(resolver)?)?;
         }
-        if let Some((k, val)) = &obs_spec {
-            let (_, ok) = k.resolve(resolver)?;
-            profiles = profiles.observations(ok, val.numeric(resolver)?)?;
+        if let Some(obs) = &obs_spec {
+            let (keys, values, ids) = obs.resolve(resolver)?;
+            profiles = match ids {
+                Some(rows) => profiles.observations_with_rows(keys, values, rows)?,
+                None => profiles.observations(keys, values)?,
+            };
         }
         if let Some((k, cnt)) = &counts_spec {
             let (_, ck) = k.resolve(resolver)?;
@@ -3312,11 +3292,11 @@ fn read_violin_curves(
             let (_, mk) = k.resolve(resolver)?;
             profiles = profiles.means(mk, mean.numeric(resolver)?)?;
         }
-        if let Some((k, lo, hi)) = &extrema_spec {
+        if let Some((k, (lo, hi))) = &extrema_spec {
             let (_, ek) = k.resolve(resolver)?;
             profiles = profiles.extrema(ek, lo.numeric(resolver)?, hi.numeric(resolver)?)?;
         }
-        if let Some((k, prob, val)) = &quantiles_spec {
+        if let Some((k, (prob, val))) = &quantiles_spec {
             let (_, qk) = k.resolve(resolver)?;
             profiles = profiles.quantiles(qk, prob.numeric(resolver)?, val.numeric(resolver)?)?;
         }
@@ -3329,51 +3309,6 @@ fn read_violin_curves(
     }))
 }
 
-fn detach_derived_axis(col: &AxisValues) -> Result<AxisValues> {
-    use crate::data::DataSourceInfo;
-    let needs_detach = |proj: &crate::data::binding::VectorSource, src: &DataSourceInfo| {
-        !proj.is_identity() && src.generation().is_none()
-    };
-    Ok(match col {
-        AxisValues::Category(c) if needs_detach(c.vector_source(), c.get_source()) => {
-            AxisValues::Category(
-                c.clone()
-                    .with_source(DataSourceInfo::direct(vec![c.len()]))?,
-            )
-        }
-        AxisValues::Keys(k) if needs_detach(k.vector_source(), k.get_source()) => AxisValues::Keys(
-            k.clone()
-                .with_source(DataSourceInfo::direct(vec![k.len()]))?,
-        ),
-        AxisValues::Numeric(n) if needs_detach(n.vector_source(), n.get_source()) => {
-            AxisValues::Numeric(
-                n.clone()
-                    .with_source(DataSourceInfo::direct(vec![n.len()]))?,
-            )
-        }
-        AxisValues::Date(d) if needs_detach(d.vector_source(), d.get_source()) => {
-            AxisValues::Date(d.clone().into_direct_source())
-        }
-        AxisValues::Instant(t) if needs_detach(t.vector_source(), t.get_source()) => {
-            AxisValues::Instant(t.clone().into_direct_source())
-        }
-        AxisValues::Duration(d) if needs_detach(d.vector_source(), d.get_source()) => {
-            AxisValues::Duration(d.clone().into_direct_source())
-        }
-        other => other.clone(),
-    })
-}
-
-fn detach_derived_numeric(col: &crate::NumericValues) -> Result<crate::NumericValues> {
-    let src = col.get_source();
-    if !col.vector_source().is_identity() && src.generation().is_none() {
-        col.clone()
-            .with_source(crate::data::DataSourceInfo::direct(vec![col.len()]))
-    } else {
-        Ok(col.clone())
-    }
-}
-
 fn capture_profile_keys(
     keys: &crate::data::GroupKeys,
     prefix: &str,
@@ -3381,10 +3316,9 @@ fn capture_profile_keys(
     context: &mut Capture,
 ) -> Result<()> {
     use crate::data::{GroupDimension, GroupDimensionRef};
-    let pos = crate::input::Positions::new(detach_derived_axis(&keys.columns()[0])?);
+    let pos = crate::input::Positions::new(keys.columns()[0].clone());
     position::capture(&pos, prefix, fields, context)?;
     for (dim, col) in keys.dimensions().iter().zip(keys.columns()).skip(1) {
-        let col = detach_derived_axis(col)?;
         let field_name = match dim {
             GroupDimensionRef::Role(GroupDimension::Series) => "series",
             GroupDimensionRef::Role(GroupDimension::FacetRow) => "facet_row",
@@ -3409,7 +3343,7 @@ fn capture_profile_keys(
                 field_name,
                 context.category(cat, field_name, &format!("{prefix}.{field_name}"))?,
             );
-        } else if let AxisValues::Keys(rk) = &col {
+        } else if let AxisValues::Keys(rk) = col {
             let cat = rk.to_categories()?;
             fields.insert(
                 field_name,
@@ -3427,141 +3361,90 @@ fn capture_profile_keys(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "captures independent curve and auxiliary domains in one pass"
-)]
-fn capture_violin_curves(
+fn capture_density_profiles(
     profiles: &crate::plots::DensityProfiles,
     context: &mut Capture,
     path: &str,
 ) -> Result<Value> {
     let prefix = format!("{path}.input.curves");
     let mut outer = InlineTable::new();
-
-    let mut curves = InlineTable::new();
-    let curves_prefix = format!("{prefix}.curves");
-    capture_profile_keys(profiles.groups(), &curves_prefix, &mut curves, context)?;
-    curves.insert(
-        "coordinate",
-        context.numeric(
-            profiles.coordinate(),
-            "coordinate",
-            &format!("{curves_prefix}.coordinate"),
-        )?,
-    );
-    curves.insert(
-        "density",
-        context.numeric(
-            profiles.density(),
-            "density",
-            &format!("{curves_prefix}.density"),
-        )?,
-    );
-    outer.insert("curves", Value::InlineTable(curves));
-
-    if let Some(summary) = profiles.get_summaries() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.summaries");
-        capture_profile_keys(summary.groups(), &p, &mut sub, context)?;
-        for (name, col) in [
-            ("q1", summary.q1()),
-            ("median", summary.median()),
-            ("q3", summary.q3()),
-            ("low", summary.low()),
-            ("high", summary.high()),
-        ] {
-            sub.insert(name, context.numeric(col, name, &format!("{p}.{name}"))?);
-        }
-        if let Some(fences) = summary.get_fences() {
-            sub.insert(
-                "lower_fence",
-                context.numeric(fences.lower(), "lower_fence", &format!("{p}.lower_fence"))?,
-            );
-            sub.insert(
-                "upper_fence",
-                context.numeric(fences.upper(), "upper_fence", &format!("{p}.upper_fence"))?,
-            );
-        }
-        outer.insert("summaries", Value::InlineTable(sub));
-    }
-
-    for (name, obs) in [
-        ("observations", profiles.get_observations()),
-        (
-            "outliers",
-            profiles
-                .get_summaries()
-                .and_then(crate::plots::BoxSummary::get_outliers),
-        ),
-    ] {
-        let Some(obs) = obs else { continue };
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.{name}");
-        capture_profile_keys(obs.groups(), &p, &mut sub, context)?;
-        let obs_vals = detach_derived_numeric(obs.values())?;
-        sub.insert(
-            "value",
-            context.numeric(&obs_vals, "value", &format!("{p}.value"))?,
-        );
-        outer.insert(name, Value::InlineTable(sub));
-    }
-
-    if let Some(counts) = profiles.get_counts() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.counts");
-        capture_profile_keys(counts.groups(), &p, &mut sub, context)?;
-        sub.insert(
-            "count",
-            context.integer(counts.counts(), "count", &format!("{p}.count"))?,
-        );
-        outer.insert("counts", Value::InlineTable(sub));
-    }
-
+    let mut numeric_table = |name: &str,
+                             groups: &crate::data::GroupKeys,
+                             domains: &[crate::data::DataDomainInfo],
+                             columns: &[(&str, &crate::NumericValues)]|
+     -> Result<()> {
+        context.with_result_columns(!domains.is_empty(), |context| {
+            let mut sub = InlineTable::new();
+            let p = format!("{prefix}.{name}");
+            capture_profile_keys(groups, &p, &mut sub, context)?;
+            for &(field, values) in columns {
+                sub.insert(
+                    field,
+                    context.numeric(values, field, &format!("{p}.{field}"))?,
+                );
+            }
+            outer.insert(name, Value::InlineTable(sub));
+            Ok(())
+        })
+    };
+    numeric_table(
+        "curves",
+        profiles.groups(),
+        profiles.domains(),
+        &[
+            ("coordinate", profiles.coordinate()),
+            ("density", profiles.density()),
+        ],
+    )?;
     if let Some(means) = profiles.get_means() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.means");
-        capture_profile_keys(means.groups(), &p, &mut sub, context)?;
-        sub.insert(
-            "mean",
-            context.numeric(means.means(), "mean", &format!("{p}.mean"))?,
-        );
-        outer.insert("means", Value::InlineTable(sub));
+        numeric_table(
+            "means",
+            means.groups(),
+            means.domains(),
+            &[("mean", means.means())],
+        )?;
     }
-
     if let Some(extrema) = profiles.get_extrema() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.extrema");
-        capture_profile_keys(extrema.groups(), &p, &mut sub, context)?;
-        sub.insert(
-            "low",
-            context.numeric(extrema.low(), "low", &format!("{p}.low"))?,
-        );
-        sub.insert(
-            "high",
-            context.numeric(extrema.high(), "high", &format!("{p}.high"))?,
-        );
-        outer.insert("extrema", Value::InlineTable(sub));
+        numeric_table(
+            "extrema",
+            extrema.groups(),
+            extrema.domains(),
+            &[("low", extrema.low()), ("high", extrema.high())],
+        )?;
     }
-
     if let Some(quantiles) = profiles.get_quantiles() {
-        let mut sub = InlineTable::new();
-        let p = format!("{prefix}.quantiles");
-        capture_profile_keys(quantiles.groups(), &p, &mut sub, context)?;
-        sub.insert(
-            "probability",
-            context.numeric(
-                quantiles.probabilities(),
-                "probability",
-                &format!("{p}.probability"),
-            )?,
-        );
-        sub.insert(
-            "value",
-            context.numeric(quantiles.values(), "value", &format!("{p}.value"))?,
-        );
-        outer.insert("quantiles", Value::InlineTable(sub));
+        numeric_table(
+            "quantiles",
+            quantiles.groups(),
+            quantiles.domains(),
+            &[
+                ("probability", quantiles.probabilities()),
+                ("value", quantiles.values()),
+            ],
+        )?;
     }
-
+    if let Some(summary) = profiles.get_summaries() {
+        context.with_result_columns(!summary.domains().is_empty(), |context| {
+            capture_summary_columns(summary, context, &prefix, "summaries", &mut outer)
+        })?;
+    }
+    if let Some(obs) = profiles.get_observations() {
+        context.with_result_columns(!obs.domains().is_empty(), |context| {
+            capture_observations("observations", obs, &prefix, &mut outer, context)
+        })?;
+    }
+    if let Some(counts) = profiles.get_counts() {
+        context.with_result_columns(!counts.domains().is_empty(), |context| {
+            let mut sub = InlineTable::new();
+            let p = format!("{prefix}.counts");
+            capture_profile_keys(counts.groups(), &p, &mut sub, context)?;
+            sub.insert(
+                "count",
+                context.integer(counts.counts(), "count", &format!("{p}.count"))?,
+            );
+            outer.insert("counts", Value::InlineTable(sub));
+            Ok(())
+        })?;
+    }
     Ok(group_record("curves", outer))
 }

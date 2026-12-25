@@ -71912,6 +71912,9 @@
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
+                                "source_rows": {
+                                  "$ref": "#/$defs/DataReference"
+                                },
                                 "value": {
                                   "$ref": "#/$defs/VectorReference"
                                 }
@@ -71999,6 +72002,9 @@
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "source_rows": {
+                                  "$ref": "#/$defs/DataReference"
                                 },
                                 "value": {
                                   "$ref": "#/$defs/VectorReference"
@@ -72186,7 +72192,16 @@
                                 "lower_fence": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
+                                "mean": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
                                 "median": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_lower": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_upper": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
                                 "q1": {
@@ -74062,6 +74077,9 @@
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
+                                "source_rows": {
+                                  "$ref": "#/$defs/DataReference"
+                                },
                                 "value": {
                                   "$ref": "#/$defs/VectorReference"
                                 }
@@ -74149,6 +74167,9 @@
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "source_rows": {
+                                  "$ref": "#/$defs/DataReference"
                                 },
                                 "value": {
                                   "$ref": "#/$defs/VectorReference"
@@ -74336,7 +74357,16 @@
                                 "lower_fence": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
+                                "mean": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
                                 "median": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_lower": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_upper": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
                                 "q1": {

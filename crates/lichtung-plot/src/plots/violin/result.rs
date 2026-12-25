@@ -335,16 +335,11 @@ fn validate_auxiliary_keys(
     role: &str,
     unique: bool,
 ) -> Result<()> {
-    if aux_groups.dimensions().len() != curve_groups.dimensions().len() {
-        return Err(Error::Data(
-            format!(
-                "density profiles {role}: group dimensions ({}) do not match curve dimensions ({})",
-                aux_groups.dimensions().len(),
-                curve_groups.dimensions().len()
-            )
-            .into(),
-        ));
-    }
+    crate::plots::categorical_distribution::result::check_compatible_group_dimensions(
+        curve_groups.dimensions(),
+        aux_groups.dimensions(),
+        &format!("density profiles {role}"),
+    )?;
     let valid_keys: HashSet<&GroupKey> = curve_groups.keys().iter().collect();
     let mut seen = HashSet::new();
     for (row, key) in aux_groups.keys().iter().enumerate() {
@@ -462,8 +457,8 @@ impl DensityProfiles {
         })?))
     }
 
-    fn clone_data(&self) -> ProfileData {
-        ProfileData {
+    fn replacing(&self, removed: Option<&[DataDomainInfo]>) -> Result<ProfileData> {
+        Ok(ProfileData {
             groups: self.0.groups.clone(),
             coordinate: self.0.coordinate.clone(),
             density: self.0.density.clone(),
@@ -477,14 +472,14 @@ impl DensityProfiles {
             means: self.0.means.clone(),
             extrema: self.0.extrema.clone(),
             quantiles: self.0.quantiles.clone(),
-            domains: ResultDomains::default(),
-        }
+            domains: self.0.domains.excluding(removed.unwrap_or_default())?,
+        })
     }
 
     /// Attach or replace independent group box summaries.
     pub fn summaries(&self, summary: BoxSummary) -> Result<Self> {
         validate_auxiliary_keys(&self.0.groups, summary.groups(), "summaries", true)?;
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_summaries().map(BoxSummary::domains))?;
         data.summaries = Some(summary);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -493,7 +488,7 @@ impl DensityProfiles {
     pub fn observations(&self, keys: GroupKeys, values: NumericValues) -> Result<Self> {
         validate_auxiliary_keys(&self.0.groups, &keys, "observations", false)?;
         let obs = GroupedObservations::new(keys, values, None)?;
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_observations().map(GroupedObservations::domains))?;
         data.observations = Some(obs);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -507,7 +502,7 @@ impl DensityProfiles {
     ) -> Result<Self> {
         validate_auxiliary_keys(&self.0.groups, &keys, "observations", false)?;
         let obs = GroupedObservations::new(keys, values, Some(source_rows))?;
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_observations().map(GroupedObservations::domains))?;
         data.observations = Some(obs);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -546,7 +541,7 @@ impl DensityProfiles {
             counts,
             domains: ResultDomains::default(),
         })?);
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_counts().map(ProfileCounts::domains))?;
         data.counts = Some(counts);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -572,7 +567,7 @@ impl DensityProfiles {
             means,
             domains: ResultDomains::default(),
         })?);
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_means().map(ProfileMeans::domains))?;
         data.means = Some(means);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -612,7 +607,7 @@ impl DensityProfiles {
             high,
             domains: ResultDomains::default(),
         })?);
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_extrema().map(ProfileExtrema::domains))?;
         data.extrema = Some(extrema);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -663,7 +658,7 @@ impl DensityProfiles {
             values,
             domains: ResultDomains::default(),
         })?);
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_quantiles().map(ProfileQuantiles::domains))?;
         data.quantiles = Some(quantiles);
         Ok(Self(crate::data::source::source_arc(data)?))
     }

@@ -450,6 +450,24 @@ impl ResultDomains {
         Ok(&self.relations[self.index(domain)?])
     }
 
+    /// Preserve the identities and member relations of unchanged result
+    /// tables when one auxiliary table is replaced.
+    pub(crate) fn excluding(&self, removed: &[DataDomainInfo]) -> Result<Self> {
+        let mut retained = Self::default();
+        crate::data::source::reserve_source(&mut retained.infos, self.infos.len())?;
+        crate::data::source::reserve_source(&mut retained.relations, self.relations.len())?;
+        for (domain, relation) in self.infos.iter().zip(&self.relations) {
+            if !removed
+                .iter()
+                .any(|other| other.reference() == domain.reference())
+            {
+                retained.infos.push(domain.clone());
+                retained.relations.push(Arc::clone(relation));
+            }
+        }
+        Ok(retained)
+    }
+
     pub(crate) fn extend(&mut self, other: &Self) -> Result<()> {
         crate::data::source::reserve_source(&mut self.infos, other.infos.len())?;
         crate::data::source::reserve_source(&mut self.relations, other.relations.len())?;

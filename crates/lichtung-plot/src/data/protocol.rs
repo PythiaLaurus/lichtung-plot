@@ -76,6 +76,7 @@ pub(crate) enum DomainSlot {
     LetterValueOutliers,
     ProfileCurves,
     ProfileSummaries,
+    ProfileOutliers,
     ProfileObservations,
     ProfileCounts,
     ProfileMeans,
@@ -451,6 +452,13 @@ impl DataComponentInfo {
     /// Original scientific unit of this field, if supplied.
     pub fn unit(&self) -> Option<&crate::units::Unit> {
         self.unit.as_deref()
+    }
+
+    pub(super) fn group_column(path: Vec<ComponentPathPart>, values: &AxisValues) -> Self {
+        let mut info = Self::position(path, values);
+        info.value_type = DataValueType::Axis;
+        info.axis_type = payload_axis_type(&DataPayload::Axis(values.clone()));
+        info
     }
 
     pub(crate) fn position(path: Vec<ComponentPathPart>, values: &AxisValues) -> Self {

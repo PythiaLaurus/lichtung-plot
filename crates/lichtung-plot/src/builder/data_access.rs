@@ -2174,35 +2174,7 @@ impl<'a> RoleInventory<'a> {
     }
 
     fn box_summary(&mut self, summary: &crate::plots::BoxSummary) {
-        let mut columns = summary.groups().components().unwrap_or_default();
-        columns.push(numeric_field("q1", summary.q1()));
-        columns.push(numeric_field("median", summary.median()));
-        columns.push(numeric_field("q3", summary.q3()));
-        columns.push(numeric_field("low", summary.low()));
-        columns.push(numeric_field("high", summary.high()));
-        if let Some(means) = summary.get_means() {
-            columns.push(numeric_field("get_means", means));
-        }
-        if let Some(notches) = summary.get_notches() {
-            columns.push(DataComponentInfo::numeric(
-                vec!["get_notches".into(), "lower".into()],
-                notches.lower(),
-            ));
-            columns.push(DataComponentInfo::numeric(
-                vec!["get_notches".into(), "upper".into()],
-                notches.upper(),
-            ));
-        }
-        if let Some(fences) = summary.get_fences() {
-            columns.push(DataComponentInfo::numeric(
-                vec!["get_fences".into(), "lower".into()],
-                fences.lower(),
-            ));
-            columns.push(DataComponentInfo::numeric(
-                vec!["get_fences".into(), "upper".into()],
-                fences.upper(),
-            ));
-        }
+        let columns = summary_columns(summary, &[]);
         let mut summary_domain = self
             .domain(DomainSlot::BoxSummary, summary.groups().len(), columns)
             .with_source_rows(
@@ -2214,7 +2186,7 @@ impl<'a> RoleInventory<'a> {
         }
         let mut domains = vec![summary_domain];
         if let Some(outliers) = summary.get_outliers() {
-            let mut out_cols = outliers.groups().components().unwrap_or_default();
+            let mut out_cols = outliers.groups().components_at(&[]).collect::<Vec<_>>();
             out_cols.push(DataComponentInfo::numeric(
                 vec!["get_outliers".into(), "values".into()],
                 outliers.values(),
@@ -2241,7 +2213,7 @@ impl<'a> RoleInventory<'a> {
         let centers = summary.get_centers();
         let layers = summary.get_layers();
 
-        let mut center_cols = centers.groups().components().unwrap_or_default();
+        let mut center_cols = centers.groups().components_at(&[]).collect::<Vec<_>>();
         center_cols.push(DataComponentInfo::numeric(
             vec!["get_centers".into(), "median".into()],
             centers.median(),
@@ -2256,7 +2228,7 @@ impl<'a> RoleInventory<'a> {
             center_domain = center_domain.with_keys(&keys);
         }
 
-        let mut layer_cols = layers.groups().components().unwrap_or_default();
+        let mut layer_cols = layers.groups().components_at(&[]).collect::<Vec<_>>();
         layer_cols.push(DataComponentInfo::numeric(
             vec!["get_layers".into(), "lower".into()],
             layers.lower(),
@@ -2289,7 +2261,7 @@ impl<'a> RoleInventory<'a> {
 
         let mut domains = vec![center_domain, layer_domain];
         if let Some(outliers) = summary.get_outliers() {
-            let mut out_cols = outliers.groups().components().unwrap_or_default();
+            let mut out_cols = outliers.groups().components_at(&[]).collect::<Vec<_>>();
             out_cols.push(DataComponentInfo::numeric(
                 vec!["get_outliers".into(), "values".into()],
                 outliers.values(),
@@ -2312,107 +2284,96 @@ impl<'a> RoleInventory<'a> {
         );
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "emits the curve domain and all six optional auxiliary domains in one pass"
-    )]
     fn density_profiles(&mut self, profiles: &crate::plots::DensityProfiles) {
-        let mut curve_cols = profiles.groups().components().unwrap_or_default();
-        curve_cols.push(DataComponentInfo::numeric(
-            vec!["coordinate".into()],
-            profiles.coordinate(),
-        ));
-        curve_cols.push(DataComponentInfo::numeric(
-            vec!["density".into()],
-            profiles.density(),
-        ));
-        let curve_domain = self
-            .domain(
-                DomainSlot::ProfileCurves,
-                profiles.groups().len(),
-                curve_cols,
-            )
-            .with_source_rows(
-                self.description
-                    .and_then(crate::builder::PlotDescription::source_row_map),
-            );
-        let mut domains = vec![curve_domain];
+        use DomainSlot::{
+            ProfileCounts, ProfileCurves, ProfileExtrema, ProfileMeans, ProfileObservations,
+            ProfileOutliers, ProfileQuantiles, ProfileSummaries,
+        };
+        let mut columns: Vec<_> = profiles.groups().components_at(&[]).collect();
+        columns.push(numeric_field("coordinate", profiles.coordinate()));
+        columns.push(numeric_field("density", profiles.density()));
+        let curve = self
+            .domain(ProfileCurves, profiles.groups().len(), columns)
+            .with_source_rows(self.description.and_then(PlotDescription::source_row_map));
+        let mut domains = vec![curve];
         if let Some(summary) = profiles.get_summaries() {
-            let mut cols = summary.groups().components().unwrap_or_default();
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_summaries".into(), "q1".into()],
-                summary.q1(),
+            domains.push(self.domain(
+                ProfileSummaries,
+                summary.groups().len(),
+                summary_columns(summary, &["summaries"]),
             ));
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_summaries".into(), "median".into()],
-                summary.median(),
-            ));
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_summaries".into(), "q3".into()],
-                summary.q3(),
-            ));
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_summaries".into(), "low".into()],
-                summary.low(),
-            ));
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_summaries".into(), "high".into()],
-                summary.high(),
-            ));
-            domains.push(self.domain(DomainSlot::ProfileSummaries, summary.groups().len(), cols));
         }
-        if let Some(obs) = profiles.get_observations() {
-            let mut cols = obs.groups().components().unwrap_or_default();
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_observations".into(), "values".into()],
-                obs.values(),
-            ));
-            domains.push(
-                self.domain(DomainSlot::ProfileObservations, obs.values().len(), cols)
-                    .with_source_rows(obs.source_rows()),
-            );
+        for (slot, prefix, observations) in [
+            (
+                ProfileOutliers,
+                &["summaries", "outliers"][..],
+                profiles
+                    .get_summaries()
+                    .and_then(crate::plots::BoxSummary::get_outliers),
+            ),
+            (
+                ProfileObservations,
+                &["observations"][..],
+                profiles.get_observations(),
+            ),
+        ] {
+            if let Some(obs) = observations {
+                let mut fields: Vec<_> = obs.groups().components_at(prefix).collect();
+                let path = prefix
+                    .iter()
+                    .copied()
+                    .chain(["values"])
+                    .map(Into::into)
+                    .collect();
+                fields.push(DataComponentInfo::numeric(path, obs.values()));
+                domains.push(
+                    self.domain(slot, obs.values().len(), fields)
+                        .with_source_rows(obs.source_rows()),
+                );
+            }
         }
         if let Some(counts) = profiles.get_counts() {
-            let mut cols = counts.groups().components().unwrap_or_default();
-            if let Ok(c) = DataComponentInfo::scientific(
-                "counts",
-                &DataPayload::Integer(counts.counts().clone()),
-            ) {
-                cols.push(c);
-            }
-            domains.push(self.domain(DomainSlot::ProfileCounts, counts.groups().len(), cols));
-        }
-        if let Some(means) = profiles.get_means() {
-            let mut cols = means.groups().components().unwrap_or_default();
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_means".into(), "means".into()],
-                means.means(),
+            let mut cols: Vec<_> = counts.groups().components_at(&["counts"]).collect();
+            cols.push(DataComponentInfo::integer(
+                vec!["counts".into(), "counts".into()],
+                counts.counts(),
             ));
-            domains.push(self.domain(DomainSlot::ProfileMeans, means.groups().len(), cols));
+            domains.push(self.domain(ProfileCounts, counts.groups().len(), cols));
+        }
+        let mut append =
+            |slot, name: &str, groups: &data::GroupKeys, fields: &[(&str, &NumericValues)]| {
+                let mut cols: Vec<_> = groups.components_at(&[name]).collect();
+                cols.extend(fields.iter().map(|&(field, values)| {
+                    DataComponentInfo::numeric(vec![name.into(), field.into()], values)
+                }));
+                domains.push(self.domain(slot, groups.len(), cols));
+            };
+        if let Some(means) = profiles.get_means() {
+            append(
+                ProfileMeans,
+                "means",
+                means.groups(),
+                &[("means", means.means())],
+            );
         }
         if let Some(extrema) = profiles.get_extrema() {
-            let mut cols = extrema.groups().components().unwrap_or_default();
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_extrema".into(), "low".into()],
-                extrema.low(),
-            ));
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_extrema".into(), "high".into()],
-                extrema.high(),
-            ));
-            domains.push(self.domain(DomainSlot::ProfileExtrema, extrema.groups().len(), cols));
+            append(
+                ProfileExtrema,
+                "extrema",
+                extrema.groups(),
+                &[("low", extrema.low()), ("high", extrema.high())],
+            );
         }
         if let Some(quantiles) = profiles.get_quantiles() {
-            let mut cols = quantiles.groups().components().unwrap_or_default();
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_quantiles".into(), "probabilities".into()],
-                quantiles.probabilities(),
-            ));
-            cols.push(DataComponentInfo::numeric(
-                vec!["get_quantiles".into(), "values".into()],
-                quantiles.values(),
-            ));
-            domains.push(self.domain(DomainSlot::ProfileQuantiles, quantiles.groups().len(), cols));
+            append(
+                ProfileQuantiles,
+                "quantiles",
+                quantiles.groups(),
+                &[
+                    ("probabilities", quantiles.probabilities()),
+                    ("values", quantiles.values()),
+                ],
+            );
         }
         self.push(
             Role::Curves,
@@ -2497,6 +2458,41 @@ impl<'a> RoleInventory<'a> {
             vec![domain],
         );
     }
+}
+
+fn summary_columns(summary: &crate::plots::BoxSummary, prefix: &[&str]) -> Vec<DataComponentInfo> {
+    let mut columns: Vec<_> = summary.groups().components_at(prefix).collect();
+    let mut add = |parts: &[&str], values| {
+        let path = prefix
+            .iter()
+            .chain(parts)
+            .copied()
+            .map(Into::into)
+            .collect();
+        columns.push(DataComponentInfo::numeric(path, values));
+    };
+    for (field, values) in [
+        ("q1", summary.q1()),
+        ("median", summary.median()),
+        ("q3", summary.q3()),
+        ("low", summary.low()),
+        ("high", summary.high()),
+    ] {
+        add(&[field], values);
+    }
+    if let Some(means) = summary.get_means() {
+        add(&["means"], means);
+    }
+    for (field, bounds) in [
+        ("notches", summary.get_notches()),
+        ("fences", summary.get_fences()),
+    ] {
+        if let Some(bounds) = bounds {
+            add(&[field, "lower"], bounds.lower());
+            add(&[field, "upper"], bounds.upper());
+        }
+    }
+    columns
 }
 
 fn numeric_field(name: &str, values: &NumericValues) -> DataComponentInfo {

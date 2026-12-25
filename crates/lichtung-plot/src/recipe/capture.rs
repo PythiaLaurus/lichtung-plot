@@ -33,6 +33,7 @@ pub(crate) struct Capture {
     collection: Option<DataSourceInfo>,
     pub(super) constructor: Option<Vec<(String, crate::data::PanelColumn)>>,
     gather: Option<RowSelection>,
+    result_columns: bool,
     zoom_scope: Option<crate::data::InstanceId>,
     pub(crate) warnings: Vec<RecipeWarning>,
 }
@@ -285,6 +286,7 @@ impl Capture {
             collection: None,
             constructor: None,
             gather: None,
+            result_columns: false,
             zoom_scope: None,
             warnings: Vec::new(),
         }
@@ -298,6 +300,7 @@ impl Capture {
             collection: None,
             constructor: None,
             gather: None,
+            result_columns: false,
             zoom_scope: None,
             warnings: Vec::new(),
         }
@@ -511,6 +514,20 @@ impl Capture {
         .into()
     }
 
+    /// A frozen result has its own row domains. A key projected from a sample
+    /// may occur once per density node, so the original sample column cannot
+    /// serve as a binding for those nodes. Authored selectors remain intact.
+    pub(super) fn with_result_columns<T>(
+        &mut self,
+        frozen: bool,
+        capture: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let previous = std::mem::replace(&mut self.result_columns, frozen);
+        let result = capture(self);
+        self.result_columns = previous;
+        result
+    }
+
     pub(crate) fn finish_gather(&mut self) {
         self.gather = None;
     }
@@ -617,6 +634,16 @@ impl Capture {
                 field,
                 verbatim_label,
             ));
+        }
+        if self.result_columns && !projection.is_identity() {
+            return self.reference(
+                &DataSourceInfo::direct(vec![snapshot.len]),
+                vec![snapshot],
+                name,
+                role,
+                field,
+                verbatim_label,
+            );
         }
         if let Some(selection) = &mut self.gather {
             let source = snapshot.gathered_source(projection, selection, field)?;
