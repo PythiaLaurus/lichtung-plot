@@ -126,8 +126,8 @@ from lengths or a similar upstream plotting signature.
 | Density | value (samples) or x, density (curve) | Native sample density with built-in kernel, bandwidth and adjustment readback, or supplied `(x, density)` curves without re-estimation. |
 | Ecdf | samples | Native empirical CDF with optional mass weights; `normalization`, `complementary`, `tail` and `stat` configure the denominator, endpoint convention and vertical statistic, with `get_tail`, `get_complementary`, `get_stat` and `get_normalization` readback. |
 | Qq | value | Native sample/reference policies. |
-| PointInterval | category, estimate, lower, upper | Required supplied bounds; explicit status is separate. |
-| Line | x, y-or-ys | Native sorted numeric lines; band(lower, upper), independent PointLayer, and optional shared connection template between adjacent retained endpoints. |
+| PointInterval | category, estimate, lower, upper (or `levels` / `levels_columns` / `levels_long_from_data`) | Required supplied single bounds (`Bounds`) or multi-level `IntervalBands`; explicit status is separate. |
+| Line | x, y-or-ys | Native sorted numeric lines; `band(lower, upper)`, multi-level `band_levels` / `band_levels_columns` / `band_levels_arrays` / `band_levels_long`, independent PointLayer, and optional shared connection template between adjacent retained endpoints. |
 | Step | x, y | Ordered observation step series (`StepWhere::{Pre, Post, Mid}`, default `Post`) over numeric, temporal, or categorical x (`Mid` requires an interpolable x axis); markers default hidden. |
 | SummaryLine | x, value | Native grouped repeated-observation summary series reusing `Stat::summary` with `statistic`, single- or multi-level `interval`, case or exact frequency `weights`, `sampling_units`, `omit_null`, `output_unit`, and `stat_result`/`stat_result_group` readback. |
 | Trajectory | x, y, group | Constructor-owned group; explicit numeric-x/categorical-x constructors resolve ambiguous inputs. |

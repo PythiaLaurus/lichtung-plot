@@ -364,6 +364,22 @@ probability levels underneath narrower levels, preserve non-nested HDI bounds
 without clamping, and address individual level bands by `MemberKey::level`
 (qualified with the actual `GroupKey` when grouped).
 
+Supplied multi-level intervals use the native `IntervalBands` payload (`DataRole::Intervals`,
+`DataValueType::IntervalBands`), storing ordered unique dimensionless probability levels
+`[k]` strictly in `(0, 1]` and nullable `[k, n]` endpoint matrices `lower`/`upper` with an
+optional physical `Unit`. Absent `(level, observation)` cells remain null (`None`) and are
+never fabricated; half-missing cells, non-finite bounds, inverted bounds (`lower > upper`),
+duplicate levels, out-of-range levels, shape mismatches, and unit conflicts are rejected
+with level and observation diagnostics. Non-nested supplied bounds are preserved without
+clamping and drawn widest-level underneath, narrowest-level on top. `Plot<kind::Line>::band_levels`
+sorts points in predictor order and splits each level into contiguous runs so sorting,
+missing level cells, and axis/break clipping never bridge across gaps; `band_levels` rejects
+conflicting with a single `band(Bounds)` on the same line. `Plot::point_interval_levels`
+renders supplied multi-level intervals alongside the single-bound `Plot::point_interval`,
+emits one center `SummaryField` domain plus one `IntervalField` domain without duplicating
+centers, scales stroke weight across levels, and tags each level mark with `MemberKey::level`
+(qualified with `GroupKey` on grouped `Line`) for independent editing, picking, and freezing.
+
 Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x
 conditions may be numeric or categorical. LinePath takes quantitative x/y, optionally

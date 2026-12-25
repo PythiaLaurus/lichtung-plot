@@ -362,6 +362,26 @@ plot = summary_line(
 )
 ```
 
+对于已预先计算好的多级区间（不重估中心），可使用
+`IntervalBands(levels, lower, upper, unit=...)` 构造 `[k]` 个 `(0, 1]` 唯一概率层级与
+`[k, n]` 可空上下界矩阵（`None` 表示该处缺级，排序与裁切均不跨断口）。通过
+`line(x=..., y=...).band_levels(bands)`（或 `band_levels(levels=..., lower=..., upper=...)`）
+挂接到折线，或传入 `point_interval(category=..., estimate=..., intervals=bands)` 与
+`point_interval_levels(...)`。宽级绘制在下、窄级在上，非嵌套边界原样保留，可通过
+`DataRole.INTERVALS` 读回原量，并用 `MemberKey.level(...)` 独立编辑与拾取各级：
+
+```python
+from lichtung_plot import IntervalBands, line, point_interval_levels
+
+bands = IntervalBands(
+    [0.5, 0.95],
+    [[1.5, 2.4, 3.2], [1.0, 1.8, 2.5]],
+    [[2.5, 3.6, 4.8], [3.0, 4.2, 5.5]],
+)
+p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
+p_est = point_interval_levels(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
+```
+
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、
 `Violin` 和 `Raincloud`。调用 `significance_attached` 或
