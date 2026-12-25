@@ -1340,7 +1340,7 @@ impl PlotInput {
                     if let AxisValues::Numeric(val) = times {
                         convert(val, source, target, relation)?;
                     }
-                    if let crate::input::events::EventLayout::Sets { sets } = layout {
+                    if let crate::input::events::EventLayout::Sets { sets, .. } = layout {
                         let sets_mut = std::sync::Arc::make_mut(sets);
                         for set in sets_mut.iter_mut() {
                             if let AxisValues::Numeric(val) = &mut set.times {

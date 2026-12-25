@@ -24,8 +24,15 @@ pub(crate) struct EventSet {
 /// or independent ragged keyed lanes (which may be empty).
 #[derive(Debug, Clone)]
 pub(crate) enum EventLayout {
-    Rows { lanes: Option<CategoryValues> },
-    Sets { sets: Arc<[EventSet]> },
+    Rows {
+        lanes: Option<CategoryValues>,
+    },
+    Sets {
+        sets: Arc<[EventSet]>,
+        /// Internal category-key table of length `k` retaining exact `RawKey` identities
+        /// for categorical lane-axis resolution; never exposed as a synthetic `DataRole::Lane`.
+        lane_keys: CategoryValues,
+    },
 }
 
 impl EventLayout {
@@ -36,20 +43,20 @@ impl EventLayout {
                 let mut seen = HashSet::new();
                 for row in 0..lanes.len() {
                     crate::operation::check()?;
-                    let key = lanes.get(row).ok_or_else(|| {
+                    let key = lanes.get(row).flatten().ok_or_else(|| {
                         Error::Data(format!("eventplot lane contains null at row {row}").into())
                     })?;
                     seen.insert(key);
                 }
                 Ok(seen.len())
             }
-            Self::Sets { sets } => Ok(sets.len()),
+            Self::Sets { sets, .. } => Ok(sets.len()),
         }
     }
 
     pub(crate) fn sets(&self) -> Option<&[EventSet]> {
         match self {
-            Self::Sets { sets } => Some(sets),
+            Self::Sets { sets, .. } => Some(sets),
             Self::Rows { .. } => None,
         }
     }
@@ -58,6 +65,13 @@ impl EventLayout {
         match self {
             Self::Rows { lanes } => lanes.as_ref(),
             Self::Sets { .. } => None,
+        }
+    }
+
+    pub(crate) fn categorical_lane_values(&self) -> Option<&CategoryValues> {
+        match self {
+            Self::Rows { lanes } => lanes.as_ref(),
+            Self::Sets { lane_keys, .. } => Some(lane_keys),
         }
     }
 }
@@ -282,11 +296,14 @@ impl PlotInput {
                 ));
             }
         }
+        let lane_keys =
+            RawKeyValues::new("lane", parts.iter().map(|s| s.key.clone()))?.to_categories()?;
         let times = join_event_times(parts.iter().map(|s| (&s.key, &s.times)))?;
         Ok(Self::Eventplot {
             times,
             layout: EventLayout::Sets {
                 sets: Arc::from(parts),
+                lane_keys,
             },
             line_offsets: None,
             line_lengths: None,
@@ -342,7 +359,7 @@ impl EventSources {
                     groups: vec![(0, domains)],
                 }))
             }
-            EventLayout::Sets { sets } => {
+            EventLayout::Sets { sets, .. } => {
                 let mut time_by_key: HashMap<Option<RawKey>, DataDomainInfo> = HashMap::new();
                 for input in inputs
                     .iter()

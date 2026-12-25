@@ -1411,7 +1411,7 @@ impl<'a> RoleInventory<'a> {
                             self.category(Role::Lane, lanes);
                         }
                     }
-                    crate::input::events::EventLayout::Sets { sets } => {
+                    crate::input::events::EventLayout::Sets { sets, .. } => {
                         if self.for_panel {
                             self.axis(Role::Time, times);
                         } else {

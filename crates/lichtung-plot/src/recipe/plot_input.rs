@@ -1934,7 +1934,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 }
                 Ok(group_record("events", fields))
             }
-            crate::input::events::EventLayout::Sets { sets } => {
+            crate::input::events::EventLayout::Sets { sets, .. } => {
                 let mut lanes = toml_edit::Array::new();
                 for (i, set) in sets.iter().enumerate() {
                     crate::recipe::capture::check_portable_key(&set.key)?;

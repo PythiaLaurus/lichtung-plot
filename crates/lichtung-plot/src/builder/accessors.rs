@@ -1549,6 +1549,27 @@ impl PlotDescription {
         }
     }
 
+    fn eventplot_axis_column(&self, x_axis: bool) -> Option<DataColumn<'_>> {
+        let PlotInput::Eventplot {
+            times,
+            layout,
+            line_offsets,
+            orientation,
+            ..
+        } = self.payload.input.as_ref()
+        else {
+            return None;
+        };
+        let is_time_axis = x_axis == (*orientation == crate::coordinates::Orientation::Horizontal);
+        if is_time_axis {
+            Self::axis_column(times)
+        } else if line_offsets.is_none() {
+            layout.categorical_lane_values().map(DataColumn::Category)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn automatic_axis_category_values(
         &self,
         kind: PlotKind,
@@ -1579,8 +1600,8 @@ impl PlotDescription {
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
                 | PlotKind::Stem
-                | PlotKind::Rugplot
-                | PlotKind::Eventplot => self.x_data_column(),
+                | PlotKind::Rugplot => self.x_data_column(),
+                PlotKind::Eventplot => self.eventplot_axis_column(true),
                 PlotKind::Violin => {
                     if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
                         None
@@ -1598,8 +1619,8 @@ impl PlotDescription {
                 | PlotKind::Beeswarm
                 | PlotKind::Heatmap
                 | PlotKind::Stem
-                | PlotKind::Rugplot
-                | PlotKind::Eventplot => self.y_data_column(),
+                | PlotKind::Rugplot => self.y_data_column(),
+                PlotKind::Eventplot => self.eventplot_axis_column(false),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedHorizontalBar
