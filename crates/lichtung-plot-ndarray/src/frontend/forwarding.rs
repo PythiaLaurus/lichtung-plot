@@ -2441,6 +2441,51 @@ impl PlotAdapter<'_, kind::Boxplot> {
     }
 }
 
+impl PlotAdapter<'_, kind::Boxenplot> {
+    /// Select the sample letter-value depth rule for sampled boxenplots.
+    pub fn k_depth(mut self, k_depth: crate::plots::KDepth) -> crate::Result<Self> {
+        self.plot = self.plot.k_depth(k_depth)?;
+        Ok(self)
+    }
+    /// Inspect the effective sample letter-value depth rule.
+    #[must_use]
+    pub fn get_k_depth(&self) -> crate::plots::KDepth {
+        self.plot.get_k_depth()
+    }
+    /// Select the nested box width scaling rule.
+    #[must_use]
+    pub fn width_method(mut self, method: crate::plots::BoxenWidthMethod) -> Self {
+        self.plot = self.plot.width_method(method);
+        self
+    }
+    /// Inspect the active nested box width scaling rule.
+    #[must_use]
+    pub fn get_width_method(&self) -> crate::plots::BoxenWidthMethod {
+        self.plot.get_width_method()
+    }
+    /// Show or hide outlier markers outside the outermost letter-value layer.
+    #[must_use]
+    pub fn show_fliers(mut self, show: bool) -> Self {
+        self.plot = self.plot.show_fliers(show);
+        self
+    }
+    /// Inspect whether outlier markers are displayed.
+    #[must_use]
+    pub fn get_show_fliers(&self) -> bool {
+        self.plot.get_show_fliers()
+    }
+    /// Borrow the caller-supplied letter values when constructed via `Boxenplot::summary`.
+    #[must_use]
+    pub fn get_summary(&self) -> Option<&crate::plots::LetterValues> {
+        self.plot.get_summary()
+    }
+    /// Replace the caller-supplied letter values on a supplied-summary boxenplot.
+    pub fn with_summary(mut self, summary: crate::plots::LetterValues) -> crate::Result<Self> {
+        self.plot = self.plot.with_summary(summary)?;
+        Ok(self)
+    }
+}
+
 impl PlotAdapter<'_, kind::Violin> {
     /// Select whether violins are painted mirrored, on one center-spined half, or split across series.
     #[must_use]

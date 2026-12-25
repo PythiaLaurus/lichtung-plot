@@ -600,6 +600,90 @@ impl<'source> PlotAdapter<'source, kind::Boxplot> {
     }
 }
 
+impl PlotAdapter<'_, kind::Boxenplot> {
+    /// Construct a boxenplot from caller-supplied or reused [`crate::plots::LetterValues`].
+    #[must_use]
+    pub fn summary(summary: crate::plots::LetterValues) -> Self {
+        Self::bound(Plot::boxenplot_summary(summary), None, None, None)
+    }
+
+    /// Construct a boxenplot from independent center and layer domains.
+    pub fn summary_layers(
+        center_keys: crate::data::GroupKeys,
+        median: impl NumericInput,
+        layer_keys: crate::data::GroupKeys,
+        levels: Vec<crate::plots::LetterLevel>,
+        lower: impl NumericInput,
+        upper: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(None);
+        let med = capture.bind(median, 1, |input, s| input.bind_numeric(s, "median"))?;
+        let lo = capture.bind(lower, 1, |input, s| input.bind_numeric(s, "lower"))?;
+        let hi = capture.bind(upper, 1, |input, s| input.bind_numeric(s, "upper"))?;
+        let summary =
+            crate::plots::LetterValues::from_layers(center_keys, med, layer_keys, levels, lo, hi)?;
+        Ok(Self::bound(
+            Plot::boxenplot_summary(summary),
+            None,
+            None,
+            capture.reference(),
+        ))
+    }
+
+    /// Attach or replace independent outlier observations from an auxiliary source.
+    pub fn outliers_from_data(
+        mut self,
+        source: impl ArraySource,
+        category: impl AxisInput,
+        value: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        source.validate()?;
+        let capture = Capture::new(Some(&source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let updated = self
+            .plot
+            .get_summary()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "boxenplot: outliers_from_data requires a supplied-summary boxenplot".into(),
+                )
+            })?
+            .outliers(keys, val)?;
+        self.plot = self.plot.with_summary(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent outlier observations (with series) from an auxiliary source.
+    pub fn outliers_with_series_from_data(
+        mut self,
+        source: impl ArraySource,
+        category: impl AxisInput,
+        series: impl CategoryInput,
+        value: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        source.validate()?;
+        let capture = Capture::new(Some(&source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let ser = capture.bind(series, 1, |input, s| input.bind_category(s, "series"))?;
+        let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
+        let keys = violin_group_keys(cat, Some(ser))?;
+        let updated = self
+            .plot
+            .get_summary()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "boxenplot: outliers_with_series_from_data requires a supplied-summary boxenplot"
+                        .into(),
+                )
+            })?
+            .outliers(keys, val)?;
+        self.plot = self.plot.with_summary(updated)?;
+        Ok(self)
+    }
+}
+
 impl<'source> PlotAdapter<'source, kind::Violin> {
     /// Construct a violin plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
     #[must_use]

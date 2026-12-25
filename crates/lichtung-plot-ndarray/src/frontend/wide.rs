@@ -484,6 +484,7 @@ macro_rules! distribution_family {
     };
 }
 distribution_family!(Boxplot, Plot::boxplot);
+distribution_family!(Boxenplot, Plot::boxenplot);
 distribution_family!(Violin, Plot::violin);
 distribution_family!(Raincloud, |category, values| Plot::raincloud(
     RaincloudInput::samples(category, values)
