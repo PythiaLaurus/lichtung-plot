@@ -1386,3 +1386,45 @@ KDE or fabricating samples. Independent auxiliary domains (`summaries`,
 rebound separately; requesting a mark or `count` normalization without its real
 domain fails cleanly. `normalization("area" | "count")` compares profiles across
 `profile_scope` (`"panel"` by default, or `"group"`, `"plot"`, or `by=[...]`).
+
+### Boxplot Quartiles, Whiskers, Notches, Means And Supplied Summaries
+
+`Plot::boxplot` and `boxplot(...)` keep Type-7 linear quartiles (`linear`),
+observed `1.5 * IQR` whiskers (`iqr`), hidden means, no notches, and uniform
+fliers (`all`) by default. Sampled boxplots can additionally select
+`quartile_method("plotly_linear" | "inclusive" | "exclusive")`,
+`whiskers("theoretical_fences" | ("iqr", k) | ("percentiles", lo, hi))`,
+`auto_range(True)` for zero-IQR groups, `notch("asymptotic")` or
+`notch("bootstrap", resamples=..., seed=...)`, `show_means(True)` with
+`mean_style("point" | "line")`, and `show_fliers(False)` or
+`fliers("classified")` (distinguishing ordinary outliers strictly outside the
+inner fence from far outliers reaching `3 * IQR`).
+
+```python
+from lichtung_plot import boxplot
+from lichtung_plot.plots import BoxSummary
+
+sampled = (
+    boxplot(category=["A"] * 5, value=[0., 1., 2., 3., 100.])
+    .quartile_method("exclusive")
+    .whiskers("theoretical_fences")
+    .notch("asymptotic")
+    .show_means(True)
+    .fliers("classified")
+)
+
+summary = (
+    BoxSummary(["A"], [1.0], [2.0], [3.0], [0.0], [3.0])
+    .fences([-2.0], [6.0])
+    .means([2.2])
+    .notches([1.3], [2.7])
+    .outliers(["A"], [100.0])
+)
+supplied = boxplot(summary=summary).show_means(True).fliers("classified")
+```
+
+Supplied `BoxSummary` preserves original keys, actual `low`/`high` whisker
+endpoints, and independent `fences`, `means`, `notches`, and `outliers` without
+estimating from samples. Unclamped notches extending beyond `[q1, q3]` are
+retained as supplied; requesting means, notches, classified fliers, or raw
+overlays without their real domain fails with a role-specific error.

@@ -3911,7 +3911,53 @@ contributions, ends include the current contribution. Their ordered prefix
 relations share the original immutable member storage.
 
 Boxplot results retain the actual quartiles, whisker endpoints, theoretical
-fences and independently identified outlier observations. Violin profiles
+fences, optional group means and median notch bounds, and independently
+identified outlier observations (including far outliers reaching `Q1 - 3*IQR`
+or `Q3 + 3*IQR`).
+
+### Boxplot Quartiles, Whiskers, Notches, Means, Fliers And Supplied Summaries
+
+Sampled `Plot::boxplot` and supplied `Plot::boxplot_summary(BoxSummary)` share
+one prepared group, summary, and rendering contract while keeping sample
+estimation strictly separated from caller-supplied values:
+
+- **Quartile methods (`QuartileMethod`)**: `linear` (default, Type-7 rank
+  `(n - 1) * p`), `plotly_linear` (Plotly `Lib.interp` rank `n * p - 0.5`
+  clamped to `[0, n - 1]`), `inclusive` (odd `n` includes the median in both
+  halves; even `n` uses full-sample `Lib.interp`), and `exclusive` (odd `n`
+  excludes the median from both halves; even `n` uses full-sample `Lib.interp`).
+- **Whiskers (`BoxWhiskers`) and `auto_range`**: `iqr(factor)` (default `1.5`)
+  places whiskers at the most extreme observations within
+  `[Q1 - factor * IQR, Q3 + factor * IQR]` (extending to `[min, max]` with no
+  fliers when `auto_range(true)` is enabled and `IQR == 0`);
+  `theoretical_fences(factor)` places whiskers directly at the theoretical
+  fences; `percentiles(lower, upper)` places whiskers at the requested sample
+  percentiles clamped to `[Q1, Q3]`. Changing the quartile method never
+  implicitly switches between observed whiskers and theoretical fences.
+- **Notches (`BoxNotch`)**: `none` (default for sampled), `asymptotic`
+  (`median ± 1.57 * IQR / sqrt(n)`), `bootstrap { resamples, seed }` (explicit
+  seed combined with each group's original keys, 95% percentile CI of bootstrap
+  medians), and `supplied` (draws `BoxSummary::get_notches()`). Notch bounds
+  extending beyond `[Q1, Q3]` are never clamped to quartiles.
+- **Independent means and fliers (`show_means`, `BoxMeanStyle`, `show_fliers`,
+  `BoxFliers`)**: `show_means` renders an independent point (`point`) or dashed
+  line (`line`) at the group mean without inferring means from five-number
+  summaries. `show_fliers` and `fliers` (`all`, `classified`, `none`) control
+  outlier display independently of `raw_overlay`. Under `classified`, ordinary
+  outliers strictly outside the inner fence (values equal to the inner fence
+  are not outliers) are distinguished from far outliers reaching `Q1 - 3*IQR`
+  or `Q3 + 3*IQR`.
+- **Supplied `BoxSummary`**: `BoxSummary::new` / `BoxSummary::from_groups`
+  retains original `GroupKeys` and supplied `q1`, `median`, `q3`, `low`, `high`
+  (actual whisker endpoints, never replaced by theoretical fences) plus
+  optional `.means(...)`, `.notches(lower, upper)`, `.fences(lower, upper)`,
+  and independent `.outliers(keys, values)`. Supplied summaries never estimate
+  quartiles, whiskers, means, notches, or outliers; requesting `show_means`,
+  `notch(Asymptotic | Bootstrap | Supplied)`, `fliers(Classified)`, or
+  `raw_overlay` without the required real domain fails with a role-specific
+  error.
+
+Violin profiles
 retain the evaluated Gaussian density and bandwidth, including the unmodified
 support endpoints. Closing the painted profile at zero and normalizing by the
 actual display maximum do not change scientific density values. On Cartesian
