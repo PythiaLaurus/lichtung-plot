@@ -27,6 +27,7 @@ use super::{
 
 mod cf_time;
 mod collection;
+mod function;
 pub(crate) mod position;
 mod stackplot;
 use position::Position;
@@ -369,6 +370,15 @@ pub(crate) fn read(
                 Ok(PlotInput::line_indexed(y.numeric(resolver)?))
             }))
         }
+        (PlotKind::Line, "function") => function::read_line(
+            item,
+            &allowed,
+            &prefix,
+            &domain,
+            fallback,
+            requirements,
+            axes,
+        ),
         (PlotKind::Line | PlotKind::Trajectory, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -571,6 +581,15 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::LinePath, "function") => function::read_line_path(
+            item,
+            &allowed,
+            &prefix,
+            &domain,
+            fallback,
+            requirements,
+            axes,
+        ),
         (PlotKind::Stem, "records") => {
             let mut group = group!()?;
             let pos_type: String =
@@ -2110,6 +2129,8 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             }
         },
         PlotInput::Table(data) => super::table::capture_input(data, context, path),
+        PlotInput::LineFunction(input) => function::capture_line(input, context, path),
+        PlotInput::LinePathFunction(input) => function::capture_line_path(input, context, path),
         PlotInput::Drawing => Ok(group_record("blank", fields)),
     }
 }
