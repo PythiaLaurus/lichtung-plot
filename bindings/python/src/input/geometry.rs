@@ -522,6 +522,17 @@ pub(crate) fn owned_raincloud(
     ))
 }
 
+pub(crate) fn owned_boxplot_summary(summary: &core::plots::BoxSummary) -> Prepared<kind::Boxplot> {
+    families::finish(
+        Config {
+            native: Plot::boxplot_summary(summary.clone()),
+            origin: Origin::Core,
+        },
+        InputRoots::default(),
+        Vec::new(),
+    )
+}
+
 pub(crate) fn owned_violin_curves(
     profiles: &core::plots::DensityProfiles,
 ) -> Prepared<kind::Violin> {

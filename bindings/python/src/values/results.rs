@@ -260,6 +260,33 @@ grouped_result!(PyBoxSummary,
         Ok(Self { native })
     }
 
+    #[staticmethod]
+    #[pyo3(signature = (category, q1, median, q3, low, high, *, series=None))]
+    fn new(
+        category: &Bound<'_, PyAny>,
+        q1: &Bound<'_, PyAny>,
+        median: &Bound<'_, PyAny>,
+        q3: &Bound<'_, PyAny>,
+        low: &Bound<'_, PyAny>,
+        high: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::py_new(category, q1, median, q3, low, high, series)
+    }
+
+    fn means(&self, means: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let m = py_profile_numeric(means, "means")?;
+        let native = self.native.means(m).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    fn notches(&self, lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let lo = py_profile_numeric(lower, "lower")?;
+        let hi = py_profile_numeric(upper, "upper")?;
+        let native = self.native.notches(lo, hi).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
     fn fences(&self, lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>) -> PyResult<Self> {
         let lo = py_profile_numeric(lower, "lower")?;
         let hi = py_profile_numeric(upper, "upper")?;
@@ -280,6 +307,20 @@ grouped_result!(PyBoxSummary,
         Ok(Self { native })
     }
 
+    fn get_means(&self) -> Option<PyNumericValues> {
+        self.native
+            .get_means()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+
+    fn get_notches(&self) -> Option<PyBounds> {
+        self.native
+            .get_notches()
+            .cloned()
+            .map(|native| PyBounds { native })
+    }
+
     fn get_fences(&self) -> Option<PyBounds> {
         self.native
             .get_fences()
@@ -290,6 +331,13 @@ grouped_result!(PyBoxSummary,
     fn get_outliers(&self) -> Option<PyGroupedObservations> {
         self.native
             .get_outliers()
+            .cloned()
+            .map(|native| PyGroupedObservations { native })
+    }
+
+    fn get_far_outliers(&self) -> Option<PyGroupedObservations> {
+        self.native
+            .get_far_outliers()
             .cloned()
             .map(|native| PyGroupedObservations { native })
     }

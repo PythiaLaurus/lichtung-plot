@@ -1645,6 +1645,22 @@ owner_api! {
             series: Option<&Bound<'_, PyAny>>, by_column_name: bool,
             numeric_only: bool, unset: &Bound<'_, PyAny>,
         ) => Boxplot, BoxplotArgs { category, value, series, by_column_name, numeric_only, unset };
+        #[expect(clippy::too_many_arguments, reason = "flat BoxSummary column bindings mirror BoxSummary fields")]
+        #[pyo3(signature = (data=None, *, category, q1, median, q3, low, high,
+            series=None, mean=None, notch_lower=None, notch_upper=None,
+            lower_fence=None, upper_fence=None))]
+        fn boxplot_summary_data(
+            category: &Bound<'_, PyAny>,
+            q1: &Bound<'_, PyAny>, median: &Bound<'_, PyAny>, q3: &Bound<'_, PyAny>,
+            low: &Bound<'_, PyAny>, high: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>,
+            mean: Option<&Bound<'_, PyAny>>,
+            notch_lower: Option<&Bound<'_, PyAny>>, notch_upper: Option<&Bound<'_, PyAny>>,
+            lower_fence: Option<&Bound<'_, PyAny>>, upper_fence: Option<&Bound<'_, PyAny>>,
+        ) => Boxplot, BoxplotSummaryArgs {
+            category, q1, median, q3, low, high, series, mean,
+            notch_lower, notch_upper, lower_fence, upper_fence
+        };
         #[pyo3(signature = (data=None, *, category, value, series=None,
             by_column_name=false, numeric_only=false, unset))]
         fn violin(
@@ -5315,6 +5331,287 @@ owner_api! {
         };
         let roots = callbacks::clone_live_roots(py, self.roots.for_slot(&CallbackSlot::Position))?;
         Ok(declared.cloned().map(|v| crate::values::moves::PyPosition(v, roots)))
+    }
+
+    #[staticmethod]
+    fn boxplot_summary(summary: &crate::values::results::PyBoxSummary) -> Self {
+        let prepared = crate::input::owned_boxplot_summary(&summary.native);
+        Self::from_initial(prepared, NativePlot::Boxplot, None)
+    }
+
+    fn boxplot_quartile_method(slf: &Bound<'_, Self>, method: &str) -> PyResult<()> {
+        let parsed = lichtung_plot::plots::QuartileMethod::from_name(method).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "unknown quartile_method {method:?}; expected 'linear', 'plotly_linear', 'inclusive', or 'exclusive'"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Boxplot], plot => plot.quartile_method(parsed))
+        })
+    }
+
+    fn get_boxplot_quartile_method(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "quartile_method requires a Boxplot plot",
+            ));
+        };
+        Ok(config.native.get_quartile_method().as_str())
+    }
+
+    #[pyo3(signature = (whiskers, *, factor=None, lower=None, upper=None))]
+    fn boxplot_whiskers(
+        slf: &Bound<'_, Self>,
+        whiskers: &Bound<'_, PyAny>,
+        factor: Option<f64>,
+        lower: Option<f64>,
+        upper: Option<f64>,
+    ) -> PyResult<()> {
+        use lichtung_plot::plots::BoxWhiskers;
+        let parsed = if let Ok(name) = whiskers.extract::<String>() {
+            match name.as_str() {
+                "iqr" => {
+                    if lower.is_some() || upper.is_some() {
+                        return Err(PyValueError::new_err(
+                            "lower/upper are only valid with whiskers='percentiles'",
+                        ));
+                    }
+                    BoxWhiskers::iqr(factor.unwrap_or(1.5)).map_err(crate::native_error)?
+                }
+                "theoretical_fences" => {
+                    if lower.is_some() || upper.is_some() {
+                        return Err(PyValueError::new_err(
+                            "lower/upper are only valid with whiskers='percentiles'",
+                        ));
+                    }
+                    BoxWhiskers::theoretical_fences_scale(factor.unwrap_or(1.5))
+                        .map_err(crate::native_error)?
+                }
+                "percentiles" => {
+                    if factor.is_some() {
+                        return Err(PyValueError::new_err(
+                            "factor is not valid with whiskers='percentiles'",
+                        ));
+                    }
+                    let lo = lower.ok_or_else(|| {
+                        PyValueError::new_err("whiskers='percentiles' requires lower and upper")
+                    })?;
+                    let hi = upper.ok_or_else(|| {
+                        PyValueError::new_err("whiskers='percentiles' requires lower and upper")
+                    })?;
+                    BoxWhiskers::percentiles(lo, hi).map_err(crate::native_error)?
+                }
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "unknown whiskers {other:?}; expected 'iqr', 'theoretical_fences', or 'percentiles'"
+                    )));
+                }
+            }
+        } else if let Ok((kind, f)) = whiskers.extract::<(String, f64)>() {
+            match kind.as_str() {
+                "iqr" => BoxWhiskers::iqr(f).map_err(crate::native_error)?,
+                "theoretical_fences" => {
+                    BoxWhiskers::theoretical_fences_scale(f).map_err(crate::native_error)?
+                }
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "unknown whiskers tuple kind {other:?}"
+                    )));
+                }
+            }
+        } else if let Ok((kind, lo, hi)) = whiskers.extract::<(String, f64, f64)>() {
+            if kind == "percentiles" {
+                BoxWhiskers::percentiles(lo, hi).map_err(crate::native_error)?
+            } else {
+                return Err(PyValueError::new_err(format!(
+                    "3-tuple whiskers requires kind 'percentiles', got {kind:?}"
+                )));
+            }
+        } else {
+            return Err(PyTypeError::new_err(
+                "whiskers must be 'iqr', 'theoretical_fences', 'percentiles', ('iqr', factor), ('theoretical_fences', factor), or ('percentiles', lower, upper)",
+            ));
+        };
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Boxplot], plot => plot.whiskers(parsed))
+        })
+    }
+
+    fn get_boxplot_whiskers(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use lichtung_plot::plots::BoxWhiskers;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("whiskers requires a Boxplot plot"));
+        };
+        match config.native.get_whiskers() {
+            BoxWhiskers::Iqr(f) if (f - 1.5).abs() == 0.0 => Ok("iqr".into_pyobject(py)?.into_any().unbind()),
+            BoxWhiskers::Iqr(f) => {
+                let d = pyo3::types::PyDict::new(py);
+                d.set_item("kind", "iqr")?;
+                d.set_item("factor", f)?;
+                Ok(d.into_any().unbind())
+            }
+            BoxWhiskers::TheoreticalFences(f) if (f - 1.5).abs() == 0.0 => {
+                Ok("theoretical_fences".into_pyobject(py)?.into_any().unbind())
+            }
+            BoxWhiskers::TheoreticalFences(f) => {
+                let d = pyo3::types::PyDict::new(py);
+                d.set_item("kind", "theoretical_fences")?;
+                d.set_item("factor", f)?;
+                Ok(d.into_any().unbind())
+            }
+            BoxWhiskers::Percentiles(lo, hi) => {
+                let d = pyo3::types::PyDict::new(py);
+                d.set_item("kind", "percentiles")?;
+                d.set_item("lower", lo)?;
+                d.set_item("upper", hi)?;
+                Ok(d.into_any().unbind())
+            }
+        }
+    }
+
+    fn boxplot_auto_range(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Boxplot], plot => plot.auto_range(enabled))
+        })
+    }
+
+    fn get_boxplot_auto_range(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("auto_range requires a Boxplot plot"));
+        };
+        Ok(config.native.get_auto_range())
+    }
+
+    #[pyo3(signature = (notch, *, resamples=1000, seed=None))]
+    fn boxplot_notch(
+        slf: &Bound<'_, Self>,
+        notch: &str,
+        resamples: usize,
+        seed: Option<u64>,
+    ) -> PyResult<()> {
+        use lichtung_plot::plots::BoxNotch;
+        let parsed = match notch {
+            "none" => BoxNotch::None,
+            "asymptotic" => BoxNotch::Asymptotic,
+            "supplied" => BoxNotch::Supplied,
+            "bootstrap" => {
+                let seed = seed.ok_or_else(|| {
+                    PyValueError::new_err(
+                        "notch='bootstrap' requires an explicit non-negative integer seed",
+                    )
+                })?;
+                BoxNotch::bootstrap(resamples, seed).map_err(crate::native_error)?
+            }
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown notch {other:?}; expected 'none', 'asymptotic', 'bootstrap', or 'supplied'"
+                )));
+            }
+        };
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Boxplot], plot => plot.notch(parsed))
+        })
+    }
+
+    fn get_boxplot_notch(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use lichtung_plot::plots::BoxNotch;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("notch requires a Boxplot plot"));
+        };
+        match config.native.get_notch() {
+            BoxNotch::None => Ok("none".into_pyobject(py)?.into_any().unbind()),
+            BoxNotch::Asymptotic => Ok("asymptotic".into_pyobject(py)?.into_any().unbind()),
+            BoxNotch::Supplied => Ok("supplied".into_pyobject(py)?.into_any().unbind()),
+            BoxNotch::Bootstrap { resamples, seed } => {
+                let d = pyo3::types::PyDict::new(py);
+                d.set_item("kind", "bootstrap")?;
+                d.set_item("resamples", resamples)?;
+                d.set_item("seed", seed)?;
+                Ok(d.into_any().unbind())
+            }
+        }
+    }
+
+    fn boxplot_show_means(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Boxplot], plot => plot.show_means(enabled))
+        })
+    }
+
+    fn get_boxplot_show_means(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("show_means requires a Boxplot plot"));
+        };
+        Ok(config.native.get_show_means())
+    }
+
+    fn boxplot_mean_style(slf: &Bound<'_, Self>, style: &str) -> PyResult<()> {
+        let parsed = lichtung_plot::plots::BoxMeanStyle::from_name(style).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "unknown mean_style {style:?}; expected 'point' or 'line'"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Boxplot], plot => plot.mean_style(parsed))
+        })
+    }
+
+    fn get_boxplot_mean_style(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("mean_style requires a Boxplot plot"));
+        };
+        Ok(config.native.get_mean_style().as_str())
+    }
+
+    fn boxplot_show_fliers(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Boxplot], plot => plot.show_fliers(enabled))
+        })
+    }
+
+    fn get_boxplot_show_fliers(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("show_fliers requires a Boxplot plot"));
+        };
+        Ok(config.native.get_show_fliers())
+    }
+
+    fn boxplot_fliers(slf: &Bound<'_, Self>, fliers: &str) -> PyResult<()> {
+        let parsed = lichtung_plot::plots::BoxFliers::from_name(fliers).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "unknown fliers {fliers:?}; expected 'all', 'classified', or 'none'"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Boxplot], plot => plot.fliers(parsed))
+        })
+    }
+
+    fn get_boxplot_fliers(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("fliers requires a Boxplot plot"));
+        };
+        Ok(config.native.get_fliers().as_str())
+    }
+
+    fn boxplot_get_summary(&self) -> PyResult<Option<crate::values::results::PyBoxSummary>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("get_summary requires a Boxplot plot"));
+        };
+        Ok(config
+            .native
+            .get_summary()
+            .cloned()
+            .map(|native| crate::values::results::PyBoxSummary { native }))
     }
 
     #[staticmethod]

@@ -153,6 +153,15 @@ arguments!(BoxplotArgs {
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool,
     numeric_only: bool, unset: &'a Bound<'py, PyAny>,
 });
+arguments!(BoxplotSummaryArgs {
+    category: &'a Bound<'py, PyAny>,
+    q1: &'a Bound<'py, PyAny>, median: &'a Bound<'py, PyAny>, q3: &'a Bound<'py, PyAny>,
+    low: &'a Bound<'py, PyAny>, high: &'a Bound<'py, PyAny>,
+    series: Option<&'a Bound<'py, PyAny>>,
+    mean: Option<&'a Bound<'py, PyAny>>,
+    notch_lower: Option<&'a Bound<'py, PyAny>>, notch_upper: Option<&'a Bound<'py, PyAny>>,
+    lower_fence: Option<&'a Bound<'py, PyAny>>, upper_fence: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(ViolinArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool,
