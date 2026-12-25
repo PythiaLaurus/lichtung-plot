@@ -44939,6 +44939,30 @@
                         "indexed"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "indexed_vector": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "y": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "y"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "indexed_vector"
+                      ],
+                      "type": "object"
                     }
                   ]
                 },

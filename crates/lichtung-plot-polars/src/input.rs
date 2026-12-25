@@ -467,48 +467,16 @@ pub(crate) fn multiple(
         Some((rows, labels, local)),
     ))
 }
-impl NumericSeriesInput for &[&str] {
+impl<T: ColumnsInput> NumericSeriesInput for T {
     fn bind_series(
         self,
         source: Option<&DataFrame>,
         role: &'static str,
     ) -> BindingResult<SeriesBinding> {
-        multiple(&self.bind_columns(source)?, false, role)
+        let local = self.local_identities();
+        multiple(&self.bind_columns(source)?, local, role)
     }
 }
-impl<const N: usize> NumericSeriesInput for [&str; N] {
-    fn bind_series(
-        self,
-        source: Option<&DataFrame>,
-        role: &'static str,
-    ) -> BindingResult<SeriesBinding> {
-        multiple(&self.bind_columns(source)?, false, role)
-    }
-}
-macro_rules! many_series {
-    ($ty:ty) => {
-        impl NumericSeriesInput for &[$ty] {
-            fn bind_series(
-                self,
-                source: Option<&DataFrame>,
-                role: &'static str,
-            ) -> BindingResult<SeriesBinding> {
-                multiple(&self.bind_columns(source)?, true, role)
-            }
-        }
-        impl<const N: usize> NumericSeriesInput for [$ty; N] {
-            fn bind_series(
-                self,
-                source: Option<&DataFrame>,
-                role: &'static str,
-            ) -> BindingResult<SeriesBinding> {
-                multiple(&self.bind_columns(source)?, true, role)
-            }
-        }
-    };
-}
-many_series!(&Column);
-many_series!(&Series);
 
 pub(crate) fn boolean_cells(columns: &[Column]) -> BindingResult<BooleanValues> {
     let rows = columns[0].len();

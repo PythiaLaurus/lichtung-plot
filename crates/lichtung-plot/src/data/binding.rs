@@ -814,6 +814,29 @@ impl VectorSource {
         })
     }
 
+    /// Generated coordinates keep a projected panel's original positions.
+    /// A newly supplied vector starts its own logical row axis.
+    pub(crate) fn row_positions(&self, len: usize) -> Self {
+        if self.panel().is_none() {
+            return Self::new(
+                self.info
+                    .clone()
+                    .generated(BindingGeneration::RowPosition, vec![len]),
+            );
+        }
+        let mut source = self.clone();
+        let shape = self.info.member_shape().to_vec();
+        source.info = self
+            .info
+            .clone()
+            .generated(BindingGeneration::RowPosition, shape);
+        let projection = source.projection_mut();
+        projection.original_nulls = false;
+        projection.field_nulls = None;
+        projection.field_axis_keys = None;
+        source
+    }
+
     pub(crate) fn same_binding(&self, other: &Self) -> bool {
         self.info == other.info
             && match (&self.projection, &other.projection) {

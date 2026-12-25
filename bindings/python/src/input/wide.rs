@@ -263,11 +263,6 @@ pub(crate) fn line(
         &mut aliases,
         "y",
     )?;
-    if args.by_row_position && !y.collection() {
-        return Err(PyTypeError::new_err(
-            "by_row_position requires a column collection or rectangle",
-        ));
-    }
     let copies = y.copies_for("y")?;
     let x = if args.by_row_position {
         None
@@ -295,7 +290,16 @@ pub(crate) fn line(
             y.collection(),
         )))
     };
-    let config = line_config(&y, x)?;
+    let config = if args.by_row_position && !y.collection() {
+        let values = y.native_numeric("y")?;
+        if polars {
+            families::from_pl(pl::Line::indexed(values).map_err(super::pl_error)?)
+        } else {
+            families::from_nd(nd::Line::indexed(values).map_err(super::nd_error)?)
+        }
+    } else {
+        line_config(&y, x)?
+    };
     let config =
         super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
     let config = super::channels::initial_group(

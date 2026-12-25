@@ -964,37 +964,14 @@ macro_rules! one_series {
 }
 one_series!(ArrayView1<'_, T>);
 one_series!((ArrayView1<'_, T>, ArrayView1<'_, bool>));
-macro_rules! matrix_series {
-    ($ty:ty) => {
-        impl<T: ArrayElement> NumericSeriesInput for $ty {
-            fn bind_series(
-                self,
-                source: Option<&dyn ArraySource>,
-                role: &'static str,
-            ) -> BindingResult<SeriesBinding> {
-                multiple(self.bind_columns(source)?, true, role)
-            }
-        }
-    };
-}
-matrix_series!(ArrayView2<'_, T>);
-matrix_series!((ArrayView2<'_, T>, ArrayView2<'_, bool>));
-impl NumericSeriesInput for &[usize] {
+impl<T: ColumnsInput> NumericSeriesInput for T {
     fn bind_series(
         self,
         source: Option<&dyn ArraySource>,
         role: &'static str,
     ) -> BindingResult<SeriesBinding> {
-        multiple(self.bind_columns(source)?, false, role)
-    }
-}
-impl<const N: usize> NumericSeriesInput for [usize; N] {
-    fn bind_series(
-        self,
-        source: Option<&dyn ArraySource>,
-        role: &'static str,
-    ) -> BindingResult<SeriesBinding> {
-        multiple(self.bind_columns(source)?, false, role)
+        let local = self.local_identities();
+        multiple(self.bind_columns(source)?, local, role)
     }
 }
 

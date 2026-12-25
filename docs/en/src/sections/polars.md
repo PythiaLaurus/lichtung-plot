@@ -76,6 +76,7 @@ current row positions rather than guessing original IDs.
 | Explicit operation | Meaning |
 | --- | --- |
 | `Line::from_data(&frame, "time", ["b", "a"])`, with equivalent Scatter and sample-distribution forms | Keep the real x or category and the selected variable order; column labels supply the native group, hue or positioned series. Direct many-y calls accept ordered borrowed Series/Column collections. |
+| `Line::indexed(&series)` or `Line::indexed_from_data(&frame, "a")` | Use zero-based row positions for one response. Selecting `["a"]` keeps the column identity as group and hue. |
 | `Line::indexed_from_data(&frame, ["a", "b"])`, with equivalent Scatter methods | Use row positions as x. `indexed_numeric_from_data` discovers supported numeric columns in schema order. |
 | `Stairs::from_data(&frame, &edges, "h")?.baseline("b")?.fill(true)` / `Stairs::indexed_from_data(&frame, "h")` | Bind `n + 1` monotonic edges (or explicit `0..=n` indexed edges) and `n` DataFrame heights with optional shared `.baseline(...)`. |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])`, with equivalent Violin/Raincloud methods | Column label is the category and cells are samples. `numeric_columns_from_data` explicitly discovers numeric columns. |

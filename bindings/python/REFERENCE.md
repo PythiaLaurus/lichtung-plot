@@ -56,6 +56,12 @@ Scatter preserves actual `x` for multiple y variables. Use
 or `scatter(frame, by_row_position=True, numeric_only=True)` for explicit numeric
 discovery. These modes do not infer x or source IDs from a DataFrame index.
 
+Use `line(y=[7, 2, 8], by_row_position=True)` for a single series at
+x = 0, 1, 2. `line(frame, y="signal", by_row_position=True)` also uses
+row positions and leaves group and hue unset. A column collection such as
+`y=cols["signal"]` keeps the column identity as its group and hue. A
+full recipe regenerated with a longer vector extends the row positions.
+
 `line_path(x=..., y=...)` connects a single path in input order, retaining
 repeated x coordinates. For independent paths supply the actual `group=`
 variable. Ordinary `line` keeps its increasing-x and unique-x-per-series

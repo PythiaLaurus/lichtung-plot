@@ -1087,6 +1087,20 @@ foreign pair is never reused for every series. Prepared native bounds retain
 their original expanded slot semantics.
 
 `indexed`/`indexed_from_data` on Scatter/Line explicitly choose zero-based row x.
+
+For a single numeric vector, `Plot::line_indexed(y)`, both adapters'
+`Line::indexed(y)` and Python `line(y=y, by_row_position=True)` generate a
+`RowPosition` x for each input slot. A scalar field selection in
+`Line::indexed_from_data` has the same meaning. Preserve source order,
+including slots with an invalid response. Projecting groups or panels
+keeps these positions. Keep y as a vector with its original provenance
+and validity. There is no generated group or hue. A one-column collection
+still follows rectangular expansion and retains its column identity.
+Full recipes use `line` input mode `indexed_vector` with the y binding
+alone and regenerate positions from the replacement length. Rectangles
+retain `indexed` and their variable collection. Supplying x and selecting
+row positions together is invalid.
+
 `columns`/`columns_from_data` on Boxplot/Violin/Raincloud explicitly choose column
 categories with cell samples. `indexed_numeric_from_data`,
 `numeric_columns_from_data` and Matrix `numeric_from_data` explicitly discover

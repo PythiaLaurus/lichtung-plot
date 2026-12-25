@@ -911,6 +911,11 @@ Rust 导入 `lichtung_plot::elements::LineGrouping` 后可写
 
 ### 用模板连接相邻观测
 
+每行对应一次采样时，`line(y=[4, 7, 5], by_row_position=True)` 取
+x = 0、1、2。Rust 用 `Plot::line_indexed(y)`，其中 y 为 `NumericValues`。
+行位置按输入顺序生成，缺失观测也占一行，pandas 索引不参与计算。
+给同一配方换入五个样本时，新 x 从 0 排到 4。采样间隔不等时请显式给出 x。
+
 假设观测为 `x=[3, 1, 2, 4, 5]`、`y=[30, 10, None, 40, 50]`。
 `line(x=x, y=y, gaps="break")` 排序后在 x = 2 断开，首点独立，
 折线从 3 经 4 连到 5。选 `gaps="connect"` 则将首点连到 x = 3。

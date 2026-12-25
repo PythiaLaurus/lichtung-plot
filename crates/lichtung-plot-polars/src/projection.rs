@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use polars_core::prelude::{Column, DataFrame};
 
 use crate::error::{binding, length, BindingResult};
-use crate::input::{self, sealed, SeriesBinding};
+use crate::input::{self, sealed};
 use crate::{
-    binding::{BooleanInput, ColumnsInput, NumericSeriesInput, SourceRowsInput},
+    binding::{BooleanInput, ColumnsInput, SourceRowsInput},
     data::SourceRows,
     AdapterError, BooleanValues,
 };
@@ -283,16 +283,6 @@ impl ColumnsInput for &ColumnProjection<'_> {
         let mut columns = crate::snapshot::allocate(self.columns.len(), "selected columns")?;
         columns.extend_from_slice(self.columns);
         Ok(columns)
-    }
-}
-
-impl NumericSeriesInput for &ColumnProjection<'_> {
-    fn bind_series(
-        self,
-        _: Option<&DataFrame>,
-        role: &'static str,
-    ) -> BindingResult<SeriesBinding> {
-        input::multiple(self.columns, self.local_identities(), role)
     }
 }
 

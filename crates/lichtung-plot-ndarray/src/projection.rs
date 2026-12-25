@@ -399,15 +399,3 @@ impl crate::binding::ColumnsInput for &ColumnProjection<'_> {
         crate::input::selected(Some(self), &indices)
     }
 }
-
-impl crate::binding::NumericSeriesInput for &ColumnProjection<'_> {
-    fn bind_series(
-        self,
-        source: Option<&dyn ArraySource>,
-        role: &'static str,
-    ) -> BindingResult<crate::input::SeriesBinding> {
-        use crate::binding::ColumnsInput;
-        let local = self.local_identities();
-        crate::input::multiple(self.bind_columns(source)?, local, role)
-    }
-}

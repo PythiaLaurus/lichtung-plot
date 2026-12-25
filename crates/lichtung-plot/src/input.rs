@@ -666,6 +666,13 @@ pub(crate) enum PlotInput {
 }
 
 impl PlotInput {
+    pub(crate) fn line_indexed(y: NumericValues) -> Self {
+        Self::Line {
+            x: y.row_positions().into(),
+            y: y.into(),
+        }
+    }
+
     /// Grouping positions and their logical axis, before display orientation.
     pub(crate) fn positions(&self) -> Option<(&Positions, usize)> {
         match self {

@@ -162,7 +162,7 @@ pub(crate) fn numeric_names(source: &DataFrame) -> Vec<&str> {
 }
 
 macro_rules! numeric_family {
-    ($family:ident, $native:ident, $group:expr) => {
+    ($family:ident, $native:ident, $group:expr, $bound:ident, $vector:expr) => {
         impl<'source> PlotAdapter<'source, kind::$family> {
             /// Bind an actual numeric or temporal x coordinate and one or an explicitly ordered collection of y variables.
             pub fn new(
@@ -233,15 +233,13 @@ macro_rules! numeric_family {
                 Ok(adapter)
             }
             /// Explicitly choose zero-based source row position as x.
-            pub fn indexed(
-                variables: impl ColumnsInput,
-            ) -> std::result::Result<Self, AdapterError> {
+            pub fn indexed(variables: impl $bound) -> std::result::Result<Self, AdapterError> {
                 Self::indexed_input(None, variables)
             }
-            /// Use row position and an ordered field selection; `..` means every field.
+            /// Use row positions for selected responses; `..` means every field.
             pub fn indexed_from_data(
                 source: &'source DataFrame,
-                columns: impl ColumnsInput,
+                columns: impl $bound,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::indexed_input(Some(source), columns)
             }
@@ -253,23 +251,19 @@ macro_rules! numeric_family {
             }
             fn indexed_input(
                 source: Option<&'source DataFrame>,
-                columns: impl ColumnsInput,
+                columns: impl $bound,
             ) -> BindingResult<Self> {
                 let source_names = Sealed::source_names_snapshot(&columns);
-                let local = columns.local_identities();
                 let capture = Capture::new(source);
-                let (bound_columns, origin, units) = capture.columns(columns)?;
-                let (values, shape) = crate::input::multiple(&bound_columns, local, "y")?;
-                let (rows, labels, local) =
-                    shape.ok_or_else(|| binding("indexed", "expected selected columns"))?;
-                let values = crate::unit_input::wide(
-                    values.with_source(
-                        origin
-                            .clone()
-                            .generated(BindingGeneration::WideExpansion, vec![rows, labels.len()]),
-                    )?,
-                    units,
-                )?;
+                let (values, shape) = capture.series(columns, "y")?;
+                let Some((rows, labels, local)) = shape else {
+                    let len = values.len();
+                    let plot: BindingResult<Plot<kind::$family>> = ($vector)(values);
+                    let plot = plot?;
+                    let reference = capture.reference();
+                    return Ok(Self::bound(plot, source, Some(len), reference));
+                };
+                let origin = values.get_source();
                 #[allow(
                     clippy::cast_precision_loss,
                     reason = "row positions follow ordinary numeric f64 normalization"
@@ -291,7 +285,7 @@ macro_rules! numeric_family {
                     source,
                     source_names.as_deref().unwrap_or_default(),
                     "Row",
-                    &origin,
+                    origin,
                 )?;
                 let origin = values
                     .get_source()
@@ -312,10 +306,17 @@ macro_rules! numeric_family {
 numeric_family!(
     Scatter,
     scatter,
-    |plot: Plot<kind::Scatter>, _: CategoryValues| plot
+    |plot: Plot<kind::Scatter>, _: CategoryValues| plot,
+    ColumnsInput,
+    |_| Err(binding("indexed", "expected selected columns"))
 );
-numeric_family!(Line, line, |plot: Plot<kind::Line>, groups| plot
-    .group(groups));
+numeric_family!(
+    Line,
+    line,
+    |plot: Plot<kind::Line>, groups| plot.group(groups),
+    NumericSeriesInput,
+    |values| Ok(Plot::line_indexed(values))
+);
 
 macro_rules! distribution_family {
     ($family:ident, $native:expr) => {

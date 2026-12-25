@@ -719,6 +719,14 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Plot a single response against its zero-based input positions.
+    ///
+    /// This does not infer a table index or generate a grouping channel.
+    #[must_use]
+    pub fn line_indexed(y: NumericValues) -> Plot<crate::kind::Line> {
+        Self::new(PlotInput::line_indexed(y))
+    }
+
     /// Construct an ordered observation step plot (`pre`, `post`, or `mid`).
     #[must_use]
     pub fn step(x: impl Into<AxisValues>, y: NumericValues) -> Plot<crate::kind::Step> {

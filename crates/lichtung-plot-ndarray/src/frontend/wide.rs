@@ -217,7 +217,7 @@ impl Expansion {
     }
 }
 macro_rules! numeric_family {
-    ($family:ident,$native:ident,$group:expr) => {
+    ($family:ident,$native:ident,$group:expr,$bound:ident,$vector:expr) => {
         impl<'source> PlotAdapter<'source, kind::$family> {
             /// Bind actual numeric or temporal x coordinates and one numeric variable or an explicit many-y matrix/selection.
             pub fn new(
@@ -286,15 +286,13 @@ macro_rules! numeric_family {
                 Ok(adapter)
             }
             /// Explicitly choose zero-based logical row position as x.
-            pub fn indexed(
-                variables: impl ColumnsInput,
-            ) -> std::result::Result<Self, AdapterError> {
+            pub fn indexed(variables: impl $bound) -> std::result::Result<Self, AdapterError> {
                 Self::indexed_input(None, variables)
             }
-            /// Use row position and an ordered logical-column selection, including `..`.
+            /// Use row positions for selected responses; `..` means every logical column.
             pub fn indexed_from_data(
                 source: impl ArraySource + 'source,
-                columns: impl ColumnsInput,
+                columns: impl $bound,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::indexed_input(context(source)?, columns)
             }
@@ -306,22 +304,18 @@ macro_rules! numeric_family {
             }
             fn indexed_input(
                 source: Context<'source>,
-                columns: impl ColumnsInput,
+                columns: impl $bound,
             ) -> BindingResult<Self> {
-                let local = columns.local_identities();
                 let capture = Capture::new(source.as_deref());
-                let (bound_columns, origin, units) = capture.columns(columns)?;
-                let (values, shape) = crate::input::multiple(bound_columns, local, "y")?;
-                let (rows, indices, local) =
-                    shape.ok_or_else(|| binding("indexed", "expected selected columns"))?;
-                let values = crate::unit_input::wide(
-                    values.with_source(
-                        origin
-                            .clone()
-                            .generated(BindingGeneration::WideExpansion, vec![rows, indices.len()]),
-                    )?,
-                    units,
-                )?;
+                let (values, shape) = capture.series(columns, "y")?;
+                let Some((rows, indices, local)) = shape else {
+                    let len = values.len();
+                    let plot: BindingResult<Plot<kind::$family>> = ($vector)(values);
+                    let plot = plot?;
+                    let reference = capture.reference();
+                    return Ok(Self::bound(plot, source, Some(len), reference));
+                };
+                let origin = values.get_source();
                 #[allow(
                     clippy::cast_precision_loss,
                     reason = "row positions use ordinary f64 normalization"
@@ -337,7 +331,7 @@ macro_rules! numeric_family {
                     indices.len(),
                 )?;
                 let expansion =
-                    Expansion::new(rows, indices, local, source.as_deref(), "Row", &origin)?;
+                    Expansion::new(rows, indices, local, source.as_deref(), "Row", origin)?;
                 let origin = values
                     .get_source()
                     .clone()
@@ -357,10 +351,17 @@ macro_rules! numeric_family {
 numeric_family!(
     Scatter,
     scatter,
-    |plot: Plot<kind::Scatter>, _: CategoryValues| plot
+    |plot: Plot<kind::Scatter>, _: CategoryValues| plot,
+    ColumnsInput,
+    |_| Err(binding("indexed", "expected selected columns"))
 );
-numeric_family!(Line, line, |plot: Plot<kind::Line>, groups| plot
-    .group(groups));
+numeric_family!(
+    Line,
+    line,
+    |plot: Plot<kind::Line>, groups| plot.group(groups),
+    NumericSeriesInput,
+    |values| Ok(Plot::line_indexed(values))
+);
 macro_rules! distribution_family {
     ($family:ident,$native:expr) => {
         impl<'source> PlotAdapter<'source, kind::$family> {

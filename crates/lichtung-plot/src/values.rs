@@ -790,6 +790,17 @@ impl NumericValues {
         self.field_key = None;
         self
     }
+    pub(crate) fn row_positions(&self) -> Self {
+        let source = self.source.row_positions(self.len());
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "positions follow the binary64 coordinate convention for indexed series"
+        )]
+        let mut x = Self::new("Row", (0..self.len()).map(|i| source.slot(i) as f64));
+        x.source = source;
+        x
+    }
+
     /// Construct complete numeric values.
     #[must_use]
     pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Self {

@@ -1041,6 +1041,12 @@ directly as y on an ordinary grouped line.
 
 ### Connect adjacent observations with a template
 
+When each row is one sample, `line(y=[4, 7, 5], by_row_position=True)`
+uses x = 0, 1, 2. In Rust, call `Plot::line_indexed(y)` with `NumericValues`.
+The positions follow input order, including missing samples. A pandas
+index has no effect. If a recipe receives five samples, the new x runs
+from 0 through 4. Supply x explicitly for irregular sampling times.
+
 Suppose you recorded `x=[3, 1, 2, 4, 5]` and `y=[30, 10, None, 40, 50]`.
 With `line(x=x, y=y, gaps="break")` the missing response falls at x = 2
 after sorting. The first point stands alone, and the line runs from 3

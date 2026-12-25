@@ -186,7 +186,8 @@ def prepare(
         literal_color = name == "beeswarm" and key == "color" and isinstance(value, Color)
         if kind is not None and value is not None and not literal_color:
             if accepts_series and key == primary:
-                fields.append(("collection" if generated else "series", key, value))
+                collection_only = generated and name != "line"
+                fields.append(("collection" if collection_only else "series", key, value))
             else:
                 fields.append((kind, key, value))
             runtime_fields.append((kind, key))

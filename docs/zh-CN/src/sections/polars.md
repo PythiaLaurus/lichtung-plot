@@ -67,6 +67,7 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | 显式操作 | 含义 |
 | --- | --- |
 | `Line::from_data(&frame, "time", ["b", "a"])` 及 Scatter、样本分布对应形式 | 保留真实的 x 或类别以及所选变量的顺序；列标签用于原生分组、着色或定位系列。直接多 y 调用接受有序借用的 Series／Column 集合。 |
+| `Line::indexed(&series)` 或 `Line::indexed_from_data(&frame, "a")` | 单个响应按从零开始的行位置排列。若改选 `["a"]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed_from_data(&frame, ["a", "b"])` 及 Scatter 对应方法 | 用行位置作 x；`indexed_numeric_from_data` 按模式顺序发现受支持的数值列。 |
 | `Stairs::from_data(&frame, &edges, "h")?.baseline("b")?.fill(true)` / `Stairs::indexed_from_data(&frame, "h")` | 绑定 `n + 1` 条单调边界（或显式生成 `0..=n` 边）与 `n` 个数据框高度，可选共享 `.baseline(...)`。 |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])` 及 Violin、Raincloud 对应方法 | 列标签是类别，单元格是样本；`numeric_columns_from_data` 显式发现数值列。 |

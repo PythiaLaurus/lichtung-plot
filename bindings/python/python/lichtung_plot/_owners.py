@@ -5441,7 +5441,7 @@ def line(
 
 @overload
 def line(
-    data: _DataSource | None = None, *, y: _NumericRectangle,
+    data: _DataSource | None = None, *, y: _NumericInput | _NumericRectangle,
     by_row_position: Literal[True],
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,

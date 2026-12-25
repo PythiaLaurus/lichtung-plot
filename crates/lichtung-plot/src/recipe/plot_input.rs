@@ -350,6 +350,13 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Line, "indexed_vector") => {
+            let mut group = group!()?;
+            let y = group.required("y", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::line_indexed(y.numeric(resolver)?))
+            }))
+        }
         (PlotKind::Line | PlotKind::Trajectory, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -1531,6 +1538,15 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             put!("estimates", "value", value, numeric);
             put!("estimates", "series", series, category);
             Ok(group_record("estimates", fields))
+        }
+        PlotInput::Line {
+            x: AxisValues::Numeric(x),
+            y: AxisValues::Numeric(y),
+        } if x.get_source().generation() == Some(crate::data::BindingGeneration::RowPosition)
+            && x.vector_source().is_identity()
+            && x.len() == y.len() =>
+        {
+            group!("indexed_vector", y:y=>numeric)
         }
         PlotInput::Line { x, y } | PlotInput::Trajectory { x, y, .. } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;

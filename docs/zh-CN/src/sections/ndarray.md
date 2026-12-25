@@ -46,6 +46,7 @@
 | `Scatter::new(x.view(), y.view())` | 直接传入一维变量；数值基本类型及其 `Option` 形式会转换为 `f64`。 |
 | `Scatter::from_data(table.view(), 0, 2)` | 行是观测，`usize` 选择器指向逻辑列；一次调用可以混用选择器和直接视图。 |
 | `Line::from_data(table.view(), 0, [2, 1])` | 一列真实 x 与按顺序排列的多列 y；保留不等间距的 x 坐标，不用行号替代。直接多 y 输入也可以是二维视图。 |
+| 一维 `Line::indexed(v.view())` 或 `Line::indexed_from_data(a.view(), 1)` | 每个值配原行位置。若改选 `[1]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed(view2)` 及 Scatter 对应方法 | 显式使用从零开始的行位置作 x；源绑定形式可选择索引或 `..`。 |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | 绑定 `n + 1` 条单调边界与 `n` 个高度（或显式生成 `0..=n` 边）；`from_data`／`indexed_from_data` 保留源表以支持 `.baseline(...)`。 |
 | `Boxplot::columns(view2)` 及 Violin、Raincloud 对应方法 | 列名是类别，单元格是样本；普通的类别／多 y 构造器则把各列当作定位系列。 |

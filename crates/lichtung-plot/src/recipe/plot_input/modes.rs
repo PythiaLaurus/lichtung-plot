@@ -140,6 +140,7 @@ const STACKED: &[Field] = &[
     numeric("value", true),
     category("series", true),
 ];
+const INDEXED_VECTOR: &[Field] = &[numeric("y", true)];
 const LINE: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
@@ -718,6 +719,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("xy", LINE),
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
+            group("indexed_vector", INDEXED_VECTOR),
         ],
         K::Step => vec![group("xy", STEP)],
         K::Stairs => vec![
