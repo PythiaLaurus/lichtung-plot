@@ -392,7 +392,11 @@ pub(crate) fn guide_sources(
                 legend_inside,
             )
         }
-        PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Distribution { marks, .. } => Some(marks),
                 _ => None,
@@ -1166,7 +1170,11 @@ pub(crate) fn alpha_sources(
                 .raw;
             marks.alpha_guide(chart, categories, &marks.series, theme, &mut guide)?;
         }
-        PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             standard!(F::Distribution { marks, .. } => marks);
         }
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),

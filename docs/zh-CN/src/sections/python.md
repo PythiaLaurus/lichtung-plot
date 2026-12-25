@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[35 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[36 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -408,6 +408,24 @@ p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], inter
 与拾取通道。`orientation="horizontal"` 仅交换显示的类别轴与量值轴，不改变数据含义；
 默认 jitter 与 dodge 沿类别轴位移。可用 `.get_position()`、`.get_orientation()`、
 `.get_native_scale()` 读回声明。
+
+`ridgeline(category=..., value=...)` 沿 x 轴绘制各组的密度。
+设置 `native_scale=True` 后，剂量 2、4、10 对应的相邻基线间距之比为 1:3。
+最高山脊的高度等于最小正间距除以 `1 - overlap`。默认 `overlap=0.5`，
+峰高为该间距的两倍。调整重叠比例不会改变密度或网格。窗口或任一轴的开区间
+断轴将山脊切成多片时，各片的 `ElementRole.DENSITY_FILL` 都保留原组和来源行。
+
+`violin` 和 `ridgeline` 共用 KDE 网格设置 `grid_scope` 与密度归一范围
+`profile_scope`。山脊图默认采用 `normalization="area"`。可用
+`ridgeline(curves=profiles)` 重用 `DensityProfiles` 结果，或用
+`ridgeline(data, category="dose", coordinate="x", density="f")` 直接绑定表。
+按人数归一时，用 `profiles.counts(...)` 提供各组实际样本数。
+用 `profiles.observations(..., source_rows=...)` 单独标识观测行，与曲线节点分开。
+
+`DataRole.CURVES` 分别列出曲线节点表和各张已提供的辅助表的成员域。
+配方用 `category_dimension` 保存原类别维度，用有序的 `group_columns` 保存
+其余维度及列类型。例如，`dimension="hue"` 指名为 hue 的变量，
+`dimension={role="hue"}` 指分组角色。
 
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、

@@ -66,6 +66,7 @@ from ._owners import (
     Qq,
     Raincloud,
     Regression,
+    Ridgeline,
     Rugplot,
     Scatter,
     StackedBar,
@@ -138,6 +139,7 @@ class PlotKind(_Enum):
     BOXPLOT = "boxplot"
     BOXENPLOT = "boxenplot"
     VIOLIN = "violin"
+    RIDGELINE = "ridgeline"
     RAINCLOUD = "raincloud"
     REGRESSION = "regression"
     MARGINAL = "marginal"
@@ -215,6 +217,7 @@ __all__ = [
     "Qq",
     "Raincloud",
     "Regression",
+    "Ridgeline",
     "Rugplot",
     "Scatter",
     "StackedBar",

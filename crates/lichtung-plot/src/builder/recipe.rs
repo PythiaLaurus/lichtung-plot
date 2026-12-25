@@ -781,6 +781,11 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("violin_show_extrema"),
     grammar::optional::<bool>("violin_show_medians"),
     grammar::optional::<Vec<f64>>("violin_quantiles"),
+    grammar::optional::<f64>("ridgeline_overlap"),
+    grammar::optional::<crate::plots::ViolinNormalization>("ridgeline_normalization"),
+    grammar::optional::<DistributionScope>("ridgeline_profile_scope"),
+    grammar::optional::<DistributionScope>("ridgeline_grid_scope"),
+    grammar::optional::<Vec<String>>("ridgeline_series_order"),
     grammar::optional::<QqLine>("qq_line"),
     grammar::optional::<RawOverlay>("raw_overlay"),
     grammar::optional::<RegressionBand>("regression_band"),
@@ -1099,6 +1104,7 @@ impl Blueprint {
                 PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud => {
                     series.get_or_insert_with(generated);
                 }
@@ -1437,6 +1443,45 @@ impl Blueprint {
             show_medians: field(fields, "violin_show_medians", Some(false))?,
             quantiles: violin_quantiles,
         };
+        let ridgeline_overlap: f64 = field(fields, "ridgeline_overlap", Some(0.5))?;
+        if !ridgeline_overlap.is_finite() || !(0.0..1.0).contains(&ridgeline_overlap) {
+            return Err(invalid("ridgeline_overlap must be finite and in [0, 1)"));
+        }
+        let ridgeline_series_order: Option<Vec<String>> =
+            field(fields, "ridgeline_series_order", Some(None))?;
+        if let Some(order) = &ridgeline_series_order {
+            if order.is_empty() {
+                return Err(invalid(
+                    "ridgeline_series_order requires at least one level",
+                ));
+            }
+            let mut seen = std::collections::HashSet::new();
+            for level in order {
+                if !seen.insert(level.as_str()) {
+                    return Err(invalid(format!(
+                        "ridgeline_series_order: duplicate level {level:?}"
+                    )));
+                }
+            }
+        }
+        let ridgeline_spec = crate::spec::RidgelineSpec {
+            overlap: ridgeline_overlap,
+            normalization: field(
+                fields,
+                "ridgeline_normalization",
+                Some(crate::plots::ViolinNormalization::Area),
+            )?,
+            profile_scope: field(
+                fields,
+                "ridgeline_profile_scope",
+                Some(DistributionScope::Panel),
+            )?,
+            grid_scope: fields
+                .contains_key("ridgeline_grid_scope")
+                .then(|| field(fields, "ridgeline_grid_scope", None))
+                .transpose()?,
+            series_order: ridgeline_series_order,
+        };
         let qq_line = field(fields, "qq_line", Some(QqLine::default()))?;
         let point_outline_visible = field(fields, "point_outline_visible", Some(true))?;
         let legend_content = field(
@@ -1704,6 +1749,7 @@ impl Blueprint {
                 payload.boxplot = boxplot_spec;
                 payload.boxenplot = boxenplot_spec;
                 payload.violin = violin_spec;
+                payload.ridgeline = ridgeline_spec;
                 payload.summary_line_spec = summary_line_spec;
                 payload.qq_line = qq_line;
                 payload.point_outline_visible = point_outline_visible;
@@ -3160,6 +3206,31 @@ impl PlotDescription {
         );
         if !violin.quantiles.is_empty() {
             fields.insert("violin_quantiles", violin.quantiles.encode());
+        }
+        let ridgeline = &payload.ridgeline;
+        authored(&mut fields, "ridgeline_overlap", &ridgeline.overlap, &0.5);
+        authored(
+            &mut fields,
+            "ridgeline_normalization",
+            &ridgeline.normalization,
+            &crate::plots::ViolinNormalization::Area,
+        );
+        authored(
+            &mut fields,
+            "ridgeline_profile_scope",
+            &ridgeline.profile_scope,
+            &DistributionScope::Panel,
+        );
+        if let Some(gs) = &ridgeline.grid_scope {
+            authored(
+                &mut fields,
+                "ridgeline_grid_scope",
+                gs,
+                &DistributionScope::Panel,
+            );
+        }
+        if let Some(order) = &ridgeline.series_order {
+            fields.insert("ridgeline_series_order", order.encode());
         }
         authored(&mut fields, "qq_line", &payload.qq_line, &QqLine::default());
         authored(

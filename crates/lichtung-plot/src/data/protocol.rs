@@ -74,6 +74,14 @@ pub(crate) enum DomainSlot {
     LetterValueCenters,
     LetterValueLayers,
     LetterValueOutliers,
+    ProfileCurves,
+    ProfileSummaries,
+    ProfileOutliers,
+    ProfileObservations,
+    ProfileCounts,
+    ProfileMeans,
+    ProfileExtrema,
+    ProfileQuantiles,
     Cells(DataRole),
     Alpha(DataRole),
     Variable(DataRole, usize),
@@ -444,6 +452,13 @@ impl DataComponentInfo {
     /// Original scientific unit of this field, if supplied.
     pub fn unit(&self) -> Option<&crate::units::Unit> {
         self.unit.as_deref()
+    }
+
+    pub(super) fn group_column(path: Vec<ComponentPathPart>, values: &AxisValues) -> Self {
+        let mut info = Self::position(path, values);
+        info.value_type = DataValueType::Axis;
+        info.axis_type = payload_axis_type(&DataPayload::Axis(values.clone()));
+        info
     }
 
     pub(crate) fn position(path: Vec<ComponentPathPart>, values: &AxisValues) -> Self {
@@ -1151,6 +1166,17 @@ impl DataRoleInfo {
     pub fn domains(&self) -> &[DataDomainInfo] {
         &self.domains
     }
+    pub(crate) fn bound_domain(&self, slot: DomainSlot) -> Result<&DataDomainInfo> {
+        let mut matches = self.domains.iter().filter(|domain| {
+            matches!(&domain.reference.0, DomainIdentity::Bound { slot: actual, .. } if *actual==slot)
+        });
+        match (matches.next(), matches.next()) {
+            (Some(domain), None) => Ok(domain),
+            _ => Err(Error::Render(
+                format!("expected a unique input domain for {slot:?}").into(),
+            )),
+        }
+    }
     /// Declared alias for a named input, otherwise the native value name.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
@@ -1326,6 +1352,14 @@ impl DataValue {
         match self.value() {
             DataPayload::LetterValues(summary) => Ok(summary),
             _ => Err(self.incompatible(DataValueType::LetterValues)),
+        }
+    }
+
+    /// Read a caller-supplied [`crate::plots::DensityProfiles`] payload.
+    pub fn density_profiles(&self) -> Result<&crate::plots::DensityProfiles> {
+        match self.value() {
+            DataPayload::DensityProfiles(profiles) => Ok(profiles),
+            _ => Err(self.incompatible(DataValueType::DensityProfiles)),
         }
     }
 

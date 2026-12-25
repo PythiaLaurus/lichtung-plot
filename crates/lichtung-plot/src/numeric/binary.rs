@@ -156,6 +156,19 @@ fn arithmetic_error() -> Error {
     Error::Render("binary rational scratch arithmetic overflow".into())
 }
 
+/// Exact binary64 arithmetic mean without cancellation or overflow.
+pub(crate) fn exact_mean(values: &[f64]) -> Result<f64> {
+    let mut sum = BinarySum::new();
+    for (idx, &v) in values.iter().enumerate() {
+        if idx % 1024 == 0 {
+            crate::operation::checkpoint()?;
+        }
+        sum.add_value(v);
+    }
+    signed_ratio(sum.finish(), BigUint::from(values.len()) << 1074)
+        .map_err(|_| Error::Data("group mean exceeds finite binary64 representation".into()))
+}
+
 /// Accumulator for finite binary64 values or products, in a common binary
 /// unit. Each of the 66 base-2^64 digits has room for the carried sum of
 /// every term in an addressable slice of f64 (fewer than 2^61 entries).

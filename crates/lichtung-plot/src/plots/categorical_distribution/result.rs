@@ -16,17 +16,15 @@ use crate::{
 };
 
 pub(crate) fn keys_for_slots(chart: &PlotDescription, slots: &[usize]) -> Result<GroupKeys> {
-    let is_x = !(chart.kind() == crate::plots::PlotKind::Violin
-        && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal);
-    let category = chart
-        .automatic_axis_category_values(chart.kind(), is_x)
-        .expect("actual distribution category");
-    let dimension = category
-        .field_key()
-        .cloned()
-        .unwrap_or_else(|| RawKey::from(category.original_name()));
-    let mut dimensions = vec![GroupDimensionRef::Named(dimension)];
     let (position, _) = chart.input_ref().positions().expect("sampled distribution");
+    let dimension = match position.values() {
+        AxisValues::Category(category) => category
+            .field_key()
+            .cloned()
+            .unwrap_or_else(|| RawKey::from(category.original_name())),
+        other => RawKey::from(other.name()),
+    };
+    let mut dimensions = vec![GroupDimensionRef::Named(dimension)];
     let mut columns = vec![position.values().select_positions(slots)?];
     if let Some(series) = chart.legend_group_values() {
         dimensions.push(GroupDimension::Series.into());

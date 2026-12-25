@@ -12,6 +12,7 @@ mod categorical;
 mod estimate;
 mod facet;
 mod output;
+pub(crate) mod ridgeline;
 pub(crate) mod ticks;
 mod violin;
 
@@ -37,6 +38,7 @@ pub use facet::{
     FacetVars,
 };
 pub use output::{PngCompression, PngOptions, PngSizing};
+pub(crate) use ridgeline::RidgelineSpec;
 pub use ticks::{
     TickContext, TickGeneration, TickPositions, TickRequirement, TickSingleton, TickSpace,
 };
@@ -1365,6 +1367,7 @@ define_plot_kinds! {
     Boxplot => "Box-and-whisker plot.",
     Boxenplot => "Deep-quantile letter-value plot (boxenplot).",
     Violin => "Sample or supplied violin profiles with mirrored, single-sided or split bodies.",
+    Ridgeline => "Stacked density profiles along horizontal measurement x and vertical category baselines.",
     Raincloud => "One-sided KDE clouds with separated summaries and complete observation strips.",
     Regression => "Regression plot (scatter + fit line).",
     Marginal => "Marginal plot (marginal histograms + central scatter).",
@@ -1408,6 +1411,7 @@ impl PlotKind {
             Self::Boxplot => "boxplot",
             Self::Boxenplot => "boxenplot",
             Self::Violin => "violin",
+            Self::Ridgeline => "ridgeline",
             Self::Raincloud => "raincloud",
             Self::Regression => "regression",
             Self::Marginal => "marginal",
@@ -1430,6 +1434,7 @@ impl PlotKind {
                 | Self::Boxplot
                 | Self::Boxenplot
                 | Self::Violin
+                | Self::Ridgeline
                 | Self::Raincloud
                 | Self::Waterfall
         )

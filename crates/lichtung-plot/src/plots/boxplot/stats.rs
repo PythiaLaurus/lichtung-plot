@@ -105,22 +105,6 @@ fn quantile_for_method(sorted: &[f64], p: f64, method: QuartileMethod) -> f64 {
     }
 }
 
-/// Exact binary64 arithmetic mean without cancellation or overflow.
-fn exact_mean(values: &[f64]) -> Result<f64> {
-    let mut sum = crate::numeric::binary::BinarySum::new();
-    for (idx, &v) in values.iter().enumerate() {
-        if idx % 1024 == 0 {
-            crate::operation::checkpoint()?;
-        }
-        sum.add_value(v);
-    }
-    crate::numeric::binary::signed_ratio(
-        sum.finish(),
-        num_bigint::BigUint::from(values.len()) << 1074,
-    )
-    .map_err(|_| Error::Data("boxplot: group mean exceeds finite binary64 representation".into()))
-}
-
 fn scaled_fences(q1: f64, q3: f64, factor: f64) -> Result<(f64, f64)> {
     if factor == 0.0 || q3 <= q1 {
         return Ok((q1, q3));
@@ -203,7 +187,7 @@ pub(crate) fn compute_box_stats(
     }
     crate::data::source::sort_numeric_source(values)?;
     let (q1, median, q3) = quartiles(values, method);
-    let mean = exact_mean(values)?;
+    let mean = crate::numeric::binary::exact_mean(values)?;
 
     let (lo_whisker, hi_whisker, fences, auto_ranged) = match whiskers {
         BoxWhiskers::Iqr(factor) => {

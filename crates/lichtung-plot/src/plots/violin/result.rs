@@ -7,9 +7,9 @@ use crate::plots::distribution_units::measured;
 use crate::{
     builder::PlotDescription,
     data::{
-        Bounds, DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, ExactInteger,
-        GroupKey, GroupKeys, GroupedObservations, IntegerValues, MemberAddress, PlotData,
-        SourceMembers, SourceRows,
+        Bounds, DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, DomainSlot,
+        ExactInteger, GroupKey, GroupKeys, GroupedObservations, IntegerValues, MemberAddress,
+        PlotData, SourceMembers, SourceRows,
     },
     elements::ElementRef,
     plots::categorical_distribution::result::{
@@ -335,16 +335,11 @@ fn validate_auxiliary_keys(
     role: &str,
     unique: bool,
 ) -> Result<()> {
-    if aux_groups.dimensions().len() != curve_groups.dimensions().len() {
-        return Err(Error::Data(
-            format!(
-                "density profiles {role}: group dimensions ({}) do not match curve dimensions ({})",
-                aux_groups.dimensions().len(),
-                curve_groups.dimensions().len()
-            )
-            .into(),
-        ));
-    }
+    crate::plots::categorical_distribution::result::check_compatible_group_dimensions(
+        curve_groups.dimensions(),
+        aux_groups.dimensions(),
+        &format!("density profiles {role}"),
+    )?;
     let valid_keys: HashSet<&GroupKey> = curve_groups.keys().iter().collect();
     let mut seen = HashSet::new();
     for (row, key) in aux_groups.keys().iter().enumerate() {
@@ -462,8 +457,8 @@ impl DensityProfiles {
         })?))
     }
 
-    fn clone_data(&self) -> ProfileData {
-        ProfileData {
+    fn replacing(&self, removed: Option<&[DataDomainInfo]>) -> Result<ProfileData> {
+        Ok(ProfileData {
             groups: self.0.groups.clone(),
             coordinate: self.0.coordinate.clone(),
             density: self.0.density.clone(),
@@ -477,14 +472,14 @@ impl DensityProfiles {
             means: self.0.means.clone(),
             extrema: self.0.extrema.clone(),
             quantiles: self.0.quantiles.clone(),
-            domains: ResultDomains::default(),
-        }
+            domains: self.0.domains.excluding(removed.unwrap_or_default())?,
+        })
     }
 
     /// Attach or replace independent group box summaries.
     pub fn summaries(&self, summary: BoxSummary) -> Result<Self> {
         validate_auxiliary_keys(&self.0.groups, summary.groups(), "summaries", true)?;
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_summaries().map(BoxSummary::domains))?;
         data.summaries = Some(summary);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -493,7 +488,7 @@ impl DensityProfiles {
     pub fn observations(&self, keys: GroupKeys, values: NumericValues) -> Result<Self> {
         validate_auxiliary_keys(&self.0.groups, &keys, "observations", false)?;
         let obs = GroupedObservations::new(keys, values, None)?;
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_observations().map(GroupedObservations::domains))?;
         data.observations = Some(obs);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -507,7 +502,7 @@ impl DensityProfiles {
     ) -> Result<Self> {
         validate_auxiliary_keys(&self.0.groups, &keys, "observations", false)?;
         let obs = GroupedObservations::new(keys, values, Some(source_rows))?;
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_observations().map(GroupedObservations::domains))?;
         data.observations = Some(obs);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -546,7 +541,7 @@ impl DensityProfiles {
             counts,
             domains: ResultDomains::default(),
         })?);
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_counts().map(ProfileCounts::domains))?;
         data.counts = Some(counts);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -572,7 +567,7 @@ impl DensityProfiles {
             means,
             domains: ResultDomains::default(),
         })?);
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_means().map(ProfileMeans::domains))?;
         data.means = Some(means);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -612,7 +607,7 @@ impl DensityProfiles {
             high,
             domains: ResultDomains::default(),
         })?);
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_extrema().map(ProfileExtrema::domains))?;
         data.extrema = Some(extrema);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -663,7 +658,7 @@ impl DensityProfiles {
             values,
             domains: ResultDomains::default(),
         })?);
-        let mut data = self.clone_data();
+        let mut data = self.replacing(self.get_quantiles().map(ProfileQuantiles::domains))?;
         data.quantiles = Some(quantiles);
         Ok(Self(crate::data::source::source_arc(data)?))
     }
@@ -811,7 +806,7 @@ impl super::PreparedViolin {
         owner: &ElementRef,
     ) -> Result<DensityProfiles> {
         if let Some(supplied) = &self.supplied {
-            return self.supplied_scientific_result(supplied, owner);
+            return self.supplied_scientific_result(chart, supplied, owner);
         }
 
         let sample = &self.sample;
@@ -819,7 +814,10 @@ impl super::PreparedViolin {
         let slots = group_slots(sample)?;
         let group_keys = keys_for_slots(chart, &slots)?;
         let members = group_members(sample, &input)?;
-        let summaries = self.summaries(owner, group_keys.clone(), members.clone())?;
+        let is_ridgeline = chart.kind() == crate::plots::PlotKind::Ridgeline;
+        let summaries = (!is_ridgeline)
+            .then(|| self.summaries(owner, group_keys.clone(), members.clone()))
+            .transpose()?;
         let counts = ProfileCounts::from_result(
             owner,
             group_keys.clone(),
@@ -837,10 +835,9 @@ impl super::PreparedViolin {
         let height = units.map(|m| m.height.target());
         let means_col = numeric_column(
             "mean",
-            sample.groups.iter().map(|group| {
-                let sum: f64 = group.observations.iter().map(|o| o.value).sum();
-                sum / group.observations.len() as f64
-            }),
+            self.profiles
+                .iter()
+                .map(|p| p.mean.expect("sample mean prepared for each profile")),
         )?;
         let means = ProfileMeans::from_result(
             owner,
@@ -947,7 +944,9 @@ impl super::PreparedViolin {
         )?;
         let mut domains = ResultDomains::default();
         domains.push(owner, None, components, node_members)?;
-        domains.extend(summaries.result_domains())?;
+        if let Some(summary) = &summaries {
+            domains.extend(summary.result_domains())?;
+        }
         domains.extend(observations.result_domains())?;
         domains.extend(&counts.0.domains)?;
         domains.extend(&means.0.domains)?;
@@ -961,7 +960,7 @@ impl super::PreparedViolin {
                 bandwidth,
                 has_bandwidth: true,
                 display_maximum,
-                summaries: Some(summaries),
+                summaries,
                 observations: Some(observations),
                 counts: Some(counts),
                 means: Some(means),
@@ -973,66 +972,20 @@ impl super::PreparedViolin {
     }
 }
 
-fn select_axis_values(
-    axis: &crate::data::AxisValues,
-    rows: &[usize],
-) -> Result<crate::data::AxisValues> {
-    use crate::data::AxisValues;
-    Ok(match axis {
-        AxisValues::Numeric(v) => AxisValues::Numeric(v.select(rows)?),
-        AxisValues::Category(v) => AxisValues::Category(v.select(rows)?),
-        AxisValues::Keys(v) => AxisValues::Keys(v.select(rows)?),
-        AxisValues::Date(v) => AxisValues::Date(v.select(rows)?),
-        AxisValues::Instant(v) => AxisValues::Instant(v.select(rows)?),
-        AxisValues::Duration(v) => AxisValues::Duration(v.select(rows)?),
-    })
-}
-
 fn select_group_keys(groups: &GroupKeys, rows: &[usize]) -> Result<GroupKeys> {
     let mut cols = Vec::new();
     crate::data::source::reserve_source(&mut cols, groups.columns().len())?;
     for col in groups.columns() {
         crate::operation::check()?;
-        cols.push(select_axis_values(col, rows)?);
+        cols.push(col.select_positions(rows)?);
     }
     GroupKeys::new(groups.dimensions().to_vec(), cols)
-}
-
-fn select_source_rows(
-    source_rows: Option<&SourceRows>,
-    rows: &[usize],
-) -> Result<Option<SourceRows>> {
-    let Some(sr) = source_rows else {
-        return Ok(None);
-    };
-    let slice = sr.as_slice();
-    let mut selected = Vec::new();
-    crate::data::source::reserve_source(&mut selected, rows.len())?;
-    for &row in rows {
-        crate::operation::check()?;
-        let id = slice.get(row).copied().ok_or_else(|| {
-            Error::Data(format!("density profiles: source_rows index {row} out of bounds").into())
-        })?;
-        selected.push(id);
-    }
-    Ok(Some(SourceRows::new(selected)?))
 }
 
 fn matching_aux_rows(
     aux_groups: &GroupKeys,
     panel_keys: &HashSet<&GroupKey>,
-    curve_dim_count: usize,
-    role: &str,
 ) -> Result<Vec<usize>> {
-    if aux_groups.dimensions().len() != curve_dim_count {
-        return Err(Error::Data(
-            format!(
-                "density profiles {role}: group dimensions ({}) do not match curve dimensions ({curve_dim_count})",
-                aux_groups.dimensions().len(),
-            )
-            .into(),
-        ));
-    }
     let mut rows = Vec::new();
     for (row, key) in aux_groups.keys().iter().enumerate() {
         crate::operation::check()?;
@@ -1044,22 +997,27 @@ fn matching_aux_rows(
     Ok(rows)
 }
 
-fn empty_members(len: usize) -> Result<Vec<Option<SourceMembers>>> {
-    crate::data::source::collect_source((0..len).map(|_| Ok(None)))
+fn input_members(
+    input: &crate::data::DataValue,
+    slot: DomainSlot,
+    rows: &[usize],
+) -> Result<Vec<Option<SourceMembers>>> {
+    let domain = input.info().bound_domain(slot)?.reference();
+    crate::data::source::collect_source(rows.iter().map(|&row| input.members_in(domain, row)))
 }
 
 fn slice_observations(
     owner: &ElementRef,
     obs: &GroupedObservations,
     panel_keys: &HashSet<&GroupKey>,
-    curve_dim_count: usize,
-    role: &str,
+    input: &crate::data::DataValue,
+    slot: DomainSlot,
 ) -> Result<GroupedObservations> {
-    let rows = matching_aux_rows(obs.groups(), panel_keys, curve_dim_count, role)?;
+    let rows = matching_aux_rows(obs.groups(), panel_keys)?;
     let groups = select_group_keys(obs.groups(), &rows)?;
     let values = obs.values().select(&rows)?;
-    let source_rows = select_source_rows(obs.source_rows(), &rows)?;
-    let members = empty_members(rows.len())?;
+    let source_rows = obs.source_rows().map(|ids| ids.select(&rows)).transpose()?;
+    let members = input_members(input, slot, &rows)?;
     GroupedObservations::from_result(owner, groups, values, source_rows, members)
 }
 
@@ -1070,6 +1028,7 @@ impl super::PreparedViolin {
     )]
     fn supplied_scientific_result(
         &self,
+        chart: &PlotDescription,
         supplied: &DensityProfiles,
         owner: &ElementRef,
     ) -> Result<DensityProfiles> {
@@ -1097,6 +1056,28 @@ impl super::PreparedViolin {
                 supplied.0.bandwidth.select(&selected_rows)?,
             )
         };
+        let units = self.measure.as_deref();
+        let (coordinate, density) = if let Some(u) = units {
+            let coord = measured(
+                numeric_column(
+                    coordinate.name(),
+                    self.profiles.iter().flat_map(|p| p.grid.iter().copied()),
+                )?,
+                Some(u.position.target()),
+            )?;
+            let dens = measured(
+                numeric_column(
+                    density.name(),
+                    self.profiles
+                        .iter()
+                        .flat_map(|p| p.densities.iter().copied()),
+                )?,
+                Some(u.height.target()),
+            )?;
+            (coord, dens)
+        } else {
+            (coordinate, density)
+        };
         let norm_w: Vec<f64> = self
             .profiles
             .iter()
@@ -1109,6 +1090,12 @@ impl super::PreparedViolin {
             .collect();
         let normalized_width = numeric_column("normalized_width", norm_w.into_iter())?;
         let display_maximum = numeric_column("display_maximum", disp_max.into_iter())?;
+        let normalized_width = if units.is_some() {
+            normalized_width.unit("1")?
+        } else {
+            normalized_width
+        };
+        let display_maximum = measured(display_maximum, units.map(|u| u.height.target()))?;
         let components = profile_components(
             &groups,
             [
@@ -1120,18 +1107,19 @@ impl super::PreparedViolin {
             ],
         )?;
         let mut domains = ResultDomains::default();
-        let node_members = empty_members(groups.len())?;
+        let inputs = chart.primary_layer_data(&owner.declaration());
+        let input = crate::data::select_value(&inputs, crate::data::DataRole::Curves.into())?;
+        let node_members = input_members(&input, DomainSlot::ProfileCurves, &selected_rows)?;
         domains.push(owner, None, components, node_members)?;
 
         let panel_keys: HashSet<&GroupKey> = groups.keys().iter().collect();
-        let dim_count = groups.dimensions().len();
 
         let summaries = supplied
             .0
             .summaries
             .as_ref()
             .map(|s| -> Result<BoxSummary> {
-                let rows = matching_aux_rows(s.groups(), &panel_keys, dim_count, "summaries")?;
+                let rows = matching_aux_rows(s.groups(), &panel_keys)?;
                 let sg = select_group_keys(s.groups(), &rows)?;
                 let fences = s
                     .get_fences()
@@ -1154,7 +1142,15 @@ impl super::PreparedViolin {
                     .transpose()?;
                 let outliers = s
                     .get_outliers()
-                    .map(|o| slice_observations(owner, o, &panel_keys, dim_count, "outliers"))
+                    .map(|o| {
+                        slice_observations(
+                            owner,
+                            o,
+                            &panel_keys,
+                            &input,
+                            DomainSlot::ProfileOutliers,
+                        )
+                    })
                     .transpose()?;
                 BoxSummary::from_result(
                     owner,
@@ -1169,7 +1165,7 @@ impl super::PreparedViolin {
                         notches,
                         fences,
                     },
-                    empty_members(rows.len())?,
+                    input_members(&input, DomainSlot::ProfileSummaries, &rows)?,
                     outliers,
                     None,
                 )
@@ -1182,7 +1178,15 @@ impl super::PreparedViolin {
             .0
             .observations
             .as_ref()
-            .map(|o| slice_observations(owner, o, &panel_keys, dim_count, "observations"))
+            .map(|o| {
+                slice_observations(
+                    owner,
+                    o,
+                    &panel_keys,
+                    &input,
+                    DomainSlot::ProfileObservations,
+                )
+            })
             .transpose()?;
         if let Some(o) = &observations {
             domains.extend(o.result_domains())?;
@@ -1192,12 +1196,12 @@ impl super::PreparedViolin {
             .counts
             .as_ref()
             .map(|c| -> Result<ProfileCounts> {
-                let rows = matching_aux_rows(c.groups(), &panel_keys, dim_count, "counts")?;
+                let rows = matching_aux_rows(c.groups(), &panel_keys)?;
                 ProfileCounts::from_result(
                     owner,
                     select_group_keys(c.groups(), &rows)?,
                     c.counts().select(&rows)?,
-                    empty_members(rows.len())?,
+                    input_members(&input, DomainSlot::ProfileCounts, &rows)?,
                 )
             })
             .transpose()?;
@@ -1209,12 +1213,12 @@ impl super::PreparedViolin {
             .means
             .as_ref()
             .map(|m| -> Result<ProfileMeans> {
-                let rows = matching_aux_rows(m.groups(), &panel_keys, dim_count, "means")?;
+                let rows = matching_aux_rows(m.groups(), &panel_keys)?;
                 ProfileMeans::from_result(
                     owner,
                     select_group_keys(m.groups(), &rows)?,
                     m.means().select(&rows)?,
-                    empty_members(rows.len())?,
+                    input_members(&input, DomainSlot::ProfileMeans, &rows)?,
                 )
             })
             .transpose()?;
@@ -1226,13 +1230,13 @@ impl super::PreparedViolin {
             .extrema
             .as_ref()
             .map(|e| -> Result<ProfileExtrema> {
-                let rows = matching_aux_rows(e.groups(), &panel_keys, dim_count, "extrema")?;
+                let rows = matching_aux_rows(e.groups(), &panel_keys)?;
                 ProfileExtrema::from_result(
                     owner,
                     select_group_keys(e.groups(), &rows)?,
                     e.low().select(&rows)?,
                     e.high().select(&rows)?,
-                    empty_members(rows.len())?,
+                    input_members(&input, DomainSlot::ProfileExtrema, &rows)?,
                 )
             })
             .transpose()?;
@@ -1244,13 +1248,13 @@ impl super::PreparedViolin {
             .quantiles
             .as_ref()
             .map(|q| -> Result<ProfileQuantiles> {
-                let rows = matching_aux_rows(q.groups(), &panel_keys, dim_count, "quantiles")?;
+                let rows = matching_aux_rows(q.groups(), &panel_keys)?;
                 ProfileQuantiles::from_result(
                     owner,
                     select_group_keys(q.groups(), &rows)?,
                     q.probabilities().select(&rows)?,
                     q.values().select(&rows)?,
-                    empty_members(rows.len())?,
+                    input_members(&input, DomainSlot::ProfileQuantiles, &rows)?,
                 )
             })
             .transpose()?;
@@ -1283,7 +1287,7 @@ fn prepare_result(
     data: PlotData<'_, '_>,
     owner: &ElementRef,
 ) -> Result<DensityProfiles> {
-    if let Some(profiles) = chart.violin_curves_input() {
+    if let Some(profiles) = chart.supplied_profiles_input() {
         super::curves::prepare_curves(chart, profiles, data, None)?
             .0
             .scientific_result(chart, owner)
@@ -1297,3 +1301,9 @@ fn prepare_result(
 crate::orchestrator::science::stat_result_api!(Violin, DensityProfiles, |source, data, layer| {
     prepare_result(source, data, layer)
 });
+
+crate::orchestrator::science::stat_result_api!(
+    Ridgeline,
+    DensityProfiles,
+    |source, data, layer| { prepare_result(source, data, layer) }
+);

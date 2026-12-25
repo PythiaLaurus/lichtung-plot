@@ -128,6 +128,7 @@ markers! {
     Boxplot => "Boxplot family marker.",
     Boxenplot => "Deep-quantile boxenplot family marker.",
     Violin => "Mirrored-violin family marker.",
+    Ridgeline => "Stacked ridgeline density-profile family marker.",
     Raincloud => "Raincloud family marker for sample-derived or caller-computed geometry.",
     Regression => "Regression-plot family marker.",
     Marginal => "Marginal-plot family marker.",
@@ -170,13 +171,13 @@ macro_rules! capabilities {
 capabilities! {
     SourceRows, "Plots that accept aligned source-row identities." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
-        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin,
+        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
         Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing, Table,
     ];
     Positioned, "Plots that support position adjustments on prepared marks." => [Scatter, Strip, Histogram, Density, Bar, HorizontalBar, Violin];
     ObservationPoints, "Observation-point plots with per-point size, color, and label channels." => [Scatter, Strip];
     KernelDensity, "Plots with native one-dimensional sample density estimation." => [
-        Density, Histogram, Violin, Raincloud, Marginal, Matrix,
+        Density, Histogram, Violin, Ridgeline, Raincloud, Marginal, Matrix,
     ];
     Hue, "Plots that accept categorical color identity." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Marginal, Matrix, Drawing,
@@ -185,7 +186,7 @@ capabilities! {
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing,
     ];
     Series<SeriesMode = ()>, "Plot markers that expose one optional positioned categorical series; precomputed raincloud geometry and legacy delta waterfalls reject it during preflight." => [
-        Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Waterfall,
+        Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall,
     ];
     ContinuousColor, "Plots that configure a continuous color channel." => [
         Heatmap, Beeswarm, Scatter, Strip, Drawing,
@@ -193,30 +194,30 @@ capabilities! {
     NumericX, "Plots that can expose a numeric horizontal axis." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Coefficient, Forest, Dumbbell,
         HorizontalBar, StackedHorizontalBar, Regression, Marginal, Beeswarm, Waterfall, Drawing,
-        Bar, StackedBar, Boxplot, Boxenplot, Violin, Raincloud,
+        Bar, StackedBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud,
     ];
     NumericY, "Plots that can expose a numeric vertical axis." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Bar, StackedBar,
         Boxplot, Boxenplot, Violin, Raincloud, Regression, Marginal, Drawing,
-        HorizontalBar, StackedHorizontalBar, PointInterval, Dumbbell, Beeswarm,
+        HorizontalBar, StackedHorizontalBar, PointInterval, Dumbbell, Beeswarm, Ridgeline,
     ];
     CategoricalX, "Plots that can select horizontal categorical labels; Trajectory, Step and SummaryLine check their actual axis." => [
         Rugplot, Eventplot, Step, SummaryLine, Trajectory, Stem, Strip, Interaction, Heatmap, Bar, StackedBar, Boxplot, Boxenplot, Violin, Raincloud, Drawing,
     ];
-    XAxisText,"Exact families with actual horizontal coordinate-axis text." => [Scatter, Strip,Histogram,Density,Ecdf,Rugplot, Eventplot, Stackplot,Qq,PointInterval,Line, SummaryLine, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Boxenplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
-    YAxisText,"Exact families with actual vertical coordinate-axis text." => [Scatter, Strip,Histogram,Density,Ecdf,Rugplot, Eventplot, Stackplot,Qq,PointInterval,Line, SummaryLine, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Boxenplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
+    XAxisText,"Exact families with actual horizontal coordinate-axis text." => [Scatter, Strip,Histogram,Density,Ecdf,Rugplot, Eventplot, Stackplot,Qq,PointInterval,Line, SummaryLine, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Boxenplot,Violin,Ridgeline,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
+    YAxisText,"Exact families with actual vertical coordinate-axis text." => [Scatter, Strip,Histogram,Density,Ecdf,Rugplot, Eventplot, Stackplot,Qq,PointInterval,Line, SummaryLine, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Boxenplot,Violin,Ridgeline,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
     EstimateDetailText,"Estimate families with unavailable-row or adjacent-detail text." => [PointInterval,Coefficient,Forest];
     CategoricalY, "Plots that can select vertical categorical labels." => [
-        Rugplot, Eventplot, Stem, Strip, PointInterval, Coefficient, Forest, Dumbbell, Heatmap, HorizontalBar, StackedHorizontalBar, Beeswarm, Waterfall, Drawing,
+        Rugplot, Eventplot, Stem, Strip, PointInterval, Coefficient, Forest, Dumbbell, Heatmap, HorizontalBar, StackedHorizontalBar, Beeswarm, Ridgeline, Waterfall, Drawing,
     ];
     Guides, "Plots with at least one numeric axis that accept explicit guides." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
-        Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Regression,
+        Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Regression,
         Raincloud, Marginal, Beeswarm, Waterfall, Drawing,
     ];
     HeatmapOptions, "Heatmap-specific configuration." => [Heatmap];
     NativeScale, "Plots that can position groups at original measured or temporal coordinates." => [
-        Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin,
+        Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
         Raincloud, Beeswarm, Strip, PointInterval, Dumbbell,
     ];
     CategoryOrder, "Plots that consume one primary categorical order." => [
@@ -239,12 +240,12 @@ capabilities! {
     ];
     CategoricalScale, "Plots that consume a complete caller-owned categorical scale." => [
         Scatter, Strip, Line, SummaryLine, Step, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Bar, HorizontalBar, StackedBar,
-        StackedHorizontalBar, Boxplot, Boxenplot, Interaction, Violin, Raincloud, Marginal, Matrix, Waterfall,
+        StackedHorizontalBar, Boxplot, Boxenplot, Interaction, Violin, Ridgeline, Raincloud, Marginal, Matrix, Waterfall,
         Drawing,
     ];
     TextAnnotation, "Plots with one standard panel that accept corner text." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
-        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin,
+        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
         Raincloud, Regression, Marginal, Beeswarm, Waterfall, Drawing,
     ];
     PointOutline, "Point-rendering families with a configurable outline." => [
@@ -259,7 +260,7 @@ capabilities! {
     Legend, "Plot families that can produce a configurable legend." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction,
         Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar,
-        StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression, Marginal, Matrix,
+        StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Regression, Marginal, Matrix,
         Beeswarm, Waterfall, Drawing,
     ];
     PointAlpha, "Plots that accept explicit observation alpha for actual point fills, independently of outlines and supplemental layers." => [
@@ -272,14 +273,14 @@ capabilities! {
     ];
     FillAlpha, "Plots that accept explicit alpha for admitted area/body/cell fills, independently of outlines and supplemental layers." => [
         Histogram, Density, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
-        Boxplot, Boxenplot, Violin, Raincloud, Regression, Marginal, Matrix, Waterfall, Drawing,
+        Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Regression, Marginal, Matrix, Waterfall, Drawing,
     ];
     RawOverlay, "Distribution plots that accept raw-observation overlays." => [
         Boxplot, Violin,
     ];
     Facet, "Plot families supported by generic faceting." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
-        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin,
+        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
         Raincloud, Regression, Beeswarm, Waterfall, Drawing,
     ];
 }

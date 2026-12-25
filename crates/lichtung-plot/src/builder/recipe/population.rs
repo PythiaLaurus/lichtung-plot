@@ -1,7 +1,7 @@
 //! Authored population dimensions are distinct from literal column names.
 use crate::{
-    data::{GroupDimension, GroupDimensionRef, RawKey},
-    recipe::codec::{array_items, invalid, Codec, Encode},
+    data::GroupDimensionRef,
+    recipe::codec::{invalid, Codec, Encode},
     recipe::schema::{self as grammar, Schema},
     stats::{DistributionDimensions, DistributionNormalization, DistributionScope},
     Result,
@@ -29,39 +29,11 @@ fn dimensions(item: &Item) -> Result<Vec<GroupDimensionRef>> {
 }
 
 pub(super) fn decode_dimensions(by: &Item) -> Result<Vec<GroupDimensionRef>> {
-    array_items(by)?
-        .map(|item| {
-            if let Some(name) = item.as_str() {
-                return Ok(GroupDimensionRef::from(name));
-            }
-            let fields = item
-                .as_table_like()
-                .filter(|t| t.len() == 1)
-                .ok_or_else(|| invalid("each distribution dimension requires one name or role"))?;
-            let role = match fields.get("role").and_then(Item::as_str) {
-                Some("facet_row") => GroupDimension::FacetRow,
-                Some("facet_column") => GroupDimension::FacetColumn,
-                Some("group") => GroupDimension::Group,
-                Some("hue") => GroupDimension::Hue,
-                Some("series") => GroupDimension::Series,
-                _ => return Err(invalid("expected a grouping role or a variable name")),
-            };
-            Ok(GroupDimensionRef::Role(role))
-        })
-        .collect()
+    Vec::<GroupDimensionRef>::decode(by, None)
 }
 
 pub(super) fn encode_dimensions(dimensions: &[GroupDimensionRef]) -> Value {
-    let fields = dimensions.iter().map(|dimension| match dimension {
-        GroupDimensionRef::Named(RawKey::String(name)) => Value::from(name.as_str()),
-        GroupDimensionRef::Role(role) => {
-            let mut entry = InlineTable::new();
-            entry.insert("role", Value::from(role.name()));
-            Value::InlineTable(entry)
-        }
-        GroupDimensionRef::Named(_) => unreachable!("validated variable name"),
-    });
-    Value::Array(fields.collect())
+    Value::Array(dimensions.iter().map(Encode::encode).collect())
 }
 
 fn by_value(by: &DistributionDimensions) -> Value {

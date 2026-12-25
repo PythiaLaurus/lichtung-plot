@@ -8,7 +8,7 @@
 列出可用签名；不适用于某个图族的选项会被拒绝，而不会悄悄忽略。选图族时，先看手里
 的数据和要表达的比较，而不只看图元外形。
 
-下表列出全部 35 个图族及相应的示例和用法：
+下表列出全部 36 个图族及相应的示例和用法：
 
 | 构造函数 | 用途与必需输入 | 图形及源码讲解 |
 | --- | --- | --- |
@@ -41,6 +41,7 @@
 | `boxplot` | 根据样本或供值摘要绘制四分位箱体与须端 | [分布诊断](#distribution-diagnostics) |
 | `boxenplot` | 根据样本或供值分位层绘制嵌套分位区间 | [深分位箱图](#data) |
 | `violin` | 分组的镜像、单侧或 split 样本／供值曲线小提琴及真实内标 | [分布诊断](#distribution-diagnostics) |
+| `ridgeline` | 以水平测量 x、沿垂直类别基线叠排的样本或供值 `DensityProfiles` 山脊密度图，支持 `overlap`、`area`/`width`/`count` 归一与 `profile_scope`/`grid_scope` | [分布诊断](#distribution-diagnostics) |
 | `raincloud` | 带密度、摘要和散点的分组样本，或完整给定的几何 | [不止于均值](#distributions) |
 | `regression` | 数值关系与展示用拟合回归线 | [校准](#calibration) |
 | `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |
@@ -92,7 +93,7 @@ plot = lp.waterfall(
 整图加入 `facet_series` 时，会保留各自的内部区域；`facet_map` 可按分组行构造
 复合图。参见[分面与 Canvas](#composition)。
 
-[Python 接口](#python)同样以精确类提供这 35 个图族及各自的选项。可按科学问题浏览
+[Python 接口](#python)同样以精确类提供这 36 个图族及各自的选项。可按科学问题浏览
 [图库](#gallery)，找到完整图形和源码。
 
 <a id="stackplot"></a>

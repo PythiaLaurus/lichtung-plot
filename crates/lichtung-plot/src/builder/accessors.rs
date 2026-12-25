@@ -188,7 +188,9 @@ impl PlotInput {
                 y: AxisValues::Numeric(y),
                 ..
             } => (DataRole::Y, y),
-            Self::Boxplot { value, .. } | Self::Violin { value, .. } => (DataRole::Value, value),
+            Self::Boxplot { value, .. }
+            | Self::Violin { value, .. }
+            | Self::Ridgeline { value, .. } => (DataRole::Value, value),
             Self::Raincloud { input } => (DataRole::Value, input.samples_input()?.1),
             _ => return None,
         };
@@ -422,6 +424,65 @@ impl PlotDescription {
         match self.payload.input.as_ref() {
             PlotInput::ViolinCurves { profiles, .. } => Some(profiles),
             _ => None,
+        }
+    }
+
+    pub(crate) fn ridgeline_spec(&self) -> &crate::spec::RidgelineSpec {
+        &self.payload.ridgeline
+    }
+
+    pub(crate) fn ridgeline_curves_input(&self) -> Option<&crate::plots::DensityProfiles> {
+        match self.payload.input.as_ref() {
+            PlotInput::RidgelineCurves { profiles, .. } => Some(profiles),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn supplied_profiles_input(&self) -> Option<&crate::plots::DensityProfiles> {
+        match self.payload.input.as_ref() {
+            PlotInput::ViolinCurves { profiles, .. }
+            | PlotInput::RidgelineCurves { profiles, .. } => Some(profiles),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn profile_normalization(&self) -> crate::plots::ViolinNormalization {
+        if self.kind == PlotKind::Ridgeline {
+            self.payload.ridgeline.normalization
+        } else {
+            self.payload.violin.normalization
+        }
+    }
+
+    pub(crate) fn profile_scope(&self) -> &crate::stats::DistributionScope {
+        if self.kind == PlotKind::Ridgeline {
+            &self.payload.ridgeline.profile_scope
+        } else {
+            &self.payload.violin.profile_scope
+        }
+    }
+
+    pub(crate) fn profile_grid_scope(&self) -> &crate::stats::DistributionScope {
+        if self.kind == PlotKind::Ridgeline {
+            self.payload.ridgeline.effective_grid_scope()
+        } else {
+            self.payload.violin.effective_grid_scope()
+        }
+    }
+
+    pub(crate) fn profile_grid_scope_explicit(&self) -> Option<&crate::stats::DistributionScope> {
+        if self.kind == PlotKind::Ridgeline {
+            self.payload.ridgeline.grid_scope.as_ref()
+        } else {
+            self.payload.violin.grid_scope.as_ref()
+        }
+    }
+
+    pub(crate) fn profile_series_order(&self) -> Option<&[String]> {
+        if self.kind == PlotKind::Ridgeline {
+            self.payload.ridgeline.series_order.as_deref()
+        } else {
+            self.payload.violin.series_order.as_deref()
         }
     }
 
@@ -1255,6 +1316,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall => Role::Category,
                 _ => Role::X,
@@ -1288,6 +1350,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud => Role::Value,
                 PlotKind::Waterfall => {
                     if self
@@ -1366,6 +1429,10 @@ impl PlotDescription {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive plot-input x-column dispatch"
+    )]
     pub(crate) fn x_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Regression { x, .. } | PlotInput::Marginal { x, .. } => {
@@ -1449,6 +1516,14 @@ impl PlotDescription {
             | PlotInput::ViolinCurves {
                 category: condition,
                 ..
+            }
+            | PlotInput::Ridgeline {
+                category: condition,
+                ..
+            }
+            | PlotInput::RidgelineCurves {
+                category: condition,
+                ..
             } => condition
                 .groups(self.payload.native_scale)
                 .ok()
@@ -1518,9 +1593,13 @@ impl PlotDescription {
             }
             | PlotInput::Violin {
                 value: estimate, ..
+            }
+            | PlotInput::Ridgeline {
+                value: estimate, ..
             } => Some(DataColumn::Numeric(estimate)),
             PlotInput::Waterfall { input } => Some(DataColumn::Numeric(input.numeric())),
-            PlotInput::ViolinCurves { profiles, .. } => {
+            PlotInput::ViolinCurves { profiles, .. }
+            | PlotInput::RidgelineCurves { profiles, .. } => {
                 Some(DataColumn::Numeric(profiles.coordinate()))
             }
             PlotInput::BoxplotSummary { summary, .. } => {
@@ -1637,6 +1716,7 @@ impl PlotDescription {
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedHorizontalBar
+                | PlotKind::Ridgeline
                 | PlotKind::Waterfall => self.x_data_column(),
                 PlotKind::Violin => {
                     if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
@@ -1849,7 +1929,8 @@ impl PlotDescription {
             | PlotInput::Boxenplot { category, value }
             | PlotInput::Violin {
                 category, value, ..
-            } => {
+            }
+            | PlotInput::Ridgeline { category, value } => {
                 vec![Self::position_column(category)?, DataColumn::Numeric(value)]
             }
             PlotInput::Beeswarm {
@@ -1885,6 +1966,7 @@ impl PlotDescription {
             | PlotInput::ViolinCurves { .. }
             | PlotInput::LineFunction(_)
             | PlotInput::LinePathFunction(_)
+            | PlotInput::RidgelineCurves { .. }
             | PlotInput::Drawing
             | PlotInput::Table(_) => Vec::new(),
         };
@@ -2943,6 +3025,9 @@ impl PlotDescription {
         if let Some(summary) = self.boxenplot_summary_input() {
             return summary.get_centers().groups().keys().get(slot).cloned();
         }
+        if let Some(profiles) = self.supplied_profiles_input() {
+            return profiles.groups().keys().get(slot).cloned();
+        }
         let (positions, _) = self.input_ref().positions()?;
         let category = positions.values().position_key(slot)?;
         Some(match self.legend_group_values() {
@@ -3105,6 +3190,7 @@ impl PlotDescription {
             PlotKind::HorizontalBar
             | PlotKind::StackedHorizontalBar
             | PlotKind::Waterfall
+            | PlotKind::Ridgeline
             | PlotKind::Dumbbell => y_name,
             PlotKind::Qq => Some(("Theoretical normal quantiles", false)),
             PlotKind::Histogram => self
@@ -3121,6 +3207,7 @@ impl PlotDescription {
             PlotKind::HorizontalBar
             | PlotKind::StackedHorizontalBar
             | PlotKind::Waterfall
+            | PlotKind::Ridgeline
             | PlotKind::Dumbbell
             | PlotKind::Qq => x_name,
             PlotKind::Histogram
@@ -3422,6 +3509,7 @@ impl PlotDescription {
             | crate::plots::PlotKind::Boxplot
             | crate::plots::PlotKind::Boxenplot
             | crate::plots::PlotKind::Violin
+            | crate::plots::PlotKind::Ridgeline
             | crate::plots::PlotKind::Raincloud => self
                 .x_data_column()
                 .and_then(|column| match column {
@@ -3458,6 +3546,7 @@ impl PlotDescription {
                         | crate::plots::PlotKind::Boxplot
                         | crate::plots::PlotKind::Boxenplot
                         | crate::plots::PlotKind::Violin
+                        | crate::plots::PlotKind::Ridgeline
                         | crate::plots::PlotKind::Raincloud
                 ) {
                     self.x_data_column()

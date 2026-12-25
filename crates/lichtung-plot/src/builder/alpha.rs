@@ -289,7 +289,8 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
-                | K::Table => AlphaRoleOwnership::None,
+                | K::Table
+                | K::Ridgeline => AlphaRoleOwnership::None,
             },
             AlphaTarget::Line => match self.kind {
                 K::Histogram | K::Density => AlphaRoleOwnership::SingleRole(R::DensityCurve),
@@ -326,7 +327,8 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
-                | K::Table => AlphaRoleOwnership::None,
+                | K::Table
+                | K::Ridgeline => AlphaRoleOwnership::None,
             },
             AlphaTarget::Fill => self.fill_role_ownership(),
         }
@@ -337,7 +339,9 @@ impl PlotDescription {
         use crate::spec::PlotKind as K;
         match self.kind {
             K::Histogram => AlphaRoleOwnership::SingleRole(R::Bin),
-            K::Density | K::Marginal | K::Matrix => AlphaRoleOwnership::SingleRole(R::DensityFill),
+            K::Density | K::Marginal | K::Matrix | K::Ridgeline => {
+                AlphaRoleOwnership::SingleRole(R::DensityFill)
+            }
             K::Line | K::SummaryLine | K::Regression => AlphaRoleOwnership::SingleRole(R::Band),
             K::Stairs => AlphaRoleOwnership::SingleRole(R::Area),
             K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
@@ -438,6 +442,7 @@ impl PlotDescription {
                 | K::Boxplot
                 | K::Boxenplot
                 | K::Violin
+                | K::Ridgeline
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
                 | K::Strip
@@ -466,6 +471,7 @@ impl PlotDescription {
                 | K::Boxplot
                 | K::Boxenplot
                 | K::Violin
+                | K::Ridgeline
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
                 | K::Strip
@@ -769,7 +775,8 @@ impl PlotDescription {
             | PlotInput::StackedHorizontalBar { value, .. }
             | PlotInput::Boxplot { value, .. }
             | PlotInput::Boxenplot { value, .. }
-            | PlotInput::Violin { value, .. } => num_ok(value),
+            | PlotInput::Violin { value, .. }
+            | PlotInput::Ridgeline { value, .. } => num_ok(value),
             PlotInput::Raincloud { input } => {
                 input.samples_input().is_none_or(|(_, value)| num_ok(value))
             }

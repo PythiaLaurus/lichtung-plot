@@ -442,7 +442,8 @@ impl InteriorRoute {
                     | OneCategoricalAxis::Forest
                     | OneCategoricalAxis::Dumbbell
                     | OneCategoricalAxis::HorizontalBar
-                    | OneCategoricalAxis::StackedHorizontalBar => 1,
+                    | OneCategoricalAxis::StackedHorizontalBar
+                    | OneCategoricalAxis::Ridgeline => 1,
                 };
                 has_groups[category_side]
                     && !has_categories[1 - category_side]

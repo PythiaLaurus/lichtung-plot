@@ -62,20 +62,21 @@ pub(crate) use families::{
     bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
     dumbbell, ecdf, eventplot, eventplot_lane, eventplot_line_lengths, eventplot_line_offsets,
     forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans, interaction, line_path,
-    line_path_columns, marginal, point_interval, point_interval_levels, qq, regression, rugplot,
-    sample_sets, scatter_cells, set_weights, stacked_bar, stacked_horizontal_bar, stackplot,
-    stairs, stem, step, strip, summary_line, trajectory, waterfall, BarArgs, BarHeightsArgs,
-    BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs,
-    BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs, DensityArgs, DensityCurveArgs,
-    DumbbellArgs, EcdfArgs, EventplotArgs, ForestArgs, HeatmapArgs, HistogramArgs,
-    HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs,
-    PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, RugplotArgs, StackedBarArgs,
-    StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs, StripArgs,
-    SummaryLineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    line_path_columns, marginal, point_interval, point_interval_levels, qq, regression, ridgeline,
+    rugplot, sample_sets, scatter_cells, set_weights, stacked_bar, stacked_horizontal_bar,
+    stackplot, stairs, stem, step, strip, summary_line, trajectory, waterfall, BarArgs,
+    BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs, BoxenplotSummaryArgs,
+    BoxplotArgs, BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs, DensityArgs,
+    DensityCurveArgs, DumbbellArgs, EcdfArgs, EventplotArgs, ForestArgs, HeatmapArgs,
+    HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs,
+    MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, RidgelineArgs,
+    RugplotArgs, StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs,
+    StepArgs, StripArgs, SummaryLineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs,
+    WaterfallArgs,
 };
 pub(crate) use geometry::{
     composite_precomputed_kde, histogram, owned_boxenplot_summary, owned_boxplot_summary,
-    owned_raincloud, owned_violin_curves, raincloud,
+    owned_raincloud, owned_ridgeline_curves, owned_violin_curves, raincloud,
 };
 pub(crate) use layers::{
     bar_point_layer, horizontal_bar_point_layer, line_point_layer, BarPointLayerArgs,
@@ -90,7 +91,7 @@ pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
 pub(crate) use wide::{
     boxenplot, boxenplot_summary_data, boxplot, boxplot_summary_data, heatmap, line, line_band,
-    line_band_levels, matrix, violin, violin_curves_data,
+    line_band_levels, matrix, ridgeline_curves_data, violin, violin_curves_data,
 };
 
 use lichtung_plot::{

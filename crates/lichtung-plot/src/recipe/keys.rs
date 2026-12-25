@@ -6,8 +6,9 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     data::{
-        BindingSelector, BindingSlice, Date, Duration, ExactInteger, IntervalClosed, IntervalKey,
-        LocalTimestamp, RawKey, TimeZone, Timestamp, UnavailableKey,
+        BindingSelector, BindingSlice, Date, Duration, ExactInteger, GroupDimension,
+        GroupDimensionRef, IntervalClosed, IntervalKey, LocalTimestamp, RawKey, TimeZone,
+        Timestamp, UnavailableKey,
     },
     Result,
 };
@@ -191,6 +192,37 @@ pub(crate) fn decode_instant(item: &Item) -> Result<Timestamp> {
         offset,
         fold,
     )
+}
+
+choice!(GroupDimension {
+    FacetRow => "facet_row", FacetColumn => "facet_column",
+    Group => "group", Hue => "hue", Series => "series"
+});
+
+impl Encode for GroupDimensionRef {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Role(role) => tagged("role", role.encode()),
+            Self::Named(name) => name.encode(),
+        }
+    }
+}
+
+impl Codec for GroupDimensionRef {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::object([("role", ctx.reference::<GroupDimension>())], &["role"]),
+            ctx.reference::<RawKey>(),
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(role) = item.as_table_like().and_then(|table| table.get("role")) {
+            super::codec::table(item, &["role"])?;
+            return GroupDimension::decode(role, None).map(Self::Role);
+        }
+        RawKey::decode(item, None).map(Self::Named)
+    }
 }
 
 choice!(IntervalClosed {Left=>"left",Right=>"right",Both=>"both",Neither=>"neither"});

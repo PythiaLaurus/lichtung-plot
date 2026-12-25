@@ -578,10 +578,19 @@ impl<'a, 'r> Group<'a, 'r> {
             .fields
             .get(key)
             .ok_or_else(|| invalid(format!("{path} is required")))?;
+        self.nested_item(key, item, allowed)
+    }
+
+    pub(super) fn nested_item<'b>(
+        &'b mut self,
+        key: &str,
+        item: &'b Item,
+        allowed: &[&str],
+    ) -> Result<Group<'b, 'b>> {
         let mut group = Group::new(
             item,
             allowed,
-            path,
+            format!("{}.{key}", self.path),
             &self.domain,
             self.binding.as_deref(),
             self.requirements,

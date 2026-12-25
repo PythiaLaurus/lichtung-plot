@@ -2000,6 +2000,7 @@
                     "boxplot",
                     "boxenplot",
                     "violin",
+                    "ridgeline",
                     "raincloud",
                     "regression",
                     "marginal",
@@ -2075,6 +2076,7 @@
                     "boxplot",
                     "boxenplot",
                     "violin",
+                    "ridgeline",
                     "raincloud",
                     "regression",
                     "marginal",
@@ -2130,6 +2132,7 @@
                     "boxplot",
                     "boxenplot",
                     "violin",
+                    "ridgeline",
                     "regression",
                     "marginal",
                     "matrix",
@@ -2184,6 +2187,7 @@
                     "boxplot",
                     "boxenplot",
                     "violin",
+                    "ridgeline",
                     "raincloud",
                     "regression",
                     "marginal",
@@ -2240,6 +2244,7 @@
                     "boxplot",
                     "boxenplot",
                     "violin",
+                    "ridgeline",
                     "raincloud",
                     "regression",
                     "marginal",
@@ -2295,6 +2300,7 @@
                     "boxplot",
                     "boxenplot",
                     "violin",
+                    "ridgeline",
                     "raincloud",
                     "regression",
                     "marginal",
@@ -2351,6 +2357,7 @@
                     "boxplot",
                     "boxenplot",
                     "violin",
+                    "ridgeline",
                     "raincloud",
                     "regression",
                     "marginal",
@@ -2407,6 +2414,7 @@
                     "boxplot",
                     "boxenplot",
                     "violin",
+                    "ridgeline",
                     "raincloud",
                     "regression",
                     "marginal",
@@ -2667,6 +2675,7 @@
               "boxplot",
               "boxenplot",
               "violin",
+              "ridgeline",
               "raincloud",
               "regression",
               "marginal",
@@ -18166,6 +18175,34 @@
           },
           "required": [],
           "type": "object"
+        }
+      ]
+    },
+    "GroupDimension": {
+      "enum": [
+        "facet_row",
+        "facet_column",
+        "group",
+        "hue",
+        "series"
+      ]
+    },
+    "GroupDimensionRef": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "role": {
+              "$ref": "#/$defs/GroupDimension"
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/RawKey"
         }
       ]
     },
@@ -35011,6 +35048,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -36427,6 +36469,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -37764,6 +37811,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -39017,6 +39069,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -40235,6 +40292,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -41477,6 +41539,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -42887,6 +42954,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "raw_overlay",
                         "regression_band",
                         "alignment",
@@ -44100,6 +44172,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -45522,6 +45599,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -47056,6 +47138,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -48556,6 +48643,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -49811,6 +49903,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -51091,6 +51188,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -52365,6 +52467,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -53671,6 +53778,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -55205,6 +55317,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -56445,6 +56562,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -57724,6 +57846,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -58478,6 +58605,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -59247,6 +59379,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -59997,6 +60134,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -61291,6 +61433,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -61654,6 +61801,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -63701,6 +63853,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -65747,6 +65904,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -67023,6 +67185,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -68301,6 +68468,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "regression_band",
                         "alignment",
@@ -69533,6 +69705,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -69544,6 +69734,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -69571,6 +69764,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -69624,6 +69820,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -69635,6 +69849,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -69662,6 +69879,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "high": {
                                   "$ref": "#/$defs/VectorReference"
@@ -69954,6 +70174,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -71151,6 +71376,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71162,6 +71405,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71189,6 +71435,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "median": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71239,6 +71488,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71250,6 +71517,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71277,6 +71547,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "level_key": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71342,6 +71615,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71353,6 +71644,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71380,6 +71674,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71550,6 +71847,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71561,6 +71876,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71588,6 +71906,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71837,6 +72158,11 @@
                         "summary_omit_null",
                         "summary_output_unit",
                         "density_cumulative",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "regression_band",
                         "alignment",
@@ -73068,6 +73394,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73079,6 +73423,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73109,6 +73456,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73156,6 +73506,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73167,6 +73535,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73200,6 +73571,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73248,6 +73622,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73259,6 +73651,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73286,6 +73681,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "high": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73340,6 +73738,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73351,6 +73767,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73378,6 +73797,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "mean": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73428,6 +73850,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73439,6 +73879,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73467,8 +73910,14 @@
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "source_rows": {
+                                  "$ref": "#/$defs/DataReference"
                                 },
                                 "value": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73516,6 +73965,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73527,6 +73994,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73555,8 +74025,14 @@
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "source_rows": {
+                                  "$ref": "#/$defs/DataReference"
                                 },
                                 "value": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73604,6 +74080,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73615,6 +74109,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73642,6 +74139,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "probability": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73696,6 +74196,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73707,6 +74225,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73735,6 +74256,9 @@
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
                                 "high": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
@@ -73744,7 +74268,16 @@
                                 "lower_fence": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
+                                "mean": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
                                 "median": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_lower": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_upper": {
                                   "$ref": "#/$defs/VectorReference"
                                 },
                                 "q1": {
@@ -73965,6 +74498,7 @@
                         "marginal",
                         "matrix",
                         "color_label",
+                        "raincloud_hue_label",
                         "hue",
                         "series_key",
                         "labels_at",
@@ -74013,6 +74547,2252 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "alignment",
+                        "normalization",
+                        "stack_baseline",
+                        "line_path_style",
+                        "stem_head",
+                        "orientation",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "connection",
+                        "gaps",
+                        "step_where",
+                        "position",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interaction_connectors",
+                        "point_outline_visible",
+                        "heatmap_layout",
+                        "category_order",
+                        "x_order",
+                        "y_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "drawing_axes",
+                        "band",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "matrix_units",
+                        "continuous_color_scale",
+                        "significance_layout",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "histogram_composite",
+                        "histogram_kde_overlay",
+                        "histogram_element",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "interval_selection",
+                        "point_alpha",
+                        "line_alpha",
+                        "significance",
+                        "point_size_label",
+                        "line_width_label"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "breaks": {
+                          "items": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
+                        "format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "minor_ticks": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count": {
+                              "maximum": 20,
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "enum": [
+                                "none",
+                                "automatic",
+                                "subdivisions",
+                                "log_subdivisions",
+                                "positions"
+                              ],
+                              "type": "string"
+                            },
+                            "positions": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "type": "array"
+                            },
+                            "show_labels": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
+                        },
+                        "reversed": {
+                          "$ref": "#/$defs/bool"
+                        },
+                        "scale": {
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "linear",
+                                "log10",
+                                "logit"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "log"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "base"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "symlog"
+                                },
+                                "linscale": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "linthresh": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linthresh"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "asinh"
+                                },
+                                "linear_width": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linear_width"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
+                        },
+                        "ticks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "label": {
+                                "$ref": "#/$defs/TextContent"
+                              },
+                              "position": {
+                                "oneOf": [
+                                  {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "date": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "date"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "fold": {
+                                        "$ref": "#/$defs/Option_u32"
+                                      },
+                                      "offset_seconds": {
+                                        "$ref": "#/$defs/Option_i32"
+                                      },
+                                      "timestamp": {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      "timezone": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/String"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "offset_seconds": {
+                                                "$ref": "#/$defs/i32"
+                                              }
+                                            },
+                                            "required": [
+                                              "offset_seconds"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "timestamp"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "duration_ns": {
+                                        "pattern": "^-?[0-9]+$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "duration_ns"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "position",
+                              "label"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "time_generation": {
+                          "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
+                          "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
+                            "elapsed_ns": {
+                              "pattern": "^[1-9][0-9]*$",
+                              "type": "string"
+                            },
+                            "format": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "context_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 0,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "kind": {
+                                      "const": "concise"
+                                    },
+                                    "locale": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "show_context": {
+                                      "type": "boolean"
+                                    },
+                                    "zero_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "enum": [
+                                "automatic",
+                                "calendar",
+                                "elapsed"
+                              ],
+                              "type": "string"
+                            },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
+                            "step": {
+                              "maximum": 4294967295,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "enum": [
+                                "year",
+                                "quarter",
+                                "month",
+                                "week",
+                                "day",
+                                "hour",
+                                "minute",
+                                "second"
+                              ],
+                              "type": "string"
+                            },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
+                            "zone": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "maximum": 86399,
+                                  "minimum": -86399,
+                                  "type": "integer"
+                                }
+                              ]
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
+                          },
+                          "type": "object"
+                        },
+                        "window": {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "date": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "date"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fold": {
+                                    "$ref": "#/$defs/Option_u32"
+                                  },
+                                  "offset_seconds": {
+                                    "$ref": "#/$defs/Option_i32"
+                                  },
+                                  "timestamp": {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  "timezone": {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "offset_seconds": {
+                                            "$ref": "#/$defs/i32"
+                                          }
+                                        },
+                                        "required": [
+                                          "offset_seconds"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "timestamp"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "duration_ns": {
+                                    "pattern": "^-?[0-9]+$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "duration_ns"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "breaks": {
+                          "items": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
+                        "category_labels": {
+                          "$ref": "#/$defs/CategoryLabelSelection"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
+                        "format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "minor_ticks": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count": {
+                              "maximum": 20,
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "enum": [
+                                "none",
+                                "automatic",
+                                "subdivisions",
+                                "log_subdivisions",
+                                "positions"
+                              ],
+                              "type": "string"
+                            },
+                            "positions": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "type": "array"
+                            },
+                            "show_labels": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
+                        },
+                        "reversed": {
+                          "$ref": "#/$defs/bool"
+                        },
+                        "scale": {
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "linear",
+                                "log10",
+                                "logit"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "log"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "base"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "symlog"
+                                },
+                                "linscale": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "linthresh": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linthresh"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "asinh"
+                                },
+                                "linear_width": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linear_width"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
+                        },
+                        "ticks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "label": {
+                                "$ref": "#/$defs/TextContent"
+                              },
+                              "position": {
+                                "oneOf": [
+                                  {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "date": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "date"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "fold": {
+                                        "$ref": "#/$defs/Option_u32"
+                                      },
+                                      "offset_seconds": {
+                                        "$ref": "#/$defs/Option_i32"
+                                      },
+                                      "timestamp": {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      "timezone": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/String"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "offset_seconds": {
+                                                "$ref": "#/$defs/i32"
+                                              }
+                                            },
+                                            "required": [
+                                              "offset_seconds"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "timestamp"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "duration_ns": {
+                                        "pattern": "^-?[0-9]+$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "duration_ns"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "position",
+                              "label"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "time_generation": {
+                          "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
+                          "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
+                            "elapsed_ns": {
+                              "pattern": "^[1-9][0-9]*$",
+                              "type": "string"
+                            },
+                            "format": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "context_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 0,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "kind": {
+                                      "const": "concise"
+                                    },
+                                    "locale": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "show_context": {
+                                      "type": "boolean"
+                                    },
+                                    "zero_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "enum": [
+                                "automatic",
+                                "calendar",
+                                "elapsed"
+                              ],
+                              "type": "string"
+                            },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
+                            "step": {
+                              "maximum": 4294967295,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "enum": [
+                                "year",
+                                "quarter",
+                                "month",
+                                "week",
+                                "day",
+                                "hour",
+                                "minute",
+                                "second"
+                              ],
+                              "type": "string"
+                            },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
+                            "zone": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "maximum": 86399,
+                                  "minimum": -86399,
+                                  "type": "integer"
+                                }
+                              ]
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
+                          },
+                          "type": "object"
+                        },
+                        "window": {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "date": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "date"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fold": {
+                                    "$ref": "#/$defs/Option_u32"
+                                  },
+                                  "offset_seconds": {
+                                    "$ref": "#/$defs/Option_i32"
+                                  },
+                                  "timestamp": {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  "timezone": {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "offset_seconds": {
+                                            "$ref": "#/$defs/i32"
+                                          }
+                                        },
+                                        "required": [
+                                          "offset_seconds"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "timestamp"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "duration_ns": {
+                                    "pattern": "^-?[0-9]+$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "duration_ns"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "samples": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "value": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "value"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "samples"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "curves": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "counts": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "count": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "count"
+                              ],
+                              "type": "object"
+                            },
+                            "curves": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "coordinate": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "density": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "coordinate",
+                                "density"
+                              ],
+                              "type": "object"
+                            },
+                            "extrema": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
+                                "high": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "low": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "low",
+                                "high"
+                              ],
+                              "type": "object"
+                            },
+                            "means": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
+                                "mean": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "mean"
+                              ],
+                              "type": "object"
+                            },
+                            "observations": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "source_rows": {
+                                  "$ref": "#/$defs/DataReference"
+                                },
+                                "value": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "value"
+                              ],
+                              "type": "object"
+                            },
+                            "outliers": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "source_rows": {
+                                  "$ref": "#/$defs/DataReference"
+                                },
+                                "value": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "value"
+                              ],
+                              "type": "object"
+                            },
+                            "quantiles": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
+                                "probability": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "value": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "probability",
+                                "value"
+                              ],
+                              "type": "object"
+                            },
+                            "summaries": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
+                                },
+                                "high": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "low": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "lower_fence": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "mean": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "median": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_lower": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_upper": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "q1": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "q3": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "upper_fence": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "q1",
+                                "median",
+                                "q3",
+                                "low",
+                                "high"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "curves"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "curves"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "ridgeline"
+                },
+                "labels": {
+                  "$ref": "#/$defs/NonGridLabels"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "marginal",
+                        "matrix",
+                        "color_label",
+                        "hue",
+                        "series_key",
+                        "labels_at",
+                        "group",
+                        "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
+                        "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "histogram_bin_space",
+                        "histogram_bin_measure",
+                        "histogram_bin_closure",
+                        "histogram_cumulative",
+                        "density_support",
+                        "density_boundary",
+                        "density_support_norm",
+                        "density_grid_scope",
+                        "histogram_bin_scope",
+                        "histogram_normalization",
+                        "density_normalization",
+                        "ecdf_normalization",
+                        "ecdf_complementary",
+                        "ecdf_tail",
+                        "ecdf_stat",
+                        "summary_statistic",
+                        "summary_interval",
+                        "summary_omit_null",
+                        "summary_output_unit",
+                        "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -75773,6 +78553,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "alignment",
@@ -76985,6 +79770,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -78210,6 +81000,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -78484,6 +81279,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -79784,6 +82584,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -80549,6 +83354,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -81772,6 +84582,11 @@
                         "violin_show_extrema",
                         "violin_show_medians",
                         "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
                         "qq_line",
                         "raw_overlay",
                         "regression_band",
@@ -87399,6 +90214,7 @@
             "boxplot",
             "boxenplot",
             "violin",
+            "ridgeline",
             "raincloud",
             "regression",
             "marginal",
@@ -88786,6 +91602,21 @@
         },
         "regression_band": {
           "$ref": "#/$defs/RegressionBand"
+        },
+        "ridgeline_grid_scope": {
+          "$ref": "#/$defs/DistributionScope"
+        },
+        "ridgeline_normalization": {
+          "$ref": "#/$defs/ViolinNormalization"
+        },
+        "ridgeline_overlap": {
+          "$ref": "#/$defs/f64"
+        },
+        "ridgeline_profile_scope": {
+          "$ref": "#/$defs/DistributionScope"
+        },
+        "ridgeline_series_order": {
+          "$ref": "#/$defs/Vec_String"
         },
         "row_slots": {
           "items": {
@@ -94895,6 +97726,175 @@
                         "cells",
                         "table",
                         "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "time_generation": {
+                              "$ref": "#/$defs/TimeTickStyle"
+                            }
+                          },
+                          "required": [
+                            "time_generation"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "y": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "time_generation": {
+                              "$ref": "#/$defs/TimeTickStyle"
+                            }
+                          },
+                          "required": [
+                            "time_generation"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "ridgeline"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "color_label",
                         "point_size_label",
                         "line_width_label",
                         "series_key",
@@ -96897,6 +99897,7 @@
             "boxplot",
             "boxenplot",
             "violin",
+            "ridgeline",
             "raincloud",
             "regression",
             "marginal",
@@ -101883,6 +104884,175 @@
                         "cells",
                         "table",
                         "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "time_generation": {
+                              "$ref": "#/$defs/TimeTickStyle"
+                            }
+                          },
+                          "required": [
+                            "time_generation"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "y": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "time_generation": {
+                              "$ref": "#/$defs/TimeTickStyle"
+                            }
+                          },
+                          "required": [
+                            "time_generation"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "ridgeline"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "color_label",
                         "point_size_label",
                         "line_width_label",
                         "series_key",
@@ -103885,6 +107055,7 @@
             "boxplot",
             "boxenplot",
             "violin",
+            "ridgeline",
             "raincloud",
             "regression",
             "marginal",
@@ -105685,6 +108856,93 @@
         "outline",
         "embedded"
       ]
+    },
+    "ProfileGroupColumns": {
+      "allOf": [
+        {
+          "minItems": 1
+        }
+      ],
+      "items": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "category_cf_time"
+              ]
+            },
+            "then": {
+              "properties": {
+                "category_type": {
+                  "const": "instant"
+                }
+              },
+              "required": [
+                "category_type"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "category_duration_unit"
+              ]
+            },
+            "then": {
+              "properties": {
+                "category_type": {
+                  "const": "duration"
+                }
+              },
+              "required": [
+                "category_type"
+              ]
+            }
+          }
+        ],
+        "properties": {
+          "binding": {
+            "$ref": "#/$defs/String"
+          },
+          "category": {
+            "$ref": "#/$defs/VectorReference"
+          },
+          "category_cf_time": {
+            "$ref": "#/$defs/CfTimeReference"
+          },
+          "category_duration_unit": {
+            "enum": [
+              "ns",
+              "us",
+              "ms",
+              "s",
+              "min",
+              "h",
+              "d",
+              "w"
+            ]
+          },
+          "category_type": {
+            "enum": [
+              "category",
+              "numeric",
+              "date",
+              "instant",
+              "duration"
+            ]
+          },
+          "dimension": {
+            "$ref": "#/$defs/GroupDimensionRef"
+          }
+        },
+        "required": [
+          "dimension",
+          "category"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "ProseStyle": {
       "additionalProperties": false,

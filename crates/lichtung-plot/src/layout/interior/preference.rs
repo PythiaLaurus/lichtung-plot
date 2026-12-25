@@ -122,11 +122,16 @@ pub(crate) fn categorical_preference(
                 marks.primary_mark_count(),
             )
         }
-        PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             let marks = family!("distribution preference lacks preparation", "Distribution", F::Distribution { marks, .. } => marks);
-            let horizontal = registered.source.kind() == PlotKind::Violin
-                && registered.source.violin_orientation()
-                    == crate::coordinates::Orientation::Horizontal;
+            let horizontal = registered.source.kind() == PlotKind::Ridgeline
+                || (registered.source.kind() == PlotKind::Violin
+                    && registered.source.violin_orientation()
+                        == crate::coordinates::Orientation::Horizontal);
             let side = if horizontal {
                 crate::layout::AxisSide::Left
             } else {

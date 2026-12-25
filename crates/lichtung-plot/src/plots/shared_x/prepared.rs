@@ -202,7 +202,7 @@ fn install_distribution_colors_and_axes(
     let (cat_keys, series_keys) = marks.position_keys();
     let supplied = source.boxplot_summary_input().is_some()
         || source.boxenplot_summary_input().is_some()
-        || source.violin_curves_input().is_some();
+        || source.supplied_profiles_input().is_some();
     let series = marks.positioned_groups().unwrap_or_default();
     let colors = if !series_keys.is_empty() && series_keys.len() == series.len() {
         Some((
@@ -240,9 +240,14 @@ fn install_distribution_colors_and_axes(
         clippy::cast_precision_loss,
         reason = "category lengths are admitted source rows"
     )]
-    let slots = (0.0, categories.len() as f64);
-    let horizontal = source.kind() == PlotKind::Violin
-        && source.violin_orientation() == crate::coordinates::Orientation::Horizontal;
+    let slots = if source.kind() == PlotKind::Ridgeline {
+        crate::plots::ridgeline::y_slot_range(categories.len(), source.ridgeline_spec())
+    } else {
+        (0.0, categories.len() as f64)
+    };
+    let horizontal = source.kind() == PlotKind::Ridgeline
+        || (source.kind() == PlotKind::Violin
+            && source.violin_orientation() == crate::coordinates::Orientation::Horizontal);
     let ranges = if horizontal {
         [marks.range(), slots]
     } else {
@@ -588,7 +593,11 @@ pub(crate) fn prepare_plot_registration(
             )?);
             Ok(PreparedFamily::Interaction(marks))
         }
-        PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             let (marks, categories, domains) =
                 crate::plots::categorical_distribution::PreparedDistribution::new(
                     source, data, None,
@@ -980,6 +989,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Boxplot
             | PlotKind::Boxenplot
             | PlotKind::Violin
+            | PlotKind::Ridgeline
             | PlotKind::Raincloud
             | PlotKind::Interaction
             | PlotKind::Drawing
@@ -1261,6 +1271,7 @@ pub(crate) fn prepare_registered(
                         | PlotKind::Boxplot
                         | PlotKind::Boxenplot
                         | PlotKind::Violin
+                        | PlotKind::Ridgeline
                         | PlotKind::Raincloud
                 )
             })
@@ -1310,6 +1321,7 @@ pub(crate) fn prepare_registered(
                         | PlotKind::Boxplot
                         | PlotKind::Boxenplot
                         | PlotKind::Violin
+                        | PlotKind::Ridgeline
                         | PlotKind::Raincloud
                 )
             })
@@ -1577,6 +1589,7 @@ pub(crate) fn prepare_registered(
                 PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud => {
                     let (marks, categories, domains) =
                         crate::plots::categorical_distribution::PreparedDistribution::new(
@@ -1708,7 +1721,7 @@ pub(crate) fn finish_facets(
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
     let source = panels[0].source;
-    if source.kind() == PlotKind::Violin {
+    if matches!(source.kind(), PlotKind::Violin | PlotKind::Ridgeline) {
         let mut violin_panels: Vec<&mut crate::plots::violin::PreparedViolin> = Vec::new();
         for panel in panels.iter_mut() {
             if let Some(PreparedFamily::Distribution {
@@ -2129,10 +2142,15 @@ fn prepare(
                 [slots, values]
             }
         }
-        PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot
+        | PlotKind::Boxenplot
+        | PlotKind::Violin
+        | PlotKind::Ridgeline
+        | PlotKind::Raincloud => {
             let marks = marks!(reference, PreparedFamily::Distribution { marks, .. } => marks, "categorical distribution axes require retained semantics");
-            let horizontal = chart.kind() == PlotKind::Violin
-                && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal;
+            let horizontal = chart.kind() == PlotKind::Ridgeline
+                || (chart.kind() == PlotKind::Violin
+                    && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal);
             let cat_axis = usize::from(horizontal);
             let val_axis = 1 - cat_axis;
             let levels = take_host_categories(
@@ -2145,7 +2163,11 @@ fn prepare(
                     .expect("prepared distribution categories"),
             );
             let values = marks.range();
-            let slots = (0.0, levels.len() as f64);
+            let slots = if chart.kind() == PlotKind::Ridgeline {
+                crate::plots::ridgeline::y_slot_range(levels.len(), chart.ridgeline_spec())
+            } else {
+                (0.0, levels.len() as f64)
+            };
             categories[cat_axis] = Some(levels);
             let val_range = crate::layout::continuous_auto_range(values, windows[val_axis])?;
             if horizontal {

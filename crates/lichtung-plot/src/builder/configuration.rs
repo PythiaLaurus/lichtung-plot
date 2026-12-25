@@ -4956,6 +4956,126 @@ impl Plot<crate::kind::Violin> {
     }
 }
 
+impl Plot<crate::kind::Ridgeline> {
+    /// Set the vertical overlap fraction between adjacent ridgeline baselines (`0 <= overlap < 1`).
+    ///
+    /// Preserves `baseline_spacing / peak_height == 1 - overlap` without altering densities,
+    /// evaluation grids, normalization divisors, or observation counts.
+    pub fn overlap(mut self, overlap: f64) -> crate::Result<Self> {
+        let overlap = crate::spec::ridgeline::validate_overlap(overlap)?;
+        self.description.payload_mut().ridgeline.overlap = overlap;
+        Ok(self)
+    }
+
+    /// Inspect the declared vertical overlap fraction.
+    #[must_use]
+    pub fn get_overlap(&self) -> f64 {
+        self.description.payload.ridgeline.overlap
+    }
+
+    /// Select profile height scaling (`area`, `width`, or `count`). Defaults to `area`.
+    #[must_use]
+    pub fn normalization(mut self, normalization: crate::plots::ViolinNormalization) -> Self {
+        self.description.payload_mut().ridgeline.normalization = normalization;
+        self
+    }
+
+    /// Inspect the declared ridgeline normalization mode.
+    #[must_use]
+    pub fn get_normalization(&self) -> crate::plots::ViolinNormalization {
+        self.description.payload.ridgeline.normalization
+    }
+
+    /// Select the comparison scope for `area` and `count` normalization.
+    #[must_use]
+    pub fn profile_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.description.payload_mut().ridgeline.profile_scope = scope;
+        self
+    }
+
+    /// Inspect the declared profile comparison scope.
+    #[must_use]
+    pub fn get_profile_scope(&self) -> &crate::stats::DistributionScope {
+        &self.description.payload.ridgeline.profile_scope
+    }
+
+    /// Select the shared KDE evaluation-grid scope for sampled ridgeline plots.
+    #[must_use]
+    pub fn grid_scope(mut self, scope: crate::stats::DistributionScope) -> Self {
+        self.description.payload_mut().ridgeline.grid_scope = Some(scope);
+        self
+    }
+
+    /// Clear an explicit `grid_scope` and restore the default panel-shared KDE grid.
+    #[must_use]
+    pub fn clear_grid_scope(mut self) -> Self {
+        self.description.payload_mut().ridgeline.grid_scope = None;
+        self
+    }
+
+    /// Inspect the explicitly configured `grid_scope`, if any.
+    #[must_use]
+    pub fn get_grid_scope(&self) -> Option<&crate::stats::DistributionScope> {
+        self.description.payload.ridgeline.grid_scope.as_ref()
+    }
+
+    /// Set an explicit full series order used for color and rendering order.
+    pub fn series_order(
+        mut self,
+        order: impl IntoIterator<Item = impl Into<String>>,
+    ) -> crate::Result<Self> {
+        let mut levels = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for level in order {
+            let level = level.into();
+            if !seen.insert(level.clone()) {
+                return Err(crate::Error::Data(
+                    format!("ridgeline series_order: duplicate series level {level:?}").into(),
+                ));
+            }
+            levels.push(level);
+        }
+        if levels.is_empty() {
+            return Err(crate::Error::Data(
+                "ridgeline series_order requires at least one level".into(),
+            ));
+        }
+        self.description.payload_mut().ridgeline.series_order = Some(levels);
+        Ok(self)
+    }
+
+    /// Clear an explicit series order and restore first-seen order.
+    #[must_use]
+    pub fn clear_series_order(mut self) -> Self {
+        self.description.payload_mut().ridgeline.series_order = None;
+        self
+    }
+
+    /// Inspect the explicit series order, if any.
+    #[must_use]
+    pub fn get_series_order(&self) -> Option<&[String]> {
+        self.description.payload.ridgeline.series_order.as_deref()
+    }
+
+    /// Borrow the caller-supplied density profiles when constructed via [`Plot::ridgeline_curves`].
+    #[must_use]
+    pub fn get_profiles(&self) -> Option<&crate::plots::DensityProfiles> {
+        self.description.ridgeline_curves_input()
+    }
+
+    /// Replace the caller-supplied density profiles on a curves ridgeline plot.
+    pub fn with_profiles(mut self, profiles: crate::plots::DensityProfiles) -> crate::Result<Self> {
+        if self.description.ridgeline_curves_input().is_none() {
+            return Err(crate::Error::Data(
+                "ridgeline: with_profiles requires a supplied-curves ridgeline plot".into(),
+            ));
+        }
+        self.description.payload_mut().input =
+            std::sync::Arc::new(crate::input::PlotInput::ridgeline_curves(profiles));
+        Ok(self)
+    }
+}
+
 impl Plot<crate::kind::Boxplot> {
     /// Select the sample quartile estimation algorithm.
     #[must_use]

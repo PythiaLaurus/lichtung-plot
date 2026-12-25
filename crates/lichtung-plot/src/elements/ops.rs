@@ -375,6 +375,9 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Significance, None, 0));
             }
         }
+        PlotKind::Ridgeline => {
+            out.push((R::DensityFill, None, 0));
+        }
         PlotKind::Violin => {
             out.push((R::ViolinBody, None, 0));
             out.push((R::Whisker, None, 0));
@@ -902,7 +905,9 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) => vec![M::Level],
-        (PlotKind::Boxplot, R::Mean) | (PlotKind::Boxenplot, R::Median) => vec![M::Aggregate],
+        (PlotKind::Boxplot, R::Mean)
+        | (PlotKind::Boxenplot, R::Median)
+        | (PlotKind::Ridgeline, R::DensityFill) => vec![M::Aggregate],
         (
             PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
             R::BoxBody | R::ViolinBody | R::Median | R::Whisker | R::WhiskerCap,
@@ -1088,6 +1093,47 @@ pub(crate) fn primary_group_keys(
     if let Some(groups) = sample_groups(desc) {
         return observed_group_keys(&groups.columns());
     }
+    if let PlotInput::RidgelineCurves { profiles, .. } = desc.payload.input.as_ref() {
+        let dims = profiles.groups().dimensions().to_vec();
+        let mut keys = Vec::new();
+        for key in profiles.groups().keys() {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        return (dims, keys);
+    }
+    if let PlotInput::Ridgeline { category, .. } = desc.payload.input.as_ref() {
+        let cat_values = category.values();
+        let cat_dim = GroupDimensionRef::Named(match cat_values {
+            crate::data::AxisValues::Category(c) => c.original_field(),
+            _ => RawKey::from(cat_values.name()),
+        });
+        let series = desc.series_values();
+        let mut dims = vec![cat_dim];
+        if series.is_some() {
+            dims.push(crate::data::GroupDimension::Series.into());
+        }
+        let mut keys = Vec::new();
+        for row in 0..cat_values.len() {
+            let Some(ck) = cat_values.position_key(row) else {
+                continue;
+            };
+            let gk = match series {
+                Some(sv) => {
+                    let Some(sk) = sv.key_at(row) else {
+                        continue;
+                    };
+                    GroupKey::tuple([ck, sk])
+                }
+                None => GroupKey::single(ck),
+            };
+            if !keys.contains(&gk) {
+                keys.push(gk);
+            }
+        }
+        return (dims, keys);
+    }
     let [hue, group, series] = group_key_columns(desc);
     collect_group_keys(hue, group, series)
 }
@@ -1104,6 +1150,8 @@ fn group_key_columns(desc: &PlotDescription) -> [Option<&CategoryValues>; 3] {
         | PlotInput::BoxenplotSummary { category, .. }
         | PlotInput::Violin { category, .. }
         | PlotInput::ViolinCurves { category, .. }
+        | PlotInput::Ridgeline { category, .. }
+        | PlotInput::RidgelineCurves { category, .. }
         | PlotInput::Bar { category, .. }
         | PlotInput::HorizontalBar { category, .. } => {
             category.groups(desc.payload.native_scale).ok()

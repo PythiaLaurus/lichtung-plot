@@ -909,5 +909,97 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
     }
 }
 
+impl<'source> PlotAdapter<'source, kind::Ridgeline> {
+    /// Construct a ridgeline plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
+    #[must_use]
+    pub fn curves(profiles: crate::plots::DensityProfiles) -> Self {
+        Self::bound(Plot::ridgeline_curves(profiles), None, None, None)
+    }
+
+    /// Construct a ridgeline plot from supplied curve columns in a matrix/table source.
+    pub fn curves_from_data(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        coordinate: impl NumericInput,
+        density: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::bind_curves(
+            context(source)?,
+            category,
+            None::<crate::CategoryValues>,
+            coordinate,
+            density,
+        )
+    }
+
+    /// Construct a grouped ridgeline plot from supplied curve columns including a series column.
+    pub fn curves_with_series_from_data(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        series: impl CategoryInput,
+        coordinate: impl NumericInput,
+        density: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::bind_curves(
+            context(source)?,
+            category,
+            Some(series),
+            coordinate,
+            density,
+        )
+    }
+
+    fn bind_curves(
+        source: Context<'source>,
+        category: impl AxisInput,
+        series: Option<impl CategoryInput>,
+        coordinate: impl NumericInput,
+        density: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let ser = series
+            .map(|s| capture.bind(s, 1, |input, src| input.bind_category(src, "series")))
+            .transpose()?;
+        let coord = capture.bind(coordinate, 1, |input, s| {
+            input.bind_numeric(s, "coordinate")
+        })?;
+        let dens = capture.bind(density, 1, |input, s| input.bind_numeric(s, "density"))?;
+        let source_ref = capture.reference();
+        let keys = violin_group_keys(cat, ser)?;
+        let profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
+        Ok(Self::bound(
+            Plot::ridgeline_curves(profiles),
+            source,
+            None,
+            source_ref,
+        ))
+    }
+
+    /// Attach or replace independent real group counts from an auxiliary source.
+    pub fn counts_from_data(
+        mut self,
+        source: impl ArraySource,
+        category: impl AxisInput,
+        counts: crate::data::IntegerValues,
+    ) -> std::result::Result<Self, AdapterError> {
+        source.validate()?;
+        let capture = Capture::new(Some(&source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let updated = self
+            .plot
+            .get_profiles()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "ridgeline: counts_from_data requires a supplied-curves ridgeline plot".into(),
+                )
+            })?
+            .counts(keys, counts)?;
+        self.plot = self.plot.with_profiles(updated)?;
+        Ok(self)
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -2328,6 +2328,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::RawPoint, None, 0),
             (R::Significance, None, 0),
         ],
+        K::Ridgeline => &[(R::DensityFill, None, 0)],
         K::Raincloud => &[
             (R::ViolinBody, None, 0),
             (R::BoxBody, None, 0),

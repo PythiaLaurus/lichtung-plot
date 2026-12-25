@@ -644,11 +644,39 @@ pub(super) const HISTOGRAM_GEOMETRY: &[Field] = &[
     optional::<Option<String>>("height_dimension").example(Example::Literal(r#""height""#)),
 ];
 
+pub(super) const GROUP_COLUMN: &[Field] = &[
+    mandatory::<crate::data::GroupDimensionRef>("dimension"),
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+];
+
+const CATEGORY_DIMENSION: Field = optional::<crate::data::GroupDimensionRef>("category_dimension");
+const GROUP_COLUMNS: Field = custom("group_columns", false, |ctx| {
+    ctx.named("ProfileGroupColumns", |ctx| {
+        let column = super::position::schema(grammar::group(ctx, GROUP_COLUMN));
+        grammar::with(grammar::array(column), json!({"minItems":1}))
+    })
+});
+
+fn profile_group(ctx: &mut Schema, fields: &[Field]) -> Value {
+    grammar::with(
+        super::position::schema(grammar::group(ctx, fields)),
+        json!({
+            "if":grammar::required(&["group_columns"]),
+            "then":grammar::forbidden(&["series","facet_row","facet_column"])
+        }),
+    )
+}
+
 pub(super) const VIOLIN_CURVE_NODES: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -660,6 +688,8 @@ pub(super) const BOXPLOT_SUMMARY_GROUPS: &[Field] = &[
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -674,11 +704,13 @@ pub(super) const BOXPLOT_SUMMARY_GROUPS: &[Field] = &[
     numeric("lower_fence", false),
     numeric("upper_fence", false),
 ];
-pub(super) const BOX_OUTLIERS: &[Field] = &[
+pub(super) const GROUPED_OBSERVATIONS: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -687,13 +719,13 @@ pub(super) const BOX_OUTLIERS: &[Field] = &[
 ];
 pub(super) const BOXPLOT_SUMMARY: &[Field] = &[
     custom("summary", true, |ctx| {
-        super::position::schema(grammar::group(ctx, BOXPLOT_SUMMARY_GROUPS))
+        profile_group(ctx, BOXPLOT_SUMMARY_GROUPS)
     })
     .example(Example::Group(BOXPLOT_SUMMARY_GROUPS)),
     custom("outliers", false, |ctx| {
-        super::position::schema(grammar::group(ctx, BOX_OUTLIERS))
+        profile_group(ctx, GROUPED_OBSERVATIONS)
     })
-    .example(Example::Group(BOX_OUTLIERS)),
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
 ];
 
 pub(super) const BOXENPLOT_SUMMARY_CENTERS: &[Field] = &[
@@ -701,6 +733,8 @@ pub(super) const BOXENPLOT_SUMMARY_CENTERS: &[Field] = &[
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -711,6 +745,8 @@ pub(super) const BOXENPLOT_SUMMARY_LAYERS: &[Field] = &[
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -722,17 +758,17 @@ pub(super) const BOXENPLOT_SUMMARY_LAYERS: &[Field] = &[
 ];
 pub(super) const BOXENPLOT_SUMMARY: &[Field] = &[
     custom("centers", true, |ctx| {
-        super::position::schema(grammar::group(ctx, BOXENPLOT_SUMMARY_CENTERS))
+        profile_group(ctx, BOXENPLOT_SUMMARY_CENTERS)
     })
     .example(Example::Group(BOXENPLOT_SUMMARY_CENTERS)),
     custom("layers", true, |ctx| {
-        super::position::schema(grammar::group(ctx, BOXENPLOT_SUMMARY_LAYERS))
+        profile_group(ctx, BOXENPLOT_SUMMARY_LAYERS)
     })
     .example(Example::Group(BOXENPLOT_SUMMARY_LAYERS)),
     custom("outliers", false, |ctx| {
-        super::position::schema(grammar::group(ctx, BOX_OUTLIERS))
+        profile_group(ctx, GROUPED_OBSERVATIONS)
     })
-    .example(Example::Group(BOX_OUTLIERS)),
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
 ];
 pub(super) const BOXENPLOT_FLAT_LAYERS: &[Field] = &[
     category("category", true),
@@ -752,42 +788,18 @@ pub(super) const BOXENPLOT_FLAT: &[Field] = &[
     })
     .example(Example::Group(BOXENPLOT_FLAT_LAYERS)),
     custom("outliers", false, |ctx| {
-        super::position::schema(grammar::group(ctx, BOX_OUTLIERS))
+        profile_group(ctx, GROUPED_OBSERVATIONS)
     })
-    .example(Example::Group(BOX_OUTLIERS)),
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
 ];
 
-pub(super) const VIOLIN_CURVE_SUMMARIES: &[Field] = &[
-    category("category", true),
-    POSITION_TYPE,
-    POSITION_CF,
-    POSITION_DURATION,
-    category("series", false),
-    category("facet_row", false),
-    category("facet_column", false),
-    numeric("q1", true),
-    numeric("median", true),
-    numeric("q3", true),
-    numeric("low", true),
-    numeric("high", true),
-    numeric("lower_fence", false),
-    numeric("upper_fence", false),
-];
-pub(super) const VIOLIN_CURVE_OBSERVATIONS: &[Field] = &[
-    category("category", true),
-    POSITION_TYPE,
-    POSITION_CF,
-    POSITION_DURATION,
-    category("series", false),
-    category("facet_row", false),
-    category("facet_column", false),
-    numeric("value", true),
-];
 pub(super) const VIOLIN_CURVE_COUNTS: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -798,6 +810,8 @@ pub(super) const VIOLIN_CURVE_MEANS: &[Field] = &[
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -808,6 +822,8 @@ pub(super) const VIOLIN_CURVE_EXTREMA: &[Field] = &[
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -819,6 +835,8 @@ pub(super) const VIOLIN_CURVE_QUANTILES: &[Field] = &[
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
+    CATEGORY_DIMENSION,
+    GROUP_COLUMNS,
     category("series", false),
     category("facet_row", false),
     category("facet_column", false),
@@ -826,36 +844,32 @@ pub(super) const VIOLIN_CURVE_QUANTILES: &[Field] = &[
     numeric("value", true),
 ];
 pub(super) const VIOLIN_CURVES: &[Field] = &[
-    custom("curves", true, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_NODES))
-    })
-    .example(Example::Group(VIOLIN_CURVE_NODES)),
+    custom("curves", true, |ctx| profile_group(ctx, VIOLIN_CURVE_NODES))
+        .example(Example::Group(VIOLIN_CURVE_NODES)),
     custom("summaries", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_SUMMARIES))
+        profile_group(ctx, BOXPLOT_SUMMARY_GROUPS)
     })
-    .example(Example::Group(VIOLIN_CURVE_SUMMARIES)),
+    .example(Example::Group(BOXPLOT_SUMMARY_GROUPS)),
     custom("observations", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+        profile_group(ctx, GROUPED_OBSERVATIONS)
     })
-    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
     custom("outliers", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+        profile_group(ctx, GROUPED_OBSERVATIONS)
     })
-    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+    .example(Example::Group(GROUPED_OBSERVATIONS)),
     custom("counts", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_COUNTS))
+        profile_group(ctx, VIOLIN_CURVE_COUNTS)
     })
     .example(Example::Group(VIOLIN_CURVE_COUNTS)),
-    custom("means", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_MEANS))
-    })
-    .example(Example::Group(VIOLIN_CURVE_MEANS)),
+    custom("means", false, |ctx| profile_group(ctx, VIOLIN_CURVE_MEANS))
+        .example(Example::Group(VIOLIN_CURVE_MEANS)),
     custom("extrema", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_EXTREMA))
+        profile_group(ctx, VIOLIN_CURVE_EXTREMA)
     })
     .example(Example::Group(VIOLIN_CURVE_EXTREMA)),
     custom("quantiles", false, |ctx| {
-        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_QUANTILES))
+        profile_group(ctx, VIOLIN_CURVE_QUANTILES)
     })
     .example(Example::Group(VIOLIN_CURVE_QUANTILES)),
 ];
@@ -970,6 +984,14 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             },
             group("wide", WIDE_DISTRIBUTION),
             group("columns", COLUMNS),
+        ],
+        K::Ridgeline => vec![
+            group("samples", DISTRIBUTION),
+            Mode {
+                name: "curves",
+                fields: VIOLIN_CURVES,
+                grouped: false,
+            },
         ],
         K::Heatmap => vec![group("cells", CELLS), group("grid", GRID)],
         K::StackedBar | K::StackedHorizontalBar => vec![group("estimates", STACKED)],

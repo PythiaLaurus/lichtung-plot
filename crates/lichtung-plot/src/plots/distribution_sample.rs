@@ -92,6 +92,11 @@ pub(crate) fn prepare_scoped(
         family,
     )?;
     let mut x_levels = Vec::new();
+    let mut x_level_keys: Vec<crate::data::RawKey> = Vec::new();
+    let crate::data::DataColumn::Category(category_col) = data.column(x_column)? else {
+        unreachable!("prepared distribution category")
+    };
+    let series_col = chart.legend_group_values();
     let group_levels = crate::data::source::collect_source(
         facet
             .and_then(|scope| scope.groups)
@@ -106,27 +111,61 @@ pub(crate) fn prepare_scoped(
             .iter()
             .map(|level| crate::data::source::copy_source_string(level)),
     )?;
+    let mut group_level_keys: Vec<crate::data::RawKey> = Vec::new();
+    if let Some(sv) = series_col {
+        for slot in 0..sv.len() {
+            if let Some(sk) = sv.key_at(slot) {
+                if !group_level_keys.contains(&sk) {
+                    group_level_keys.push(sk);
+                }
+            }
+        }
+    }
+    let group_levels = if group_level_keys.len() > group_levels.len() {
+        group_level_keys
+            .iter()
+            .map(crate::labels::format_raw_key_display)
+            .collect()
+    } else {
+        group_levels
+    };
     let mut groups: Vec<DistributionGroup> = Vec::new();
+    let mut group_keys: Vec<(crate::data::RawKey, Option<crate::data::RawKey>)> = Vec::new();
     for (row, (label, value)) in x_values.into_iter().zip(y_values).enumerate() {
-        if !x_levels.contains(&label) {
+        let slot = data.row_index(row);
+        let cat_key = category_col
+            .key_at(slot)
+            .unwrap_or_else(|| crate::data::RawKey::from(label.as_str()));
+        let x_index = if let Some(idx) = x_level_keys.iter().position(|k| k == &cat_key) {
+            idx
+        } else {
+            let idx = x_levels.len();
             crate::data::source::reserve_source(&mut x_levels, 1)?;
             x_levels.push(crate::data::source::copy_source_string(&label)?);
-        }
+            x_level_keys.push(cat_key.clone());
+            idx
+        };
         let group_label = channels
             .groups
             .as_ref()
             .map(|values| crate::data::source::copy_source_string(&values[row]))
             .transpose()?;
+        let series_key = group_label.as_ref().map(|gl| {
+            series_col
+                .and_then(|sv| sv.key_at(slot))
+                .unwrap_or_else(|| crate::data::RawKey::from(gl.as_str()))
+        });
         let hue_label = channels
             .hues
             .as_ref()
             .map(|values| crate::data::source::copy_source_string(&values[row]))
             .transpose()?;
 
-        if let Some(group) = groups
-            .iter_mut()
-            .find(|group| group.label == label && group.group_label == group_label)
+        if let Some(pos) = group_keys
+            .iter()
+            .position(|(ck, sk)| ck == &cat_key && sk == &series_key)
         {
+            let group = &mut groups[pos];
             crate::data::source::reserve_source(&mut group.observations, 1)?;
             group.observations.push(DistributionObservation {
                 alpha: ObservationAlpha::resolve(data, &alpha, row)?,
@@ -135,14 +174,19 @@ pub(crate) fn prepare_scoped(
             continue;
         }
 
-        let x_index = x_levels
-            .iter()
-            .position(|level| level == &label)
-            .unwrap_or(0);
-        let group_index = group_label
-            .as_ref()
-            .and_then(|group| group_levels.iter().position(|level| level == group))
-            .unwrap_or(0);
+        let group_index = if let Some(sk) = &series_key {
+            group_level_keys
+                .iter()
+                .position(|k| k == sk)
+                .or_else(|| {
+                    group_label
+                        .as_ref()
+                        .and_then(|g| group_levels.iter().position(|level| level == g))
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
         if let Some(hue) = &hue_label {
             if !hue_levels.iter().any(|level| level == hue) {
                 return Err(Error::Data(
@@ -157,6 +201,7 @@ pub(crate) fn prepare_scoped(
             value,
         });
         crate::data::source::reserve_source(&mut groups, 1)?;
+        group_keys.push((cat_key, series_key));
         groups.push(DistributionGroup {
             label,
             group_label,

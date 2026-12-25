@@ -20,13 +20,13 @@ use crate::numeric::binary::{signed_ratio, units, BinarySum};
 use num_bigint::BigInt;
 use num_rational::BigRational;
 
-/// Build the canonical `PopulationKeys` for a Violin plot (sampled or supplied),
+/// Build the canonical `PopulationKeys` for a Violin or Ridgeline plot (sampled or supplied),
 /// using real `RawKey` columns without stringification or synonym conflation.
 pub(crate) fn violin_population_keys(chart: &PlotDescription) -> PopulationKeys<'_> {
     let facet = chart.facet_spec();
     let row = facet.and_then(|f| f.row_values());
     let column = facet.and_then(|f| f.column_values().or_else(|| f.wrap_values()));
-    if let Some(profiles) = chart.violin_curves_input() {
+    if let Some(profiles) = chart.supplied_profiles_input() {
         return PopulationKeys::for_group_keys_with_facets(row, column, profiles.groups());
     }
     let series = chart.series_values();
@@ -50,11 +50,14 @@ pub(crate) fn prepare_shared_violin_grids(
 ) -> Result<HashMap<Vec<RawKey>, Vec<f64>>> {
     let pop_keys = violin_population_keys(chart);
     let mut group_part = Partition::new(&pop_keys, &DistributionScope::Group)?;
-    let grid_part = Partition::new(&pop_keys, chart.violin_spec().effective_grid_scope())?;
+    let grid_part = Partition::new(&pop_keys, chart.profile_grid_scope())?;
+    let family = chart.kind().name();
 
-    let crate::input::PlotInput::Violin { value, .. } = chart.input_ref() else {
+    let (crate::input::PlotInput::Violin { value, .. }
+    | crate::input::PlotInput::Ridgeline { value, .. }) = chart.input_ref()
+    else {
         return Err(Error::Render(
-            "shared violin grids require sampled Violin input".into(),
+            "shared profile grids require sampled Violin or Ridgeline input".into(),
         ));
     };
     let n = value.len();
@@ -96,7 +99,7 @@ pub(crate) fn prepare_shared_violin_grids(
         }
         let support =
             kde_support_range(members.iter().map(|(vals, bw)| (vals.as_slice(), *bw)), 2.0)?
-                .ok_or_else(|| Error::Data("violin: no finite KDE support".into()))?;
+                .ok_or_else(|| Error::Data(format!("{family}: no finite KDE support").into()))?;
         let support = (support.0.min(lo.next_down()), support.1.max(hi.next_up()));
         let grid = crate::plots::kde::grid::resolved_grid(
             members.iter().map(|(vals, bw)| (vals.as_slice(), *bw)),
@@ -105,7 +108,7 @@ pub(crate) fn prepare_shared_violin_grids(
             chart.density_kernel_spec(),
             64,
         )
-        .map_err(|e| e.with_prefix("violin"))?;
+        .map_err(|e| e.with_prefix(family))?;
         grids.insert(grid_key, grid);
     }
     Ok(grids)
@@ -145,16 +148,27 @@ pub(crate) fn prepare_curves(
     data: PlotData<'_, '_>,
     _facet: Option<crate::data::FacetAxisSources<'_>>,
 ) -> Result<(PreparedViolin, Vec<String>, Vec<String>)> {
-    if chart.violin_spec().grid_scope.is_some() {
+    let is_ridgeline = chart.kind() == crate::plots::PlotKind::Ridgeline;
+    let family = chart.kind().name();
+    if chart.profile_grid_scope_explicit().is_some() {
         return Err(Error::Data(
-            "violin curves: supplied density profiles retain their own grid nodes and do not accept grid_scope"
-                .into(),
+            format!(
+                "{family} curves: supplied density profiles retain their own grid nodes and do not accept grid_scope"
+            )
+            .into(),
         ));
     }
-    geometry::resolve_placement(chart)?;
+    if !is_ridgeline {
+        geometry::resolve_placement(chart)?;
+    }
+    let val_axis = usize::from(
+        !(is_ridgeline
+            || chart.violin_orientation() == crate::coordinates::Orientation::Horizontal),
+    );
+    let measure = super::super::distribution_units::Measure::new(chart, val_axis)?;
     let pop_keys = violin_population_keys(chart);
     // Validate profile_scope up front even under default Width normalization.
-    let _ = pop_keys.resolve(&chart.violin_spec().profile_scope)?;
+    let _ = pop_keys.resolve(chart.profile_scope())?;
 
     let group_keys = profiles.groups();
     let dims = group_keys.dimensions();
@@ -255,10 +269,12 @@ pub(crate) fn prepare_curves(
             .push(sk);
     }
 
-    if matches!(
-        chart.violin_spec().side,
-        crate::plots::ViolinSide::Split { sides: Some(_), .. }
-    ) {
+    if !is_ridgeline
+        && matches!(
+            chart.violin_spec().side,
+            crate::plots::ViolinSide::Split { sides: Some(_), .. }
+        )
+    {
         if let Some((ambig_label, keys)) =
             label_to_series_keys.iter().find(|(_, keys)| keys.len() > 1)
         {
@@ -275,7 +291,7 @@ pub(crate) fn prepare_curves(
         Vec<RawKey>,
         Vec<String>,
         HashMap<RawKey, usize>,
-    ) = if let Some(order) = &chart.violin_spec().series_order {
+    ) = if let Some(order) = chart.profile_series_order() {
         let mut keys = Vec::with_capacity(order.len());
         let mut labels = Vec::with_capacity(order.len());
         let mut index_map = HashMap::with_capacity(order.len());
@@ -319,7 +335,9 @@ pub(crate) fn prepare_curves(
         )
     };
 
-    geometry::validate_series_declarations(chart, &full_series_levels)?;
+    if !is_ridgeline {
+        geometry::validate_series_declarations(chart, &full_series_levels)?;
+    }
 
     let mut summaries_by_key: HashMap<GroupKey, ViolinSummary> = HashMap::new();
     if let Some(summaries) = profiles.get_summaries() {
@@ -478,9 +496,13 @@ pub(crate) fn prepare_curves(
         }
     }
 
-    let requested_quantiles = &chart.violin_spec().quantiles;
+    let requested_quantiles: &[f64] = if is_ridgeline {
+        &[]
+    } else {
+        &chart.violin_spec().quantiles
+    };
 
-    for (acc, (x_index, full_series_index)) in groups_acc.into_iter().zip(group_indices) {
+    for (mut acc, (x_index, full_series_index)) in groups_acc.into_iter().zip(group_indices) {
         let present = &slot_members[&x_index];
         let slot_series_index = *slot_member_pos
             .get(&(x_index, full_series_index))
@@ -512,6 +534,10 @@ pub(crate) fn prepare_curves(
                     .into(),
                 ));
             }
+        }
+        if let Some(units) = measure.as_deref() {
+            units.densities(&acc.grid, &mut acc.densities)?;
+            units.grid(&mut acc.grid)?;
         }
         for &g in &acc.grid {
             min_y = min_y.min(g);
@@ -631,7 +657,7 @@ pub(crate) fn prepare_curves(
             densities: Vec::new(),
             profiles: prepared_profiles,
             supplied: Some(profiles.clone()),
-            measure: None,
+            measure,
         },
         category_labels,
         hue_levels,
@@ -645,71 +671,76 @@ pub(crate) fn validate_profile_requirements(
     profiles: &[PreparedViolinProfile],
     is_supplied: bool,
 ) -> Result<()> {
+    let is_ridgeline = chart.kind() == crate::plots::PlotKind::Ridgeline;
+    let family = chart.kind().name();
+    let norm = chart.profile_normalization();
     let spec = chart.violin_spec();
     for p in profiles {
-        match spec.inner {
-            ViolinInner::Box | ViolinInner::Quartiles if p.summary.is_none() => {
+        if !is_ridgeline {
+            match spec.inner {
+                ViolinInner::Box | ViolinInner::Quartiles if p.summary.is_none() => {
+                    return Err(Error::Data(
+                        format!(
+                            "violin: inner {:?} requires summaries for group {:?} (attach DensityProfiles::summaries)",
+                            spec.inner.as_str(),
+                            p.category_label
+                        )
+                        .into(),
+                    ));
+                }
+                ViolinInner::Points | ViolinInner::Stick if p.observations.is_none() => {
+                    return Err(Error::Data(
+                        format!(
+                            "violin: inner {:?} requires real observations for group {:?} (attach DensityProfiles::observations)",
+                            spec.inner.as_str(),
+                            p.category_label
+                        )
+                        .into(),
+                    ));
+                }
+                _ => {}
+            }
+            if spec.show_means && p.mean.is_none() {
                 return Err(Error::Data(
                     format!(
-                        "violin: inner {:?} requires summaries for group {:?} (attach DensityProfiles::summaries)",
-                        spec.inner.as_str(),
+                        "violin: show_means requires group means for group {:?} (attach DensityProfiles::means)",
                         p.category_label
                     )
                     .into(),
                 ));
             }
-            ViolinInner::Points | ViolinInner::Stick if p.observations.is_none() => {
+            if spec.show_extrema && p.extrema.is_none() {
                 return Err(Error::Data(
                     format!(
-                        "violin: inner {:?} requires real observations for group {:?} (attach DensityProfiles::observations)",
-                        spec.inner.as_str(),
+                        "violin: show_extrema requires group extrema for group {:?} (attach DensityProfiles::extrema)",
                         p.category_label
                     )
                     .into(),
                 ));
             }
-            _ => {}
+            if spec.show_medians && p.summary.is_none() {
+                return Err(Error::Data(
+                    format!(
+                        "violin: show_medians requires summaries for group {:?} (attach DensityProfiles::summaries)",
+                        p.category_label
+                    )
+                    .into(),
+                ));
+            }
+            if is_supplied && chart.raw_overlay_spec().is_visible() && p.observations.is_none() {
+                return Err(Error::Data(
+                    format!(
+                        "violin: raw_overlay requires real observations for group {:?} (attach DensityProfiles::observations)",
+                        p.category_label
+                    )
+                    .into(),
+                ));
+            }
         }
-        if spec.show_means && p.mean.is_none() {
+        if norm == ViolinNormalization::Count && p.count.is_none() {
             return Err(Error::Data(
                 format!(
-                    "violin: show_means requires group means for group {:?} (attach DensityProfiles::means)",
-                    p.category_label
-                )
-                .into(),
-            ));
-        }
-        if spec.show_extrema && p.extrema.is_none() {
-            return Err(Error::Data(
-                format!(
-                    "violin: show_extrema requires group extrema for group {:?} (attach DensityProfiles::extrema)",
-                    p.category_label
-                )
-                .into(),
-            ));
-        }
-        if spec.show_medians && p.summary.is_none() {
-            return Err(Error::Data(
-                format!(
-                    "violin: show_medians requires summaries for group {:?} (attach DensityProfiles::summaries)",
-                    p.category_label
-                )
-                .into(),
-            ));
-        }
-        if is_supplied && chart.raw_overlay_spec().is_visible() && p.observations.is_none() {
-            return Err(Error::Data(
-                format!(
-                    "violin: raw_overlay requires real observations for group {:?} (attach DensityProfiles::observations)",
-                    p.category_label
-                )
-                .into(),
-            ));
-        }
-        if spec.normalization == ViolinNormalization::Count && p.count.is_none() {
-            return Err(Error::Data(
-                format!(
-                    "violin: count normalization requires real observation counts for group {:?} (attach DensityProfiles::counts)",
+                    "{family}: count normalization requires real observation counts for group {:?} (attach DensityProfiles::counts)",
                     p.category_label
                 )
                 .into(),
@@ -785,20 +816,22 @@ fn scale_profile(
 /// Normalize a flat slice of mutable profile references using `PopulationKeys`/`Partition`
 /// directly from each profile's raw densities, raw area, and raw count.
 fn normalize_profiles(
-    spec: &crate::spec::ViolinSpec,
+    normalization: ViolinNormalization,
+    profile_scope: &DistributionScope,
+    family: &str,
     pop_keys: &PopulationKeys<'_>,
     profiles: &mut [&mut PreparedViolinProfile],
 ) -> Result<()> {
     // Always validate profile_scope even under Width normalization!
-    let mut part = Partition::new(pop_keys, &spec.profile_scope)?;
-    match spec.normalization {
+    let mut part = Partition::new(pop_keys, profile_scope)?;
+    match normalization {
         ViolinNormalization::Width => {
             for p in profiles.iter_mut() {
                 let peak = profile_peak(p);
                 if peak <= 0.0 {
                     return Err(Error::Data(
                         format!(
-                            "violin: group {:?} has no positive density",
+                            "{family}: group {:?} has no positive density",
                             p.category_label
                         )
                         .into(),
@@ -816,7 +849,7 @@ fn normalize_profiles(
                 let n = p.count.ok_or_else(|| {
                     Error::Data(
                         format!(
-                            "violin: count normalization requires real counts for group {:?}",
+                            "{family}: count normalization requires real counts for group {:?}",
                             p.category_label
                         )
                         .into(),
@@ -830,8 +863,10 @@ fn normalize_profiles(
                 let max_n = max_by_class[&cls];
                 if max_n == 0 {
                     return Err(Error::Data(
-                        "violin: count normalization requires positive counts in comparison scope"
-                            .into(),
+                        format!(
+                            "{family}: count normalization requires positive counts in comparison scope"
+                        )
+                        .into(),
                     ));
                 }
                 let n = p.count.expect("validated profile count");
@@ -873,11 +908,18 @@ pub(crate) fn apply_panel_normalization(
     profiles: &mut [PreparedViolinProfile],
 ) -> Result<()> {
     let mut refs: Vec<&mut PreparedViolinProfile> = profiles.iter_mut().collect();
-    normalize_profiles(chart.violin_spec(), pop_keys, &mut refs)
+    normalize_profiles(
+        chart.profile_normalization(),
+        chart.profile_scope(),
+        chart.kind().name(),
+        pop_keys,
+        &mut refs,
+    )
 }
 
 /// Apply cross-panel `profile_scope` (`Plot`, `By(...)`, etc.) normalization across
-/// all panels of a faceted Violin directly from raw counts/densities/areas via `PopulationKeys`/`Partition`.
+/// all panels of a faceted Violin or Ridgeline directly from raw counts/densities/areas
+/// via `PopulationKeys`/`Partition`.
 pub(crate) fn apply_cross_panel_normalization(
     chart: &PlotDescription,
     panels: &mut [&mut PreparedViolin],
@@ -887,7 +929,13 @@ pub(crate) fn apply_cross_panel_normalization(
         .iter_mut()
         .flat_map(|prepared| prepared.profiles.iter_mut())
         .collect();
-    normalize_profiles(chart.violin_spec(), &pop_keys, &mut refs)
+    normalize_profiles(
+        chart.profile_normalization(),
+        chart.profile_scope(),
+        chart.kind().name(),
+        &pop_keys,
+        &mut refs,
+    )
 }
 
 pub(crate) fn profile_peak(p: &PreparedViolinProfile) -> f64 {

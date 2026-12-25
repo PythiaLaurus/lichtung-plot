@@ -173,6 +173,9 @@ records!(Stem, new, from_data, stem_input,
 records!(Strip, new, from_data, strip_input,
     (category: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
     Plot::strip(category, value));
+records!(Ridgeline, new, from_data, ridgeline_input,
+    (category: AxisInput => bind_axis, value: NumericInput => bind_numeric), (),
+    Plot::ridgeline(category, value));
 records!(Interaction, new, from_data, estimates_input,
     (condition: CategoryInput => bind_category, estimate: NumericInput => bind_numeric, group: CategoryInput => bind_category,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),

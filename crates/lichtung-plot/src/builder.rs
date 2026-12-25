@@ -1200,6 +1200,26 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::violin_curves(profiles))
     }
 
+    /// Construct a ridgeline plot from raw samples, stacking density profiles along y category baselines.
+    #[must_use]
+    pub fn ridgeline(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Ridgeline> {
+        Self::new(PlotInput::Ridgeline {
+            category: crate::input::Positions::new(category),
+            value,
+        })
+    }
+
+    /// Construct a ridgeline plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
+    #[must_use]
+    pub fn ridgeline_curves(
+        profiles: crate::plots::DensityProfiles,
+    ) -> Plot<crate::kind::Ridgeline> {
+        Self::new(PlotInput::ridgeline_curves(profiles))
+    }
+
     /// Construct a raincloud plot.
     #[must_use]
     pub fn raincloud(input: RaincloudInput) -> Plot<crate::kind::Raincloud> {

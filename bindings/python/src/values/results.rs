@@ -733,16 +733,20 @@ grouped_result!(PyDensityProfiles,
         Ok(Self { native })
     }
 
-    #[pyo3(signature = (category, values, *, series=None))]
+    #[pyo3(signature = (category, values, *, series=None, source_rows=None))]
     fn observations(
         &self,
         category: &Bound<'_, PyAny>,
         values: &Bound<'_, PyAny>,
         series: Option<&Bound<'_, PyAny>>,
+        source_rows: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let keys = py_profile_group_keys(category, series)?;
         let vals = py_profile_numeric(values, "values")?;
-        let native = self.native.observations(keys, vals).map_err(native_error)?;
+        let native = match source_rows {
+            Some(rows) => self.native.observations_with_rows(keys, vals, crate::input::independent_rows(rows)?),
+            None => self.native.observations(keys, vals),
+        }.map_err(native_error)?;
         Ok(Self { native })
     }
 

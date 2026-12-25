@@ -483,3 +483,15 @@ curve's source unit before evaluation. For `LinePath`, `parameter_unit` stays
 independent of the spatial `x` and `y` display axes.
 When rebinding a measured evaluation grid, convert compatible replacement
 nodes to the captured parameter unit before applying native coefficients.
+
+## Ridgeline axis units
+
+`Plot::ridgeline(category, value)` and `Plot::ridgeline_curves(profiles)` convert
+measurement coordinates on the horizontal `X` axis using that axis's declared
+source unit, target display unit, and equivalency. Converted densities scale by
+the inverse Jacobian so curve integrals remain invariant, while `overlap`
+controls vertical baseline spacing without altering scientific densities, grids,
+normalization divisors, or counts. When `native_scale(true)` is enabled on
+numeric or temporal `category` baselines, the vertical `Y` axis preserves and
+converts its physical coordinate or exact temporal unit while scaling ridge peak
+height relative to the minimum positive baseline spacing without shifting anchors.

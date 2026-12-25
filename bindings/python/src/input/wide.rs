@@ -616,10 +616,11 @@ pub(crate) fn boxenplot_summary_data(
     Ok(families::finish(config, roots, aliases))
 }
 
-pub(crate) fn violin_curves_data(
+fn bind_profile_curves<K: kind::ExactFamily>(
     data: Option<&Bound<'_, PyAny>>,
     args: ViolinCurvesArgs<'_, '_>,
-) -> PyResult<Prepared<kind::Violin>> {
+    build: impl FnOnce(lichtung_plot::plots::DensityProfiles) -> Plot<K>,
+) -> PyResult<Prepared<K>> {
     let (source, mut roots) = families::context(data)?;
     let mut aliases = Vec::new();
     let cat = columns::profile_axis_scoped(
@@ -663,13 +664,27 @@ pub(crate) fn violin_curves_data(
     let profiles = lichtung_plot::plots::DensityProfiles::new(groups, coord, dens)
         .map_err(crate::native_error)?;
     let config = Config {
-        native: Plot::violin_curves(profiles),
+        native: build(profiles),
         origin: Origin::Core,
     };
     if let Some(source) = &source {
         source.verify()?;
     }
     Ok(families::finish(config, roots, aliases))
+}
+
+pub(crate) fn violin_curves_data(
+    data: Option<&Bound<'_, PyAny>>,
+    args: ViolinCurvesArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Violin>> {
+    bind_profile_curves(data, args, Plot::violin_curves)
+}
+
+pub(crate) fn ridgeline_curves_data(
+    data: Option<&Bound<'_, PyAny>>,
+    args: ViolinCurvesArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Ridgeline>> {
+    bind_profile_curves(data, args, Plot::ridgeline_curves)
 }
 
 pub(super) fn raincloud_samples(

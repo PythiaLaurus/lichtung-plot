@@ -291,6 +291,7 @@ pub(super) fn input_axis(kind: PlotKind, key: &str) -> Option<usize> {
         | (P::PointInterval | P::Forest | P::Coefficient, "estimate" | "lower" | "upper")
         | (P::HorizontalBar | P::StackedHorizontalBar | P::Beeswarm, "value" | "lower" | "upper")
         | (P::Waterfall, "deltas" | "value" | "baseline")
+        | (P::Ridgeline, "value" | "coordinate")
         | (P::Dumbbell, "left" | "right") => Some(0),
         (_, "y")
         | (P::Density, "density")

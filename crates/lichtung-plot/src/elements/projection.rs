@@ -574,7 +574,7 @@ impl PanelProjectionMetadata {
                 index.entry(key.clone()).or_insert(slot);
                 positions.push((key, position));
             }
-            let series = capture_series(registered, side, count, layout)?;
+            let series = capture_series(registered, side, &positions, layout)?;
             metadata.categories[side] = Some(CategoryProjectionMetadata {
                 positions,
                 index,
@@ -764,9 +764,10 @@ impl CategoryProjectionMetadata {
 fn capture_series(
     registered: &PlotRegistration<'_>,
     side: usize,
-    category_count: usize,
+    positions: &[(RawKey, f64)],
     layout: &crate::layout::Layout,
 ) -> Result<CategorySeriesProjection> {
+    let category_count = positions.len();
     match registered.family.as_ref() {
         FamilyRef::Bars { marks, .. } => {
             let keys = crate::significance::series_keys(registered.source, &marks.series)?;
@@ -805,8 +806,11 @@ fn capture_series(
             if let crate::plots::categorical_distribution::PreparedDistribution::Violin(violin) =
                 marks
             {
-                if registered.source.kind() == crate::spec::PlotKind::Violin {
-                    return capture_violin_series(registered, violin, category_count);
+                if matches!(
+                    registered.source.kind(),
+                    crate::spec::PlotKind::Violin | crate::spec::PlotKind::Ridgeline
+                ) {
+                    return capture_profile_series(registered, violin, positions);
                 }
             }
             let Some((groups, group_levels)) = marks.projection_groups() else {
@@ -864,12 +868,15 @@ fn capture_series(
     }
 }
 
-fn capture_violin_series(
+fn capture_profile_series(
     registered: &PlotRegistration<'_>,
     violin: &crate::plots::violin::PreparedViolin,
-    category_count: usize,
+    positions: &[(RawKey, f64)],
 ) -> Result<CategorySeriesProjection> {
-    let placement = crate::plots::violin::geometry::resolve_placement(registered.source)?;
+    let category_count = positions.len();
+    let placement = (registered.source.kind() == crate::spec::PlotKind::Violin)
+        .then(|| crate::plots::violin::geometry::resolve_placement(registered.source))
+        .transpose()?;
     let body_width_override = crate::elements::primary_emit::resolve_body_width_override(
         registered.source,
         crate::elements::ElementRole::ViolinBody,
@@ -895,20 +902,29 @@ fn capture_violin_series(
                 .into(),
             ));
         }
-        let slot = crate::plots::violin::geometry::compute_slot_geometry(
-            registered.source,
-            placement,
-            profile.x_index,
-            profile.series_label.as_deref(),
-            profile.full_series_index,
-            group_count,
-            profile.slot_series_index,
-            profile.slot_series_count,
-            body_width_override,
-        );
+        let center = if let Some(placement) = placement {
+            crate::plots::violin::geometry::compute_slot_geometry(
+                registered.source,
+                placement,
+                profile.x_index,
+                profile.series_label.as_deref(),
+                profile.full_series_index,
+                group_count,
+                profile.slot_series_index,
+                profile.slot_series_count,
+                body_width_override,
+            )
+            .center
+        } else {
+            // All series in a ridge share the measured category baseline.
+            positions[profile.x_index].1
+        };
         let by_series = centers.entry(profile.x_index).or_default();
         reserve_map(by_series, 1, "distribution projected series index")?;
-        if by_series.insert(series_key.clone(), slot.center).is_some() {
+        if by_series
+            .insert(series_key.clone(), center)
+            .is_some_and(|old| old.to_bits() != center.to_bits())
+        {
             return Err(Error::Data(
                 "distribution projected series contains duplicate original keys".into(),
             ));

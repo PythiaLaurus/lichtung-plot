@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [35 families](#families), add labels and export it. The same plot can serve
+the [36 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -443,6 +443,28 @@ size, label, editing (`ElementRole.POINT`), and picking pipelines.
 changing data meaning, with default jitter and dodge displacing along the
 category axis. Use `.get_position()`, `.get_orientation()`, and
 `.get_native_scale()` for readback.
+
+`ridgeline(category=..., value=...)` draws each density along the x-axis.
+With `native_scale=True`, a series of doses at 2, 4 and 10 has baseline
+spacings in the ratio 1:3. The tallest ridge spans the smallest positive
+spacing divided by `1 - overlap`. The default `overlap=0.5` makes it twice
+that spacing. Changing the overlap leaves the density and grid unchanged.
+Each `ElementRole.DENSITY_FILL` keeps its group and source rows across
+windows and open breaks on either axis.
+
+`violin` and `ridgeline` share KDE grids (`grid_scope`) and density
+normalization (`profile_scope`). A ridge defaults to `normalization="area"`.
+Reuse a `DensityProfiles` result with `ridgeline(curves=profiles)` or supply
+a table with `ridgeline(data, category="dose", coordinate="x", density="f")`.
+For count normalization, attach actual sample sizes with `profiles.counts(...)`.
+Use `profiles.observations(..., source_rows=...)` to identify individual
+observations independently of the curve nodes.
+
+`DataRole.CURVES` exposes the node table and each supplied auxiliary table
+in its own domain. A recipe stores the original category dimension in
+`category_dimension`. The ordered `group_columns` form preserves extra
+dimensions and their column types. For example, `dimension="hue"` names
+a variable, and `dimension={role="hue"}` selects the grouping role.
 
 `summary_line(data, x=..., value=...)` summarizes repeated observations per
 actual `(group, hue, x)` cell using the same engine as `Stat.summary`, without

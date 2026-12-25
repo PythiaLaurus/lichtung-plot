@@ -205,6 +205,10 @@ arguments!(ViolinCurvesArgs {
     category: &'a Bound<'py, PyAny>, coordinate: &'a Bound<'py, PyAny>,
     density: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
 });
+arguments!(RidgelineArgs {
+    category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    series: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(RaincloudArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool, numeric_only: bool,
@@ -591,6 +595,7 @@ pub(crate) fn eventplot_line_lengths(
 }
 record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
 record!(strip, StripArgs, Strip, new, (category: axis, value: numeric), (), Plot::strip(category, value), (hue => initial_hue, group => initial_group));
+record!(ridgeline, RidgelineArgs, Ridgeline, new, (category: axis, value: numeric), (), Plot::ridgeline(category, value), (series => initial_series));
 record!(summary_line, SummaryLineArgs, SummaryLine, new, (x: axis, value: numeric), (), Plot::summary_line(x, value), (hue => initial_hue, group => initial_group));
 record!(qq, QqArgs, Qq, new, (value: numeric), (), Plot::qq(value), ());
 record!(point_interval, PointIntervalArgs, PointInterval, new,
