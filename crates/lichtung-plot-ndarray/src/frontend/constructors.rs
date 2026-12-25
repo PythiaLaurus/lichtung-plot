@@ -440,6 +440,47 @@ impl PlotAdapter<'_, kind::Line> {
         )?;
         Ok(self)
     }
+
+    /// Construct a univariate function line without an array data source.
+    #[must_use]
+    pub fn function<M>(
+        domain: impl Into<crate::stats::CurveDomain>,
+        function: impl crate::stats::IntoFunction<M>,
+    ) -> Self {
+        Self::bound(Plot::line_function(domain, function), None, None, None)
+    }
+
+    /// Construct a univariate function line evaluated at explicit ndarray/native nodes.
+    pub fn function_nodes<M>(
+        nodes: impl NumericInput,
+        function: impl crate::stats::IntoFunction<M>,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(None);
+        let nodes = capture.bind(nodes, 1, |i, s| i.bind_numeric(s, "nodes"))?;
+        Ok(Self::bound(
+            Plot::line_function(crate::stats::CurveDomain::nodes(nodes), function),
+            None,
+            None,
+            None,
+        ))
+    }
+
+    /// Construct a univariate function line evaluated at a column selected from `source`.
+    pub fn function_nodes_from_data<M>(
+        source: impl ArraySource,
+        nodes: impl NumericInput,
+        function: impl crate::stats::IntoFunction<M>,
+    ) -> BindingResult<Self> {
+        let data = context(source)?;
+        let capture = Capture::new(data.as_deref());
+        let nodes = capture.bind(nodes, 1, |i, s| i.bind_numeric(s, "nodes"))?;
+        Ok(Self::bound(
+            Plot::line_function(crate::stats::CurveDomain::nodes(nodes), function),
+            None,
+            None,
+            None,
+        ))
+    }
 }
 
 fn interval_columns<L: NumericInput, U: NumericInput>(
@@ -1050,6 +1091,52 @@ impl PlotAdapter<'_, kind::LinePath, kind::LinePath> {
             Plot::line_path_series(parts)?,
             None,
             Some(n),
+            None,
+        ))
+    }
+
+    /// Construct a 2D parametric curve without an array data source.
+    #[must_use]
+    pub fn function<M>(
+        parameter: impl Into<crate::stats::CurveDomain>,
+        function: impl crate::stats::IntoParametricFunction<M>,
+    ) -> Self {
+        Self::bound(
+            Plot::line_path_function(parameter, function),
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// Construct a 2D parametric curve evaluated at explicit ndarray/native parameter nodes.
+    pub fn function_nodes<M>(
+        nodes: impl NumericInput,
+        function: impl crate::stats::IntoParametricFunction<M>,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(None);
+        let nodes = capture.bind(nodes, 1, |i, s| i.bind_numeric(s, "nodes"))?;
+        Ok(Self::bound(
+            Plot::line_path_function(crate::stats::CurveDomain::nodes(nodes), function),
+            None,
+            None,
+            None,
+        ))
+    }
+
+    /// Construct a 2D parametric curve evaluated at a parameter column selected from `source`.
+    pub fn function_nodes_from_data<M>(
+        source: impl ArraySource,
+        nodes: impl NumericInput,
+        function: impl crate::stats::IntoParametricFunction<M>,
+    ) -> BindingResult<Self> {
+        let data = context(source)?;
+        let capture = Capture::new(data.as_deref());
+        let nodes = capture.bind(nodes, 1, |i, s| i.bind_numeric(s, "nodes"))?;
+        Ok(Self::bound(
+            Plot::line_path_function(crate::stats::CurveDomain::nodes(nodes), function),
+            None,
+            None,
             None,
         ))
     }
