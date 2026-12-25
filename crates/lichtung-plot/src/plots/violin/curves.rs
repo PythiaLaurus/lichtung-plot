@@ -14,8 +14,11 @@ use crate::stats::distribution::kde_support_range;
 use crate::stats::{DistributionScope, Partition, PopulationKeys};
 use crate::{Error, Result};
 
-use super::geometry::{self, profile_area};
+use super::geometry;
 use super::{PreparedViolin, PreparedViolinProfile, ViolinSummary};
+use crate::numeric::binary::{signed_ratio, units, BinarySum};
+use num_bigint::BigInt;
+use num_rational::BigRational;
 
 /// Build the canonical `PopulationKeys` for a Violin plot (sampled or supplied),
 /// using real `RawKey` columns without stringification or synonym conflation.
@@ -716,6 +719,69 @@ pub(crate) fn validate_profile_requirements(
     Ok(())
 }
 
+/// Twice the trapezoidal integral in exact binary product units. The common
+/// factor cancels when comparing profiles. Expand the products before
+/// adding: even the sum of two adjacent finite ordinates can overflow.
+fn profile_area(profile: &PreparedViolinProfile) -> Result<BigInt> {
+    let mut total = BinarySum::new();
+    for (x, y) in profile.grid.windows(2).zip(profile.densities.windows(2)) {
+        crate::operation::check()?;
+        for &height in y {
+            total.add_product(x[1], height);
+            total.add_product(-x[0], height);
+        }
+    }
+    let area = total.finish();
+    if area <= BigInt::ZERO {
+        return Err(Error::Data(
+            format!(
+                "violin: area normalization requires positive curve area for group {:?}",
+                profile.category_label
+            )
+            .into(),
+        ));
+    }
+    Ok(area)
+}
+
+/// `numerator / denominator` is the display maximum in units of 2^-1074.
+/// Round the reported maximum and each relative width independently.
+fn scale_profile(
+    profile: &mut PreparedViolinProfile,
+    numerator: &BigInt,
+    denominator: &BigInt,
+) -> Result<()> {
+    let maximum =
+        signed_ratio(numerator.clone(), denominator.magnitude() << 1074_usize).map_err(|_| {
+            Error::Data(
+                format!(
+                    "violin: display maximum exceeds finite binary64 for group {:?}",
+                    profile.category_label
+                )
+                .into(),
+            )
+        })?;
+    if maximum <= 0. {
+        return Err(Error::Data(
+            "violin: normalization requires a positive display maximum".into(),
+        ));
+    }
+    let values = profile_display_values(profile);
+    // Most profiles, including each comparison class's tallest profile,
+    // have an exactly representable divisor.
+    let widths = if units(maximum)? * denominator == *numerator {
+        values.map(|v| v / maximum).collect()
+    } else {
+        crate::data::source::collect_source(values.map(|value| {
+            crate::operation::check()?;
+            signed_ratio(units(value)? * denominator, numerator.magnitude().clone())
+        }))?
+    };
+    profile.display_maximum = maximum;
+    profile.display_widths = widths;
+    Ok(())
+}
+
 /// Normalize a flat slice of mutable profile references using `PopulationKeys`/`Partition`
 /// directly from each profile's raw densities, raw area, and raw count.
 fn normalize_profiles(
@@ -768,42 +834,32 @@ fn normalize_profiles(
                             .into(),
                     ));
                 }
-                let n = p.count.unwrap_or(0);
-                let scale = n as f64 / max_n as f64;
+                let n = p.count.expect("validated profile count");
                 let peak = profile_peak(p);
-                p.display_maximum = if scale > 0.0 { peak / scale } else { peak };
-                p.display_widths = profile_display_values(p)
-                    .map(|v| (v / peak) * scale)
-                    .collect();
+                if n == 0 {
+                    p.display_maximum = peak;
+                    p.display_widths.fill(0.);
+                } else {
+                    scale_profile(p, &(units(peak)? * max_n), &BigInt::from(n))?;
+                }
             }
         }
         ViolinNormalization::Area => {
-            let mut classes = Vec::with_capacity(profiles.len());
-            let mut areas = Vec::with_capacity(profiles.len());
-            let mut max_unit_by_class: HashMap<usize, f64> = HashMap::new();
+            let mut groups = Vec::with_capacity(profiles.len());
+            let mut maxima: HashMap<usize, BigRational> = HashMap::new();
             for p in profiles.iter() {
                 let cls = part.index(&p.partition_row)?;
-                let area = profile_area(&p.grid, &p.densities);
-                if !area.is_finite() || area <= 0.0 {
-                    return Err(Error::Data(
-                        format!(
-                            "violin: area normalization requires positive curve area for group {:?}",
-                            p.category_label
-                        )
-                        .into(),
-                    ));
+                let area = profile_area(p)?;
+                let peak = BigRational::new(units(profile_peak(p))?, area.clone());
+                let maximum = maxima.entry(cls).or_default();
+                if peak > *maximum {
+                    *maximum = peak;
                 }
-                let up = profile_peak(p) / area;
-                let entry = max_unit_by_class.entry(cls).or_insert(0.0);
-                *entry = (*entry).max(up);
-                classes.push(cls);
-                areas.push(area);
+                groups.push((cls, area));
             }
-            for ((p, cls), area) in profiles.iter_mut().zip(classes).zip(areas) {
-                let max_up = max_unit_by_class[&cls];
-                let divisor = area * max_up;
-                p.display_maximum = divisor;
-                p.display_widths = profile_display_values(p).map(|v| v / divisor).collect();
+            for (p, (cls, area)) in profiles.iter_mut().zip(groups) {
+                let maximum = &maxima[&cls];
+                scale_profile(p, &(area * maximum.numer()), maximum.denom())?;
             }
         }
     }

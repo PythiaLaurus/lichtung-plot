@@ -4159,6 +4159,9 @@ one prepared slot, side, spine, orientation and inner-mark geometry:
   curve area; `count` scales peak width by `n_i / max(n)` across `profile_scope`
   using real observation counts. `grid_scope` controls sampled KDE grid sharing
   (`panel` default or `group`). Display windows never recompute normalization.
+  Area comparisons retain the full trapezoidal integrals through scaling. A
+  finite display maximum and its normalized widths are rounded independently;
+  an unrepresentable final maximum is an error even when the widths fit.
 - **Supplied `DensityProfiles`**: `DensityProfiles::new(groups, coordinate, density)`
   preserves original `GroupKeys` and supplied curves without re-running KDE or
   fabricating samples. Independent auxiliary domains `.summaries(BoxSummary)`,
