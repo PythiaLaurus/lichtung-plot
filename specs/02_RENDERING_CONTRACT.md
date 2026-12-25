@@ -328,7 +328,25 @@ numeric, exact temporal (including odd nanosecond spacing via exact `i128`
 deltas), and categorical x; `StepWhere::Mid` requires an interpolable x axis
 and is rejected with `Error::Data` on categorical x.
 
-When a numeric Line, Step, LinePath, or connected `Element::line` layer
+Line, Trajectory and LinePath accept `plots::GapPolicy`. `FamilyDefault`
+preserves their strict coordinate validation. With `Break`, a null or NaN
+response separates runs within its actual group and panel. With `Connect`,
+the retained observations on either side become adjacent. Neither policy
+accepts infinity. Line and Trajectory require an x even on a missing-response
+row: sort by the original predictor or condition and check uniqueness before
+applying the policy. LinePath uses source order, so a missing x can also
+separate runs. A group must retain at least one point for Line and two for
+Trajectory or LinePath, even if they fall in different runs.
+
+Keep all source slots and validity on readback. A skipped observation
+contributes no marker, interval, interpolation endpoint or picked segment.
+Compute template extents, strokes, bands and text carriers within continuous
+runs. A single retained observation can own a marker without owning a
+segment. All runs in a group share its route and connector pick owner;
+segment keys refer to the two real endpoints. An open axis break continues
+to cut the visible path under either policy.
+
+When a numeric Line, Step, Trajectory, LinePath, or connected `Element::line` layer
 undergoes unit conversion on either logical axis (including transposed axes),
 sorting, duplicate checking, and explicit connection template interpolation or
 extrapolation evaluate in the authored source unit before converting to display

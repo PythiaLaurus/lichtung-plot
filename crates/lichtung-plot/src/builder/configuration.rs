@@ -1131,6 +1131,29 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.payload.estimate_status.as_ref()
     }
 
+    /// Choose how missing observations affect connectivity within each group.
+    ///
+    /// A null or NaN y ends a run under [`crate::plots::GapPolicy::Break`].
+    /// Sorted lines and trajectories always require x so the gap can be placed.
+    /// Source-ordered paths can also use a missing x as a separator.
+    #[must_use]
+    pub fn gaps(mut self, policy: crate::plots::GapPolicy) -> Self
+    where
+        K: crate::kind::Gaps,
+    {
+        self.description.gaps = policy;
+        self
+    }
+
+    /// Read the declared missing-observation policy.
+    #[must_use]
+    pub fn get_gaps(&self) -> crate::plots::GapPolicy
+    where
+        K: crate::kind::Gaps,
+    {
+        self.description.gaps
+    }
+
     /// Set whether line-like plot families draw markers at estimates.
     #[must_use]
     pub fn show_markers(mut self, visible: bool) -> Self

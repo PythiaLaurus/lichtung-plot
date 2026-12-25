@@ -947,7 +947,7 @@ pub(crate) fn aligned_finite_rows(
     Ok(rows)
 }
 
-fn optional_finite_f64(
+pub(crate) fn optional_finite_f64(
     data: PlotData<'_, '_>,
     column: &str,
     plot: &str,

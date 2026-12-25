@@ -284,6 +284,7 @@ impl Codec for CategoryOrder {
 choice!(crate::stats::BinMeasure {Data=>"data", Transformed=>"transformed"});
 choice!(crate::plots::KdeOverlay {MatchArea=>"match_area", ExpectedBinMass=>"expected_bin_mass"});
 choice!(crate::plots::HistogramElement {Bars=>"bars", Step=>"step", FrequencyPolygon=>"frequency_polygon"});
+choice!(crate::plots::GapPolicy {FamilyDefault=>"family_default", Break=>"break", Connect=>"connect"});
 choice!(crate::plots::StepWhere {Pre=>"pre", Post=>"post", Mid=>"mid"});
 
 impl Encode for crate::stats::BinSpace {
@@ -752,6 +753,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<StemHead>("stem_head"),
     grammar::optional::<crate::coordinates::Orientation>("orientation"),
     grammar::optional::<ConnectionTemplate>("connection"),
+    grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
     grammar::optional::<crate::plots::Positions>("position"),
     grammar::optional::<Orientation>("stairs_orientation"),
@@ -1100,6 +1102,7 @@ impl Blueprint {
         )?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
+        let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
         let step_where = field(
             fields,
             "step_where",
@@ -1471,6 +1474,7 @@ impl Blueprint {
                 description.stack = stack;
                 description.line_path_style = line_path_style;
                 description.line_connection = connection.map(Box::new);
+                description.gaps = gaps;
                 description.step_where = step_where;
                 description.payload_mut().stairs_orientation = stairs_orientation;
                 description.payload_mut().stairs_fill = stairs_fill;
@@ -2645,6 +2649,12 @@ impl PlotDescription {
         if let Some(connection) = &self.line_connection {
             fields.insert("connection", connection.encode());
         }
+        authored(
+            &mut fields,
+            "gaps",
+            &self.gaps,
+            &crate::plots::GapPolicy::default(),
+        );
         authored(
             &mut fields,
             "step_where",

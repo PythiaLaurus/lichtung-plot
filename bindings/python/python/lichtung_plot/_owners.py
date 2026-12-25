@@ -179,6 +179,7 @@ _WidthEdit: TypeAlias = float | tuple[_native.NumericValues | Sequence[float | N
 _TransformEdit: TypeAlias = Transform2D | Literal["data", "panel", "figure"] | None
 _ClipEdit: TypeAlias = DataClip | Literal["panel", "visible"] | None
 _ConnectionNamed: TypeAlias = Literal["linear", "hv", "vh", "mid", "smoothstep"]
+_GapPolicy: TypeAlias = Literal["family_default", "break", "connect"]
 _ConnectionInput: TypeAlias = _ConnectionNamed | Sequence[Sequence[float]]
 _ConnectionReadback: TypeAlias = (
     _ConnectionNamed | tuple[tuple[float, float], ...] | None
@@ -2423,6 +2424,17 @@ class _ZeroLine(_Handle):
         return self
 
 
+class _Gaps(_Handle):
+    __slots__ = ()
+
+    def gaps(self, policy: _GapPolicy) -> Self:
+        self._owner.gaps(policy)
+        return self
+
+    def get_gaps(self) -> _GapPolicy:
+        return self._owner.get_gaps()
+
+
 class _Markers(_Handle):
     __slots__ = ()
 
@@ -3756,7 +3768,7 @@ class PointInterval(
 
 
 class Line(
-    _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
+    _Gaps, _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3957,7 +3969,7 @@ class Stairs(
 
 
 class Trajectory(
-    _NumericX, _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations,
+    _Gaps, _NumericX, _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations,
     _Outline, _CategoricalScale, _PointAlpha, _LineAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -3965,7 +3977,7 @@ class Trajectory(
 
 
 class LinePath(
-    _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
+    _Gaps, _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -5423,6 +5435,7 @@ def line(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     by_row_position: Literal[False] = False,
     numeric_only: Literal[False] = False,
+    gaps: _GapPolicy = "family_default",
 ) -> Line: ...
 
 
@@ -5432,6 +5445,7 @@ def line(
     by_row_position: Literal[True],
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     numeric_only: Literal[False] = False,
+    gaps: _GapPolicy = "family_default",
 ) -> Line: ...
 
 
@@ -5440,6 +5454,7 @@ def line(
     data: _DataSource, *, by_row_position: Literal[True],
     numeric_only: Literal[True],
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    gaps: _GapPolicy = "family_default",
 ) -> Line: ...
 
 
@@ -5449,11 +5464,12 @@ def line(
     y: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     by_row_position: bool = False, numeric_only: bool = False,
+    gaps: _GapPolicy = "family_default",
 ) -> Line:
     return Line._from_owner(_native._PlotOwner.line(
         data, x=x, y=y, hue=hue, group=group, by_row_position=by_row_position,
         numeric_only=numeric_only, unset=_UNSET,
-    ))
+    )).gaps(gaps)
 
 
 def step(
@@ -5551,19 +5567,21 @@ def summary_line(
 def trajectory(
     data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
     y: _NumericInput, group: _CategoryInput, hue: _CategoryInput | None = None,
+    gaps: _GapPolicy = "family_default",
 ) -> Trajectory:
     return Trajectory._from_owner(_native._PlotOwner.trajectory(
         data, x=x, y=y, group=group, hue=hue,
-    ))
+    )).gaps(gaps)
 
 
 def line_path(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
     group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    gaps: _GapPolicy = "family_default",
 ) -> LinePath:
     return LinePath._from_owner(_native._PlotOwner.line_path(
         data, x=x, y=y, group=group, hue=hue,
-    ))
+    )).gaps(gaps)
 
 
 def interaction(

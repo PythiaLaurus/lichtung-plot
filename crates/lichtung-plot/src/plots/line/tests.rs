@@ -91,35 +91,23 @@ fn trajectory_row_hue_identity_survives_parent_palette_order_and_condition_sort(
 
 #[test]
 fn adaptive_custom_segment_refines_curvature_and_splits_non_finite_gaps() {
-    // Semi-circle of radius 200 px requires well over 16 segments to keep chord error <= 0.25 px.
-    let arc = subdivide_custom_segment((0.0, 1.0), (std::f64::consts::PI, 1.0), &|theta, r| {
-        crate::render::backend::Point2D::new(200.0 * r * theta.cos(), 200.0 * r * theta.sin())
+    // A hole in the transform must cut the semicircle without flattening either arc.
+    let arcs = subdivide_custom_segment((0., 1.), (1., 1.), &|t, r| {
+        if t > 0.375 && t < 0.625 {
+            return crate::render::backend::Point2D::new(f64::NAN, f64::NAN);
+        }
+        let theta = t * std::f64::consts::PI;
+        crate::render::backend::Point2D::new(200. * r * theta.cos(), 200. * r * theta.sin())
     });
-    assert_eq!(arc.len(), 1);
-    assert!(
-        arc[0].points.len() > 25,
-        "expected adaptive subdivision to exceed legacy 16 steps on r=200px semicircle, got {}",
-        arc[0].points.len()
-    );
-    for pair in arc[0].points.windows(2) {
+    assert_eq!(arcs.len(), 2);
+    assert!((arcs[0].points.first().unwrap().x - 200.).abs() < 1e-10);
+    assert!((arcs[1].points.last().unwrap().x + 200.).abs() < 1e-10);
+    let edge = 200. * (0.375 * std::f64::consts::PI).cos();
+    assert!((arcs[0].points.last().unwrap().x - edge).abs() < 1e-10);
+    assert!((arcs[1].points.first().unwrap().x + edge).abs() < 1e-10);
+    for pair in arcs.iter().flat_map(|arc| arc.points.windows(2)) {
         let mid_x = 0.5 * (pair[0].x + pair[1].x);
         let mid_y = 0.5 * (pair[0].y + pair[1].y);
-        let sagitta = (200.0 - mid_x.hypot(mid_y)).abs();
-        assert!(
-            sagitta <= 0.3,
-            "chord deviation {sagitta} exceeded tolerance"
-        );
+        assert!((200. - mid_x.hypot(mid_y)).abs() <= 0.25);
     }
-
-    // Singularity gap in the middle must split into two separate finite runs instead of bridging.
-    let split = subdivide_custom_segment((0.0, 0.0), (1.0, 0.0), &|t, _| {
-        if (0.4..=0.6).contains(&t) {
-            crate::render::backend::Point2D::new(f64::NAN, f64::NAN)
-        } else {
-            crate::render::backend::Point2D::new(t * 100.0, 0.0)
-        }
-    });
-    assert_eq!(split.len(), 2, "expected gap to split into two finite runs");
-    assert!(split[0].points.last().unwrap().x < 40.1);
-    assert!(split[1].points.first().unwrap().x > 59.9);
 }

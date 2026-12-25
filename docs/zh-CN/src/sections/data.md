@@ -911,6 +911,18 @@ Rust 导入 `lichtung_plot::elements::LineGrouping` 后可写
 
 ### 用模板连接相邻观测
 
+假设观测为 `x=[3, 1, 2, 4, 5]`、`y=[30, 10, None, 40, 50]`。
+`line(x=x, y=y, gaps="break")` 排序后在 x = 2 断开，首点独立，
+折线从 3 经 4 连到 5。选 `gaps="connect"` 则将首点连到 x = 3。
+`trajectory` 在每个受试者内部独立处理。`line_path` 按原行序连接，
+选 `break` 后两段分别从 3 到 1、从 4 到 5。路径也可以在缺失 x 时断开。
+按 x 排序的系列要求每行都有 x。这里 NaN 与空值的处理相同，无穷值会报错。
+
+默认 `gaps="family_default"` 要求观测完整。Rust 核心与两个适配器都用
+`plots` 下的 `GapPolicy`，调用 `.gaps(GapPolicy::Break)` 或
+`.gaps(GapPolicy::Connect)`。用 `.get_gaps()` 读回设置。
+完整配方更换数据后仍沿用这项选择。
+
 默认情况下，`line` 按 x 排序，`line_path` 保留输入顺序，二者都在投影后直连。
 选用 `linear`、`hv`、`vh`、`mid` 或 `smoothstep` 可在投影前插值。
 `smoothstep` 沿 `v = 3u² − 2u³` 连接，按屏幕上的误差自适应细分。

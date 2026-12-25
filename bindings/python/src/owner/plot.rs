@@ -5637,6 +5637,23 @@ owner_api! {
             .map(|native| crate::values::results::PyDensityProfiles { native }))
     }
 
+    fn gaps(slf: &Bound<'_, Self>, policy: &str) -> PyResult<()> {
+        let parsed = policy::gaps(policy)?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Line, Trajectory, LinePath], plot => plot.gaps(parsed))
+        })
+    }
+
+    fn get_gaps(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(match native.as_ref() {
+            NativePlot::Line(config) => config.native.get_gaps(),
+            NativePlot::Trajectory(config) => config.native.get_gaps(),
+            NativePlot::LinePath(config) => config.native.get_gaps(),
+            _ => return Err(PyTypeError::new_err("gaps requires Line, Trajectory or LinePath")),
+        }.name())
+    }
+
     fn connection(slf: &Bound<'_, Self>, connection: &Bound<'_, PyAny>) -> PyResult<()> {
         let template = crate::values::connection::extract(connection)?;
         Self::update(slf, |native| {

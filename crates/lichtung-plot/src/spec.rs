@@ -413,6 +413,29 @@ impl HistogramStat {
     }
 }
 
+/// Treatment of missing observations within a line, trajectory or path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GapPolicy {
+    /// Require complete coordinates, preserving the family's original validation.
+    #[default]
+    FamilyDefault,
+    /// End the current run at a missing observation.
+    Break,
+    /// Connect the retained observations on either side of a missing observation.
+    Connect,
+}
+
+impl GapPolicy {
+    /// Canonical spelling in plot declarations and recipes.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::FamilyDefault => "family_default",
+            Self::Break => "break",
+            Self::Connect => "connect",
+        }
+    }
+}
+
 /// Where vertical transitions occur between adjacent observations in [`crate::Plot::step`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum StepWhere {

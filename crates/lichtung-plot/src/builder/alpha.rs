@@ -667,6 +667,7 @@ impl PlotDescription {
             PlotInput::Line { x, y } => {
                 if target == AlphaTarget::Fill {
                     axis_ok(x)
+                        && axis_ok(y)
                         && self
                             .payload
                             .line_band

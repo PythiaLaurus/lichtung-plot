@@ -1712,6 +1712,7 @@ pub(crate) struct PlotDescription {
     pub(crate) stack: crate::plots::stackplot::StackOptions,
     pub(super) line_path_style: LinePathStyle,
     pub(crate) line_connection: Option<Box<crate::plots::ConnectionTemplate>>,
+    pub(crate) gaps: crate::plots::GapPolicy,
     pub(crate) step_where: crate::spec::StepWhere,
     pub(crate) interaction_connectors: Option<bool>,
     pub(crate) payload: Arc<SharedPayload>,
@@ -2079,6 +2080,7 @@ impl PlotDescription {
         primary.facet_shrink = self.facet_shrink;
         primary.line_path_style = self.line_path_style;
         primary.line_connection.clone_from(&self.line_connection);
+        primary.gaps = self.gaps;
         primary.step_where = self.step_where;
         primary.stack = self.stack;
         primary.interaction_connectors = self.interaction_connectors;
@@ -2288,6 +2290,7 @@ impl PlotDescription {
             stack: crate::plots::stackplot::StackOptions::default(),
             line_path_style: LinePathStyle::default(),
             line_connection: None,
+            gaps: crate::plots::GapPolicy::default(),
             step_where: crate::spec::StepWhere::default(),
             interaction_connectors: None,
             payload: Arc::new(SharedPayload {

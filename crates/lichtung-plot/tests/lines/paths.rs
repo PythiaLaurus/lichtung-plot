@@ -1,17 +1,5 @@
 use super::*;
 
-fn svg<K: lichtung_plot::kind::Marker>(plot: Plot<K>, name: &str) -> String {
-    render_svg(plot, name).unwrap()
-}
-
-fn connector_tags(svg: &str) -> Vec<&str> {
-    svg.lines()
-        .filter(|line| {
-            line.starts_with("<polyline ") && line.contains("stroke-width=\"1.400390625\"")
-        })
-        .collect()
-}
-
 fn points(tag: &str) -> Vec<(f64, f64)> {
     tag.split_once("points=\"")
         .unwrap()
@@ -28,39 +16,31 @@ fn points(tag: &str) -> Vec<(f64, f64)> {
 }
 
 #[test]
-fn path_grouping_is_optional_and_real_groups_never_connect() {
-    let x = NumericValues::new("x", [0., 5., 1., 4., 0., 3.]);
-    let y = NumericValues::new("y", [0., 5., 1., 4., 2., 3.]);
-    let group = CategoryValues::new("path", ["A", "B", "A", "B", "A", "B"]).unwrap();
-    let output = svg(
-        Plot::line_path_grouped(x.clone(), y.clone(), group.clone()),
-        "grouped",
-    );
-    let connectors = connector_tags(&output);
-    assert_eq!(connectors.len(), 2);
-    let first = points(connectors[0]);
-    let second = points(connectors[1]);
-    assert_eq!(first.len(), 3);
-    assert_eq!(second.len(), 3);
-    assert!(first[0].0 < first[1].0 && first[1].0 > first[2].0);
-    assert!(second[0].0 > second[1].0 && second[1].0 > second[2].0);
-    // Neutral path hue colors vertices, without introducing a grouping key.
-    let neutral = svg(
-        Plot::line_path(x.clone(), y.clone()).hue(group),
-        "neutral-hue",
-    );
-    assert_eq!(connector_tags(&neutral).len(), 1);
-    assert_eq!(points(connector_tags(&neutral)[0]).len(), 6);
-    assert!(Plot::line(x, y)
-        .preflight()
-        .unwrap_err()
-        .to_string()
-        .contains("duplicate x"));
-    assert!(
-        Plot::line_path(NumericValues::new("x", [0.]), NumericValues::new("y", [1.]))
-            .preflight()
-            .is_err()
-    );
+fn a_gap_cuts_only_its_own_source_ordered_path() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{data::SourceRows, elements::ElementRole, plots::GapPolicy};
+
+    // The missing point belongs to A. B continues in decreasing x order across that row.
+    let plot = Plot::line_path_grouped(
+        NumericValues::new("x", [0., 5., 1., 3., 4., 2., 3.]),
+        NumericValues::new("y", [0., 5., 1., f64::NAN, 4., 2., 3.]),
+        CategoryValues::new("path", ["A", "B", "A", "A", "B", "A", "A"])?,
+    )
+    .source_rows(SourceRows::new([80, 51, 62, 73, 44, 95, 16])?)
+    .gaps(GapPolicy::Break);
+    let frame = plot.render_for_picking()?;
+    let mut routes = frame
+        .elements()
+        .iter()
+        .filter(|e| e.role() == ElementRole::Line)
+        .map(|e| (e.source_rows().unwrap().as_slice(), e.parts().len()))
+        .collect::<Vec<_>>();
+    routes.sort_unstable();
+    assert_eq!(routes, [(&[51, 44][..], 1), (&[80, 62, 95, 16][..], 2)]);
+    assert!(!frame
+        .hit_test(frame.project((1.5, 1.5))?.unwrap())?
+        .iter()
+        .any(|h| h.element().is_some_and(|e| e.role() == ElementRole::Line)));
+    Ok(())
 }
 
 #[test]

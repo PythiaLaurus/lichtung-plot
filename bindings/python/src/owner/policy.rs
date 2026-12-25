@@ -94,6 +94,11 @@ choice!(line_path_style, core::plots::LinePathStyle, {
     "neutral" => core::plots::LinePathStyle::Neutral,
     "hue" => core::plots::LinePathStyle::Hue,
 });
+choice!(gaps, core::plots::GapPolicy, {
+    "family_default" => core::plots::GapPolicy::FamilyDefault,
+    "break" => core::plots::GapPolicy::Break,
+    "connect" => core::plots::GapPolicy::Connect,
+});
 choice!(step_where, core::plots::StepWhere, {
     "pre" => core::plots::StepWhere::Pre,
     "post" => core::plots::StepWhere::Post,

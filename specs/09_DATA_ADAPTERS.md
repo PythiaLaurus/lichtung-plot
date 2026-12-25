@@ -972,6 +972,14 @@ adapter before splitting again so its policy caches stay synchronized.
   invent temporal units. Native families retain their own statistics, validation
   and applicability. In particular, Line, Trajectory and LinePath keep their
   different native ordering meanings; sample bars apply the selected native summary.
+- For Line, Trajectory and LinePath, the core and both Rust adapters expose
+  `gaps(GapPolicy)` and `get_gaps()`. Python accepts the `gaps=` keyword and
+  the corresponding methods with `"family_default"`, `"break"` or `"connect"`.
+  Preserve the input slots, including null and NaN, for native preparation.
+  The optional full recipe field `gaps` defaults to `"family_default"`;
+  reapply it to the replacement data. Style transfer leaves the receiving
+  observation policy intact.
+
 - For explicit `WeightKind::Frequency`, bind the integer column before any
   numeric conversion. Keep nullable source information and original field keys;
   sample bars reject null, negative or noninteger counts. Use `FitWeights::Frequency`

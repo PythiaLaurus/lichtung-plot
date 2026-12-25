@@ -226,6 +226,7 @@ capabilities! {
     EstimateStatus, "Estimate displays that accept availability status." => [
         PointInterval, Coefficient, Forest,
     ];
+    Gaps, "Paths with an explicit missing-observation policy." => [Line, Trajectory, LinePath];
     Markers, "Line-like plots with configurable estimate markers." => [Line, SummaryLine, Step, LinePath, Interaction];
     CoefficientOptions, "Coefficient-specific estimate-label configuration." => [
         Coefficient,

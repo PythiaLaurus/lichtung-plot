@@ -1041,6 +1041,20 @@ directly as y on an ordinary grouped line.
 
 ### Connect adjacent observations with a template
 
+Suppose you recorded `x=[3, 1, 2, 4, 5]` and `y=[30, 10, None, 40, 50]`.
+With `line(x=x, y=y, gaps="break")` the missing response falls at x = 2
+after sorting. The first point stands alone, and the line runs from 3
+through 4 to 5. With `gaps="connect"` the first point connects to x = 3.
+`trajectory` makes this choice independently for each subject. `line_path`
+uses input order, so the two runs for `break` go from 3 to 1 and from 4
+to 5. It can also split at a missing x. Sorted series require x on every
+row. A NaN has the same effect as a null here; infinity is invalid.
+
+The default `gaps="family_default"` requires complete observations.
+Rust and both adapters use `.gaps(GapPolicy::Break)` or
+`.gaps(GapPolicy::Connect)` from `plots`. Read the selection with
+`.get_gaps()`. Full recipes preserve it when you replace the data.
+
 By default, `line` sorts by x and `line_path` follows the input order.
 Both draw straight segments between projected observations. Choose
 `linear`, `hv`, `vh`, `mid` or `smoothstep` to interpolate before

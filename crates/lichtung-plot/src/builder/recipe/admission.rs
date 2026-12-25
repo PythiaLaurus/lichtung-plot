@@ -195,6 +195,7 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         (Cap::Group, &["group"]),
         (Cap::Series, &["series"]),
         (Cap::SeriesKey, &["series_key"]),
+        (Cap::Gaps, &["gaps"]),
         (
             Cap::ContinuousColor,
             &[

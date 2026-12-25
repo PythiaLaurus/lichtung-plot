@@ -974,41 +974,6 @@ pub(crate) fn measure_marks(
     Ok(result)
 }
 
-// Cut the reported band at open strips before projecting any vertices.
-fn visible_faces(
-    points: Vec<[f64; 2]>,
-    projection: &crate::layout::Projection,
-) -> Result<Vec<Vec<[f64; 2]>>> {
-    use crate::coordinates::scale::clip_polygon_axis as clip;
-    let mut pieces = vec![points];
-    for (axis, breaks) in [projection.x_breaks(), projection.y_breaks()]
-        .into_iter()
-        .enumerate()
-    {
-        if breaks.is_empty() {
-            continue;
-        }
-        let mut next = Vec::new();
-        for face in pieces {
-            let range = face
-                .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
-                    (lo.min(p[axis]), hi.max(p[axis]))
-                });
-            for (lo, hi) in crate::coordinates::FloatingAxis::sample_varying_segments(range, breaks)
-            {
-                crate::operation::check()?;
-                let piece = clip(&clip(&face, axis, lo, true), axis, hi, false);
-                if piece.len() >= 3 {
-                    push_source(&mut next, piece)?;
-                }
-            }
-        }
-        pieces = next;
-    }
-    Ok(pieces)
-}
-
 fn visible_lines(
     points: &[[f64; 2]],
     projection: &crate::layout::Projection,
@@ -1108,7 +1073,11 @@ fn project(
                     if let Some(gk) = &group.key {
                         mk = mk.group(gk.clone());
                     }
-                    for piece in visible_faces(polygon, projection)? {
+                    for piece in crate::coordinates::scale::split_polygon_by_breaks(
+                        polygon,
+                        projection.x_breaks(),
+                        projection.y_breaks(),
+                    )? {
                         push_source(
                             &mut marks,
                             SummaryMark::Band {
@@ -1148,7 +1117,11 @@ fn project(
                         let run_list: Vec<Option<SourceMembers>> =
                             run.iter().map(|p| p.members.as_deref().cloned()).collect();
                         let run_members = SourceMembers::concatenate(&run_list)?.map(Arc::new);
-                        for piece in visible_faces(polygon, projection)? {
+                        for piece in crate::coordinates::scale::split_polygon_by_breaks(
+                            polygon,
+                            projection.x_breaks(),
+                            projection.y_breaks(),
+                        )? {
                             push_source(
                                 &mut marks,
                                 SummaryMark::Band {

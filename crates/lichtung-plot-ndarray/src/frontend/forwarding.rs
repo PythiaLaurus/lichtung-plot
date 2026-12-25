@@ -1003,6 +1003,14 @@ forward!(continuous_color_scale(scale:impl Into<ContinuousColorScale>)=>Continuo
 forward!(color_by_sign()=>SignedBars);
 forward!(zero_line()=>ZeroLine);
 forward!(hide_point_outline()=>PointOutline);
+forward!(gaps(policy: lichtung_plot::plots::GapPolicy) => Gaps);
+impl<K: kind::Gaps> PlotAdapter<'_, K> {
+    /// Read the declared missing-observation policy.
+    #[must_use]
+    pub fn get_gaps(&self) -> lichtung_plot::plots::GapPolicy {
+        self.plot.get_gaps()
+    }
+}
 forward!(show_markers(visible:bool)=>Markers);
 forward!(series_key(key: impl Into<LayerKey>) => SeriesKey);
 

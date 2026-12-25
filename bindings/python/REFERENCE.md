@@ -68,6 +68,13 @@ shows real observations only, never step corners), and preserves original-unit
 ordering and midpoints under unit conversion. Use `show_markers(False)` to hide
 the existing path or line markers.
 
+`line`, `trajectory` and `line_path` reject missing coordinates by default
+(`gaps="family_default"`). Set `gaps="break"` to split at a null or NaN y,
+or `gaps="connect"` to connect the surrounding observations. A sorted series
+needs x to place every observation. An input-ordered path can also split at
+a missing x. Infinity remains invalid. Use `.gaps(...)` to change the policy
+and `.get_gaps()` to inspect it.
+
 `stairs(data=None, *, edges=..., values=..., baseline=None, fill=False, close_chord=False, orientation="vertical", indexed=False)`
 renders `n` constant-height intervals over `n + 1` strictly monotonic numeric
 or exact temporal edges (or explicit `indexed=True` for `0..=n` edges),
