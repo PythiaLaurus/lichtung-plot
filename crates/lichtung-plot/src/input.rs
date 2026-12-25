@@ -882,6 +882,8 @@ impl PlotInput {
             | Self::Ecdf { values, .. }
             | Self::Qq { values }
             | Self::Boxplot { value: values, .. }
+            | Self::Boxenplot { value: values, .. }
+            | Self::Ridgeline { value: values, .. }
             | Self::Violin { value: values, .. }
             | Self::StackedBar { value: values, .. }
             | Self::StackedHorizontalBar { value: values, .. } => Some(values),
