@@ -94,6 +94,16 @@ arguments!(RugplotArgs {
     value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
 });
+#[derive(Clone, Copy)]
+pub(crate) struct EventplotArgs<'a, 'py> {
+    pub(crate) time: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) lane: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) event_sets: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) line_offsets: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) line_lengths: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -369,6 +379,265 @@ record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(
 record!(density_curve, DensityCurveArgs, Density, curve, (x: numeric, density: numeric), (), Plot::density_curve(x, density), (hue => initial_hue, group => initial_group));
 record!(ecdf, EcdfArgs, Ecdf, new, (samples: numeric), (), Plot::ecdf(samples), (hue => initial_hue, group => initial_group));
 record!(rugplot, RugplotArgs, Rugplot, new, (value: axis), (), Plot::rugplot(value), (hue => initial_hue, group => initial_group));
+
+fn bind_event_set_times(
+    table: Option<&Source<'_>>,
+    times: &Bound<'_, PyAny>,
+    local: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::data::AxisValues> {
+    if table.is_none()
+        && (times.is_instance_of::<pyo3::types::PyList>()
+            || times.is_instance_of::<pyo3::types::PyTuple>())
+        && times.len()? == 0
+    {
+        return Ok(core::data::AxisValues::Numeric(core::NumericValues::new(
+            "time",
+            Vec::<f64>::new(),
+        )));
+    }
+    bind_role!(table, times, local, aliases, time, axis)
+}
+
+fn bind_event_sets(
+    sets: &Bound<'_, PyAny>,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Vec<(core::data::RawKey, core::data::AxisValues)>> {
+    let mut parts = Vec::new();
+    if let Ok(dict) = sets.cast::<pyo3::types::PyDict>() {
+        for (key, times) in dict.iter() {
+            let key = crate::values::data::capture_key(&key)?;
+            let mut local = InputRoots::default();
+            let times = bind_event_set_times(None, &times, &mut local, aliases)?;
+            parts.push((key, times));
+        }
+        return Ok(parts);
+    }
+    if sets.hasattr("items")?
+        && !sets.is_instance_of::<pyo3::types::PyList>()
+        && !sets.is_instance_of::<pyo3::types::PyTuple>()
+    {
+        let items = sets.call_method0("items")?;
+        for row in items.try_iter()? {
+            let entries = super::entries(&row?, "event_sets")?;
+            let [key, times] = entries.as_slice() else {
+                return Err(PyTypeError::new_err(
+                    "event_sets mapping items must yield (key, times)",
+                ));
+            };
+            let key = crate::values::data::capture_key(key)?;
+            let mut local = InputRoots::default();
+            let times = bind_event_set_times(None, times, &mut local, aliases)?;
+            parts.push((key, times));
+        }
+        return Ok(parts);
+    }
+    for row in sets.try_iter()? {
+        let items = super::entries(&row?, "event_sets")?;
+        let (key, table, times) = match items.as_slice() {
+            [key, times] => (key, None, times),
+            [key, table, times] => (key, Some(table), times),
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "event_sets expects a mapping {key: times} or sequence of (key, times) / (key, table, time_col)",
+                ));
+            }
+        };
+        let key = crate::values::data::capture_key(key)?;
+        let (table, mut local) = context(table)?;
+        let times = bind_event_set_times(table.as_ref(), times, &mut local, aliases)?;
+        if let Some(table) = table {
+            table.verify()?;
+        }
+        parts.push((key, times));
+    }
+    Ok(parts)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles flat and ragged eventplot inputs, optional lane offsets/lengths, and hue/group channels together"
+)]
+pub(crate) fn eventplot(
+    data: Option<&Bound<'_, PyAny>>,
+    args: EventplotArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let EventplotArgs {
+        time,
+        lane,
+        event_sets,
+        line_offsets,
+        line_lengths,
+        hue,
+        group,
+    } = args;
+    let mut aliases = Vec::new();
+    let has_sets = event_sets.is_some_and(|v| !v.is_none());
+    let has_time = time.is_some_and(|v| !v.is_none());
+    let has_lane = lane.is_some_and(|v| !v.is_none());
+
+    let (mut config, table_ctx, mut roots) = if has_sets {
+        if data.is_some_and(|v| !v.is_none()) || has_time || has_lane {
+            return Err(PyTypeError::new_err(
+                "event_sets supplies its own data, time, and lanes; do not also pass data, time, or lane",
+            ));
+        }
+        let sets = event_sets.expect("checked event_sets");
+        let parts = bind_event_sets(sets, &mut aliases)?;
+        let native = Plot::eventplot_sets(parts).map_err(crate::native_error)?;
+        (
+            Config {
+                native,
+                origin: Origin::Core,
+            },
+            None,
+            InputRoots::default(),
+        )
+    } else {
+        if !has_time {
+            return Err(PyTypeError::new_err(
+                "eventplot requires either time=... or event_sets=...",
+            ));
+        }
+        let time_arg = time.expect("checked time");
+        let (table, mut roots) = context(data)?;
+        let time = bind_role!(
+            table.as_ref(),
+            time_arg,
+            &mut roots,
+            &mut aliases,
+            time,
+            axis
+        )?;
+        let mut native = Plot::eventplot(time);
+        if let Some(lane_arg) = lane.filter(|v| !v.is_none()) {
+            let lanes = bind_role!(
+                table.as_ref(),
+                lane_arg,
+                &mut roots,
+                &mut aliases,
+                lane,
+                category
+            )?;
+            native = native.lane(lanes).map_err(crate::native_error)?;
+        }
+        if let Some(ref table) = table {
+            table.verify()?;
+        }
+        (
+            Config {
+                native,
+                origin: Origin::Core,
+            },
+            table,
+            roots,
+        )
+    };
+
+    if let Some(offsets_arg) = line_offsets.filter(|v| !v.is_none()) {
+        let mut local = InputRoots::default();
+        let offsets = bind_role!(
+            None,
+            offsets_arg,
+            &mut local,
+            &mut aliases,
+            line_offsets,
+            axis
+        )?;
+        config.native = config
+            .native
+            .line_offsets(offsets)
+            .map_err(crate::native_error)?;
+    }
+    if let Some(lengths_arg) = line_lengths.filter(|v| !v.is_none()) {
+        let mut local = InputRoots::default();
+        let lengths = bind_role!(
+            None,
+            lengths_arg,
+            &mut local,
+            &mut aliases,
+            line_lengths,
+            axis
+        )?;
+        config.native = config
+            .native
+            .line_lengths(lengths)
+            .map_err(crate::native_error)?;
+    }
+
+    config =
+        super::channels::initial_hue(config, table_ctx.as_ref(), &mut roots, &mut aliases, hue)?;
+    config = super::channels::initial_group(
+        config,
+        table_ctx.as_ref(),
+        &mut roots,
+        &mut aliases,
+        group,
+    )?;
+    Ok(finish(config, roots, aliases))
+}
+
+pub(crate) fn eventplot_lane(
+    config: &Config<kind::Eventplot>,
+    roots: &InputRoots,
+    lane: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let mut staged = roots.stage(lane.py())?;
+    let table = staged
+        .source
+        .as_ref()
+        .map(|obj| Source::new(obj.bind(lane.py())))
+        .transpose()?;
+    let mut aliases = Vec::new();
+    let lanes = bind_role!(
+        table.as_ref(),
+        lane,
+        &mut staged,
+        &mut aliases,
+        lane,
+        category
+    )?;
+    if let Some(table) = table {
+        table.verify()?;
+    }
+    let mut next = config.clone();
+    next.native = next.native.lane(lanes).map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn eventplot_line_offsets(
+    config: &Config<kind::Eventplot>,
+    roots: &InputRoots,
+    offsets: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let staged = roots.stage(offsets.py())?;
+    let mut local = InputRoots::default();
+    let mut aliases = Vec::new();
+    let offsets = bind_role!(None, offsets, &mut local, &mut aliases, line_offsets, axis)?;
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .line_offsets(offsets)
+        .map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn eventplot_line_lengths(
+    config: &Config<kind::Eventplot>,
+    roots: &InputRoots,
+    lengths: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let staged = roots.stage(lengths.py())?;
+    let mut local = InputRoots::default();
+    let mut aliases = Vec::new();
+    let lengths = bind_role!(None, lengths, &mut local, &mut aliases, line_lengths, axis)?;
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .line_lengths(lengths)
+        .map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
 record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
 record!(summary_line, SummaryLineArgs, SummaryLine, new, (x: axis, value: numeric), (), Plot::summary_line(x, value), (hue => initial_hue, group => initial_group));
 record!(qq, QqArgs, Qq, new, (value: numeric), (), Plot::qq(value), ());

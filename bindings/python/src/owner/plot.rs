@@ -3720,6 +3720,42 @@ owner_api! {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (data=None, *, time=None, lane=None, event_sets=None, line_offsets=None, line_lengths=None, hue=None, group=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Python eventplot constructor exposes flat and ragged-set keyword arguments"
+    )]
+    fn eventplot(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        time: Option<&Bound<'_, PyAny>>,
+        lane: Option<&Bound<'_, PyAny>>,
+        event_sets: Option<&Bound<'_, PyAny>>,
+        line_offsets: Option<&Bound<'_, PyAny>>,
+        line_lengths: Option<&Bound<'_, PyAny>>,
+        hue: Option<&Bound<'_, PyAny>>,
+        group: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let prepared = input::eventplot(
+            data,
+            input::EventplotArgs {
+                time,
+                lane,
+                event_sets,
+                line_offsets,
+                line_lengths,
+                hue,
+                group,
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::Eventplot),
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (sets, weights=None))]
     fn histogram_sample_sets<'py>(
         sets: &Bound<'py, PyAny>, weights: Option<&Bound<'py, PyAny>>,
@@ -7985,6 +8021,173 @@ owner_api! {
                 Ok(value.into_pyobject(py)?.into_any().unbind())
             }
         }
+    }
+
+    fn eventplot_lane(slf: &Bound<'_, Self>, lane: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let Some(lane) = lane else {
+            return Self::update(slf, |native| {
+                let NativePlot::Eventplot(mut config) = native else {
+                    return Err(PyTypeError::new_err("lane requires an Eventplot"));
+                };
+                config.native = config.native.clear_lane();
+                Ok(NativePlot::Eventplot(config))
+            });
+        };
+        let (native, inputs) = {
+            let owner = slf.try_borrow()?;
+            (
+                native_snapshot(owner.native.as_ref())?,
+                owner.inputs.clone_ref(slf.py()),
+            )
+        };
+        let NativePlot::Eventplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("lane requires an Eventplot"));
+        };
+        let prepared = input::eventplot_lane(config, &inputs, lane)?;
+        let next = PreparedPlot::new(prepared, NativePlot::Eventplot);
+        let mut owner = slf.try_borrow_mut()?;
+        owner.native = Some(Arc::new(next.native));
+        owner.inputs = next.roots;
+        Ok(())
+    }
+
+    fn eventplot_line_offsets(
+        slf: &Bound<'_, Self>,
+        offsets: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let Some(offsets) = offsets else {
+            return Self::update(slf, |native| {
+                let NativePlot::Eventplot(mut config) = native else {
+                    return Err(PyTypeError::new_err("line_offsets requires an Eventplot"));
+                };
+                config.native = config.native.clear_line_offsets();
+                Ok(NativePlot::Eventplot(config))
+            });
+        };
+        let (native, inputs) = {
+            let owner = slf.try_borrow()?;
+            (
+                native_snapshot(owner.native.as_ref())?,
+                owner.inputs.clone_ref(slf.py()),
+            )
+        };
+        let NativePlot::Eventplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("line_offsets requires an Eventplot"));
+        };
+        let prepared = input::eventplot_line_offsets(config, &inputs, offsets)?;
+        let next = PreparedPlot::new(prepared, NativePlot::Eventplot);
+        let mut owner = slf.try_borrow_mut()?;
+        owner.native = Some(Arc::new(next.native));
+        owner.inputs = next.roots;
+        Ok(())
+    }
+
+    fn eventplot_line_lengths(
+        slf: &Bound<'_, Self>,
+        lengths: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let Some(lengths) = lengths else {
+            return Self::update(slf, |native| {
+                let NativePlot::Eventplot(mut config) = native else {
+                    return Err(PyTypeError::new_err("line_lengths requires an Eventplot"));
+                };
+                config.native = config.native.clear_line_lengths();
+                Ok(NativePlot::Eventplot(config))
+            });
+        };
+        let (native, inputs) = {
+            let owner = slf.try_borrow()?;
+            (
+                native_snapshot(owner.native.as_ref())?,
+                owner.inputs.clone_ref(slf.py()),
+            )
+        };
+        let NativePlot::Eventplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("line_lengths requires an Eventplot"));
+        };
+        let prepared = input::eventplot_line_lengths(config, &inputs, lengths)?;
+        let next = PreparedPlot::new(prepared, NativePlot::Eventplot);
+        let mut owner = slf.try_borrow_mut()?;
+        owner.native = Some(Arc::new(next.native));
+        owner.inputs = next.roots;
+        Ok(())
+    }
+
+    fn eventplot_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let orientation = match orientation {
+            "horizontal" => core::coordinates::Orientation::Horizontal,
+            "vertical" => core::coordinates::Orientation::Vertical,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "eventplot orientation must be 'horizontal' or 'vertical', got {orientation:?}"
+                )));
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Eventplot(mut config) = native else {
+                return Err(PyTypeError::new_err("orientation requires an Eventplot"));
+            };
+            config.native = config.native.orientation(orientation);
+            Ok(NativePlot::Eventplot(config))
+        })
+    }
+
+    fn get_eventplot_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Eventplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("orientation requires an Eventplot"));
+        };
+        Ok(match config.native.get_orientation() {
+            core::coordinates::Orientation::Horizontal => "horizontal",
+            core::coordinates::Orientation::Vertical => "vertical",
+        })
+    }
+
+    fn eventplot_length(slf: &Bound<'_, Self>, length: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let parsed = match length {
+            None => None,
+            Some(obj) => {
+                if let Ok(text) = obj.extract::<String>() {
+                    if text == "theme" {
+                        None
+                    } else {
+                        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                            "eventplot length string must be 'theme', got {text:?}"
+                        )));
+                    }
+                } else {
+                    let value = obj.extract::<f64>().map_err(|_| {
+                        PyTypeError::new_err(
+                            "eventplot length must be a float in [0, 1], 'theme', or None",
+                        )
+                    })?;
+                    if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                            "eventplot length must be within [0, 1], got {value}"
+                        )));
+                    }
+                    Some(core::layout::RelativeSpacing::new(value).map_err(crate::native_error)?)
+                }
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Eventplot(mut config) = native else {
+                return Err(PyTypeError::new_err("length requires an Eventplot"));
+            };
+            config.native = config.native.length(parsed);
+            Ok(NativePlot::Eventplot(config))
+        })
+    }
+
+    fn get_eventplot_length(&self) -> PyResult<Option<f64>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Eventplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("length requires an Eventplot"));
+        };
+        Ok(config
+            .native
+            .get_length()
+            .map(core::layout::RelativeSpacing::as_f64))
     }
 
     fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {

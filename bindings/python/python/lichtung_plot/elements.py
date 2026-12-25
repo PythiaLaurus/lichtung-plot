@@ -121,6 +121,7 @@ class ElementRole(_Enum):
     DENSITY_CURVE = "density_curve"
     DENSITY_FILL = "density_fill"
     RUG = "rug"
+    EVENT = "event"
     BOX_BODY = "box_body"
     WHISKER = "whisker"
     WHISKER_CAP = "whisker_cap"

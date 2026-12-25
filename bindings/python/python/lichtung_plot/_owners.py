@@ -3794,6 +3794,67 @@ class Rugplot(
         return self
 
 
+class Eventplot(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
+    _Guides, _Annotations, _CategoricalScale, _LineAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def lane(self, lane: _CategoryInput) -> Eventplot:
+        """Bind categorical lane identities on a flat `eventplot(time=...)` input."""
+        self._owner.eventplot_lane(lane)
+        return self
+
+    def clear_lane(self) -> Eventplot:
+        """Clear the optional categorical lane column."""
+        self._owner.eventplot_lane(None)
+        return self
+
+    def line_offsets(self, offsets: _PositionColumn) -> Eventplot:
+        """Set per-lane center coordinates (`DataRole.LINE_OFFSETS`) in the lane domain."""
+        self._owner.eventplot_line_offsets(offsets)
+        return self
+
+    def clear_line_offsets(self) -> Eventplot:
+        """Clear per-lane center coordinates, restoring categorical/default lane placement."""
+        self._owner.eventplot_line_offsets(None)
+        return self
+
+    def line_lengths(self, lengths: _PositionColumn) -> Eventplot:
+        """Set per-lane full tick lengths (`DataRole.LINE_LENGTHS`) in the lane domain."""
+        self._owner.eventplot_line_lengths(lengths)
+        return self
+
+    def clear_line_lengths(self) -> Eventplot:
+        """Clear per-lane full tick lengths, restoring fixed style length."""
+        self._owner.eventplot_line_lengths(None)
+        return self
+
+    def orientation(self, orientation: Literal["horizontal", "vertical"]) -> Eventplot:
+        """Select eventplot orientation (`'horizontal'` by default: time on X, lanes on Y)."""
+        self._owner.eventplot_orientation(orientation)
+        return self
+
+    def get_orientation(self) -> Literal["horizontal", "vertical"]:
+        """Read the authored eventplot orientation without preparing the plot."""
+        return self._owner.get_eventplot_orientation()
+
+    def length(self, length: float | Literal["theme"] | None) -> Eventplot:
+        """Set fixed style tick length fraction in `[0, 1]`, or `'theme'`/`None` for default."""
+        self._owner.eventplot_length(length)
+        return self
+
+    def get_length(self) -> float | None:
+        """Read the explicit fixed style tick length fraction, or `None` for the default."""
+        return self._owner.get_eventplot_length()
+
+    def clear_length(self) -> Eventplot:
+        """Restore the default fixed style tick length."""
+        self._owner.eventplot_length(None)
+        return self
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -5507,6 +5568,36 @@ def rugplot(
         _native._PlotOwner.rugplot(data, value=value, hue=hue, group=group)
     )
     plot.side(side).length(length).baseline(baseline)
+    return plot
+
+
+def eventplot(
+    data: _DataSource | None = None,
+    *,
+    time: _PositionColumn | None = None,
+    lane: _CategoryInput | None = None,
+    event_sets: object | None = None,
+    line_offsets: _PositionColumn | None = None,
+    line_lengths: _PositionColumn | None = None,
+    orientation: Literal["horizontal", "vertical"] = "horizontal",
+    length: float | Literal["theme"] | None = None,
+    hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None,
+) -> Eventplot:
+    """Construct an eventplot from flat `time`/`lane` columns or ragged `event_sets`."""
+    plot = Eventplot._from_owner(
+        _native._PlotOwner.eventplot(
+            data,
+            time=time,
+            lane=lane,
+            event_sets=event_sets,
+            line_offsets=line_offsets,
+            line_lengths=line_lengths,
+            hue=hue,
+            group=group,
+        )
+    )
+    plot.orientation(orientation).length(length)
     return plot
 
 
