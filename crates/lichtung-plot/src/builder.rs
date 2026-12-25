@@ -950,11 +950,17 @@ impl Plot<crate::kind::Any> {
     pub fn errorbar(
         x: impl Into<AxisValues>,
         y: impl Into<AxisValues>,
-        arms: crate::data::ErrorArms,
+        mut arms: crate::data::ErrorArms,
     ) -> Plot<crate::kind::Errorbar> {
+        let x = x.into();
+        let y = y.into();
+        arms.bind_scalar_units(
+            x.as_numeric().and_then(NumericValues::get_unit),
+            y.as_numeric().and_then(NumericValues::get_unit),
+        );
         Self::new(PlotInput::Errorbar {
-            x: x.into(),
-            y: y.into(),
+            x,
+            y,
             arms: Box::new(arms),
         })
     }

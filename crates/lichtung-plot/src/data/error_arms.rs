@@ -5,7 +5,7 @@ use super::{
     DataDomainInfo, DataDomainRef, DataPayload, InstanceId, MemberAddress, NdArray, QuantityValues,
     SourceMembers,
 };
-use crate::coordinates::AxisRef;
+use crate::coordinates::{AxisRef, AxisValue};
 use crate::units::{IntoUnit, Unit};
 use crate::{BooleanValues, Error, Result};
 
@@ -179,6 +179,7 @@ pub struct RangeErrors {
     lower_only: Option<BooleanBinding>,
     upper_only: Option<BooleanBinding>,
     unit: Option<Unit>,
+    reference_unit: Option<Unit>,
 }
 
 impl RangeErrors {
@@ -190,6 +191,7 @@ impl RangeErrors {
             lower_only: None,
             upper_only: None,
             unit: None,
+            reference_unit: None,
         }
     }
 
@@ -204,6 +206,7 @@ impl RangeErrors {
             lower_only: None,
             upper_only: None,
             unit: None,
+            reference_unit: None,
         }
     }
 
@@ -218,6 +221,7 @@ impl RangeErrors {
             lower_only: None,
             upper_only: None,
             unit: None,
+            reference_unit: None,
         }
     }
 
@@ -251,6 +255,7 @@ impl RangeErrors {
     /// Declare an explicit scientific unit for these error magnitudes or endpoints.
     pub fn unit(mut self, unit: impl IntoUnit) -> Result<Self> {
         self.unit = Some(unit.into_unit()?);
+        self.reference_unit = None;
         Ok(self)
     }
 
@@ -304,6 +309,16 @@ impl RangeErrors {
     #[must_use]
     pub const fn get_unit(&self) -> Option<&Unit> {
         self.unit.as_ref()
+    }
+
+    /// Borrow the physical reference unit captured for bare numeric scalar operands.
+    ///
+    /// For symmetric and asymmetric offsets this is a difference unit (such as `delta_degC`
+    /// for a `degC` axis); for absolute endpoints it is the axis's source position unit.
+    /// Bound columns keep their own unit metadata and are never governed by `reference_unit`.
+    #[must_use]
+    pub const fn get_reference_unit(&self) -> Option<&Unit> {
+        self.reference_unit.as_ref()
     }
 
     /// Whether these errors were authored as symmetric magnitudes.
@@ -368,18 +383,63 @@ impl RangeErrors {
         found
     }
 
+    pub(crate) fn has_numeric_scalar(&self) -> bool {
+        self.quantity_parts()
+            .into_iter()
+            .any(|(_, q)| matches!(q, QuantityValues::Scalar(AxisValue::Numeric(_))))
+    }
+
+    pub(crate) fn scalar_reference_for_axis(&self, axis_unit: &Unit) -> Result<Option<Unit>> {
+        if self.unit.is_some() || !self.has_numeric_scalar() {
+            return Ok(None);
+        }
+        if self.is_endpoints() {
+            Ok(Some(axis_unit.clone()))
+        } else {
+            Ok(Some(axis_unit.difference()?))
+        }
+    }
+
+    pub(crate) fn bind_scalar_unit(&mut self, axis_unit: Option<&Unit>) {
+        if self.unit.is_some() || !self.has_numeric_scalar() {
+            return;
+        }
+        let Some(axis_unit) = axis_unit else {
+            return;
+        };
+        if let Some(existing) = &self.reference_unit {
+            if self.is_endpoints() && existing.completes_temperature_with(axis_unit) {
+                self.reference_unit = Some(axis_unit.clone());
+            }
+            return;
+        }
+        if let Ok(Some(reference)) = self.scalar_reference_for_axis(axis_unit) {
+            self.reference_unit = Some(reference);
+        }
+    }
+
+    pub(crate) fn clear_reference_unit(&mut self) {
+        self.reference_unit = None;
+    }
+
+    pub(crate) fn with_reference_unit(mut self, unit: Unit) -> Self {
+        self.reference_unit = Some(unit);
+        self
+    }
+
     pub(crate) fn push_components(
         &self,
         axis_name: &'static str,
         out: &mut Vec<DataComponentInfo>,
     ) {
-        let fallback_unit = self.unit.as_ref();
+        let explicit_unit = self.unit.as_ref();
+        let scalar_unit = explicit_unit.or(self.reference_unit.as_ref());
         for (field, quantity) in self.quantity_parts() {
             let path = vec![
                 ComponentPathPart::Field(axis_name.to_owned()),
                 ComponentPathPart::Field(field.to_owned()),
             ];
-            push_quantity_component(path, quantity, fallback_unit, out);
+            push_quantity_component(path, quantity, explicit_unit, scalar_unit, out);
         }
         for (field, binding) in [
             ("lower_only", self.lower_only.as_ref()),
@@ -398,21 +458,26 @@ impl RangeErrors {
 fn push_quantity_component(
     path: Vec<ComponentPathPart>,
     quantity: &QuantityValues,
-    fallback_unit: Option<&Unit>,
+    explicit_unit: Option<&Unit>,
+    scalar_unit: Option<&Unit>,
     out: &mut Vec<DataComponentInfo>,
 ) {
     match quantity {
         QuantityValues::Scalar(value) => {
-            let mut info = DataComponentInfo::axis_scalar(path, value, fallback_unit);
-            if fallback_unit.is_some() && info.unit().is_none() {
-                info = info.with_unit(fallback_unit.cloned());
+            let unit = match value {
+                AxisValue::Numeric(_) => scalar_unit,
+                _ => explicit_unit,
+            };
+            let mut info = DataComponentInfo::axis_scalar(path, value, unit);
+            if unit.is_some() && info.unit().is_none() {
+                info = info.with_unit(unit.cloned());
             }
             out.push(info);
         }
         QuantityValues::Vector(axis) => {
             let mut info = DataComponentInfo::position(path, axis);
             if info.unit().is_none() {
-                if let Some(unit) = fallback_unit {
+                if let Some(unit) = explicit_unit {
                     info = info.with_unit(Some(unit.clone()));
                 }
             }
@@ -423,7 +488,7 @@ fn push_quantity_component(
                 DataComponentInfo::captured_at(path, &DataPayload::Array(array.clone()))
             {
                 if info.unit().is_none() {
-                    if let Some(unit) = fallback_unit {
+                    if let Some(unit) = explicit_unit {
                         info = info.with_unit(Some(unit.clone()));
                     }
                 }
@@ -621,6 +686,47 @@ impl ErrorArms {
                 _ => None,
             },
             (None, None) => None,
+        }
+    }
+
+    pub(crate) fn bind_scalar_units(&mut self, x_unit: Option<&Unit>, y_unit: Option<&Unit>) {
+        if let Some(x) = &mut self.x {
+            x.bind_scalar_unit(x_unit);
+        }
+        if let Some(y) = &mut self.y {
+            y.bind_scalar_unit(y_unit);
+        }
+    }
+
+    pub(crate) fn bind_scalar_unit_for_axis(&mut self, axis: usize, unit: Option<&Unit>) {
+        match axis {
+            0 => {
+                if let Some(x) = &mut self.x {
+                    x.bind_scalar_unit(unit);
+                }
+            }
+            1 => {
+                if let Some(y) = &mut self.y {
+                    y.bind_scalar_unit(unit);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn clear_scalar_reference_unit_for_axis(&mut self, axis: usize) {
+        match axis {
+            0 => {
+                if let Some(x) = &mut self.x {
+                    x.clear_reference_unit();
+                }
+            }
+            1 => {
+                if let Some(y) = &mut self.y {
+                    y.clear_reference_unit();
+                }
+            }
+            _ => {}
         }
     }
 

@@ -36,12 +36,42 @@ use crate::{Color, Error, Result};
 
 const NANOS_PER_DAY: i128 = DurationUnit::Day.nanoseconds();
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArmLimits {
+    TwoSided,
+    LowerOnly,
+    UpperOnly,
+    Both,
+}
+
+impl ArmLimits {
+    const fn from_flags(lower_only: bool, upper_only: bool) -> Self {
+        match (lower_only, upper_only) {
+            (false, false) => Self::TwoSided,
+            (true, false) => Self::LowerOnly,
+            (false, true) => Self::UpperOnly,
+            (true, true) => Self::Both,
+        }
+    }
+
+    const fn lower_active(self) -> bool {
+        matches!(self, Self::TwoSided | Self::UpperOnly | Self::Both)
+    }
+
+    const fn upper_active(self) -> bool {
+        matches!(self, Self::TwoSided | Self::LowerOnly | Self::Both)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ResolvedArm {
+    /// Display-space coordinate of the original source-lower bound (`center - minus` or `lower`).
     lower: f64,
+    /// Display-space coordinate of the original source-upper bound (`center + plus` or `upper`).
     upper: f64,
-    lower_only: bool,
-    upper_only: bool,
+    /// Whether the display unit conversion reverses source order (e.g. `s -> Hz`).
+    decreasing: bool,
+    limits: ArmLimits,
     selected: bool,
 }
 
@@ -481,7 +511,8 @@ fn extract_numeric_quantity(
     parent_slot: usize,
     axis_name: &str,
     role_name: &str,
-    fallback_unit: Option<&Unit>,
+    explicit_unit: Option<&Unit>,
+    scalar_reference_unit: Option<&Unit>,
 ) -> Result<(Option<f64>, Option<Unit>)> {
     match quantity {
         QuantityValues::Scalar(AxisValue::Numeric(v)) => {
@@ -490,7 +521,7 @@ fn extract_numeric_quantity(
                     format!("errorbar: {axis_name} {role_name} must be finite, got {v}").into(),
                 ));
             }
-            Ok((Some(*v), fallback_unit.cloned()))
+            Ok((Some(*v), explicit_unit.or(scalar_reference_unit).cloned()))
         }
         QuantityValues::Scalar(other) => Err(Error::Data(
             format!(
@@ -509,7 +540,7 @@ fn extract_numeric_quantity(
                     .into(),
                 ));
             }
-            let unit = col.get_unit().cloned().or_else(|| fallback_unit.cloned());
+            let unit = col.get_unit().cloned().or_else(|| explicit_unit.cloned());
             match col.get(parent_slot).flatten() {
                 Some(v) if v.is_finite() => Ok((Some(v), unit)),
                 Some(v) => Err(Error::Data(
@@ -772,6 +803,136 @@ fn extract_temporal_endpoint(
 }
 
 #[allow(
+    clippy::too_many_arguments,
+    reason = "computes source endpoints from nonnegative offsets and rejects nonzero collapse or overflow"
+)]
+fn compute_numeric_offset_endpoints(
+    center_src: f64,
+    minus_raw: f64,
+    minus_src: f64,
+    plus_raw: f64,
+    plus_src: f64,
+    axis_name: &str,
+    minus_role: &str,
+    plus_role: &str,
+    slot: usize,
+) -> Result<(f64, f64)> {
+    let lo_src = center_src - minus_src;
+    let hi_src = center_src + plus_src;
+    if !lo_src.is_finite() {
+        return Err(Error::Data(
+            format!(
+                "errorbar: {axis_name} {minus_role} offset overflowed finite range at slot {slot}"
+            )
+            .into(),
+        ));
+    }
+    if !hi_src.is_finite() {
+        return Err(Error::Data(
+            format!(
+                "errorbar: {axis_name} {plus_role} offset overflowed finite range at slot {slot}"
+            )
+            .into(),
+        ));
+    }
+    if minus_raw > 0.0 && (minus_src <= 0.0 || lo_src >= center_src) {
+        return Err(Error::Data(
+            format!(
+                "errorbar: {axis_name} nonzero {minus_role} offset ({minus_raw}) collapses to center {center_src} at slot {slot}"
+            )
+            .into(),
+        ));
+    }
+    if plus_raw > 0.0 && (plus_src <= 0.0 || hi_src <= center_src) {
+        return Err(Error::Data(
+            format!(
+                "errorbar: {axis_name} nonzero {plus_role} offset ({plus_raw}) collapses to center {center_src} at slot {slot}"
+            )
+            .into(),
+        ));
+    }
+    Ok((lo_src, hi_src))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "converts source-lower and source-upper endpoints without swapping source identity and rejects display collapse"
+)]
+fn convert_arm_endpoints_to_display(
+    center_src: f64,
+    lo_src: f64,
+    hi_src: f64,
+    center_disp: f64,
+    converter: Option<&Converter>,
+    lower_active: bool,
+    upper_active: bool,
+    axis_name: &str,
+    slot: usize,
+) -> Result<(f64, f64, bool)> {
+    let Some(conv) = converter else {
+        return Ok((lo_src, hi_src, false));
+    };
+    let decreasing = conv.is_decreasing();
+    let lo_disp = if lower_active {
+        let v = conv.convert(lo_src)?;
+        if !v.is_finite() {
+            return Err(Error::Data(
+                format!(
+                    "errorbar: {axis_name} lower endpoint became non-finite after unit conversion at slot {slot}"
+                )
+                .into(),
+            ));
+        }
+        let collapsed = lo_src < center_src
+            && if decreasing {
+                v <= center_disp
+            } else {
+                v >= center_disp
+            };
+        if collapsed {
+            return Err(Error::Data(
+                format!(
+                    "errorbar: {axis_name} nonzero lower error arm collapsed to center after unit conversion at slot {slot}"
+                )
+                .into(),
+            ));
+        }
+        v
+    } else {
+        center_disp
+    };
+    let hi_disp = if upper_active {
+        let v = conv.convert(hi_src)?;
+        if !v.is_finite() {
+            return Err(Error::Data(
+                format!(
+                    "errorbar: {axis_name} upper endpoint became non-finite after unit conversion at slot {slot}"
+                )
+                .into(),
+            ));
+        }
+        let collapsed = hi_src > center_src
+            && if decreasing {
+                v >= center_disp
+            } else {
+                v <= center_disp
+            };
+        if collapsed {
+            return Err(Error::Data(
+                format!(
+                    "errorbar: {axis_name} nonzero upper error arm collapsed to center after unit conversion at slot {slot}"
+                )
+                .into(),
+            ));
+        }
+        v
+    } else {
+        center_disp
+    };
+    Ok((lo_disp, hi_disp, decreasing))
+}
+
+#[allow(
     clippy::too_many_lines,
     reason = "validates all parent-row error operands, units, and temporal arithmetic prior to interval selection"
 )]
@@ -781,12 +942,14 @@ fn validate_all_parent_errors(
     range: &RangeErrors,
     side: usize,
     source_unit: Option<&Unit>,
+    converter: Option<&Converter>,
     equivalency: Option<Equivalency>,
 ) -> Result<()> {
     let axis_name = axis_label(side);
     validate_boolean_binding_complete(range.get_lower_only(), parent_len, axis_name, "lower_only")?;
     validate_boolean_binding_complete(range.get_upper_only(), parent_len, axis_name, "upper_only")?;
-    let fallback_unit = range.get_unit();
+    let explicit_unit = range.get_unit();
+    let scalar_ref_unit = range.get_reference_unit();
 
     match axis_values {
         AxisValues::Category(_) | AxisValues::Keys(_) => Err(Error::Data(
@@ -796,6 +959,22 @@ fn validate_all_parent_errors(
             for slot in 0..parent_len {
                 crate::operation::check()?;
                 let center_opt = center_col.get(slot).flatten();
+                let lower_only = resolve_boolean_flag(
+                    range.get_lower_only(),
+                    parent_len,
+                    slot,
+                    axis_name,
+                    "lower_only",
+                )?;
+                let upper_only = resolve_boolean_flag(
+                    range.get_upper_only(),
+                    parent_len,
+                    slot,
+                    axis_name,
+                    "upper_only",
+                )?;
+                let lower_active = !lower_only || upper_only;
+                let upper_active = !upper_only || lower_only;
                 if let Some(sym) = range.get_symmetric() {
                     let (v, u) = extract_numeric_quantity(
                         sym,
@@ -803,10 +982,11 @@ fn validate_all_parent_errors(
                         slot,
                         axis_name,
                         "symmetric",
-                        fallback_unit,
+                        explicit_unit,
+                        scalar_ref_unit,
                     )?;
                     if let Some(v) = v {
-                        convert_numeric_offset_to_source(
+                        let d = convert_numeric_offset_to_source(
                             v,
                             u.as_ref(),
                             source_unit,
@@ -815,6 +995,33 @@ fn validate_all_parent_errors(
                             "symmetric",
                             slot,
                         )?;
+                        if let Some(c) = center_opt.filter(|c| c.is_finite()) {
+                            let (lo_src, hi_src) = compute_numeric_offset_endpoints(
+                                c,
+                                v,
+                                d,
+                                v,
+                                d,
+                                axis_name,
+                                "symmetric",
+                                "symmetric",
+                                slot,
+                            )?;
+                            if let Some(conv) = converter {
+                                let center_disp = conv.convert(c)?;
+                                let _ = convert_arm_endpoints_to_display(
+                                    c,
+                                    lo_src,
+                                    hi_src,
+                                    center_disp,
+                                    Some(conv),
+                                    lower_active,
+                                    upper_active,
+                                    axis_name,
+                                    slot,
+                                )?;
+                            }
+                        }
                     }
                 } else if let Some((minus, plus)) = range.get_offsets() {
                     let (m, mu) = extract_numeric_quantity(
@@ -823,7 +1030,8 @@ fn validate_all_parent_errors(
                         slot,
                         axis_name,
                         "minus",
-                        fallback_unit,
+                        explicit_unit,
+                        scalar_ref_unit,
                     )?;
                     let (p, pu) = extract_numeric_quantity(
                         plus,
@@ -831,29 +1039,55 @@ fn validate_all_parent_errors(
                         slot,
                         axis_name,
                         "plus",
-                        fallback_unit,
+                        explicit_unit,
+                        scalar_ref_unit,
                     )?;
-                    if let Some(m) = m {
-                        convert_numeric_offset_to_source(
-                            m,
-                            mu.as_ref(),
-                            source_unit,
-                            equivalency,
-                            axis_name,
-                            "minus",
-                            slot,
+                    let dm = m
+                        .map(|m| {
+                            convert_numeric_offset_to_source(
+                                m,
+                                mu.as_ref(),
+                                source_unit,
+                                equivalency,
+                                axis_name,
+                                "minus",
+                                slot,
+                            )
+                        })
+                        .transpose()?;
+                    let dp = p
+                        .map(|p| {
+                            convert_numeric_offset_to_source(
+                                p,
+                                pu.as_ref(),
+                                source_unit,
+                                equivalency,
+                                axis_name,
+                                "plus",
+                                slot,
+                            )
+                        })
+                        .transpose()?;
+                    if let (Some(c), Some(m_raw), Some(dm), Some(p_raw), Some(dp)) =
+                        (center_opt.filter(|c| c.is_finite()), m, dm, p, dp)
+                    {
+                        let (lo_src, hi_src) = compute_numeric_offset_endpoints(
+                            c, m_raw, dm, p_raw, dp, axis_name, "minus", "plus", slot,
                         )?;
-                    }
-                    if let Some(p) = p {
-                        convert_numeric_offset_to_source(
-                            p,
-                            pu.as_ref(),
-                            source_unit,
-                            equivalency,
-                            axis_name,
-                            "plus",
-                            slot,
-                        )?;
+                        if let Some(conv) = converter {
+                            let center_disp = conv.convert(c)?;
+                            let _ = convert_arm_endpoints_to_display(
+                                c,
+                                lo_src,
+                                hi_src,
+                                center_disp,
+                                Some(conv),
+                                lower_active,
+                                upper_active,
+                                axis_name,
+                                slot,
+                            )?;
+                        }
                     }
                 } else if let Some((lower, upper)) = range.get_endpoints() {
                     let (lo, lou) = extract_numeric_quantity(
@@ -862,7 +1096,8 @@ fn validate_all_parent_errors(
                         slot,
                         axis_name,
                         "lower",
-                        fallback_unit,
+                        explicit_unit,
+                        scalar_ref_unit,
                     )?;
                     let (hi, hiu) = extract_numeric_quantity(
                         upper,
@@ -870,7 +1105,8 @@ fn validate_all_parent_errors(
                         slot,
                         axis_name,
                         "upper",
-                        fallback_unit,
+                        explicit_unit,
+                        scalar_ref_unit,
                     )?;
                     match (lo, hi) {
                         (Some(lo), Some(hi)) => {
@@ -900,14 +1136,36 @@ fn validate_all_parent_errors(
                                     .into(),
                                 ));
                             }
-                            if let Some(c) = center_opt {
-                                if c.is_finite() && (lo_s > c || hi_s < c) {
+                            if lou == hiu && lo < hi && lo_s >= hi_s {
+                                return Err(Error::Data(
+                                    format!(
+                                        "errorbar: {axis_name} distinct endpoints [{lo}, {hi}] collapsed after unit conversion at slot {slot}"
+                                    )
+                                    .into(),
+                                ));
+                            }
+                            if let Some(c) = center_opt.filter(|c| c.is_finite()) {
+                                if lo_s > c || hi_s < c {
                                     return Err(Error::Data(
                                         format!(
                                             "errorbar: {axis_name} endpoints [{lo_s}, {hi_s}] must enclose center {c} at slot {slot}"
                                         )
                                         .into(),
                                     ));
+                                }
+                                if let Some(conv) = converter {
+                                    let center_disp = conv.convert(c)?;
+                                    let _ = convert_arm_endpoints_to_display(
+                                        c,
+                                        lo_s,
+                                        hi_s,
+                                        center_disp,
+                                        Some(conv),
+                                        lower_active,
+                                        upper_active,
+                                        axis_name,
+                                        slot,
+                                    )?;
                                 }
                             }
                         }
@@ -1004,6 +1262,7 @@ pub(crate) fn observe_errorbar_temporal_domain(
     chart: &PlotDescription,
     side: usize,
     selected_rows: Option<&[usize]>,
+    include_bounds: bool,
     collector: &mut crate::coordinates::time::TemporalDomainCollector,
     axis_name: &str,
 ) -> Result<bool> {
@@ -1014,13 +1273,22 @@ pub(crate) fn observe_errorbar_temporal_domain(
     let Some(kind) = axis_values.temporal_kind() else {
         return Ok(false);
     };
+    collector.observe_kind(kind, axis_name)?;
+    let _ = collector.observe_axis_values(axis_values, selected_rows, None, false, axis_name)?;
+    if !include_bounds {
+        return Ok(true);
+    }
     let range = if side == 0 {
         arms.get_x()
     } else {
         arms.get_y()
     };
     let parent_len = chart.row_count();
-    let plan = chart.arm_plan_for_axis(side)?;
+    let plan = if range.is_some() {
+        chart.arm_plan_for_axis(side)?
+    } else {
+        crate::builder::intervals::ArmPlan::default()
+    };
     let include_centers =
         !plan.drawn_domain || chart.errorbar_spec().center != ErrorbarCenter::None;
 
@@ -1028,8 +1296,6 @@ pub(crate) fn observe_errorbar_temporal_domain(
         Some(rows) => rows.to_vec(),
         None => (0..parent_len).collect(),
     };
-    collector.observe_kind(kind, axis_name)?;
-    let _ = collector.observe_axis_values(axis_values, selected_rows, None, false, axis_name)?;
 
     for &slot in &slots {
         crate::operation::check()?;
@@ -1159,7 +1425,8 @@ fn resolve_row_arm(
     scale: &crate::coordinates::AxisScale,
 ) -> Result<Option<ResolvedArm>> {
     let axis_name = axis_label(side);
-    let fallback_unit = range.get_unit();
+    let explicit_unit = range.get_unit();
+    let scalar_ref_unit = range.get_reference_unit();
     let lower_only = resolve_boolean_flag(
         range.get_lower_only(),
         parent_len,
@@ -1174,6 +1441,9 @@ fn resolve_row_arm(
         axis_name,
         "upper_only",
     )?;
+    let limits = ArmLimits::from_flags(lower_only, upper_only);
+    let lower_active = limits.lower_active();
+    let upper_active = limits.upper_active();
 
     match coord {
         ResolvedAxisCoord::Categorical { .. } => Err(Error::Data(
@@ -1197,7 +1467,8 @@ fn resolve_row_arm(
                     parent_slot,
                     axis_name,
                     "symmetric",
-                    fallback_unit,
+                    explicit_unit,
+                    scalar_ref_unit,
                 )?;
                 let Some(v) = v else { return Ok(None) };
                 let d = convert_numeric_offset_to_source(
@@ -1209,7 +1480,17 @@ fn resolve_row_arm(
                     "symmetric",
                     parent_slot,
                 )?;
-                (center_src - d, center_src + d)
+                compute_numeric_offset_endpoints(
+                    center_src,
+                    v,
+                    d,
+                    v,
+                    d,
+                    axis_name,
+                    "symmetric",
+                    "symmetric",
+                    parent_slot,
+                )?
             } else if let Some((minus, plus)) = range.get_offsets() {
                 let (m, mu) = extract_numeric_quantity(
                     minus,
@@ -1217,7 +1498,8 @@ fn resolve_row_arm(
                     parent_slot,
                     axis_name,
                     "minus",
-                    fallback_unit,
+                    explicit_unit,
+                    scalar_ref_unit,
                 )?;
                 let (p, pu) = extract_numeric_quantity(
                     plus,
@@ -1225,7 +1507,8 @@ fn resolve_row_arm(
                     parent_slot,
                     axis_name,
                     "plus",
-                    fallback_unit,
+                    explicit_unit,
+                    scalar_ref_unit,
                 )?;
                 let (Some(m), Some(p)) = (m, p) else {
                     return Ok(None);
@@ -1248,7 +1531,17 @@ fn resolve_row_arm(
                     "plus",
                     parent_slot,
                 )?;
-                (center_src - dm, center_src + dp)
+                compute_numeric_offset_endpoints(
+                    center_src,
+                    m,
+                    dm,
+                    p,
+                    dp,
+                    axis_name,
+                    "minus",
+                    "plus",
+                    parent_slot,
+                )?
             } else if let Some((lower, upper)) = range.get_endpoints() {
                 let (lo, lou) = extract_numeric_quantity(
                     lower,
@@ -1256,7 +1549,8 @@ fn resolve_row_arm(
                     parent_slot,
                     axis_name,
                     "lower",
-                    fallback_unit,
+                    explicit_unit,
+                    scalar_ref_unit,
                 )?;
                 let (hi, hiu) = extract_numeric_quantity(
                     upper,
@@ -1264,7 +1558,8 @@ fn resolve_row_arm(
                     parent_slot,
                     axis_name,
                     "upper",
-                    fallback_unit,
+                    explicit_unit,
+                    scalar_ref_unit,
                 )?;
                 let (Some(lo), Some(hi)) = (lo, hi) else {
                     return Ok(None);
@@ -1295,35 +1590,34 @@ fn resolve_row_arm(
                         .into(),
                     ));
                 }
+                if lou == hiu && lo < hi && lo_s >= hi_s {
+                    return Err(Error::Data(
+                        format!(
+                            "errorbar: {axis_name} distinct endpoints [{lo}, {hi}] collapsed after unit conversion at slot {parent_slot}"
+                        )
+                        .into(),
+                    ));
+                }
                 (lo_s, hi_s)
             } else {
                 return Ok(None);
             };
 
-            let (lo_disp, hi_disp) = if let Some(conv) = converter {
-                let a = conv.convert(lo_src)?;
-                let b = conv.convert(hi_src)?;
-                if a <= b {
-                    (a, b)
-                } else {
-                    (b, a)
-                }
-            } else {
-                (lo_src, hi_src)
-            };
-
-            if !lo_disp.is_finite() || !hi_disp.is_finite() {
-                return Err(Error::Data(
-                    format!(
-                        "errorbar: {axis_name} endpoints became non-finite after unit conversion at slot {parent_slot}"
-                    )
-                    .into(),
-                ));
-            }
+            let (lo_disp, hi_disp, decreasing) = convert_arm_endpoints_to_display(
+                center_src,
+                lo_src,
+                hi_src,
+                center_disp,
+                converter.as_ref(),
+                lower_active,
+                upper_active,
+                axis_name,
+                parent_slot,
+            )?;
 
             // Validate computed original endpoints against any nonlinear axis scale BEFORE projection.
             if scale.is_nonlinear() {
-                if !lower_only || upper_only {
+                if lower_active {
                     scale.forward(lo_disp).map_err(|_| {
                         Error::Data(
                             format!(
@@ -1333,7 +1627,7 @@ fn resolve_row_arm(
                         )
                     })?;
                 }
-                if !upper_only || lower_only {
+                if upper_active {
                     scale.forward(hi_disp).map_err(|_| {
                         Error::Data(
                             format!(
@@ -1345,12 +1639,19 @@ fn resolve_row_arm(
                 }
             }
 
-            let selected = plan.shows(parent_slot, center_disp, (lo_disp, hi_disp));
+            let (span_lo, span_hi) = match limits {
+                ArmLimits::LowerOnly => (center_disp.min(hi_disp), center_disp.max(hi_disp)),
+                ArmLimits::UpperOnly => (lo_disp.min(center_disp), lo_disp.max(center_disp)),
+                ArmLimits::TwoSided | ArmLimits::Both => {
+                    (lo_disp.min(hi_disp), lo_disp.max(hi_disp))
+                }
+            };
+            let selected = plan.shows(parent_slot, center_disp, (span_lo, span_hi));
             Ok(Some(ResolvedArm {
                 lower: lo_disp,
                 upper: hi_disp,
-                lower_only,
-                upper_only,
+                decreasing,
+                limits,
                 selected,
             }))
         }
@@ -1364,13 +1665,16 @@ fn resolve_row_arm(
             else {
                 return Ok(None);
             };
-            let (lo_disp, hi_disp) = if let Some(sym) = range.get_symmetric() {
+            let (lo_disp, hi_disp, lo_nonzero, hi_nonzero) = if let Some(sym) =
+                range.get_symmetric()
+            {
                 let Some(ns) =
                     extract_duration_offset(sym, parent_len, parent_slot, axis_name, "symmetric")?
                 else {
                     return Ok(None);
                 };
-                temporal_offset_display(*kind, center_ex, ns, ns, frame)?
+                let (lo, hi) = temporal_offset_display(*kind, center_ex, ns, ns, frame)?;
+                (lo, hi, ns > 0, ns > 0)
             } else if let Some((minus, plus)) = range.get_offsets() {
                 let m =
                     extract_duration_offset(minus, parent_len, parent_slot, axis_name, "minus")?;
@@ -1378,7 +1682,8 @@ fn resolve_row_arm(
                 let (Some(m_ns), Some(p_ns)) = (m, p) else {
                     return Ok(None);
                 };
-                temporal_offset_display(*kind, center_ex, m_ns, p_ns, frame)?
+                let (lo, hi) = temporal_offset_display(*kind, center_ex, m_ns, p_ns, frame)?;
+                (lo, hi, m_ns > 0, p_ns > 0)
             } else if let Some((lower, upper)) = range.get_endpoints() {
                 let lo = extract_temporal_endpoint(
                     lower,
@@ -1399,16 +1704,44 @@ fn resolve_row_arm(
                 let (Some(lo_ex), Some(hi_ex)) = (lo, hi) else {
                     return Ok(None);
                 };
-                (frame.to_display(lo_ex)?, frame.to_display(hi_ex)?)
+                (
+                    frame.to_display(lo_ex)?,
+                    frame.to_display(hi_ex)?,
+                    lo_ex < center_ex,
+                    hi_ex > center_ex,
+                )
             } else {
                 return Ok(None);
             };
-            let selected = plan.shows(parent_slot, center_disp, (lo_disp, hi_disp));
+            if lower_active && lo_nonzero && lo_disp >= center_disp {
+                return Err(Error::Data(
+                    format!(
+                        "errorbar: temporal {axis_name} nonzero lower error arm collapsed to center at slot {parent_slot}"
+                    )
+                    .into(),
+                ));
+            }
+            if upper_active && hi_nonzero && hi_disp <= center_disp {
+                return Err(Error::Data(
+                    format!(
+                        "errorbar: temporal {axis_name} nonzero upper error arm collapsed to center at slot {parent_slot}"
+                    )
+                    .into(),
+                ));
+            }
+            let (span_lo, span_hi) = match limits {
+                ArmLimits::LowerOnly => (center_disp.min(hi_disp), center_disp.max(hi_disp)),
+                ArmLimits::UpperOnly => (lo_disp.min(center_disp), lo_disp.max(center_disp)),
+                ArmLimits::TwoSided | ArmLimits::Both => {
+                    (lo_disp.min(hi_disp), lo_disp.max(hi_disp))
+                }
+            };
+            let selected = plan.shows(parent_slot, center_disp, (span_lo, span_hi));
             Ok(Some(ResolvedArm {
                 lower: lo_disp,
                 upper: hi_disp,
-                lower_only,
-                upper_only,
+                decreasing: false,
+                limits,
                 selected,
             }))
         }
@@ -1548,12 +1881,18 @@ impl PreparedErrorbar {
                 .as_numeric()
                 .and_then(crate::NumericValues::get_unit)
                 .or_else(|| chart.source_unit(x_phys));
+            let x_conv = if x.as_numeric().is_some() {
+                chart.estimate_converter(0)?
+            } else {
+                None
+            };
             validate_all_parent_errors(
                 parent_len,
                 x,
                 x_range,
                 0,
                 x_src_u,
+                x_conv.as_ref(),
                 chart.axis_equivalency(x_phys),
             )?;
         }
@@ -1562,12 +1901,18 @@ impl PreparedErrorbar {
                 .as_numeric()
                 .and_then(crate::NumericValues::get_unit)
                 .or_else(|| chart.source_unit(y_phys));
+            let y_conv = if y.as_numeric().is_some() {
+                chart.estimate_converter(1)?
+            } else {
+                None
+            };
             validate_all_parent_errors(
                 parent_len,
                 y,
                 y_range,
                 1,
                 y_src_u,
+                y_conv.as_ref(),
                 chart.axis_equivalency(y_phys),
             )?;
         }
@@ -1589,8 +1934,16 @@ impl PreparedErrorbar {
         let x_coord = resolve_axis_coords(chart, data, x, 0, allow_gaps)?;
         let y_coord = resolve_axis_coords(chart, data, y, 1, allow_gaps)?;
 
-        let x_plan = chart.arm_plan_for_axis(0)?;
-        let y_plan = chart.arm_plan_for_axis(1)?;
+        let x_plan = if arms.get_x().is_some() {
+            chart.arm_plan_for_axis(0)?
+        } else {
+            crate::builder::intervals::ArmPlan::default()
+        };
+        let y_plan = if arms.get_y().is_some() {
+            chart.arm_plan_for_axis(1)?
+        } else {
+            crate::builder::intervals::ArmPlan::default()
+        };
         let x_scale = &chart.x_axis_spec().scale;
         let y_scale = &chart.y_axis_spec().scale;
 
@@ -1745,10 +2098,10 @@ impl PreparedErrorbar {
             }
             if let Some(arm) = x_arm {
                 let observe = |bounds: &mut (f64, f64)| {
-                    if !arm.lower_only || arm.upper_only {
+                    if arm.limits.lower_active() {
                         push_range(bounds, arm.lower);
                     }
-                    if !arm.upper_only || arm.lower_only {
+                    if arm.limits.upper_active() {
                         push_range(bounds, arm.upper);
                     }
                 };
@@ -1760,10 +2113,10 @@ impl PreparedErrorbar {
             }
             if let Some(arm) = y_arm {
                 let observe = |bounds: &mut (f64, f64)| {
-                    if !arm.lower_only || arm.upper_only {
+                    if arm.limits.lower_active() {
                         push_range(bounds, arm.lower);
                     }
-                    if !arm.upper_only || arm.lower_only {
+                    if arm.limits.upper_active() {
                         push_range(bounds, arm.upper);
                     }
                 };
@@ -2591,9 +2944,12 @@ pub(crate) fn measure_marks(
                         (y_window, y_breaks, x_window, x_breaks)
                     };
                     let orth_visible = in_visible_axis(orth_val, orth_window, orth_breaks);
+                    // Pixel sign of increasing *source* quantity (flips under a decreasing unit
+                    // conversion such as `s -> Hz`, and flips under an axis reversal).
+                    let source_inc_sign = if arm.decreasing { -inc_sign } else { inc_sign };
 
-                    match (arm.lower_only, arm.upper_only) {
-                        (false, false) => {
+                    match arm.limits {
+                        ArmLimits::TwoSided => {
                             // Normal two-sided error arm: [lower, upper] + caps at true unclipped ends.
                             push_clipped_arm_segments(
                                 &mut arms,
@@ -2638,8 +2994,9 @@ pub(crate) fn measure_marks(
                                 }
                             }
                         }
-                        (true, false) => {
-                            // Lower limit: true value >= center -> arm [center, upper] + arrow toward larger values.
+                        ArmLimits::LowerOnly => {
+                            // Lower limit: true source value >= center -> arm [center, source-upper]
+                            // + arrow toward larger source values (`+source_inc_sign`).
                             push_clipped_arm_segments(
                                 &mut arms,
                                 projection,
@@ -2672,14 +3029,18 @@ pub(crate) fn measure_marks(
                                     group_key: rec.group_key.clone(),
                                     data_pos: rec.data_pos.clone(),
                                     polyline: limit_chevron_polyline(
-                                        tip, axis_side, inc_sign, arrow_half,
+                                        tip,
+                                        axis_side,
+                                        source_inc_sign,
+                                        arrow_half,
                                     ),
                                     style: cap_style.clone(),
                                 });
                             }
                         }
-                        (false, true) => {
-                            // Upper limit: true value <= center -> arm [lower, center] + arrow toward smaller values.
+                        ArmLimits::UpperOnly => {
+                            // Upper limit: true source value <= center -> arm [source-lower, center]
+                            // + arrow toward smaller source values (`-source_inc_sign`).
                             push_clipped_arm_segments(
                                 &mut arms,
                                 projection,
@@ -2712,13 +3073,16 @@ pub(crate) fn measure_marks(
                                     group_key: rec.group_key.clone(),
                                     data_pos: rec.data_pos.clone(),
                                     polyline: limit_chevron_polyline(
-                                        tip, axis_side, -inc_sign, arrow_half,
+                                        tip,
+                                        axis_side,
+                                        -source_inc_sign,
+                                        arrow_half,
                                     ),
                                     style: cap_style.clone(),
                                 });
                             }
                         }
-                        (true, true) => {
+                        ArmLimits::Both => {
                             // Both lower_only and upper_only: draw both directional markers without
                             // fabricating a finite span if lower == center == upper.
                             push_clipped_arm_segments(
@@ -2766,7 +3130,10 @@ pub(crate) fn measure_marks(
                                     group_key: rec.group_key.clone(),
                                     data_pos: rec.data_pos.clone(),
                                     polyline: limit_chevron_polyline(
-                                        tip, axis_side, inc_sign, arrow_half,
+                                        tip,
+                                        axis_side,
+                                        source_inc_sign,
+                                        arrow_half,
                                     ),
                                     style: cap_style.clone(),
                                 });
@@ -2790,7 +3157,10 @@ pub(crate) fn measure_marks(
                                     group_key: rec.group_key.clone(),
                                     data_pos: rec.data_pos.clone(),
                                     polyline: limit_chevron_polyline(
-                                        tip, axis_side, -inc_sign, arrow_half,
+                                        tip,
+                                        axis_side,
+                                        -source_inc_sign,
+                                        arrow_half,
                                     ),
                                     style: cap_style.clone(),
                                 });

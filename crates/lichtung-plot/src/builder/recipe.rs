@@ -2730,7 +2730,18 @@ impl PlotDescription {
             &payload.axis_order,
             &AxisOrder::Direct,
         );
-        fields.insert("input", plot_input::capture(&payload.input, context, path)?);
+        fields.insert(
+            "input",
+            plot_input::capture(
+                &payload.input,
+                context,
+                path,
+                [
+                    self.errorbar_axis_source_unit(0),
+                    self.errorbar_axis_source_unit(1),
+                ],
+            )?,
+        );
         if let Some(rows) = &payload.panel_rows {
             fields.insert("row_slots", array(&rows.slots));
         }
@@ -2815,11 +2826,16 @@ impl PlotDescription {
                 context.boolean(value, "highlight_cells", &format!("{path}.highlight_cells"))?,
             );
         }
-        if let Some(selection) = &payload.interval_selection {
-            fields.insert(
-                "interval_selection",
-                intervals::capture(selection, context, path, self.interval_source_unit())?,
-            );
+        let skip_shared_interval = self.kind() == PlotKind::Errorbar
+            && payload.axis_interval_selections[0].is_some()
+            && payload.axis_interval_selections[1].is_some();
+        if !skip_shared_interval {
+            if let Some(selection) = &payload.interval_selection {
+                fields.insert(
+                    "interval_selection",
+                    intervals::capture(selection, context, path, self.interval_source_unit())?,
+                );
+            }
         }
         if let Some(selection) = &payload.axis_interval_selections[0] {
             fields.insert(

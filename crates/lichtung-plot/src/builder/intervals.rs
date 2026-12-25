@@ -14,12 +14,52 @@ impl<K: crate::kind::IntervalArms> Plot<K> {
     #[must_use]
     pub fn interval_selection(mut self, selection: impl Into<IntervalSelection>) -> Self {
         let mut selection = selection.into();
-        if self.description.kind() != PlotKind::Errorbar {
+        if self.description.kind() == PlotKind::Errorbar {
+            let [has_x, has_y] = self.description.errorbar_arm_axes();
+            let is_range = matches!(
+                selection.get_rule(),
+                IntervalRule::Center(..) | IntervalRule::Intersects(..)
+            );
+            if is_range {
+                match (has_x, has_y) {
+                    (true, false) => {
+                        selection.bind_range(self.description.errorbar_axis_source_unit(0));
+                        let payload = self.description.payload_mut();
+                        payload.interval_selection = Some(selection);
+                        payload.axis_interval_selections = [None, None];
+                    }
+                    (false, true) => {
+                        selection.bind_range(self.description.errorbar_axis_source_unit(1));
+                        let payload = self.description.payload_mut();
+                        payload.interval_selection = Some(selection);
+                        payload.axis_interval_selections = [None, None];
+                    }
+                    (true, true) => {
+                        let mut sel_x = selection.clone();
+                        sel_x.bind_range(self.description.errorbar_axis_source_unit(0));
+                        let mut sel_y = selection.clone();
+                        sel_y.bind_range(self.description.errorbar_axis_source_unit(1));
+                        let payload = self.description.payload_mut();
+                        payload.interval_selection = Some(selection);
+                        payload.axis_interval_selections = [Some(sel_x), Some(sel_y)];
+                    }
+                    (false, false) => {
+                        let payload = self.description.payload_mut();
+                        payload.interval_selection = Some(selection);
+                        payload.axis_interval_selections = [None, None];
+                    }
+                }
+            } else {
+                let payload = self.description.payload_mut();
+                payload.interval_selection = Some(selection);
+                payload.axis_interval_selections = [None, None];
+            }
+        } else {
             selection.bind_range(self.description.interval_source_unit());
+            let payload = self.description.payload_mut();
+            payload.interval_selection = Some(selection);
+            payload.axis_interval_selections = [None, None];
         }
-        let payload = self.description.payload_mut();
-        payload.interval_selection = Some(selection);
-        payload.axis_interval_selections = [None, None];
         self
     }
 
@@ -142,7 +182,23 @@ impl PlotDescription {
         usize::from(matches!(self.kind(), PlotKind::Bar | PlotKind::Interaction))
     }
 
+    pub(crate) fn errorbar_arm_axes(&self) -> [bool; 2] {
+        match self.input_ref() {
+            crate::input::PlotInput::Errorbar { arms, .. } => {
+                [arms.get_x().is_some(), arms.get_y().is_some()]
+            }
+            _ => [false, false],
+        }
+    }
+
     pub(super) fn interval_source_unit(&self) -> Option<&crate::units::Unit> {
+        if self.kind() == PlotKind::Errorbar {
+            return match self.errorbar_arm_axes() {
+                [true, false] => self.errorbar_axis_source_unit(0),
+                [false, true] => self.errorbar_axis_source_unit(1),
+                _ => None,
+            };
+        }
         self.source_unit(self.payload.axis_order.pair([0, 1])[self.interval_axis()])
     }
 

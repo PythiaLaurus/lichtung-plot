@@ -421,10 +421,25 @@ impl PlotDescription {
         }
         if self.kind() == crate::plots::PlotKind::Errorbar {
             let logical = self.payload.axis_order.pair([0, 1])[side];
+            let unit = self.errorbar_axis_source_unit(logical).cloned();
+            let arm_axes = self.errorbar_arm_axes();
             if self.payload.axis_interval_selections[logical].is_some() {
-                let unit = self.errorbar_axis_source_unit(logical).cloned();
                 if let Some(selection) = &mut self.payload_mut().axis_interval_selections[logical] {
                     selection.bind_range(unit.as_ref());
+                }
+            } else if arm_axes[logical]
+                && !arm_axes[1 - logical]
+                && self.payload.interval_selection.is_some()
+            {
+                if let Some(selection) = &mut self.payload_mut().interval_selection {
+                    selection.bind_range(unit.as_ref());
+                }
+            }
+            if let Some(unit) = unit.as_ref() {
+                if let PlotInput::Errorbar { arms, .. } =
+                    std::sync::Arc::make_mut(&mut self.payload_mut().input)
+                {
+                    arms.bind_scalar_unit_for_axis(logical, Some(unit));
                 }
             }
         }
@@ -482,6 +497,14 @@ impl PlotDescription {
             })
         {
             self.payload_mut().axes[side].units_mut().analysis = None;
+            if self.kind() == crate::plots::PlotKind::Errorbar {
+                let logical = self.payload.axis_order.pair([0, 1])[side];
+                if let PlotInput::Errorbar { arms, .. } =
+                    std::sync::Arc::make_mut(&mut self.payload_mut().input)
+                {
+                    arms.clear_scalar_reference_unit_for_axis(logical);
+                }
+            }
         }
         self.validate_measurement_declaration(side)?;
         self.capture_axis_config(side);

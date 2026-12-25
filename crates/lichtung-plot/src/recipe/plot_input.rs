@@ -635,10 +635,17 @@ pub(crate) fn read(
                 ));
             }
             Ok(Box::new(move |resolver| {
+                let x = resolve_axis(&x, &x_type, x_dur, resolver)?;
+                let y = resolve_axis(&y, &y_type, y_dur, resolver)?;
+                let mut arms = errorbar::build_error_arms(x_err, y_err, resolver)?;
+                arms.bind_scalar_units(
+                    x.as_numeric().and_then(crate::NumericValues::get_unit),
+                    y.as_numeric().and_then(crate::NumericValues::get_unit),
+                );
                 Ok(PlotInput::Errorbar {
-                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
-                    y: resolve_axis(&y, &y_type, y_dur, resolver)?,
-                    arms: Box::new(errorbar::build_error_arms(x_err, y_err, resolver)?),
+                    x,
+                    y,
+                    arms: Box::new(arms),
                 })
             }))
         }
@@ -1711,7 +1718,12 @@ fn read_raincloud_components(
     clippy::too_many_lines,
     reason = "exhaustively extract the native input variants without a second input model"
 )]
-pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> Result<Value> {
+pub(crate) fn capture(
+    input: &PlotInput,
+    context: &mut Capture,
+    path: &str,
+    errorbar_source_units: [Option<&crate::units::Unit>; 2],
+) -> Result<Value> {
     if let Some(sets) = input.sample_sets() {
         let mut entries = toml_edit::Array::new();
         for (i, set) in sets.iter().enumerate() {
@@ -1969,13 +1981,25 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             if let Some(x_err) = arms.get_x() {
                 fields.insert(
                     "x_error",
-                    errorbar::capture_range_errors(x_err, "x_error", &base, context)?,
+                    errorbar::capture_range_errors(
+                        x_err,
+                        "x_error",
+                        &base,
+                        errorbar_source_units[0],
+                        context,
+                    )?,
                 );
             }
             if let Some(y_err) = arms.get_y() {
                 fields.insert(
                     "y_error",
-                    errorbar::capture_range_errors(y_err, "y_error", &base, context)?,
+                    errorbar::capture_range_errors(
+                        y_err,
+                        "y_error",
+                        &base,
+                        errorbar_source_units[1],
+                        context,
+                    )?,
                 );
             }
             Ok(group_record("records", fields))

@@ -48405,6 +48405,12 @@
                             },
                             "x_error": {
                               "additionalProperties": false,
+                              "not": {
+                                "required": [
+                                  "unit",
+                                  "reference_unit"
+                                ]
+                              },
                               "oneOf": [
                                 {
                                   "not": {
@@ -48743,6 +48749,9 @@
                                       "$ref": "#/$defs/VectorReference"
                                     }
                                   ]
+                                },
+                                "reference_unit": {
+                                  "$ref": "#/$defs/ScientificUnit"
                                 },
                                 "symmetric": {
                                   "anyOf": [
@@ -48951,6 +48960,12 @@
                             },
                             "y_error": {
                               "additionalProperties": false,
+                              "not": {
+                                "required": [
+                                  "unit",
+                                  "reference_unit"
+                                ]
+                              },
                               "oneOf": [
                                 {
                                   "not": {
@@ -49289,6 +49304,9 @@
                                       "$ref": "#/$defs/VectorReference"
                                     }
                                   ]
+                                },
+                                "reference_unit": {
+                                  "$ref": "#/$defs/ScientificUnit"
                                 },
                                 "symmetric": {
                                   "anyOf": [

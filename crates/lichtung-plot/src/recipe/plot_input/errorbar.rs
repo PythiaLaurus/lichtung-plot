@@ -25,6 +25,7 @@ const RANGE_ERROR_FIELDS: &[&str] = &[
     "value_type",
     "duration_unit",
     "unit",
+    "reference_unit",
     "lower_only",
     "upper_only",
 ];
@@ -63,10 +64,12 @@ pub(crate) fn range_errors_schema(ctx: &mut Schema) -> serde_json::Value {
             "upper": operand,
             "value_type": { "enum": ["numeric", "date", "instant", "duration"] },
             "duration_unit": { "enum": DURATION_UNITS },
-            "unit": unit,
+            "unit": unit.clone(),
+            "reference_unit": unit,
             "lower_only": flag,
             "upper_only": flag
         },
+        "not": { "required": ["unit", "reference_unit"] },
         "oneOf": [
             {
                 "required": ["symmetric"],
@@ -182,6 +185,7 @@ pub(crate) struct RangeErrorsRequest {
     lower_only: Option<LimitRequest>,
     upper_only: Option<LimitRequest>,
     unit: Option<Unit>,
+    reference_unit: Option<Unit>,
 }
 
 impl RangeErrorsRequest {
@@ -204,6 +208,9 @@ impl RangeErrorsRequest {
         if let Some(unit) = self.unit {
             range = range.unit(unit)?;
         }
+        if let Some(reference_unit) = self.reference_unit {
+            range = range.with_reference_unit(reference_unit);
+        }
         Ok(range)
     }
 }
@@ -215,13 +222,13 @@ fn is_scalar_axis_item(item: &Item) -> bool {
         }
         if let Some(tbl) = val.as_inline_table() {
             return tbl.contains_key("date")
-                || tbl.contains_key("instant")
-                || tbl.contains_key("duration");
+                || tbl.contains_key("timestamp")
+                || tbl.contains_key("duration_ns");
         }
     } else if let Some(tbl) = item.as_table_like() {
         return tbl.contains_key("date")
-            || tbl.contains_key("instant")
-            || tbl.contains_key("duration");
+            || tbl.contains_key("timestamp")
+            || tbl.contains_key("duration_ns");
     }
     false
 }
@@ -259,6 +266,41 @@ fn read_limit(group: &mut Group<'_, '_>, name: &str) -> Result<Option<LimitReque
     }
     let req = group.required(name, BindingValueType::Boolean)?;
     Ok(Some(LimitRequest::Vector(Box::new(req))))
+}
+
+fn validate_reference_unit(
+    field_name: &str,
+    kind: &RangeKindRequest,
+    reference_unit: Option<&Unit>,
+) -> Result<()> {
+    let Some(ru) = reference_unit else {
+        return Ok(());
+    };
+    let has_numeric_scalar = match kind {
+        RangeKindRequest::Symmetric(v) => {
+            matches!(v, OperandRequest::Scalar(AxisValue::Numeric(_)))
+        }
+        RangeKindRequest::Offsets(m, p) => {
+            matches!(m, OperandRequest::Scalar(AxisValue::Numeric(_)))
+                || matches!(p, OperandRequest::Scalar(AxisValue::Numeric(_)))
+        }
+        RangeKindRequest::Endpoints(lo, hi) => {
+            matches!(lo, OperandRequest::Scalar(AxisValue::Numeric(_)))
+                || matches!(hi, OperandRequest::Scalar(AxisValue::Numeric(_)))
+        }
+    };
+    if !has_numeric_scalar {
+        return Err(invalid(format!(
+            "{field_name}.reference_unit requires at least one numeric scalar operand"
+        )));
+    }
+    if !matches!(kind, RangeKindRequest::Endpoints(_, _)) && ru.may_be_temperature_point() {
+        return Err(invalid(format!(
+            "{field_name}.reference_unit for offsets must be a difference unit, not temperature point {:?}",
+            ru.expression()
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) fn read_range_errors(
@@ -312,6 +354,16 @@ pub(crate) fn read_range_errors(
         .get("unit")
         .map(crate::recipe::units::decode_unit)
         .transpose()?;
+    let reference_unit = group
+        .fields
+        .get("reference_unit")
+        .map(crate::recipe::units::decode_unit)
+        .transpose()?;
+    if unit.is_some() && reference_unit.is_some() {
+        return Err(invalid(format!(
+            "{field_name} cannot specify both unit and reference_unit"
+        )));
+    }
 
     let kind = if has_sym {
         RangeKindRequest::Symmetric(read_operand(
@@ -329,6 +381,7 @@ pub(crate) fn read_range_errors(
         let hi = read_operand(&mut group, "upper", &value_type, duration_unit)?;
         RangeKindRequest::Endpoints(lo, hi)
     };
+    validate_reference_unit(field_name, &kind, reference_unit.as_ref())?;
     let lower_only = read_limit(&mut group, "lower_only")?;
     let upper_only = read_limit(&mut group, "upper_only")?;
     Ok(Some(RangeErrorsRequest {
@@ -336,6 +389,7 @@ pub(crate) fn read_range_errors(
         lower_only,
         upper_only,
         unit,
+        reference_unit,
     }))
 }
 
@@ -424,6 +478,7 @@ pub(crate) fn capture_range_errors(
     range: &RangeErrors,
     field_name: &str,
     parent_path: &str,
+    axis_source_unit: Option<&Unit>,
     context: &mut Capture,
 ) -> Result<Value> {
     let mut fields = InlineTable::new();
@@ -449,6 +504,20 @@ pub(crate) fn capture_range_errors(
     }
     if let Some(unit) = range.get_unit() {
         fields.insert("unit", crate::recipe::units::encode_unit(unit)?);
+    } else if range.has_numeric_scalar() {
+        let ref_unit = match range.get_reference_unit() {
+            Some(u) => Some(u.clone()),
+            None => axis_source_unit
+                .map(|u| range.scalar_reference_for_axis(u))
+                .transpose()?
+                .flatten(),
+        };
+        if let Some(ref_unit) = ref_unit {
+            fields.insert(
+                "reference_unit",
+                crate::recipe::units::encode_unit(&ref_unit)?,
+            );
+        }
     }
     if let Some(lo) = range.get_lower_only() {
         let p = format!("{parent_path}.{field_name}.lower_only");

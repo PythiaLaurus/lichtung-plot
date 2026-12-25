@@ -3828,21 +3828,31 @@ presenting computed endpoints as original inputs.
   `arm_color`, `arm_width` (CSS px), `arm_pattern`, and `cap_width` (CSS px)
   configure arms, caps, and limit markers with full getter readback.
 - **Validation, Per-Axis Interval Selection & Domains.** Every parent row's
-  error values, limit flags, units, temporal arithmetic, and nonlinear endpoints
-  validate prior to `IntervalSelection` (so a negative offset on an unselected
-  row is rejected even when `center = None`). Shared `interval_selection` and
-  per-axis `interval_selection_on` (`AxisRef::X` / `AxisRef::Y`) select arms by
-  original observation slot, ID, mask, or coordinate rule, with
-  `IntervalDomain::Full` vs `IntervalDomain::Drawn` controlling whether omitted
-  arm extents contribute to automatic axis limits.
-- **Clipping, Censoring Limits & Reversed Axes.** Window bounds and open axis
-  breaks clip arm segments through the shared break-splitting engine; a visible
-  arm spanning a window emits only the clipped interval segment with no
-  fabricated center mark, cap, or limit arrow at clip boundaries. `lower_only`
-  and `upper_only` suppress the opposite arm half and draw directional
-  `ElementRole::LimitMarker` arrowheads pointing in the true data direction
-  (reversing screen direction automatically on reversed axes; when both flags
-  are true, both halves carry limit markers).
+  error values, limit flags, units, temporal arithmetic, precision-collapse
+  checks (rejecting any nonzero error or distinct endpoint pair that collapses
+  to the center in source space or display conversion while allowing true zero),
+  and nonlinear endpoints validate prior to `IntervalSelection` (so a negative
+  offset or collapsed arm on an unselected row is rejected even when
+  `center = None`). Bare numeric scalar operands capture their physical
+  `reference_unit` from the axis's source unit (`U.difference()` for offsets,
+  `U` for endpoints) without governing bound columns, preserving scalar units
+  across recipe round-trip and compatible source replacement. Shared
+  `interval_selection` and per-axis `interval_selection_on`
+  (`AxisRef::X` / `AxisRef::Y`) select arms by original observation slot, ID,
+  mask, or coordinate rule, with `IntervalDomain::Full` vs
+  `IntervalDomain::Drawn` controlling whether omitted arm extents contribute to
+  automatic axis limits.
+- **Clipping, Censoring Limits & Reversed / Decreasing Axes.** Window bounds and
+  open axis breaks clip arm segments through the shared break-splitting engine;
+  a visible arm spanning a window emits only the clipped interval segment with
+  no fabricated center mark, cap, or limit arrow at clip boundaries. `lower_only`
+  and `upper_only` choose their active arm half, one-sided automatic domain,
+  limit identity (`ElementSide::Lower` / `Upper`), and directional
+  `ElementRole::LimitMarker` arrowhead in the original source quantity
+  direction (reversing screen direction on reversed axes and reversing display
+  direction under decreasing unit conversions via `Converter::is_decreasing()`;
+  two-sided `ElementRole::ErrorCap` retains original source-lower / source-upper
+  sides; when both limit flags are true, both halves carry limit markers).
 - **Elements, Position, Facets & Recipes.** `ElementRole::Point`,
   `ElementRole::Line`, `ElementRole::ErrorBar`, `ElementRole::ErrorCap`
   (`ElementSide::Lower` / `Upper`), and `ElementRole::LimitMarker`

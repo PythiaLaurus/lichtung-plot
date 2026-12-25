@@ -408,6 +408,7 @@ pub(crate) fn collect_primary_temporal_domain(
             source,
             side,
             selected,
+            true,
             &mut collector,
             axis_name,
         )?;
@@ -482,18 +483,14 @@ pub(crate) fn collect_primary_temporal_domain(
                 } else {
                     entry.content.domain_use().includes_y()
                 };
-                if let Some(values) = sci.source.temporal_axis_values(is_x) {
-                    if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
-                        let selected = ov_rows.selected().map(|(s, _)| s);
-                        let _ = collector.observe_axis_values(
-                            values,
-                            selected,
-                            None,
-                            include_bounds,
-                            axis_name,
-                        )?;
-                    }
-                }
+                observe_scientific_overlay_temporal_domain(
+                    sci,
+                    side,
+                    facet_cell,
+                    include_bounds,
+                    &mut collector,
+                    axis_name,
+                )?;
             }
             AddedLayerContent::Scientific(_) => {}
         }
@@ -526,6 +523,34 @@ pub(crate) fn collect_primary_temporal_domain(
         }
     }
     Ok((collector, explicit_window))
+}
+
+fn observe_scientific_overlay_temporal_domain(
+    sci: &ScientificLayer,
+    side: usize,
+    facet_cell: Option<&FacetCell>,
+    include_bounds: bool,
+    collector: &mut crate::coordinates::time::TemporalDomainCollector,
+    axis_name: &str,
+) -> Result<()> {
+    let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? else {
+        return Ok(());
+    };
+    let selected = ov_rows.selected().map(|(s, _)| s);
+    if !crate::plots::errorbar::observe_errorbar_temporal_domain(
+        &sci.source,
+        side,
+        selected,
+        include_bounds,
+        collector,
+        axis_name,
+    )? {
+        if let Some(values) = sci.source.temporal_axis_values(side == 0) {
+            let _ =
+                collector.observe_axis_values(values, selected, None, include_bounds, axis_name)?;
+        }
+    }
+    Ok(())
 }
 
 type CollectedTemporal = (
@@ -605,18 +630,14 @@ pub(crate) fn collect_secondary_temporal_domain(
                 } else {
                     entry.content.domain_use().includes_y()
                 };
-                if let Some(values) = sci.source.temporal_axis_values(horiz) {
-                    if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
-                        let selected = ov_rows.selected().map(|(s, _)| s);
-                        let _ = collector.observe_axis_values(
-                            values,
-                            selected,
-                            None,
-                            include_bounds,
-                            &axis_name,
-                        )?;
-                    }
-                }
+                observe_scientific_overlay_temporal_domain(
+                    sci,
+                    usize::from(!horiz),
+                    facet_cell,
+                    include_bounds,
+                    &mut collector,
+                    &axis_name,
+                )?;
             }
         }
     }

@@ -287,6 +287,11 @@ impl PyRangeErrors {
         self.native.get_unit().cloned().map(PyUnit)
     }
 
+    #[getter]
+    fn reference_unit(&self) -> Option<PyUnit> {
+        self.native.get_reference_unit().cloned().map(PyUnit)
+    }
+
     fn __repr__(&self) -> String {
         format!("RangeErrors({:?})", self.native)
     }
