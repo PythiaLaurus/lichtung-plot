@@ -3961,13 +3961,19 @@ panel.
     isolated singletons) train axes normally and render zero faces cleanly.
 - **Clipping, Styling, Picking, Composition & Recipes.** Physical windows and
   simultaneous X/Y open axis breaks clip polygons in display-data space
-  (re-subdividing curved edges on nonlinear scales or nonlinear unit maps). Each
-  emitted face carries its real `GroupKey`, `MemberKey::segment(start, end)`,
-  and `SourceMembers` / `SourceRows` for picking and `edit_element` styling
-  (fill color/paint, fill alpha, outline, visibility). All three families
-  support facets (including non-contiguous panel rows), overlays, `Canvas`
-  layout, freezing, all output devices, and Full/Style recipe capture and source
-  rebinding (including rebinding `baseline` columns and `where` masks).
+  (re-subdividing curved edges on nonlinear scales or nonlinear unit maps).
+  Post-clip polygons are retained only when their exact signed twice-area
+  (`BinarySum`) is nonzero, so spans touching a window or break boundary only
+  along a line or at a point emit no degenerate fill, pickable member, or
+  synthetic boundary edge (while preserving real shapes under large
+  translations and extreme magnitudes). Each emitted face carries its real
+  `GroupKey`, `MemberKey::segment(start, end)`, and `SourceMembers`;
+  `source_rows` is populated only when explicit or inherited row IDs are bound
+  and remains `None` otherwise. All three families support `edit_element`
+  styling (fill color/paint, fill alpha, outline, visibility), facets
+  (including non-contiguous panel rows), overlays, `Canvas` layout, freezing,
+  all output devices, and Full/Style recipe capture and source rebinding
+  (including rebinding `baseline` columns and `where` masks).
 
 ### Density results and group selection
 
