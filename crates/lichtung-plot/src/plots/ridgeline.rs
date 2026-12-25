@@ -11,13 +11,13 @@ use std::cmp::Reverse;
 use std::sync::Arc;
 
 use crate::builder::PlotDescription;
-use crate::coordinates::FloatingAxis;
+use crate::coordinates::scale::{clip_polygon_axis, split_polygon_by_breaks};
 use crate::data::{GroupKey, SourceRows};
 use crate::elements::{primary_emit::PrimaryMarkTag, ElementRole};
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::layout::Layout;
 use crate::plots::categorical_distribution::{DistributionPayload, PreparedDistribution};
-use crate::plots::violin::{geometry::interpolate_width, PreparedViolin};
+use crate::plots::violin::PreparedViolin;
 use crate::render::backend::Point2D;
 use crate::spec::{PlotMeasureContext, RidgelineSpec};
 
@@ -40,32 +40,17 @@ pub(crate) fn y_slot_range(category_count: usize, spec: &RidgelineSpec) -> (f64,
     (0.0, top)
 }
 
-/// Clip a piecewise-linear `(grid, display_widths)` profile to `[seg_lo, seg_hi]`,
-/// returning `(x, width)` pairs when the overlap has positive horizontal span.
-fn clip_profile_segment(
-    grid: &[f64],
-    widths: &[f64],
-    seg_lo: f64,
-    seg_hi: f64,
-) -> Option<Vec<(f64, f64)>> {
-    let p_lo = *grid.first()?;
-    let p_hi = *grid.last()?;
-    let lo = seg_lo.max(p_lo);
-    let hi = seg_hi.min(p_hi);
-    if !lo.is_finite() || !hi.is_finite() || lo >= hi {
-        return None;
+fn has_positive_area(points: &[[f64; 2]]) -> bool {
+    if points.len() < 3 {
+        return false;
     }
-    let mut out = Vec::new();
-    let q_lo = interpolate_width(grid, widths, lo);
-    out.push((lo, q_lo));
-    for (&gx, &gq) in grid.iter().zip(widths) {
-        if gx > lo && gx < hi {
-            out.push((gx, gq));
-        }
+    let mut twice_area = 0.0;
+    let mut a = points[points.len() - 1];
+    for &b in points {
+        twice_area += a[0] * b[1] - b[0] * a[1];
+        a = b;
     }
-    let q_hi = interpolate_width(grid, widths, hi);
-    out.push((hi, q_hi));
-    Some(out)
+    twice_area.is_finite() && twice_area.abs() > 0.0
 }
 
 fn profile_member_rows(
@@ -136,28 +121,37 @@ pub(crate) fn measure_marks(
     let supplied_domain = supplied_curves
         .as_ref()
         .and_then(|value| value.info().domains().first());
-    let visible_x = FloatingAxis::sample_varying_segments(proj.x_range(), proj.x_breaks());
+    let (x_lo, x_hi) = (
+        proj.x_range().0.min(proj.x_range().1),
+        proj.x_range().0.max(proj.x_range().1),
+    );
+    let (y_lo, y_hi) = (
+        proj.y_range().0.min(proj.y_range().1),
+        proj.y_range().0.max(proj.y_range().1),
+    );
+    let y_reversed = proj.y_reversed();
     let mut payload = DistributionPayload::new(proj.panel_box());
 
-    // Paint from highest screen baseline (smallest y_px) down to lowest so
-    // foreground ridges occlude background ridges cleanly under both categorical
-    // and native_scale baselines when overlap > 0.
-    let mut order: Vec<(usize, f64)> = prepared
-        .profiles
-        .iter()
-        .enumerate()
-        .map(|(idx, p)| {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "category slot indices are bounded admitted levels"
-            )]
-            let y_base = p.x_index as f64 + 0.5;
-            let y_px = proj.for_mark_slot(p.x_index).project(0.0, y_base).1;
-            (idx, y_px)
-        })
-        .collect();
+    // Paint from highest screen baseline down to lowest so foreground ridges
+    // occlude background ridges cleanly under both categorical and native_scale
+    // baselines when overlap > 0, even if a baseline lies inside a y-axis break.
+    let mut order: Vec<(usize, f64)> = Vec::with_capacity(prepared.profiles.len());
+    for (idx, p) in prepared.profiles.iter().enumerate() {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "category slot indices are bounded admitted levels"
+        )]
+        let y_base = p.x_index as f64 + 0.5;
+        let y_base_phys = proj.for_mark_slot(p.x_index).remap_axis_value(1, y_base)?;
+        order.push((idx, y_base_phys));
+    }
     order.sort_by(|&(ai, ay), &(bi, by)| {
-        ay.total_cmp(&by).then_with(|| {
+        let primary = if y_reversed {
+            ay.total_cmp(&by)
+        } else {
+            by.total_cmp(&ay)
+        };
+        primary.then_with(|| {
             let pa = &prepared.profiles[ai];
             let pb = &prepared.profiles[bi];
             (Reverse(pa.x_index), pa.full_series_index, ai).cmp(&(
@@ -168,7 +162,7 @@ pub(crate) fn measure_marks(
         })
     });
 
-    for (idx, _) in order {
+    for (idx, y_base_phys) in order {
         let profile = &prepared.profiles[idx];
         let is_supplied = prepared.supplied.is_some();
         if is_supplied {
@@ -176,8 +170,11 @@ pub(crate) fn measure_marks(
         } else if let Some(obs) = &profile.observations {
             payload.aggregate(chart, sources.as_ref(), obs)?;
         }
+        if profile.grid.len() < 2 {
+            continue;
+        }
 
-        let proj = proj.for_mark_slot(profile.x_index);
+        let slot_proj = proj.for_mark_slot(profile.x_index);
         #[expect(
             clippy::cast_precision_loss,
             reason = "category slot indices are bounded admitted levels"
@@ -209,31 +206,52 @@ pub(crate) fn measure_marks(
         });
         let member_rows = profile_member_rows(chart, profile, is_supplied)?;
 
-        for &(seg_lo, seg_hi) in &visible_x {
-            let Some(clipped) =
-                clip_profile_segment(&profile.grid, &profile.display_widths, seg_lo, seg_hi)
-            else {
+        let mut face = Vec::new();
+        crate::data::source::reserve_source(&mut face, profile.grid.len() + 2)?;
+        for (&gx, &q) in profile.grid.iter().zip(&profile.display_widths) {
+            let gy = slot_proj.remap_axis_value(1, y_base + q * peak_height)?;
+            face.push([gx, gy]);
+        }
+        face.push([profile.grid[profile.grid.len() - 1], y_base_phys]);
+        face.push([profile.grid[0], y_base_phys]);
+
+        let face = clip_polygon_axis(&face, 0, x_lo, true);
+        let face = clip_polygon_axis(&face, 0, x_hi, false);
+        let face = clip_polygon_axis(&face, 1, y_lo, true);
+        let face = clip_polygon_axis(&face, 1, y_hi, false);
+        if !has_positive_area(&face) {
+            continue;
+        }
+
+        for piece in split_polygon_by_breaks(face, proj.x_breaks(), proj.y_breaks())? {
+            if !has_positive_area(&piece) {
                 continue;
-            };
-            let s_lo = clipped[0].0;
-            let s_hi = clipped[clipped.len() - 1].0;
+            }
             let mut pts = Vec::new();
-            crate::data::source::reserve_source(&mut pts, clipped.len() + 2)?;
-            for &(gx, q) in &clipped {
-                let (px, py) = proj.project(gx, y_base + q * peak_height);
+            crate::data::source::reserve_source(&mut pts, piece.len())?;
+            let mut span_lo = f64::INFINITY;
+            let mut span_hi = f64::NEG_INFINITY;
+            let mut screen_lo = 0.0;
+            let mut screen_hi = 0.0;
+            for [gx, gy] in piece {
+                let (px, py) = proj.try_project_physical(gx, gy)?;
+                if gx < span_lo {
+                    span_lo = gx;
+                    screen_lo = px;
+                }
+                if gx > span_hi {
+                    span_hi = gx;
+                    screen_hi = px;
+                }
                 pts.push(Point2D::new(px, py));
             }
-            let (hi_x, hi_y) = proj.project(s_hi, y_base);
-            let (lo_x, lo_y) = proj.project(s_lo, y_base);
             proj.validate_span(
                 crate::layout::AxisSide::Bottom,
-                (s_lo, s_hi),
-                (lo_x, hi_x),
-                s_lo < s_hi,
+                (span_lo, span_hi),
+                (screen_lo, screen_hi),
+                span_lo < span_hi,
                 "ridgeline polygon support",
             )?;
-            pts.push(Point2D::new(hi_x, hi_y));
-            pts.push(Point2D::new(lo_x, lo_y));
 
             let mut tag = PrimaryMarkTag::role(ElementRole::DensityFill).with_group(gk.clone());
             tag.member_rows.clone_from(&member_rows);
