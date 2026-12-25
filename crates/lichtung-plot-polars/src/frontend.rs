@@ -163,6 +163,7 @@ families!(
     Ecdf,
     Rugplot,
     Eventplot,
+    Timeline,
     Stackplot,
     Qq,
     PointInterval,

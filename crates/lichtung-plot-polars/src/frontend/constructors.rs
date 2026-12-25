@@ -78,6 +78,12 @@ records!(Rugplot, new, from_data, rugplot_input,
     (value: AxisInput => bind_axis), (), Plot::rugplot(value));
 records!(Eventplot, new, from_data, eventplot_input,
     (time: AxisInput => bind_axis), (), Plot::eventplot(time));
+records!(Timeline, new, from_data, timeline_endpoints_input,
+    (start: AxisInput => bind_axis, end: AxisInput => bind_axis), (),
+    Plot::timeline(start, end));
+records!(Timeline, durations, durations_from_data, timeline_durations_input,
+    (start: AxisInput => bind_axis, duration: AxisInput => bind_axis), (),
+    Plot::timeline_durations(start, duration));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Qq, new, from_data, samples_input,
     (value: NumericInput => bind_numeric), (), Plot::qq(value));
