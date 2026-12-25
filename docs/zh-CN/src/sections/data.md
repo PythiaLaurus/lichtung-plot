@@ -1044,6 +1044,58 @@ let bump = pl::Line::from_data(&frame, "year", "rank")?
 bump.render()?;
 ```
 
+### 一元函数线与二维参数曲线
+
+`line` 与 `line_path` 还支持直接传入数学函数，与坐标列供值模式互斥。
+构造阶段不会调用函数；独立 `sample_result()` 执行一次新采样，
+`render_with_results()` 在同一轮内共享本次 `SampleResult`，而回放已冻结的
+`Output` 不再重复求值。
+
+```python
+import math
+from lichtung_plot import line, line_path
+from lichtung_plot.stats import CurveSampling, Function
+
+parabola = line(function=lambda x: x * x, domain=(0.0, 2.0), samples=3)
+sample = parabola.sample_result()
+assert list(sample.x) == [0.0, 1.0, 2.0]
+assert list(sample.y) == [0.0, 1.0, 4.0]
+
+circle = line_path(
+    function=Function.parametric(Function.cos(), Function.sin()),
+    parameter=(0.0, math.tau),
+    periodic=True,
+    sampling=CurveSampling.fixed(4),
+)
+```
+
+Rust 核心通过 `Plot::line_function`、`Plot::line_path_function` 以及 `stats`
+下的 `CurveDomain`、`CurveSampling`、`Function`、`ParametricFunction` 和
+`SampleResult` 提供同一能力：
+
+```rust
+use std::f64::consts::TAU;
+use lichtung_plot::{Plot, stats::{CurveSampling, Function, ParametricFunction}};
+
+let parabola = Plot::line_function((0.0, 2.0), |x: f64| x * x)
+    .sampling(CurveSampling::fixed(3)?);
+let sample = parabola.sample_result()?;
+
+let circle = Plot::line_path_function(
+    (0.0, TAU),
+    ParametricFunction::components(Function::cos(), Function::sin()),
+)
+.periodic(true)
+.sampling(CurveSampling::fixed(4)?);
+```
+
+自适应采样在每段检验 1/4、1/2、3/4 探针与弦的偏差并复用共享节点；返回
+`None` 表示显式间断而不跨缺口连线，非有限值则作为 `InvalidValue` 报错。
+求值始终在源物理量空间进行，随后转换至显示单位；叠加时
+`domain="host_axis"`（`CurveDomain::host_axis()`）沿用宿主的独立 x 轴窗口。
+便携配方可无数据绑定重播原生 `Function` 与组合参数曲线（显式 `nodes` 可按
+常规绑定替换），并明确拒绝任意闭包且指明 `function` 字段。
+
 ### 比较分箱计数与密度
 
 第一箱有一条记录，第二箱有三条，质量分别是 2 和 4。第二箱的宽度

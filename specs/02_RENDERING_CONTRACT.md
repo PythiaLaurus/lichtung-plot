@@ -891,6 +891,49 @@ not implicitly enable clipping layout content. Theme chrome absence does not rem
 semantic content, and Heatmap's category-label policy does not authorize omitting
 unrelated text.
 
+### Function Curves (`Line` And `LinePath`)
+
+`Plot::line_function(domain, function)` and
+`Plot::line_path_function(parameter, function)` extend `PlotKind::Line` and
+`PlotKind::LinePath` with mutually exclusive function-backed inputs that reuse
+the standard `PreparedLine` rendering path. They reject observation-only
+controls (`source_rows`, `hue`, `group`, `series`, `facet`, `line_band`,
+mapped `line_width`, and observation-mapped alpha).
+
+- **Evaluation domains**: `CurveDomain::Interval` evaluates uniformly under
+  `CurveSampling::fixed` (closed `[a, b]` when open; half-open `[a, b)` with
+  unique nodes and closed seam when `periodic(true)` on `LinePath`) or
+  adaptively under `CurveSampling::adaptive` using 1/4, 1/2, and 3/4 probes
+  against each chord with shared-node reuse (including periodic wrap reuse of
+  `f(start)`), component-wise `atol_j + rtol * max(|actual|, |interp|)`
+  tolerances, and optional `M * dt^2 / 8` second-derivative bounds.
+  `CurveDomain::Nodes` evaluates strictly in author order (strictly monotonic
+  non-duplicate `x` for `Line`; arbitrary `t`-order preserving fold-back and
+  self-intersection for `LinePath`) and exposes only `DataRole::EvaluationGrid`.
+  `CurveDomain::HostAxis` (univariate `Line` only) adopts the host's independent
+  x-window when overlaid and fails standalone when no independent window exists.
+- **Discontinuities, failures, and cancellation**: Returning `None` inserts an
+  explicit curve gap without bridging across it (adaptive sampling refines
+  straddling boundaries up to `max_depth`). Non-finite outputs (`NaN`, `±inf`)
+  fail with `DiagnosticKind::InvalidValue` rather than becoming gaps. Exceeding
+  `max_evals` (including `max_evals(0)`) fails with
+  `DiagnosticKind::BudgetExceeded` on `BudgetResource::FunctionEvaluations`;
+  failing to meet tolerance at `max_depth` fails with
+  `DiagnosticKind::NonConvergence` (`adaptive_curve_sampling`,
+  `NonConvergenceReason::IterationLimit`). Callback errors and `CancelToken`
+  cancellations propagate immediately.
+- **Lifecycle and identity**: Construction invokes zero callbacks. Standalone
+  `sample_result*()` performs one fresh evaluation; `render_with_results()`
+  evaluates once and shares the resulting `ScientificResult::Sample` across both
+  `Output` and `results()`; frozen `Output` and device replays perform zero
+  evaluations. `SampleResult::members*()` returns `Ok(None)` and picking never
+  fabricates `SourceRows` or `SourceMembers`.
+- **Portable recipes**: Arbitrary closures are rejected during export naming the
+  offending `function` field. Native `Function::polynomial`, `Function::bspline`,
+  `Function::sin`/`cos`, and composed `(x, y)` `ParametricFunction` declarations
+  round-trip with zero data bindings on interval/`host_axis` domains and rebind
+  explicit `nodes` via standard `Recipe` data bindings.
+
 ## Presentation Owners
 
 Complete immutable appearance, inheritance, nineteen text roles, local spacing,
