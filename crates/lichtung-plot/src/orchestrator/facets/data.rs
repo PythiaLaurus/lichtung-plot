@@ -229,6 +229,7 @@ pub(super) fn parent_orders(
             | PlotKind::Density
             | PlotKind::Ecdf
             | PlotKind::Rugplot
+            | PlotKind::Eventplot
             | PlotKind::Line
             | PlotKind::Stem
             | PlotKind::SummaryLine

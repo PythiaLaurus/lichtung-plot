@@ -1225,6 +1225,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::Stairs
                 | crate::plots::PlotKind::Stem
                 | crate::plots::PlotKind::Rugplot
+                | crate::plots::PlotKind::Eventplot
         ) {
             return;
         }
@@ -1396,6 +1397,80 @@ impl<'a> RoleInventory<'a> {
                 }
             }
             PlotInput::Rugplot { values, .. } => self.axis(Role::Value, values),
+            PlotInput::Eventplot {
+                times,
+                layout,
+                line_offsets,
+                line_lengths,
+                ..
+            } => {
+                match layout {
+                    crate::input::events::EventLayout::Rows { lanes } => {
+                        self.axis(Role::Time, times);
+                        if let Some(lanes) = lanes {
+                            self.category(Role::Lane, lanes);
+                        }
+                    }
+                    crate::input::events::EventLayout::Sets { sets } => {
+                        if self.for_panel {
+                            self.axis(Role::Time, times);
+                        } else {
+                            let mut offset = 0;
+                            for set in sets.iter() {
+                                let mut group =
+                                    self.independent_group(&set.key, offset, set.times.len());
+                                group.axis(Role::Time, &set.times);
+                                self.values.extend(group.values);
+                                offset += set.times.len();
+                            }
+                        }
+                    }
+                }
+                if let Some(offsets) = line_offsets {
+                    let payload = DataPayload::Axis(offsets.clone());
+                    let component = DataComponentInfo::captured("line_offsets", &payload)
+                        .unwrap_or_else(|_| {
+                            DataComponentInfo::numeric(
+                                vec![],
+                                &NumericValues::new("line_offsets", Vec::<f64>::new()),
+                            )
+                        });
+                    let domain = self.domain(
+                        DomainSlot::Variable(Role::LineOffsets, 0),
+                        offsets.len(),
+                        vec![component],
+                    );
+                    self.push(
+                        Role::LineOffsets,
+                        payload,
+                        Some(vec![offsets.len()]),
+                        Some(offsets.name()),
+                        vec![domain],
+                    );
+                }
+                if let Some(lengths) = line_lengths {
+                    let payload = DataPayload::Axis(lengths.clone());
+                    let component = DataComponentInfo::captured("line_lengths", &payload)
+                        .unwrap_or_else(|_| {
+                            DataComponentInfo::numeric(
+                                vec![],
+                                &NumericValues::new("line_lengths", Vec::<f64>::new()),
+                            )
+                        });
+                    let domain = self.domain(
+                        DomainSlot::Variable(Role::LineLengths, 0),
+                        lengths.len(),
+                        vec![component],
+                    );
+                    self.push(
+                        Role::LineLengths,
+                        payload,
+                        Some(vec![lengths.len()]),
+                        Some(lengths.name()),
+                        vec![domain],
+                    );
+                }
+            }
             PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {
                 estimate,

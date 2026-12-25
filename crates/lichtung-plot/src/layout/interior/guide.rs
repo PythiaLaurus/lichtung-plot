@@ -242,6 +242,11 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::Eventplot(marks) => {
+                for value in marks.color_keys() {
+                    include(value)?;
+                }
+            }
             F::Marginal(marks) => {
                 for value in marks.hue_levels() {
                     include(value)?;
@@ -329,6 +334,15 @@ pub(crate) fn guide_sources(
         PlotKind::Rugplot => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Rugplot(marks) => Some(marks),
+                _ => None,
+            })?;
+            let binding = categorical.expect("prepared color binding");
+            let order = marks.group_order(binding)?;
+            marks.guide_entries_in_order(chart, binding, theme, operation, &order)
+        }
+        PlotKind::Eventplot => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Eventplot(marks) => Some(marks),
                 _ => None,
             })?;
             let binding = categorical.expect("prepared color binding");
@@ -814,6 +828,7 @@ fn append_added_layer_guide_keys(
                     | PlotKind::Density
                     | PlotKind::Ecdf
                     | PlotKind::Rugplot
+                    | PlotKind::Eventplot
             ),
             AddedLayerContent::Authored(layer) => layer.elements.iter().any(|el| {
                 matches!(
@@ -1119,6 +1134,7 @@ pub(crate) fn alpha_sources(
         PlotKind::Density => standard!(F::Density(marks) => marks),
         PlotKind::Ecdf => standard!(F::Ecdf(marks) => marks),
         PlotKind::Rugplot => standard!(F::Rugplot(marks) => marks),
+        PlotKind::Eventplot => standard!(F::Eventplot(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),
         PlotKind::Dumbbell => standard!(F::Dumbbell(marks) => marks),

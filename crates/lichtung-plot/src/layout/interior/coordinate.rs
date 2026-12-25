@@ -415,6 +415,11 @@ impl InteriorRoute {
                 let perp_side = 1 - crate::plots::rugplot::value_axis_index(plot.rug_side_spec());
                 inputs.categories(perp_side).is_none()
             }
+            Self::StandardCoordinate(StandardCoordinate::Eventplot) => {
+                let time_side =
+                    crate::plots::eventplot::time_axis_index(plot.event_orientation_spec());
+                inputs.categories(time_side).is_none() || inputs.categories(1 - time_side).is_none()
+            }
             Self::StandardCoordinate(family) => {
                 !inputs.logarithmic()
                     && inputs.categories(1).is_none()

@@ -277,6 +277,7 @@ impl PlotDescription {
                 | K::Density
                 | K::Ecdf
                 | K::Rugplot
+                | K::Eventplot
                 | K::Stairs
                 | K::Heatmap
                 | K::Bar
@@ -302,6 +303,7 @@ impl PlotDescription {
                 K::Dumbbell => AlphaRoleOwnership::SingleRole(R::Connector),
                 K::Stem => AlphaRoleOwnership::SingleRole(R::Stem),
                 K::Rugplot => AlphaRoleOwnership::SingleRole(R::Rug),
+                K::Eventplot => AlphaRoleOwnership::SingleRole(R::Event),
                 K::Regression => AlphaRoleOwnership::SingleRole(R::FitLine),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::Median),
                 K::PointInterval
@@ -344,6 +346,7 @@ impl PlotDescription {
             | K::Qq
             | K::Ecdf
             | K::Rugplot
+            | K::Eventplot
             | K::PointInterval
             | K::Step
             | K::Stem
@@ -415,7 +418,8 @@ impl PlotDescription {
                 | K::Forest
                 | K::Dumbbell
                 | K::Stem
-                | K::Rugplot => Some((AlphaUnitKind::Observation, Vec::new())),
+                | K::Rugplot
+                | K::Eventplot => Some((AlphaUnitKind::Observation, Vec::new())),
                 K::Density | K::Ecdf | K::Line | K::SummaryLine | K::Step | K::Interaction => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
@@ -457,6 +461,7 @@ impl PlotDescription {
                 | K::Qq
                 | K::Ecdf
                 | K::Rugplot
+                | K::Eventplot
                 | K::PointInterval
                 | K::Step
                 | K::Trajectory
@@ -698,6 +703,7 @@ impl PlotDescription {
             PlotInput::SummaryLine { x, value, .. } => axis_ok(x) && num_ok(value),
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
             PlotInput::Rugplot { values, .. } => axis_ok(values),
+            PlotInput::Eventplot { times, .. } => axis_ok(times),
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
             PlotInput::Interaction {

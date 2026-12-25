@@ -307,6 +307,10 @@ const HISTOGRAM_FIELDS: &[&str] = &[
     "histogram_element",
 ];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "complete per-family recipe configuration field admission table"
+)]
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
     let bars = matches!(
@@ -380,6 +384,10 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (
             kind == PlotKind::Rugplot,
             &["rug_side", "rug_length", "rug_baseline"],
+        ),
+        (
+            kind == PlotKind::Eventplot,
+            &["orientation", "event_length"],
         ),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),

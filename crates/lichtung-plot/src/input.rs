@@ -1,5 +1,6 @@
 //! Closed semantic inputs for supported plot families.
 
+pub(crate) mod events;
 pub(crate) mod paired;
 mod position;
 pub(crate) mod samples;
@@ -596,6 +597,13 @@ pub(crate) enum PlotInput {
         value: NumericValues,
         orientation: crate::coordinates::Orientation,
     },
+    Eventplot {
+        times: AxisValues,
+        layout: events::EventLayout,
+        line_offsets: Option<AxisValues>,
+        line_lengths: Option<AxisValues>,
+        orientation: crate::coordinates::Orientation,
+    },
     Interaction {
         condition: CategoryValues,
         estimate: NumericValues,
@@ -783,6 +791,7 @@ impl PlotInput {
             | Self::LinePath { x, .. } => x.len(),
             Self::Stem { position, .. } => position.len(),
             Self::Rugplot { values, .. } => values.len(),
+            Self::Eventplot { times, .. } => times.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -843,6 +852,19 @@ impl PlotInput {
                     Some(values.raw_name())
                 }
                 crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => None,
+            },
+            Self::Eventplot {
+                times,
+                layout,
+                line_offsets,
+                orientation,
+                ..
+            } => match orientation {
+                crate::coordinates::Orientation::Horizontal => Some(times.raw_name()),
+                crate::coordinates::Orientation::Vertical => line_offsets
+                    .as_ref()
+                    .map(AxisValues::raw_name)
+                    .or_else(|| layout.flat_lanes().map(CategoryValues::name)),
             },
             Self::Dumbbell {
                 category: condition,
@@ -907,6 +929,19 @@ impl PlotInput {
                     Some(values.raw_name())
                 }
                 crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => None,
+            },
+            Self::Eventplot {
+                times,
+                layout,
+                line_offsets,
+                orientation,
+                ..
+            } => match orientation {
+                crate::coordinates::Orientation::Horizontal => line_offsets
+                    .as_ref()
+                    .map(AxisValues::raw_name)
+                    .or_else(|| layout.flat_lanes().map(CategoryValues::name)),
+                crate::coordinates::Orientation::Vertical => Some(times.raw_name()),
             },
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::Stairs { values, .. } => Some(values.raw_name()),

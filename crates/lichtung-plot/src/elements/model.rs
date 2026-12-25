@@ -66,6 +66,8 @@ pub enum ElementRole {
     DensityFill,
     /// Observation rug tick marks.
     Rug,
+    /// Event raster tick marks (`eventplot`).
+    Event,
     /// Boxplot interquartile box body.
     BoxBody,
     /// Boxplot whisker stem.
@@ -145,6 +147,7 @@ impl ElementRole {
             Self::DensityCurve => "density_curve",
             Self::DensityFill => "density_fill",
             Self::Rug => "rug",
+            Self::Event => "event",
             Self::BoxBody => "box_body",
             Self::Whisker => "whisker",
             Self::WhiskerCap => "whisker_cap",
@@ -200,6 +203,7 @@ impl ElementRole {
             "density_curve" => Self::DensityCurve,
             "density_fill" => Self::DensityFill,
             "rug" => Self::Rug,
+            "event" => Self::Event,
             "box_body" => Self::BoxBody,
             "whisker" => Self::Whisker,
             "whisker_cap" => Self::WhiskerCap,
@@ -2226,6 +2230,7 @@ pub(crate) fn primary_role_slots_for_kind(
         K::Density => &[(R::DensityCurve, None, 0), (R::DensityFill, None, 0)],
         K::Ecdf => &[(R::Line, None, 0)],
         K::Rugplot => &[(R::Rug, None, 0)],
+        K::Eventplot => &[(R::Event, None, 0)],
         K::PointInterval => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),

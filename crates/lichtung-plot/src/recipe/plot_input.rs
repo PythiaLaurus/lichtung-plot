@@ -593,6 +593,148 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Eventplot, "events") => {
+            let mut group = group!()?;
+            let (time, time_type, time_dur) = read_axis_role(&mut group, "time", true)?;
+            let lane = group.optional("lane", Category)?;
+            let offsets_type: String = field(
+                group.fields,
+                "line_offsets_type",
+                Some("numeric".to_owned()),
+            )?;
+            let offsets_dur =
+                read_duration_unit(group.fields, "line_offsets_duration_unit", &offsets_type)?;
+            let offsets =
+                group.optional("line_offsets", axis_binding_type(&offsets_type, false)?)?;
+            let lengths_type: String = field(
+                group.fields,
+                "line_lengths_type",
+                Some("numeric".to_owned()),
+            )?;
+            let lengths_dur =
+                read_duration_unit(group.fields, "line_lengths_duration_unit", &lengths_type)?;
+            let lengths =
+                group.optional("line_lengths", axis_binding_type(&lengths_type, false)?)?;
+            Ok(Box::new(move |resolver| {
+                let times = resolve_axis(&time, &time_type, time_dur, resolver)?;
+                let lanes = lane.map(|l| l.category(resolver)).transpose()?;
+                let layout = crate::input::events::EventLayout::Rows { lanes };
+                let expected = layout.lane_count()?;
+                let line_offsets = offsets
+                    .map(|o| {
+                        resolver
+                            .with_nested_layer(|r| resolve_axis(&o, &offsets_type, offsets_dur, r))
+                    })
+                    .transpose()?;
+                if let Some(ref o) = line_offsets {
+                    crate::input::events::validate_line_offsets(o, expected)?;
+                }
+                let line_lengths = lengths
+                    .map(|l| {
+                        resolver
+                            .with_nested_layer(|r| resolve_axis(&l, &lengths_type, lengths_dur, r))
+                    })
+                    .transpose()?;
+                if let Some(ref l) = line_lengths {
+                    crate::input::events::validate_line_lengths(l, expected)?;
+                }
+                Ok(PlotInput::Eventplot {
+                    times,
+                    layout,
+                    line_offsets,
+                    line_lengths,
+                    orientation: crate::coordinates::Orientation::Horizontal,
+                })
+            }))
+        }
+        (PlotKind::Eventplot, "sets") => {
+            let mut group = group!()?;
+            let offsets_type: String = field(
+                group.fields,
+                "line_offsets_type",
+                Some("numeric".to_owned()),
+            )?;
+            let offsets_dur =
+                read_duration_unit(group.fields, "line_offsets_duration_unit", &offsets_type)?;
+            let offsets =
+                group.optional("line_offsets", axis_binding_type(&offsets_type, false)?)?;
+            let lengths_type: String = field(
+                group.fields,
+                "line_lengths_type",
+                Some("numeric".to_owned()),
+            )?;
+            let lengths_dur =
+                read_duration_unit(group.fields, "line_lengths_duration_unit", &lengths_type)?;
+            let lengths =
+                group.optional("line_lengths", axis_binding_type(&lengths_type, false)?)?;
+            let lanes_item = group
+                .fields
+                .get("lanes")
+                .ok_or_else(|| invalid("eventplot sets requires lanes"))?;
+            let lane_allowed = [
+                "source",
+                "level",
+                "time",
+                "time_type",
+                "time_cf_time",
+                "time_duration_unit",
+            ];
+            let mut lane_specs = Vec::new();
+            for (i, entry) in crate::recipe::codec::array_items(lanes_item)?.enumerate() {
+                let p = format!("{prefix}.lanes[{i}]");
+                let mut lane_group =
+                    Group::new(entry, &lane_allowed, &p, &p, fallback, requirements)?
+                        .input_axes(kind, axes);
+                let key = field::<crate::data::RawKey>(lane_group.fields, "level", None)?;
+                let time = read_axis_role(&mut lane_group, "time", true)?;
+                crate::data::source::push_source(&mut lane_specs, (key, time))?;
+            }
+            if lane_specs.is_empty() {
+                return Err(invalid("eventplot_sets requires at least one lane"));
+            }
+            Ok(Box::new(move |resolver| {
+                let parts = crate::data::source::collect_source(lane_specs.into_iter().map(
+                    |(key, (time, time_type, time_dur))| {
+                        resolver.with_nested_layer(|r| {
+                            Ok((key, resolve_axis(&time, &time_type, time_dur, r)?))
+                        })
+                    },
+                ))?;
+                let mut input = PlotInput::eventplot_sets(parts)?;
+                if let PlotInput::Eventplot {
+                    layout,
+                    line_offsets,
+                    line_lengths,
+                    ..
+                } = &mut input
+                {
+                    let expected = layout.lane_count()?;
+                    let resolved_offsets = offsets
+                        .map(|o| {
+                            resolver.with_nested_layer(|r| {
+                                resolve_axis(&o, &offsets_type, offsets_dur, r)
+                            })
+                        })
+                        .transpose()?;
+                    if let Some(ref o) = resolved_offsets {
+                        crate::input::events::validate_line_offsets(o, expected)?;
+                    }
+                    *line_offsets = resolved_offsets;
+                    let resolved_lengths = lengths
+                        .map(|l| {
+                            resolver.with_nested_layer(|r| {
+                                resolve_axis(&l, &lengths_type, lengths_dur, r)
+                            })
+                        })
+                        .transpose()?;
+                    if let Some(ref l) = resolved_lengths {
+                        crate::input::events::validate_line_lengths(l, expected)?;
+                    }
+                    *line_lengths = resolved_lengths;
+                }
+                Ok(input)
+            }))
+        }
         (
             PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
@@ -1755,6 +1897,86 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             )?;
             Ok(group_record("values", fields))
         }
+        PlotInput::Eventplot {
+            times,
+            layout,
+            line_offsets,
+            line_lengths,
+            ..
+        } => match layout {
+            crate::input::events::EventLayout::Rows { lanes } => {
+                let time_path = format!("{path}.input.events.time");
+                capture_axis_at(times, "time", "time_type", &time_path, &mut fields, context)?;
+                if let Some(lanes) = lanes {
+                    put!("events", "lane", lanes, category);
+                }
+                if let Some(offsets) = line_offsets {
+                    let off_path = format!("{path}.input.events.line_offsets");
+                    capture_axis_at(
+                        offsets,
+                        "line_offsets",
+                        "line_offsets_type",
+                        &off_path,
+                        &mut fields,
+                        context,
+                    )?;
+                }
+                if let Some(lengths) = line_lengths {
+                    let len_path = format!("{path}.input.events.line_lengths");
+                    capture_axis_at(
+                        lengths,
+                        "line_lengths",
+                        "line_lengths_type",
+                        &len_path,
+                        &mut fields,
+                        context,
+                    )?;
+                }
+                Ok(group_record("events", fields))
+            }
+            crate::input::events::EventLayout::Sets { sets } => {
+                let mut lanes = toml_edit::Array::new();
+                for (i, set) in sets.iter().enumerate() {
+                    crate::recipe::capture::check_portable_key(&set.key)?;
+                    let mut row = InlineTable::new();
+                    row.insert("level", set.key.encode());
+                    let time_path = format!("{path}.input.sets.lanes[{i}].time");
+                    capture_axis_at(
+                        &set.times,
+                        "time",
+                        "time_type",
+                        &time_path,
+                        &mut row,
+                        context,
+                    )?;
+                    lanes.push(row);
+                }
+                fields.insert("lanes", lanes.into());
+                if let Some(offsets) = line_offsets {
+                    let off_path = format!("{path}.input.sets.line_offsets");
+                    capture_axis_at(
+                        offsets,
+                        "line_offsets",
+                        "line_offsets_type",
+                        &off_path,
+                        &mut fields,
+                        context,
+                    )?;
+                }
+                if let Some(lengths) = line_lengths {
+                    let len_path = format!("{path}.input.sets.line_lengths");
+                    capture_axis_at(
+                        lengths,
+                        "line_lengths",
+                        "line_lengths_type",
+                        &len_path,
+                        &mut fields,
+                        context,
+                    )?;
+                }
+                Ok(group_record("sets", fields))
+            }
+        },
         PlotInput::PointInterval {
             category,
             estimate,

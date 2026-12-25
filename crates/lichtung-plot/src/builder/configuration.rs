@@ -4098,6 +4098,168 @@ impl Plot<crate::kind::Rugplot> {
     }
 }
 
+impl Plot<crate::kind::Eventplot> {
+    /// Bind categorical lane identities on a flat `Plot::eventplot(time)` input.
+    ///
+    /// Rejects `Plot::eventplot_sets(...)`, which already carries independent lanes.
+    pub fn lane(mut self, lanes: CategoryValues) -> crate::Result<Self> {
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Eventplot {
+            times,
+            layout,
+            line_offsets,
+            line_lengths,
+            ..
+        } = input
+        else {
+            unreachable!("Eventplot marker guarantees Eventplot input");
+        };
+        let crate::input::events::EventLayout::Rows { lanes: slot } = layout else {
+            return Err(crate::Error::Data(
+                "eventplot_sets already defines its own lanes; do not also call .lane(...)".into(),
+            ));
+        };
+        if lanes.len() != times.len() {
+            return Err(crate::Error::Data(
+                format!(
+                    "eventplot lane has {} rows for {} events",
+                    lanes.len(),
+                    times.len()
+                )
+                .into(),
+            ));
+        }
+        let next_layout = crate::input::events::EventLayout::Rows {
+            lanes: Some(lanes.clone()),
+        };
+        let expected_lanes = next_layout.lane_count()?;
+        if let Some(offsets) = line_offsets {
+            crate::input::events::validate_line_offsets(offsets, expected_lanes)?;
+        }
+        if let Some(lengths) = line_lengths {
+            crate::input::events::validate_line_lengths(lengths, expected_lanes)?;
+        }
+        *slot = Some(lanes);
+        Ok(self)
+    }
+
+    /// Clear the optional categorical lane column on a flat `Plot::eventplot(time)` input.
+    #[must_use]
+    pub fn clear_lane(mut self) -> Self {
+        if let PlotInput::Eventplot {
+            layout: crate::input::events::EventLayout::Rows { lanes },
+            ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *lanes = None;
+        }
+        self
+    }
+
+    /// Set per-lane center coordinates (`DataRole::LineOffsets`), aligned to the lane domain.
+    pub fn line_offsets(
+        mut self,
+        offsets: impl Into<crate::input::AxisValues>,
+    ) -> crate::Result<Self> {
+        let offsets = offsets.into();
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Eventplot {
+            layout,
+            line_offsets,
+            ..
+        } = input
+        else {
+            unreachable!("Eventplot marker guarantees Eventplot input");
+        };
+        let expected_lanes = layout.lane_count()?;
+        crate::input::events::validate_line_offsets(&offsets, expected_lanes)?;
+        *line_offsets = Some(offsets);
+        Ok(self)
+    }
+
+    /// Clear per-lane center coordinates, restoring categorical/default lane placement.
+    #[must_use]
+    pub fn clear_line_offsets(mut self) -> Self {
+        if let PlotInput::Eventplot { line_offsets, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *line_offsets = None;
+        }
+        self
+    }
+
+    /// Set per-lane full tick lengths (`DataRole::LineLengths`), aligned to the lane domain.
+    pub fn line_lengths(
+        mut self,
+        lengths: impl Into<crate::input::AxisValues>,
+    ) -> crate::Result<Self> {
+        let lengths = lengths.into();
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Eventplot {
+            layout,
+            line_lengths,
+            ..
+        } = input
+        else {
+            unreachable!("Eventplot marker guarantees Eventplot input");
+        };
+        let expected_lanes = layout.lane_count()?;
+        crate::input::events::validate_line_lengths(&lengths, expected_lanes)?;
+        *line_lengths = Some(lengths);
+        Ok(self)
+    }
+
+    /// Clear per-lane full tick lengths, restoring fixed style length.
+    #[must_use]
+    pub fn clear_line_lengths(mut self) -> Self {
+        if let PlotInput::Eventplot { line_lengths, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *line_lengths = None;
+        }
+        self
+    }
+
+    /// Select the eventplot orientation (`Horizontal` by default: time on X, lanes on Y).
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        if let PlotInput::Eventplot {
+            orientation: current,
+            ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = orientation;
+        }
+        self
+    }
+
+    /// Read the authored eventplot orientation without preparing the plot.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.event_orientation_spec()
+    }
+
+    /// Set the fixed style tick length fraction (`[0, 1]`), used when `line_lengths` is not set.
+    #[must_use]
+    pub fn length(mut self, length: impl Into<Option<crate::theme::RelativeSpacing>>) -> Self {
+        self.description.payload_mut().event_length = length.into();
+        self
+    }
+
+    /// Read the explicit fixed style tick length fraction, or `None` when using the default.
+    #[must_use]
+    pub fn get_length(&self) -> Option<&crate::theme::RelativeSpacing> {
+        self.description.event_length_spec()
+    }
+
+    /// Restore the default style tick length.
+    #[must_use]
+    pub fn clear_length(mut self) -> Self {
+        self.description.payload_mut().event_length = None;
+        self
+    }
+}
+
 impl Plot<crate::kind::Coefficient> {
     /// Set the scientific reference/null line.
     #[must_use]

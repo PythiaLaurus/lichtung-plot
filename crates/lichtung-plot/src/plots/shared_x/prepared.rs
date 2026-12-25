@@ -710,6 +710,17 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
             Ok(PreparedFamily::Rugplot(marks))
         }
+        PlotKind::Eventplot => {
+            let (marks, ranges, cats, hues) =
+                crate::plots::eventplot::PreparedEventplot::new(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+            Ok(PreparedFamily::Eventplot(marks))
+        }
         PlotKind::Histogram => {
             let (marks, ranges) =
                 crate::plots::histogram::HistogramSemantics::new(source, data, &panel.appearance)?;
@@ -895,6 +906,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Density
             | PlotKind::Ecdf
             | PlotKind::Rugplot
+            | PlotKind::Eventplot
             | PlotKind::Stackplot
             | PlotKind::Stairs
             | PlotKind::SummaryLine
@@ -1331,6 +1343,21 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Rugplot(marks)
+                }
+                PlotKind::Eventplot => {
+                    let (marks, ranges, cats, hues) =
+                        crate::plots::eventplot::PreparedEventplot::new(
+                            source,
+                            data,
+                            facet.conditions,
+                        )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+                    PreparedFamily::Eventplot(marks)
                 }
                 PlotKind::SummaryLine => prepare_summary_line(panel, resources)?,
                 PlotKind::Histogram => {
@@ -1933,7 +1960,7 @@ fn prepare(
             marks!(reference, PreparedFamily::Marginal(marks) => marks, "marginal axes require retained semantics");
             prepared_axes.as_ref().expect("prepared Marginal axes").ranges()
         }
-        PlotKind::Stem | PlotKind::Rugplot => {
+        PlotKind::Stem | PlotKind::Rugplot | PlotKind::Eventplot => {
             let axes = match chart.kind() {
                 PlotKind::Stem => {
                     marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
@@ -1942,6 +1969,10 @@ fn prepare(
                 PlotKind::Rugplot => {
                     marks!(family, PreparedFamily::Rugplot(marks) => marks, "Rugplot axes require prepared semantics");
                     prepared_axes.as_mut().expect("prepared Rugplot axes")
+                }
+                PlotKind::Eventplot => {
+                    marks!(family, PreparedFamily::Eventplot(marks) => marks, "Eventplot axes require prepared semantics");
+                    prepared_axes.as_mut().expect("prepared Eventplot axes")
                 }
                 _ => unreachable!(),
             };

@@ -1553,6 +1553,22 @@ impl<'a> PrimaryOverrideBackend<'a> {
             tag.source_members = Some(sources.shared([slot])?);
             return Ok(());
         }
+        if tag.role == ElementRole::Event && self.source.kind() == crate::plots::PlotKind::Eventplot
+        {
+            use crate::data::DataRole;
+            let sources = if let Some(sources) = &self.sample_sources {
+                sources
+            } else {
+                let originals = inputs(self)?;
+                self.sample_sources
+                    .insert(crate::input::samples::SampleSources::new(
+                        &originals,
+                        &[DataRole::Time, DataRole::Lane],
+                    )?)
+            };
+            tag.source_members = Some(sources.shared([slot])?);
+            return Ok(());
+        }
         if tag.role != ElementRole::Point || self.source.input_ref().paired_shape().is_none() {
             return Ok(());
         }

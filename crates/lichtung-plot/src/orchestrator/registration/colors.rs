@@ -110,6 +110,7 @@ impl CategoricalBinding {
                 | PlotKind::Density
                 | PlotKind::Ecdf
                 | PlotKind::Rugplot
+                | PlotKind::Eventplot
                 | PlotKind::Boxplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud

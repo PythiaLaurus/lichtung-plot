@@ -1101,6 +1101,18 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Rugplot(marks));
         }
+        PlotKind::Eventplot => {
+            let data = panel.data(operation)?;
+            let (marks, ranges, cats, hues) =
+                crate::plots::eventplot::PreparedEventplot::new(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
+            panel.family = Some(PreparedFamily::Eventplot(marks));
+        }
         PlotKind::Table | PlotKind::Marginal | PlotKind::Matrix | PlotKind::Drawing => {
             return Err(Error::Data(
                 format!(

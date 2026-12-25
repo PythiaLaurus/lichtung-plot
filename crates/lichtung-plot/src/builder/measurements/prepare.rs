@@ -998,6 +998,7 @@ impl PlotDescription {
                                 | PlotInput::Bar { .. }
                                 | PlotInput::HorizontalBar { .. }
                                 | PlotInput::Stem { .. }
+                                | PlotInput::Eventplot { .. }
                         )
                     {
                         // Position offsets and bar bases belong to the source
@@ -1323,6 +1324,29 @@ impl PlotInput {
                 if side == crate::plots::rugplot::value_axis_index(*rug_side) {
                     if let AxisValues::Numeric(val) = values {
                         convert(val, source, target, relation)?;
+                    }
+                }
+            }
+            Self::Eventplot {
+                times,
+                layout,
+                orientation,
+                ..
+            } => {
+                // Only convert the time axis here; lane `line_offsets` and `line_lengths`
+                // are kept in their raw units so `[center - len/2, center + len/2]` is
+                // computed BEFORE converting endpoints to the lane axis display unit.
+                if side == crate::plots::eventplot::time_axis_index(*orientation) {
+                    if let AxisValues::Numeric(val) = times {
+                        convert(val, source, target, relation)?;
+                    }
+                    if let crate::input::events::EventLayout::Sets { sets } = layout {
+                        let sets_mut = std::sync::Arc::make_mut(sets);
+                        for set in sets_mut.iter_mut() {
+                            if let AxisValues::Numeric(val) = &mut set.times {
+                                convert(val, source, target, relation)?;
+                            }
+                        }
                     }
                 }
             }

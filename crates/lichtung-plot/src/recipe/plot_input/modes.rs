@@ -114,6 +114,67 @@ const RUGPLOT_VALUES: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const EVENTPLOT_EVENTS: &[Field] = &[
+    scoped_role("time", true).example(Example::Column("event time")),
+    custom("time_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("time_cf_time"),
+    custom("time_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    category("lane", false),
+    scoped_role("line_offsets", false).example(Example::Column("per-lane center coordinates")),
+    custom("line_offsets_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("line_offsets_cf_time"),
+    custom("line_offsets_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("line_lengths", false).example(Example::Column("per-lane full tick lengths")),
+    custom("line_lengths_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("line_lengths_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const EVENTPLOT_LANE: &[Field] = &[
+    SET_KEY,
+    scoped_role("time", true).example(Example::Column("event times in this lane")),
+    custom("time_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("time_cf_time"),
+    custom("time_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const EVENTPLOT_SETS: &[Field] = &[
+    custom("lanes", true, |ctx| {
+        json!({
+            "type": "array",
+            "minItems": 1,
+            "items": grammar::group(ctx, EVENTPLOT_LANE),
+        })
+    }),
+    scoped_role("line_offsets", false).example(Example::Column("per-lane center coordinates")),
+    custom("line_offsets_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("line_offsets_cf_time"),
+    custom("line_offsets_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    scoped_role("line_lengths", false).example(Example::Column("per-lane full tick lengths")),
+    custom("line_lengths_type", false, |_| {
+        grammar::choices(&["numeric", "duration"])
+    }),
+    custom("line_lengths_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 const SAMPLES: &[Field] = &[numeric("values", true)];
 const SET_KEY: Field =
     mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#));
@@ -779,6 +840,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         ],
         K::Stem => vec![group("records", STEM_RECORDS)],
         K::Rugplot => vec![group("values", RUGPLOT_VALUES)],
+        K::Eventplot => vec![
+            group("events", EVENTPLOT_EVENTS),
+            group("sets", EVENTPLOT_SETS),
+        ],
         K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
         K::Coefficient => vec![
             group("estimates", COEFFICIENT_ESTIMATES),

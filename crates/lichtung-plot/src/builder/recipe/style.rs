@@ -76,6 +76,7 @@ const FIELDS: &[&str] = &[
     "rug_side",
     "rug_length",
     "rug_baseline",
+    "event_length",
     "interaction_connectors",
     "waterfall_connectors",
     "waterfall_terminal_total",
@@ -206,6 +207,17 @@ fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
             &crate::plots::RugBaseline::default(),
         );
     }
+    if description.kind() == PlotKind::Eventplot {
+        authored(
+            fields,
+            "orientation",
+            &description.event_orientation_spec(),
+            &crate::coordinates::Orientation::Horizontal,
+        );
+        if let Some(length) = &payload.event_length {
+            fields.insert("event_length", length.encode());
+        }
+    }
 }
 
 fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
@@ -231,6 +243,10 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
         "rug_baseline",
         Some(crate::plots::RugBaseline::default()),
     )?;
+    let event_orientation: Option<crate::coordinates::Orientation> =
+        field(fields, "orientation", Some(None))?;
+    let event_length: Option<crate::theme::RelativeSpacing> =
+        field(fields, "event_length", Some(None))?;
     Ok(Box::new(move |description| {
         description.line_path_style = line_path_style;
         description.line_connection = connection.map(Box::new);
@@ -245,6 +261,13 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
             *side = rug_side;
             payload.rug_length = rug_length;
             payload.rug_baseline = rug_baseline;
+        }
+        if let PlotInput::Eventplot { orientation, .. } = Arc::make_mut(&mut payload.input) {
+            crate::plots::eventplot::validate_event_length(event_length.as_ref())?;
+            if let Some(orient) = event_orientation {
+                *orientation = orient;
+            }
+            payload.event_length = event_length;
         }
         Ok(())
     }))
@@ -1150,6 +1173,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "rug_side",
             "rug_length",
             "rug_baseline",
+            "event_length",
             "interaction_connectors",
             "waterfall_connectors",
             "waterfall_terminal_total",

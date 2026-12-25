@@ -403,6 +403,10 @@ impl PlotDescription {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive closed-input temporal axis lookup across all plot families"
+    )]
     pub(crate) fn temporal_axis_values(&self, x: bool) -> Option<&AxisValues> {
         if let Some((axis, side)) = self.native_positions() {
             if x == (side == 0) && axis.temporal_kind().is_some() {
@@ -477,6 +481,38 @@ impl PlotDescription {
                 },
                 false,
             ) => values,
+            (
+                PlotInput::Eventplot {
+                    times,
+                    orientation: crate::coordinates::Orientation::Horizontal,
+                    ..
+                },
+                true,
+            )
+            | (
+                PlotInput::Eventplot {
+                    times,
+                    orientation: crate::coordinates::Orientation::Vertical,
+                    ..
+                },
+                false,
+            ) => times,
+            (
+                PlotInput::Eventplot {
+                    line_offsets: Some(offsets),
+                    orientation: crate::coordinates::Orientation::Horizontal,
+                    ..
+                },
+                false,
+            )
+            | (
+                PlotInput::Eventplot {
+                    line_offsets: Some(offsets),
+                    orientation: crate::coordinates::Orientation::Vertical,
+                    ..
+                },
+                true,
+            ) => offsets,
             _ => return None,
         };
         axis.temporal_kind().map(|_| axis)
@@ -1197,6 +1233,10 @@ impl PlotDescription {
 
     // Resolve the renderer's private input slot through its actual family
     // declaration. These are the original scientific roles, not axis aliases.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive per-family column-to-DataRole mapping"
+    )]
     pub(crate) fn column_role(&self, key: &str) -> Option<crate::data::DataRole> {
         use crate::data::DataRole as Role;
         use crate::plots::PlotKind;
@@ -1215,6 +1255,22 @@ impl PlotDescription {
                     }
                 }
                 PlotKind::Qq | PlotKind::Beeswarm | PlotKind::Rugplot => Role::Value,
+                PlotKind::Eventplot => match self.event_orientation_spec() {
+                    crate::coordinates::Orientation::Horizontal => Role::Time,
+                    crate::coordinates::Orientation::Vertical => {
+                        if matches!(
+                            self.payload.input.as_ref(),
+                            PlotInput::Eventplot {
+                                line_offsets: Some(_),
+                                ..
+                            }
+                        ) {
+                            Role::LineOffsets
+                        } else {
+                            Role::Lane
+                        }
+                    }
+                },
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
                 }
@@ -1247,6 +1303,22 @@ impl PlotDescription {
                         Role::Estimate
                     }
                 }
+                PlotKind::Eventplot => match self.event_orientation_spec() {
+                    crate::coordinates::Orientation::Horizontal => {
+                        if matches!(
+                            self.payload.input.as_ref(),
+                            PlotInput::Eventplot {
+                                line_offsets: Some(_),
+                                ..
+                            }
+                        ) {
+                            Role::LineOffsets
+                        } else {
+                            Role::Lane
+                        }
+                    }
+                    crate::coordinates::Orientation::Vertical => Role::Time,
+                },
                 PlotKind::Rugplot
                 | PlotKind::Stackplot
                 | PlotKind::StackedBar
@@ -1333,6 +1405,12 @@ impl PlotDescription {
                 }
                 crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => None,
             },
+            PlotInput::Eventplot {
+                times, orientation, ..
+            } => match orientation {
+                crate::coordinates::Orientation::Horizontal => Self::axis_column(times),
+                crate::coordinates::Orientation::Vertical => None,
+            },
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
@@ -1418,6 +1496,12 @@ impl PlotDescription {
                 }
                 crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => None,
             },
+            PlotInput::Eventplot {
+                times, orientation, ..
+            } => match orientation {
+                crate::coordinates::Orientation::Vertical => Self::axis_column(times),
+                crate::coordinates::Orientation::Horizontal => None,
+            },
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
@@ -1495,7 +1579,8 @@ impl PlotDescription {
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
                 | PlotKind::Stem
-                | PlotKind::Rugplot => self.x_data_column(),
+                | PlotKind::Rugplot
+                | PlotKind::Eventplot => self.x_data_column(),
                 PlotKind::Violin => {
                     if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
                         None
@@ -1513,7 +1598,8 @@ impl PlotDescription {
                 | PlotKind::Beeswarm
                 | PlotKind::Heatmap
                 | PlotKind::Stem
-                | PlotKind::Rugplot => self.y_data_column(),
+                | PlotKind::Rugplot
+                | PlotKind::Eventplot => self.y_data_column(),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedHorizontalBar
@@ -1558,6 +1644,10 @@ impl PlotDescription {
                 .chain(std::iter::once(DataColumn::Numeric(value)))
                 .collect(),
             PlotInput::Rugplot { values, .. } => Self::axis_column(values).into_iter().collect(),
+            PlotInput::Eventplot { times, layout, .. } => Self::axis_column(times)
+                .into_iter()
+                .chain(layout.flat_lanes().map(DataColumn::Category))
+                .collect(),
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
@@ -3352,6 +3442,17 @@ impl PlotDescription {
 
     pub(crate) fn rug_baseline_spec(&self) -> crate::plots::RugBaseline {
         self.payload.rug_baseline
+    }
+
+    pub(crate) fn event_orientation_spec(&self) -> crate::coordinates::Orientation {
+        match self.payload.input.as_ref() {
+            PlotInput::Eventplot { orientation, .. } => *orientation,
+            _ => crate::coordinates::Orientation::Horizontal,
+        }
+    }
+
+    pub(crate) fn event_length_spec(&self) -> Option<&crate::theme::RelativeSpacing> {
+        self.payload.event_length.as_ref()
     }
 
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {
