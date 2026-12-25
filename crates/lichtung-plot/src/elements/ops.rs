@@ -4570,6 +4570,8 @@ fn scope_primary_child_data(
                 R::Labels
                     | R::X
                     | R::Y
+                    | R::Category
+                    | R::Value
                     | R::Group
                     | R::Hue
                     | R::FacetRow
@@ -4706,89 +4708,45 @@ fn build_closed_primary_child(
         layer.overlay_row_mask.clone_from(&p.overlay_row_mask);
         layer
     };
+    let point = |x, y| {
+        let mut l = observation_layer();
+        l.x = Some(x);
+        l.y = Some(y);
+        l.hue.clone_from(&p.hue);
+        l.group.clone_from(&p.group);
+        l.point_color.clone_from(&p.point_color);
+        l.point_size = p
+            .point_size
+            .as_ref()
+            .and_then(PointSizeDeclaration::mapped)
+            .map(|(v, s)| (v.clone(), s.clone()));
+        let mut el = Element::point();
+        if let Some(r) = p.point_size.as_ref().and_then(PointSizeDeclaration::fixed) {
+            el.point_radius = Some(r);
+        }
+        if let Some(sh) = &p.point_shape_override {
+            el.point_shape = Some(sh.clone());
+        }
+        if !matches!(p.point_outline_stroke, StyleOverride::Inherited) {
+            el.point_outline = p.point_outline_stroke.clone();
+        } else if !p.point_outline_visible {
+            el.point_outline = StyleOverride::Disabled;
+        }
+        if !p.primary_path_effects.is_empty() {
+            el.path_effects.clone_from(&p.primary_path_effects);
+        }
+        (el, l)
+    };
     match (p.input.as_ref(), role) {
         (PlotInput::Scatter { .. } | PlotInput::Strip { .. }, ElementRole::DataLabel) => Err("labels_at needs its scientific projection; attach the collection directly rather than flattening it into an authored layer".into()),
-        (PlotInput::Scatter { x, y, .. }, ElementRole::Point) => {
-            let mut l = observation_layer();
-            l.x = Some(x.clone());
-            l.y = Some(y.clone());
-            l.hue.clone_from(&p.hue);
-            l.group.clone_from(&p.group);
-            l.point_color.clone_from(&p.point_color);
-            l.point_size = p
-                .point_size
-                .as_ref()
-                .and_then(PointSizeDeclaration::mapped)
-                .map(|(v, s)| (v.clone(), s.clone()));
-            let mut el = Element::point();
-            if let Some(r) = p.point_size.as_ref().and_then(PointSizeDeclaration::fixed) {
-                el.point_radius = Some(r);
-            }
-            if let Some(sh) = &p.point_shape_override {
-                el.point_shape = Some(sh.clone());
-            }
-            if !matches!(p.point_outline_stroke, StyleOverride::Inherited) {
-                el.point_outline = p.point_outline_stroke.clone();
-            } else if !p.point_outline_visible {
-                el.point_outline = StyleOverride::Disabled;
-            }
-            if !p.primary_path_effects.is_empty() {
-                el.path_effects.clone_from(&p.primary_path_effects);
-            }
-            Ok((el, l))
-        }
-        (
-            PlotInput::Strip {
-                category,
-                value,
-                orientation,
-            },
-            ElementRole::Point,
-        ) => {
-            let mut l = observation_layer();
-            let cat = if p.native_scale {
-                category.values().clone()
-            } else {
-                category
-                    .groups(false)
-                    .map_err(|e| e.to_string())?
-                    .clone()
-                    .into()
-            };
-            match orientation {
-                crate::coordinates::Orientation::Vertical => {
-                    l.x = Some(cat);
-                    l.y = Some(value.clone().into());
-                }
-                crate::coordinates::Orientation::Horizontal => {
-                    l.x = Some(value.clone().into());
-                    l.y = Some(cat);
-                }
-            }
-            l.hue.clone_from(&p.hue);
-            l.group.clone_from(&p.group);
-            l.point_color.clone_from(&p.point_color);
-            l.point_size = p
-                .point_size
-                .as_ref()
-                .and_then(PointSizeDeclaration::mapped)
-                .map(|(v, s)| (v.clone(), s.clone()));
-            let mut el = Element::point();
-            if let Some(r) = p.point_size.as_ref().and_then(PointSizeDeclaration::fixed) {
-                el.point_radius = Some(r);
-            }
-            if let Some(sh) = &p.point_shape_override {
-                el.point_shape = Some(sh.clone());
-            }
-            if !matches!(p.point_outline_stroke, StyleOverride::Inherited) {
-                el.point_outline = p.point_outline_stroke.clone();
-            } else if !p.point_outline_visible {
-                el.point_outline = StyleOverride::Disabled;
-            }
-            if !p.primary_path_effects.is_empty() {
-                el.path_effects.clone_from(&p.primary_path_effects);
-            }
-            Ok((el, l))
+        (PlotInput::Scatter { x, y, .. }, ElementRole::Point) => Ok(point(x.clone(), y.clone())),
+        (PlotInput::Strip { category, value, orientation }, ElementRole::Point) => {
+            let axis = category.axis(p.native_scale).map_err(|e| e.to_string())?;
+            let value = value.clone().into();
+            Ok(match orientation {
+                crate::coordinates::Orientation::Vertical => point(axis, value),
+                crate::coordinates::Orientation::Horizontal => point(value, axis),
+            })
         }
         (PlotInput::Line { x, y }, ElementRole::Line | ElementRole::Point) => {
             let mut l = observation_layer();

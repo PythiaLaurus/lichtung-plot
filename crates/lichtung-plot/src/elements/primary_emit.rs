@@ -1564,7 +1564,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             Ok(this.source.primary_layer_data(&owner.declaration()))
         };
         let roles: &[DataRole] = match (tag.role, self.source.input_ref()) {
-            (ElementRole::Point, PlotInput::Strip { .. }) => &[DataRole::Category, DataRole::Value],
+            (ElementRole::Point | ElementRole::DataLabel, PlotInput::Strip { .. }) => {
+                &[DataRole::Category, DataRole::Value]
+            }
             (ElementRole::Rug, PlotInput::Rugplot { .. }) => &[DataRole::Value],
             (
                 ElementRole::RawPoint

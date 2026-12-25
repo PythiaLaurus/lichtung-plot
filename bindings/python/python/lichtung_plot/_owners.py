@@ -3214,18 +3214,8 @@ class _PairwiseSignificance(_Handle):
         return self
 
 
-class Scatter(
-    _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
-    _CategoricalScale, _ContinuousColor, _PointAlpha, Plot,
-):
-    """Scatter plot with numeric or temporal coordinates."""
-    __module__ = "lichtung_plot.plots"
+class _ObservationPoints(_Handle):
     __slots__ = ()
-
-    def position(self, position: Position | None) -> Scatter:
-        """Place points and their labels together. None restores default placement."""
-        self._owner.position(position)
-        return self
 
     def get_position(self) -> Position | None:
         return self._owner.get_position()
@@ -3234,7 +3224,7 @@ class Scatter(
         self, values: _LabelInput, *, layout: TextLayout | None = None,
         color: _ColorInput | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
         repel: LabelRepel | None = None,
-    ) -> Scatter:
+    ) -> Self:
         """Bind one label per original point. Only strings use the explicit syntax.
 
         ``color`` accepts ``Color``, ``OpaqueColor``, ASCII hex ``#RRGGBB`` /
@@ -3250,22 +3240,22 @@ class Scatter(
         scale: SizeScale | None = None,
         *,
         name: str = "Size",
-    ) -> Scatter:
+    ) -> Self:
         self._owner.point_size(values, scale, name)
         return self
 
-    def point_size_legend(self, visible: bool) -> Scatter:
+    def point_size_legend(self, visible: bool) -> Self:
         self._owner.point_size_legend(visible)
         return self
 
     def get_point_size_label(self) -> Text | None:
         return self._owner.get_point_size_label()
 
-    def point_size_label(self, label: TextInput) -> Scatter:
+    def point_size_label(self, label: TextInput) -> Self:
         self._owner.point_size_label(label)
         return self
 
-    def point_size_label_format(self, format: _NumericFormatInput | None) -> Scatter:
+    def point_size_label_format(self, format: _NumericFormatInput | None) -> Self:
         """Set or clear numeric formatting on point-size legend labels.
 
         ``format`` accepts ``NumericFormat``, a format specifier ``str``
@@ -3286,7 +3276,7 @@ class Scatter(
         unit: Unit | str | None = None,
         units: Sequence[Unit | str | None] | None = None,
         name: str = "",
-    ) -> Scatter:
+    ) -> Self:
         """Configure point color as a fixed color, literal sequence, or mapped channel.
 
         ``fixed`` and each element of ``colors`` accept ``Color``,
@@ -3306,6 +3296,20 @@ class Scatter(
             units=list(units) if units is not None else None,
             name=name,
         )
+        return self
+
+
+class Scatter(
+    _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
+    _CategoricalScale, _ContinuousColor, _PointAlpha, _ObservationPoints, Plot,
+):
+    """Scatter plot with numeric or temporal coordinates."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def position(self, position: Position | None) -> Scatter:
+        """Place points and their labels together. None restores default placement."""
+        self._owner.position(position)
         return self
 
 
@@ -3331,7 +3335,7 @@ def _strip_position(position: _StripPosition | None) -> Position | None:
 class Strip(
     _NumericX, _NumericY, _CategoricalX, _CategoricalY, _NativeScale, _Hue, _Group, _Facet,
     _SeriesKey, _Guides, _Annotations, _Outline, _CategoricalScale, _ContinuousColor, _PointAlpha,
-    Plot,
+    _ObservationPoints, Plot,
 ):
     """Individual-observation strip plot on a categorical or native-scale axis."""
     __module__ = "lichtung_plot.plots"
@@ -3349,72 +3353,6 @@ class Strip(
     def position(self, position: _StripPosition | None) -> Strip:
         """Adjust displayed point positions without mutating observations."""
         self._owner.position(_strip_position(position))
-        return self
-
-    def get_position(self) -> Position | None:
-        return self._owner.get_position()
-
-    def labels_at(
-        self, values: _LabelInput, *, layout: TextLayout | None = None,
-        color: _ColorInput | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
-        repel: LabelRepel | None = None,
-    ) -> Strip:
-        """Bind one label per original observation."""
-        self._owner.labels_at(values, layout, color, alpha, syntax, repel)
-        return self
-
-    def point_size(
-        self,
-        values: _NumericColumnInput,
-        scale: SizeScale | None = None,
-        *,
-        name: str = "Size",
-    ) -> Strip:
-        self._owner.point_size(values, scale, name)
-        return self
-
-    def point_size_legend(self, visible: bool) -> Strip:
-        self._owner.point_size_legend(visible)
-        return self
-
-    def get_point_size_label(self) -> Text | None:
-        return self._owner.get_point_size_label()
-
-    def point_size_label(self, label: TextInput) -> Strip:
-        self._owner.point_size_label(label)
-        return self
-
-    def point_size_label_format(self, format: _NumericFormatInput | None) -> Strip:
-        self._owner.numeric_format(format, target="point_size_label")
-        return self
-
-    def point_color(
-        self,
-        fixed: _ColorInput | None = None,
-        *,
-        numeric: _NumericColumnInput | None = None,
-        categories: _CategoryInput | None = None,
-        colors: Sequence[_ColorInput] | None = None,
-        components: Sequence[_NumericColumnInput] | None = None,
-        scale: _native.ComponentColorScale | None = None,
-        unit: Unit | str | None = None,
-        units: Sequence[Unit | str | None] | None = None,
-        name: str = "",
-    ) -> Strip:
-        """Configure point color as a fixed color, literal sequence, or mapped channel."""
-        if isinstance(colors, (str, bytes)):
-            raise TypeError("point_color colors= expects a sequence of colors, not str or bytes")
-        self._owner.point_color(
-            fixed=fixed,
-            numeric=numeric,
-            categories=categories,
-            colors=list(colors) if colors is not None else None,
-            components=components,
-            scale=scale,
-            unit=unit,
-            units=list(units) if units is not None else None,
-            name=name,
-        )
         return self
 
 
