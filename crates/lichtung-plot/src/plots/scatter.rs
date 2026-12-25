@@ -302,13 +302,15 @@ impl PreparedScatter {
                 let row_id = chart.source_row_map().and_then(|sr| sr.get(point.row));
                 let row_override = if has_overrides {
                     let gk = crate::elements::ops::primary_row_group_key(chart, point.row);
-                    crate::elements::ops::resolve_primary_observation_override(
+                    crate::elements::ops::resolve_primary_mark_override(
                         chart,
+                        None,
                         crate::elements::ElementRole::Point,
                         None,
-                        point.row,
+                        Some(point.row),
                         row_id,
                         gk.as_ref(),
+                        chart.input_ref().cell_member(point.row)?.as_ref(),
                         None,
                     )
                 } else {
@@ -907,13 +909,15 @@ impl PreparedScatter {
                 let row_id = chart.source_row_map().and_then(|sr| sr.get(point.row));
                 let row_override = if has_overrides {
                     let gk = crate::elements::ops::primary_row_group_key(chart, point.row);
-                    crate::elements::ops::resolve_primary_observation_override(
+                    crate::elements::ops::resolve_primary_mark_override(
                         chart,
+                        None,
                         crate::elements::ElementRole::Point,
                         None,
-                        point.row,
+                        Some(point.row),
                         row_id,
                         gk.as_ref(),
+                        chart.input_ref().cell_member(point.row)?.as_ref(),
                         facet_panel,
                     )
                 } else {
@@ -1309,6 +1313,7 @@ impl PreparedScatter {
             let row_gk = crate::elements::ops::primary_row_group_key(chart, point.row_slot);
             let meta = ScatterPointMeta::row(point.row_slot, point.row_id)
                 .with_group(row_gk)
+                .with_member(chart.input_ref().cell_member(point.row_slot)?)
                 .with_data_pos(Some((point.data_x, point.data_y)));
             let prev_len = groups.len();
             push_point(&mut groups, Point2D::new(x, y), resolved_style)?;
@@ -1661,6 +1666,16 @@ pub(crate) fn measure_overlay_marks(
             &layout.projection,
             &context.registered.appearance,
         )?;
+    }
+    if let Some(tagged) = &mut payload.vector_override {
+        if chart.input_ref().paired_shape().is_some() {
+            for span in &mut tagged.spans {
+                crate::operation::check()?;
+                if let Some(slot) = span.meta.row_slot {
+                    span.meta.member_key = chart.input_ref().cell_member(slot)?;
+                }
+            }
+        }
     }
     if let Some(labels) = LabelGroup::new(context.registered) {
         let frame =

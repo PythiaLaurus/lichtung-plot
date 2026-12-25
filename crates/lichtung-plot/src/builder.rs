@@ -590,6 +590,15 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Draw one point per logical cell of two equal numeric matrices.
+    /// Cell order is row-major; no column grouping or color is implied.
+    pub fn scatter_cells(
+        x: impl Into<crate::data::QuantityValues>,
+        y: impl Into<crate::data::QuantityValues>,
+    ) -> crate::Result<Plot<crate::kind::Scatter>> {
+        Ok(Self::new(PlotInput::pair(x.into(), y.into(), false)?))
+    }
+
     /// Construct a scatter plot accepting numeric or exact temporal axes.
     #[must_use]
     pub fn scatter(
@@ -597,6 +606,7 @@ impl Plot<crate::kind::Any> {
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::Scatter> {
         Self::new(PlotInput::Scatter {
+            cells: false,
             x: x.into(),
             y: y.into(),
         })
@@ -800,6 +810,15 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Pair numeric matrices column by column, following each column's row order.
+    /// Either operand may instead be a vector shared by the other matrix's columns.
+    pub fn line_path_columns(
+        x: impl Into<crate::data::QuantityValues>,
+        y: impl Into<crate::data::QuantityValues>,
+    ) -> crate::Result<Plot<crate::kind::LinePath>> {
+        Ok(Self::new(PlotInput::pair(x.into(), y.into(), true)?))
+    }
+
     /// Connect each independently supplied pair in its original row order.
     /// Keys are unique and each pair has its own nonempty observation domain.
     pub fn line_path_series<
@@ -823,7 +842,7 @@ impl Plot<crate::kind::Any> {
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::LinePath> {
         Self::new(PlotInput::LinePath {
-            series: None,
+            layout: crate::input::series::PathLayout::Rows,
             x: x.into(),
             y: y.into(),
             group: None,
@@ -838,7 +857,7 @@ impl Plot<crate::kind::Any> {
         group: CategoryValues,
     ) -> Plot<crate::kind::LinePath> {
         Self::new(PlotInput::LinePath {
-            series: None,
+            layout: crate::input::series::PathLayout::Rows,
             x: x.into(),
             y: y.into(),
             group: Some(group),

@@ -1269,7 +1269,7 @@ impl PlotInput {
             convert(value, source, target, relation)
         };
         match self {
-            Self::Scatter { x, y } => {
+            Self::Scatter { x, y, .. } => {
                 if let AxisValues::Numeric(value) = if side == 0 { x } else { y } {
                     convert(value, source, target, relation)?;
                 }

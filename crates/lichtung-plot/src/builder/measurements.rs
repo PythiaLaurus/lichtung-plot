@@ -132,7 +132,7 @@ impl PlotInput {
         use PlotInput as P;
         match self {
             P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
-            P::Scatter { x, y }
+            P::Scatter { x, y, .. }
             | P::Line { x, y }
             | P::LinePath { x, y, .. }
             | P::Trajectory { x, y, .. } => [x.as_numeric(), y.as_numeric()],

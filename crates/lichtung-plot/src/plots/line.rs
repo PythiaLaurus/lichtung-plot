@@ -222,7 +222,7 @@ pub(crate) struct LinePayload {
     pub(crate) marks: Vec<LineMark>,
     // Includes routes with no drawable connector in this occurrence.
     routes: Vec<(Option<GroupKey>, usize)>,
-    path_sources: Option<crate::input::series::PathSources>,
+    path_sources: Option<crate::input::series::CoordinateSources>,
     connections: std::collections::HashMap<Option<GroupKey>, std::sync::Arc<ConnectionMembers>>,
     layers: Vec<LineOverlayPayload>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
@@ -1464,7 +1464,7 @@ fn project(
         marks: Vec::new(),
         routes: Vec::new(),
         connections: std::collections::HashMap::new(),
-        path_sources: crate::input::series::PathSources::for_picking(context)?,
+        path_sources: crate::input::series::CoordinateSources::for_picking(context)?,
         layers: Vec::new(),
         domain_expansions: [None; 2],
     };
@@ -1493,9 +1493,9 @@ fn project(
     let point_meta = |alpha: crate::alpha::marks::ObservationAlpha| {
         crate::elements::drawn_store::ScatterPointMeta::row(
             alpha.slot,
-            source_rows
-                .and_then(|sr| sr.get(alpha.slot))
-                .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row)),
+            // A projected slot can differ from its dense local index. Only
+            // an actual record ID takes precedence over the member key.
+            source_rows.and_then(|sr| sr.get(alpha.slot)),
         )
     };
     let in_break = |point: &LinePoint| {
@@ -2115,7 +2115,8 @@ fn project(
                 } else {
                     accent.color(0)?
                 };
-                let meta = point_meta(point.alpha);
+                let meta = point_meta(point.alpha)
+                    .with_member(chart.input_ref().cell_member(point.alpha.slot)?);
                 let (pt_group, meta) = if chart.kind() == PlotKind::Trajectory {
                     let paint = point
                         .hue_key

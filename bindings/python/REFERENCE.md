@@ -1,6 +1,6 @@
 # Python reference
 
-This reference covers `lichtung-plot` 0.7.0. Use a matching wheel for your
+This reference covers `lichtung-plot` 0.8.0. Use a matching wheel for your
 platform and standard CPython 3.10 or later. Install it in the environment
 that runs your Python code. Start with [your first figure](README.md) or
 browse the [complete examples](examples/).
@@ -61,6 +61,16 @@ x = 0, 1, 2. `line(frame, y="signal", by_row_position=True)` also uses
 row positions and leaves group and hue unset. A column collection such as
 `y=cols["signal"]` keeps the column identity as its group and hue. A
 full recipe regenerated with a longer vector extends the row positions.
+
+With numeric matrices `X` and `Y` of shape `(2, 3)`, use
+`line_path(x_columns=X, y_columns=Y)` for three two-point paths and
+`scatter(x_cells=X, y_cells=Y)` for six points. Use a length-two vector
+instead of either matrix to share a coordinate across paths. In a table,
+`line_path(data, x_columns=col["time"], y_columns=cols["a", "b"])` shares time.
+Pass `Wide.cells(ids)` to `source_rows` for one unique ID per cell.
+For a projected draw, `facet_map(data, column="site", draw=scatter,
+draw_options={"x_cells": cols["x1", "x2"], "y_cells": cols["y1", "y2"]})`
+selects both coordinate pairs on each site's original rows.
 
 For paths from separate instruments, pass
 `line_path(series=[("A", xa, ya), ("B", xb, yb)])`. Each pair can have a

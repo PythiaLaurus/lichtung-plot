@@ -1047,6 +1047,13 @@ The positions follow input order, including missing samples. A pandas
 index has no effect. If a recipe receives five samples, the new x runs
 from 0 through 4. Supply x explicitly for irregular sampling times.
 
+For two rows of measurements from three sensors, arrange both coordinates
+as two-by-three matrices. `line_path(x_columns=X, y_columns=Y)` connects the
+two readings of each sensor. `scatter(x_cells=X, y_cells=Y)` draws six points.
+The Rust calls are `Plot::line_path_columns(x, y)?` and `Plot::scatter_cells(x, y)?`.
+When all sensors share the same two times, pass a two-element vector for
+the path's x coordinate. A one-column matrix still represents one sensor.
+
 Two instruments may record different numbers of observations. Use
 `line_path(series=[("A", xa, ya), ("B", xb, yb)])` or Rust
 `Plot::line_path_series([("A", xa, ya), ("B", xb, yb)])`. Supply x and y

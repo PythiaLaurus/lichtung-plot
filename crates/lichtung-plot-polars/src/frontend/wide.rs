@@ -161,6 +161,77 @@ pub(crate) fn numeric_names(source: &DataFrame) -> Vec<&str> {
         .collect()
 }
 
+macro_rules! paired_coordinates {
+    ($kind:ident, $direct:ident, $bound:ident, $native:ident) => {
+        impl<'source> PlotAdapter<'source, kind::$kind> {
+            /// Pair numeric coordinates in logical row and column order.
+            pub fn $direct(
+                x: impl NumericSeriesInput,
+                y: impl NumericSeriesInput,
+            ) -> std::result::Result<Self, AdapterError> {
+                Self::pair_input(None, x, y)
+            }
+
+            /// Pair selected coordinates, retaining this source for later channels.
+            pub fn $bound(
+                source: &'source DataFrame,
+                x: impl NumericSeriesInput,
+                y: impl NumericSeriesInput,
+            ) -> std::result::Result<Self, AdapterError> {
+                Self::pair_input(Some(source), x, y)
+            }
+
+            fn pair_input(
+                source: Option<&'source DataFrame>,
+                x: impl NumericSeriesInput,
+                y: impl NumericSeriesInput,
+            ) -> BindingResult<Self> {
+                let x_names = Sealed::source_names_snapshot(&x);
+                let y_names = Sealed::source_names_snapshot(&y);
+                let capture = Capture::new(source);
+                let (mut x, x_shape) = capture.series(x, "x")?;
+                let (mut y, y_shape) = capture.series(y, "y")?;
+                let primary_is_y = y_shape.is_some();
+                let (rows, columns, local) = y_shape.or(x_shape).ok_or_else(|| {
+                    binding("coordinates", "expected a rectangular coordinate input")
+                })?;
+                let (primary, other) = if primary_is_y {
+                    (&mut y, x.name())
+                } else {
+                    (&mut x, y.name())
+                };
+                let expansion = Expansion::new(
+                    rows,
+                    columns,
+                    local,
+                    source,
+                    if primary_is_y {
+                        y_names.as_deref()
+                    } else {
+                        x_names.as_deref()
+                    }
+                    .unwrap_or_default(),
+                    other,
+                    primary.get_source(),
+                )?;
+                let origin = primary
+                    .get_source()
+                    .clone()
+                    .with_column_generation_from(expansion.categories.get_source());
+                *primary = primary.clone().with_source(origin)?;
+                let len = primary.len();
+                let plot = Plot::$native(x, y)?;
+                let reference = capture.reference();
+                let mut adapter = Self::bound(plot, source, Some(len), reference);
+                adapter.install_expansion(Some(expansion));
+                Ok(adapter)
+            }
+        }
+    };
+}
+paired_coordinates!(LinePath, columns, columns_from_data, line_path_columns);
+paired_coordinates!(Scatter, cells, cells_from_data, scatter_cells);
+
 macro_rules! numeric_family {
     ($family:ident, $native:ident, $group:expr, $bound:ident, $vector:expr) => {
         impl<'source> PlotAdapter<'source, kind::$family> {

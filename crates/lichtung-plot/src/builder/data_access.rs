@@ -1232,7 +1232,7 @@ impl<'a> RoleInventory<'a> {
     fn primary_input(&mut self) {
         let plot = self.description.expect("actual primary declaration");
         match plot.payload.input.as_ref() {
-            PlotInput::Scatter { x, y } | PlotInput::Line { x, y } => {
+            PlotInput::Scatter { x, y, .. } | PlotInput::Line { x, y } => {
                 self.axis(Role::X, x);
                 self.axis(Role::Y, y);
             }
@@ -1277,9 +1277,11 @@ impl<'a> RoleInventory<'a> {
                 x,
                 y,
                 group,
-                series,
+                layout,
             } => {
-                if let Some(parts) = series.as_deref().filter(|_| !self.for_panel) {
+                if let (crate::input::series::PathLayout::Series(parts), false) =
+                    (layout, self.for_panel)
+                {
                     self.independent_paths(parts);
                 } else {
                     self.axis(Role::X, x);

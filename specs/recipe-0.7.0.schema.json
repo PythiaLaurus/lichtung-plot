@@ -32176,6 +32176,23 @@
               },
               "required": [],
               "type": "object"
+            },
+            "region_x_collections": {
+              "additionalProperties": {
+                "$ref": "#/$defs/CollectionReference"
+              },
+              "allOf": [
+                {
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^(joint|top|right|diagonal|off_diagonal|lower|upper|pairs\\[[0-9]+\\])$"
+                  }
+                }
+              ],
+              "type": "object"
+            },
+            "x_collection": {
+              "$ref": "#/$defs/CollectionReference"
             }
           },
           "required": [
@@ -35792,6 +35809,37 @@
                       },
                       "required": [
                         "xy"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cells": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "column_identity": {
+                              "$ref": "#/$defs/GeneratedColumns"
+                            },
+                            "x": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "y": {
+                              "$ref": "#/$defs/CollectionReference"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "cells"
                       ],
                       "type": "object"
                     },
@@ -51474,6 +51522,37 @@
                       },
                       "required": [
                         "series"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "columns": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "column_identity": {
+                              "$ref": "#/$defs/GeneratedColumns"
+                            },
+                            "x": {
+                              "$ref": "#/$defs/DataReference"
+                            },
+                            "y": {
+                              "$ref": "#/$defs/DataReference"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "columns"
                       ],
                       "type": "object"
                     }

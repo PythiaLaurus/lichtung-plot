@@ -149,6 +149,8 @@ pub(crate) fn read(
     if matches!(
         (kind, mode),
         (PlotKind::Heatmap, "grid")
+            | (PlotKind::Scatter, "cells")
+            | (PlotKind::LinePath, "columns")
             | (PlotKind::Line | PlotKind::Scatter, "wide" | "indexed")
             | (
                 PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
@@ -181,6 +183,7 @@ pub(crate) fn read(
             let y = group.required("y", y_bt)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Scatter {
+                    cells: false,
                     x: resolve_axis(&x, &x_type, x_dur, resolver)?,
                     y: resolve_axis(&y, &y_type, y_dur, resolver)?,
                 })
@@ -508,7 +511,7 @@ pub(crate) fn read(
             let group = group.optional("group", Category)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::LinePath {
-                    series: None,
+                    layout: crate::input::series::PathLayout::Rows,
                     x: resolve_axis(&x, &x_type, x_dur, resolver)?,
                     y: resolve_axis(&y, &y_type, y_dur, resolver)?,
                     group: group
@@ -1494,7 +1497,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         };
     }
     match input {
-        PlotInput::Scatter { x, y } => {
+        PlotInput::Scatter { x, y, .. } => {
             capture_axis(x, "x", "x_type", &mut fields, context, path)?;
             capture_axis(y, "y", "y_type", &mut fields, context, path)?;
             Ok(group_record("xy", fields))
@@ -1617,7 +1620,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             Ok(group_record("samples", fields))
         }
         PlotInput::LinePath {
-            series: Some(parts),
+            layout: crate::input::series::PathLayout::Series(parts),
             ..
         } => {
             let mut entries = toml_edit::Array::new();

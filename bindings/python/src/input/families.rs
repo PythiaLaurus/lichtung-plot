@@ -59,6 +59,9 @@ arguments!(TrajectoryArgs {
     x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, group: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>,
 });
+arguments!(CoordinatePairArgs {
+    x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, hue: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(LinePathArgs {
     series: &'a Bound<'py, PyAny>,
     x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, group: Option<&'a Bound<'py, PyAny>>,
@@ -507,6 +510,55 @@ pub(crate) fn stairs(
         source.verify()?;
     }
     Ok(finish(config, roots, aliases))
+}
+
+fn coordinate_pair<K: kind::Hue>(
+    data: Option<&Bound<'_, PyAny>>,
+    args: CoordinatePairArgs<'_, '_>,
+    make: impl FnOnce(core::NumericValues, core::NumericValues) -> core::Result<Plot<K>>,
+) -> PyResult<Prepared<K>> {
+    required(&[("x", args.x), ("y", args.y)])?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &[args.x, args.y])?;
+    let mut aliases = Vec::new();
+    let mut read = |value: &Bound<'_, PyAny>, role| {
+        binding::prepare_series(
+            source.as_ref(),
+            value,
+            false,
+            polars,
+            &mut roots,
+            &mut aliases,
+            role,
+        )?
+        .native_numeric(role)
+    };
+    let plot = make(read(args.x, "x")?, read(args.y, "y")?).map_err(crate::native_error)?;
+    let config = super::channels::initial_hue(
+        Config::restored(plot)?,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.hue,
+    )?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+pub(crate) fn scatter_cells(
+    data: Option<&Bound<'_, PyAny>>,
+    args: CoordinatePairArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Scatter>> {
+    coordinate_pair(data, args, Plot::scatter_cells)
+}
+
+pub(crate) fn line_path_columns(
+    data: Option<&Bound<'_, PyAny>>,
+    args: CoordinatePairArgs<'_, '_>,
+) -> PyResult<Prepared<kind::LinePath>> {
+    coordinate_pair(data, args, Plot::line_path_columns)
 }
 
 fn independent_paths(args: LinePathArgs<'_, '_>) -> PyResult<Prepared<kind::LinePath>> {

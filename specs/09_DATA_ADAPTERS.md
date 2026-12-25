@@ -1101,6 +1101,33 @@ alone and regenerate positions from the replacement length. Rectangles
 retain `indexed` and their variable collection. Supplying x and selecting
 row positions together is invalid.
 
+`Plot::line_path_columns(x, y)` and `Plot::scatter_cells(x, y)` accept numeric
+matrices of equal shape with at least one column. Use `NdArray<f64, 2>` for native
+arrays. Both adapters expose `LinePath::columns`, `Scatter::cells` and the
+corresponding `_from_data` selectors. Python takes `x_columns` with `y_columns`
+or `x_cells` with `y_cells`. These pairs exclude ordinary coordinate inputs.
+A path may share one numeric vector across all columns of the opposite
+matrix. Its length must match the row count. A single-column matrix is
+still a matrix. Scatter requires two matrices.
+
+Pair cells in logical row and column order. Path markers at `(r, c)` and
+`(r + 1, c)` belong to the same route, subject to gaps. Identify each
+route by the original selected Y field, or X field when Y is shared.
+Anonymous matrices use zero-based column positions. Scatter does not
+infer groups or hue. Both modes align per-cell channels and explicit IDs
+in row-major order. A point's `MemberKey::index` uses `(row, column)` in
+the selected rectangle. The underlying `members(slot)` preserve the
+original array indices or source fields and rows, including a shared axis's
+row projection. Full recipes use `columns` or `cells` with separate `x`
+and `y` references; `scope = "rows"` denotes a shared vector. Recheck
+the shapes and regenerate column keys after replacement.
+
+In projected panel draws, `x_collection` selects the X rectangle and
+`collection` the Y rectangle. A common vector uses a row field instead.
+Apply the same row selection to both axes before pairing. Keep the original
+cell indices when a facet skips rows. A parent row ID survives a one-column
+projection; it cannot identify multiple cells.
+
 `Plot::line_path_series`, both adapters' `LinePath::series` and Python
 `line_path(series=...)` take ordered `(key, x, y)` entries. In a source-bound
 entry, put the local table after the key (`LinePath::series_from_data`).
@@ -3145,7 +3172,9 @@ consumes a whole collection through `data`. For example,
 `draw.region_collections.joint={binding="data",numeric_only=true}` supplies
 `plot.marginal.joint.draw.collection` in the private host recipe. Use
 the actual rule name, including `"pairs[0]"` for the first Matrix pair
-override. Missing or unused supplies are invalid. The host's own
+override. For a paired regional draw, `draw.region_x_collections` supplies
+the X matrices by the same rule names. A shared coordinate vector is a
+row field. Missing or unused supplies are invalid. The host's own
 `draw.collection` and each regional selection have independent column
 axes and binding paths. Gather the captured source rows first by facet
 or subtotal, then by regional membership. On a wide split, each expanded

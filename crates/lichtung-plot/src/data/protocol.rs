@@ -1540,12 +1540,32 @@ impl MemberAccumulator {
     }
 
     fn append_entry(&mut self, entry: &SourceMembersEntry) -> Result<()> {
-        let index = self.entries.iter().position(|pending| {
-            let current = &pending.entry;
-            current.source == entry.source
-                && current.domain.reference == entry.domain.reference
-                && current.field_key == entry.field_key
-        });
+        // A column may also be selected through a different rectangle. Compare
+        // the actual captured domain, field and address within this observation;
+        // keep separate projection metadata for distinct contributions.
+        if let Some(member) = entry
+            .storage
+            .as_ref()
+            .and_then(MemberStorage::single_member)
+        {
+            if self.entries.iter().any(|pending| {
+                pending.entry.domain.reference == entry.domain.reference
+                    && pending.entry.field_key == entry.field_key
+                    && pending.members[pending.observation_start..]
+                        .iter()
+                        .any(|prior| {
+                            prior.address == member.address
+                                && prior.key == member.key
+                                && prior.row_id == member.row_id
+                        })
+            }) {
+                return Ok(());
+            }
+        }
+        let index = self
+            .entries
+            .iter()
+            .position(|pending| pending.entry.same_origin(entry));
         let index = if let Some(index) = index {
             index
         } else {
@@ -1561,15 +1581,6 @@ impl MemberAccumulator {
         if let Some(members) = entry.members() {
             let pending = &mut self.entries[index];
             let retained = &mut pending.members;
-            if let [member] = members {
-                if retained[pending.observation_start..].iter().any(|prior| {
-                    prior.address == member.address
-                        && prior.key == member.key
-                        && prior.row_id == member.row_id
-                }) {
-                    return Ok(());
-                }
-            }
             if retained.capacity() - retained.len() < members.len() {
                 super::source::reserve_source(retained, retained.len().max(members.len()))?;
             }

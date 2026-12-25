@@ -798,6 +798,7 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     child_captures: HashMap<(ElementRole, Option<ElementSide>, PanelPath), ChildCapture>,
     aux_captures: HashMap<(LayerSlot, InstanceId), ChildCapture>,
     pick_owner_cache: HashMap<PrimaryPickOwnerKey, u32>,
+    cell_sources: Option<crate::input::series::CoordinateSources>,
     domain_clip: Option<crate::render::vector::FrozenPath>,
     paint_batch_depth: usize,
     /// Active primary root clip/composite wrappers for `PrimaryRoot`-level `opacity`/`blend`/`clip`.
@@ -855,6 +856,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             child_captures: HashMap::new(),
             aux_captures: HashMap::new(),
             pick_owner_cache: HashMap::new(),
+            cell_sources: None,
             domain_clip: None,
             paint_batch_depth: 0,
             root_composite_open: false,
@@ -1513,12 +1515,48 @@ impl<'a> PrimaryOverrideBackend<'a> {
         Some(owner_id)
     }
 
-    fn resolve_active_pick_owner(&mut self, geom_kind: GeometryKind) -> Option<u32> {
-        if !self.capture_picks {
-            return None;
+    fn attach_cell_sources(&mut self, tag: &mut PrimaryMarkTag) -> Result<()> {
+        let Some(slot) = tag.row_slot else {
+            return Ok(());
+        };
+        if tag.role != ElementRole::Point
+            || tag.auxiliary_layer.is_some()
+            || tag.source_members.is_some()
+            || self.source.input_ref().paired_shape().is_none()
+        {
+            return Ok(());
         }
-        let tag = self.tag_stack.last()?.clone();
-        self.resolve_pick_owner_for_tag(&tag, geom_kind)
+        let sources = if let Some(sources) = &self.cell_sources {
+            sources
+        } else {
+            let panel = tag.panel_override.as_ref().unwrap_or(&self.ctx.panel_path);
+            let (_, declaration, _) =
+                self.ctx
+                    .references(self.source, tag, panel, self.line_domain.clone());
+            let owner = declaration
+                .ok_or_else(|| crate::Error::Render("missing paired coordinates owner".into()))?;
+            let inputs = self.source.primary_layer_data(&owner.declaration());
+            self.cell_sources
+                .insert(crate::input::series::CoordinateSources::rectangular(
+                    &inputs,
+                )?)
+        };
+        tag.source_members = sources
+            .members(&[slot])?
+            .map(crate::data::source::source_arc)
+            .transpose()?;
+        Ok(())
+    }
+
+    fn resolve_active_pick_owner(&mut self, geom_kind: GeometryKind) -> Result<Option<u32>> {
+        if !self.capture_picks {
+            return Ok(None);
+        }
+        let Some(mut tag) = self.tag_stack.last().cloned() else {
+            return Ok(None);
+        };
+        self.attach_cell_sources(&mut tag)?;
+        Ok(self.resolve_pick_owner_for_tag(&tag, geom_kind))
     }
 
     fn emit_owned<R>(
@@ -1526,7 +1564,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         geom_kind: GeometryKind,
         f: impl FnOnce(&mut dyn Backend) -> Result<R>,
     ) -> Result<R> {
-        let owner = self.resolve_active_pick_owner(geom_kind);
+        let owner = self.resolve_active_pick_owner(geom_kind)?;
         if let Some(id) = owner {
             self.inner.begin_pick_owner(id);
         }
@@ -1598,7 +1636,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
 
         let effects = rec.path_effects.as_deref().unwrap_or(&[]);
-        let owner = self.resolve_active_pick_owner(geom_kind);
+        let owner = self.resolve_active_pick_owner(geom_kind)?;
         if let Some(id) = owner {
             self.inner.begin_pick_owner(id);
         }
@@ -3103,6 +3141,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                                     .map(|(x, y)| DataPosition::new(x, y));
                             }
                         }
+                        self.attach_cell_sources(&mut t)?;
                         if let Some(id) = self.resolve_pick_owner_for_tag(&t, GeometryKind::Point) {
                             owners.push(id);
                         } else {

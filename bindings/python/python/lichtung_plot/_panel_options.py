@@ -145,6 +145,37 @@ def prepare(
             return construct(grid=collection)
 
         return grid_draw, (("collection", "grid", options["grid"]),)
+    pair = {"line_path": ("x_columns", "y_columns"), "scatter": ("x_cells", "y_cells")}.get(name)
+    if pair and any(options.get(key) is not None for key in pair):
+        x_key, y_key = pair
+        allowed = {*pair, "hue"}
+        if name == "line_path":
+            allowed.add("gaps")
+        if options.keys() - allowed or any(options.get(key) is None for key in pair):
+            raise _fail(name, f"supply both {x_key} and {y_key} without other coordinate inputs")
+        kind_name = "series" if name == "line_path" else "collection"
+        paired_fields = [(kind_name, key, options[key]) for key in pair]
+        if options.get("hue") is not None:
+            paired_fields.append(("category", "hue", options["hue"]))
+
+        def paired_draw(
+            panel: PanelData, y_columns: Callable[..., object] | None = None,
+            x_columns: Callable[..., object] | None = None,
+        ) -> Plot:
+            primary_columns = y_columns if y_columns is not None else x_columns
+            if primary_columns is None:
+                raise _fail(name, "expected at least one rectangle")
+            kwargs: dict[str, object] = {
+                x_key: x_columns if x_columns is not None else panel.numeric(x_key),
+                y_key: y_columns if y_columns is not None else panel.numeric(y_key),
+            }
+            if options.get("hue") is not None:
+                kwargs["hue"] = primary_columns(panel, "hue", False)
+            if "gaps" in options:
+                kwargs["gaps"] = options["gaps"]
+            return construct(**kwargs)
+
+        return paired_draw, tuple(paired_fields)
     if name == "scatter":
         points = options.pop("points", None)
         unpack = options.pop("unpack", None)

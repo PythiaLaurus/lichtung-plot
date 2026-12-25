@@ -449,12 +449,28 @@ impl PanelCollection {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PanelCollections {
     pub(crate) primary: PanelCollection,
-    pub(crate) regions: BTreeMap<String, PanelCollection>,
+    // A paired X rectangle follows the same row selection as Y, but owns
+    // its own column keys, validity, measurements and source relation.
+    pub(crate) paired_x: PanelCollection,
+    // Per region: primary collection, then the optional paired X axis.
+    pub(crate) regions: BTreeMap<String, [PanelCollection; 2]>,
 }
 
 impl PanelCollections {
+    pub(crate) fn regional_axes(
+        &self,
+        paired_x: bool,
+    ) -> impl Iterator<Item = (&str, &PanelCollection)> {
+        self.regions
+            .iter()
+            .map(move |(name, axes)| (name.as_str(), &axes[usize::from(paired_x)]))
+            .filter(|(_, axis)| !axis.columns.is_empty())
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.primary.columns.is_empty() && self.regions.is_empty()
+        self.primary.columns.is_empty()
+            && self.paired_x.columns.is_empty()
+            && self.regions.is_empty()
     }
 
     fn project(
@@ -473,7 +489,10 @@ impl PanelCollections {
             source_rows = collect_source(slots.iter().map(|i| Ok(i / copies)))?;
             &source_rows
         };
-        for axis in std::iter::once(&mut self.primary).chain(self.regions.values_mut()) {
+        for axis in [&mut self.primary, &mut self.paired_x]
+            .into_iter()
+            .chain(self.regions.values_mut().flatten())
+        {
             axis.columns = collect_source(axis.columns.iter().map(|v| match rows {
                 Some(rows) => v.project(indices, rows),
                 None => v.select(indices),
@@ -698,14 +717,41 @@ impl PanelInputs {
         self.len() == 0
     }
 
+    /// Attach a constructor's independent X collection, on the common row domain.
+    #[doc(hidden)]
+    pub fn with_x_collection(
+        self,
+        origin: super::DataSourceInfo,
+        columns: Vec<NumericValues>,
+    ) -> Result<Self> {
+        self.attach_collection(None, None, origin, columns, true)
+    }
+
     /// Attach a complete, ordered capture for the host or one of its regions.
     #[doc(hidden)]
     pub fn with_collection(
+        self,
+        region: Option<&str>,
+        requirement: Option<&crate::recipe::BindingRequirement>,
+        origin: super::DataSourceInfo,
+        columns: Vec<NumericValues>,
+    ) -> Result<Self> {
+        self.attach_collection(
+            region,
+            requirement,
+            origin,
+            columns,
+            requirement.is_some_and(crate::recipe::BindingRequirement::paired_x),
+        )
+    }
+
+    fn attach_collection(
         mut self,
         region: Option<&str>,
         requirement: Option<&crate::recipe::BindingRequirement>,
         origin: super::DataSourceInfo,
         columns: Vec<NumericValues>,
+        paired_x: bool,
     ) -> Result<Self> {
         let [rows, width] = origin.selected_shape() else {
             return Err(Error::Data(
@@ -731,20 +777,23 @@ impl PanelInputs {
             crate::recipe::collection::panel_columns(origin, columns)?,
             requirement,
         );
-        if let Some(name) = region {
-            if self
-                .collections
-                .regions
-                .insert(name.to_owned(), columns)
-                .is_some()
-            {
-                return Err(Error::Data(
-                    format!("duplicate collection for {name}").into(),
-                ));
+        let slot = match (region, paired_x) {
+            (Some(name), x) => {
+                &mut self.collections.regions.entry(name.to_owned()).or_default()[usize::from(x)]
             }
-        } else {
-            self.collections.primary = columns;
+            (None, true) => &mut self.collections.paired_x,
+            (None, false) => &mut self.collections.primary,
+        };
+        if !slot.columns.is_empty() {
+            return Err(Error::Data(
+                format!(
+                    "duplicate collection for {}",
+                    region.unwrap_or("panel draw")
+                )
+                .into(),
+            ));
         }
+        *slot = columns;
         Ok(self)
     }
 
@@ -1050,14 +1099,22 @@ impl PanelData {
         &self.collections.primary.columns
     }
 
-    pub(crate) fn region_collection(&self, name: &str) -> Option<&PanelCollection> {
-        self.collections.regions.get(name)
+    pub(crate) fn paired_x(&self) -> &[NumericValues] {
+        &self.collections.paired_x.columns
+    }
+
+    pub(crate) fn region_collection(&self, name: &str, paired_x: bool) -> Option<&PanelCollection> {
+        let axis = &self.collections.regions.get(name)?[usize::from(paired_x)];
+        (!axis.columns.is_empty()).then_some(axis)
     }
 
     /// Supply a composite constructor's region with its own projected columns.
     #[doc(hidden)]
     pub fn regional_draw(&self, name: &str, mut draw: super::PanelDraw) -> super::PanelDraw {
-        if let Some(columns) = self.region_collection(name) {
+        if let Some(columns) = self.region_collection(name, true) {
+            draw.collections.paired_x.clone_from(columns);
+        }
+        if let Some(columns) = self.region_collection(name, false) {
             draw.collections.primary.clone_from(columns);
         }
         draw

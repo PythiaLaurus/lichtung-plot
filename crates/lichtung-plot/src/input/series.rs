@@ -13,6 +13,13 @@ use std::sync::Arc;
 
 pub(crate) type PathSeries = (RawKey, AxisValues, AxisValues);
 
+#[derive(Clone, Debug)]
+pub(crate) enum PathLayout {
+    Rows,
+    Series(Arc<[PathSeries]>),
+    Columns(super::paired::Pairing),
+}
+
 impl PlotInput {
     pub(crate) fn path_series(parts: impl Iterator<Item = PathSeries>) -> Result<Self> {
         let parts = collect_source(parts.map(Ok))?;
@@ -44,7 +51,7 @@ impl PlotInput {
             x,
             y,
             group: Some(RawKeyValues::new("series", keys)?.to_categories()?),
-            series: Some(Arc::from(parts)),
+            layout: PathLayout::Series(Arc::from(parts)),
         })
     }
 }
@@ -125,11 +132,11 @@ pub(crate) fn join_coordinates<'a>(
 /// The observation renderer addresses one contiguous row space. Resolve each
 /// picked route against the original operands once, before collecting members.
 #[derive(Debug)]
-pub(crate) struct PathSources {
+pub(crate) struct CoordinateSources {
     axes: Vec<(usize, [crate::data::DataDomainInfo; 2])>,
 }
 
-impl PathSources {
+impl CoordinateSources {
     pub(crate) fn for_picking(
         context: &crate::spec::PlotMeasureContext<'_, '_>,
     ) -> Result<Option<Self>> {
@@ -139,16 +146,23 @@ impl PathSources {
         if context.operation.pick_collector.is_none() || !chart.primary_present_spec() {
             return Ok(None);
         }
-        let PlotInput::LinePath {
-            series: Some(parts),
-            ..
-        } = chart.input_ref()
-        else {
-            return Ok(None);
+        let parts = match chart.input_ref() {
+            PlotInput::LinePath {
+                layout: PathLayout::Series(parts),
+                ..
+            } => Some(parts),
+            PlotInput::LinePath {
+                layout: PathLayout::Columns(_),
+                ..
+            } => None,
+            _ => return Ok(None),
         };
         let owner =
             crate::orchestrator::science::primary(registered, &registered.scope.panel_path())?;
         let inputs = chart.primary_layer_data(&owner.declaration());
+        let Some(parts) = parts else {
+            return Self::rectangular(&inputs).map(Some);
+        };
         let roles = |role| {
             inputs
                 .iter()
@@ -181,6 +195,21 @@ impl PathSources {
             Ok(entry)
         }))?;
         Ok(Some(Self { axes }))
+    }
+
+    pub(crate) fn rectangular(inputs: &[crate::data::DataValue]) -> Result<Self> {
+        use crate::data::DataRole;
+        let axis = |role| {
+            inputs
+                .iter()
+                .find(|v| v.info().role() == Some(role))
+                .and_then(|v| v.info().domains().first())
+                .cloned()
+                .ok_or_else(|| Error::Render("missing coordinate domain".into()))
+        };
+        Ok(Self {
+            axes: vec![(0, [axis(DataRole::X)?, axis(DataRole::Y)?])],
+        })
     }
 
     pub(crate) fn members(&self, slots: &[usize]) -> Result<Option<crate::data::SourceMembers>> {

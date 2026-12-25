@@ -554,11 +554,20 @@ impl<'a> Resolver<'a> {
         reference: &DataReference,
         rectangle: bool,
     ) -> Result<(Selection<'a>, DataSourceInfo)> {
+        self.select_input(reference, rectangle, false)
+    }
+
+    fn select_input(
+        &mut self,
+        reference: &DataReference,
+        rectangle: bool,
+        paired_x: bool,
+    ) -> Result<(Selection<'a>, DataSourceInfo)> {
         if selector_pending(&reference.selector) {
             return Err(invalid("original key is still required"));
         }
         if rectangle && reference.selector == BindingSelector::Whole {
-            if let Some((table, source)) = self.inputs.selected_panel_columns() {
+            if let Some((table, source)) = self.inputs.selected_panel_columns(paired_x) {
                 return Ok((table.select(&BindingSelector::Whole)?, source));
             }
         }
@@ -628,7 +637,7 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             let (selection, _) = self
-                .selected(reference, rectangle)
+                .select_input(reference, rectangle, requirement.paired_x())
                 .map_err(|error| requirement.context(error))?;
             if let Some(name) = selection.name() {
                 self.projection.reserve(name);
@@ -776,13 +785,23 @@ impl<'a> Resolver<'a> {
         reference: &DataReference,
         default_name: &str,
         generated: Option<crate::data::GeneratedColumns>,
+        paired_x: bool,
     ) -> Result<NumericValues> {
-        let (mut rectangle, object) = self.selected_rectangle(reference, true)?;
+        let (selection, info) = self.select_input(reference, true, paired_x)?;
+        let mut rectangle =
+            Rectangle::new(&selection, info)?.with_measurements(reference.measurements.clone());
+        let object = selection.value;
         let wide = generated.is_some();
         if let Some(policy) = generated {
             rectangle = rectangle.with_generated_columns(policy, &mut self.projection)?;
         }
-        let columns = self.panel_columns();
+        let columns = if paired_x {
+            self.inputs
+                .panel_data
+                .map_or(&[][..], crate::data::PanelData::paired_x)
+        } else {
+            self.panel_columns()
+        };
         if let Some(column) = columns.first() {
             if let Some(rows) = column.vector_source().panel() {
                 rectangle.cells = Some(if wide {

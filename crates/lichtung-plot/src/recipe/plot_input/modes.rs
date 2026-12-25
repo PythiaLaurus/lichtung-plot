@@ -462,6 +462,16 @@ pub(in crate::recipe) const GRID: &[Field] = &[custom(
     crate::recipe::resolve::DataReference::collection_schema,
 )
 .example(Example::Grid)];
+const PATH_COLUMNS: &[Field] = &[
+    scoped_role("x", true).example(Example::Variables),
+    scoped_role("y", true).example(Example::Variables),
+    optional::<GeneratedColumns>("column_identity"),
+];
+const SCATTER_CELLS: &[Field] = &[
+    collection("x"),
+    collection("y"),
+    optional::<GeneratedColumns>("column_identity"),
+];
 const WIDE_XY: &[Field] = &[
     scoped_role("x", true).example(Example::Column("one numeric value per source row")),
     collection("y"),
@@ -698,6 +708,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     match kind {
         K::Scatter => vec![
             group("xy", SCATTER_XY),
+            group("cells", SCATTER_CELLS),
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
         ],
@@ -744,7 +755,11 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("series", STACK_SERIES),
             group("matrix", STACK_MATRIX),
         ],
-        K::LinePath => vec![group("xy", LINE_PATH), group("series", PATH_SERIES)],
+        K::LinePath => vec![
+            group("xy", LINE_PATH),
+            group("series", PATH_SERIES),
+            group("columns", PATH_COLUMNS),
+        ],
         K::Stem => vec![group("records", STEM_RECORDS)],
         K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
         K::Coefficient => vec![

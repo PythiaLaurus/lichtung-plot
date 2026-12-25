@@ -1,5 +1,6 @@
 //! Closed semantic inputs for supported plot families.
 
+pub(crate) mod paired;
 mod position;
 pub(crate) mod series;
 pub(crate) use position::PositionLookup;
@@ -521,6 +522,7 @@ impl AxisValues {
 #[derive(Debug, Clone)]
 pub(crate) enum PlotInput {
     Scatter {
+        cells: bool,
         x: AxisValues,
         y: AxisValues,
     },
@@ -574,7 +576,7 @@ pub(crate) enum PlotInput {
     },
     Stackplot(Box<crate::plots::stackplot::StackInput>),
     LinePath {
-        series: Option<std::sync::Arc<[series::PathSeries]>>,
+        layout: series::PathLayout,
         x: AxisValues,
         y: AxisValues,
         group: Option<CategoryValues>,

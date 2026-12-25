@@ -168,6 +168,18 @@ impl PlotInput {
     pub(crate) fn wide_primary(&self) -> Option<(crate::data::DataRole, &crate::NumericValues)> {
         use crate::data::{BindingGeneration, DataRole};
         let (role, values) = match self {
+            Self::LinePath {
+                x: AxisValues::Numeric(x),
+                y: AxisValues::Numeric(y),
+                layout: crate::input::series::PathLayout::Columns(pairing),
+                ..
+            } => {
+                if *pairing == crate::input::paired::Pairing::SharedY {
+                    (DataRole::X, x)
+                } else {
+                    (DataRole::Y, y)
+                }
+            }
             Self::Scatter {
                 y: AxisValues::Numeric(y),
                 ..
@@ -1506,7 +1518,7 @@ impl PlotDescription {
     )]
     pub(crate) fn aligned_columns(&self) -> crate::Result<Vec<DataColumn<'_>>> {
         let mut columns = match self.payload.input.as_ref() {
-            PlotInput::Scatter { x, y } => Self::axis_column(x)
+            PlotInput::Scatter { x, y, .. } => Self::axis_column(x)
                 .into_iter()
                 .chain(Self::axis_column(y))
                 .collect(),

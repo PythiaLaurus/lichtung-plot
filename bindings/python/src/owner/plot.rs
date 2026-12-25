@@ -1540,6 +1540,14 @@ owner_api! {
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, group: &Bound<'_, PyAny>,
             hue: Option<&Bound<'_, PyAny>>,
         ) => Trajectory, TrajectoryArgs { x, y, group, hue };
+        #[pyo3(signature = (data=None, *, x, y, hue=None))]
+        fn scatter_cells(
+            x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
+        ) => Scatter, CoordinatePairArgs { x, y, hue };
+        #[pyo3(signature = (data=None, *, x, y, hue=None))]
+        fn line_path_columns(
+            x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
+        ) => LinePath, CoordinatePairArgs { x, y, hue };
         #[pyo3(signature = (data=None, *, x, y, series, group=None, hue=None))]
         fn line_path(
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, series: &Bound<'_, PyAny>,

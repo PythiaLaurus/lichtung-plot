@@ -163,6 +163,10 @@ impl BindingRequirement {
             && matches!(
                 self.role(),
                 "plot.input.grid.fill"
+                    | "plot.input.columns.x"
+                    | "plot.input.columns.y"
+                    | "plot.input.cells.x"
+                    | "plot.input.cells.y"
                     | "plot.input.wide.y"
                     | "plot.input.indexed.y"
                     | "plot.input.wide.value"
@@ -172,13 +176,22 @@ impl BindingRequirement {
             )
     }
 
+    pub(crate) fn paired_x(&self) -> bool {
+        self.value_type == BindingValueType::NumericVariables
+            && (matches!(self.role(), "plot.input.columns.x" | "plot.input.cells.x")
+                || self.role().ends_with(".draw.x_collection"))
+    }
+
     /// Relative regional rule consuming a projected numeric collection.
     #[doc(hidden)]
     pub fn collection_region(&self) -> Option<&str> {
         if self.value_type != BindingValueType::NumericVariables {
             return None;
         }
-        let path = self.role().strip_suffix(".draw.collection")?;
+        let path = self
+            .role()
+            .strip_suffix(".draw.collection")
+            .or_else(|| self.role().strip_suffix(".draw.x_collection"))?;
         if let Some(name) = path.strip_prefix("plot.marginal.") {
             return matches!(name, "joint" | "top" | "right").then_some(name);
         }
@@ -438,7 +451,7 @@ impl BindingRequirement {
         generated: Option<crate::data::GeneratedColumns>,
     ) -> Result<crate::NumericValues> {
         resolver
-            .primary_rectangle(&self.reference, name, generated)
+            .primary_rectangle(&self.reference, name, generated, self.paired_x())
             .map_err(|error| self.context(error))
     }
 

@@ -13562,6 +13562,14 @@ class _PlotOwner:
         data: object = None, *, x: object, y: object, group: object, hue: object = None,
     ) -> _PlotOwner: ...
     @staticmethod
+    def scatter_cells(
+        data: object = None, *, x: object, y: object, hue: object = None,
+    ) -> _PlotOwner: ...
+    @staticmethod
+    def line_path_columns(
+        data: object = None, *, x: object, y: object, hue: object = None,
+    ) -> _PlotOwner: ...
+    @staticmethod
     def line_path(
         data: object = None, *, x: object, y: object, series: object, group: object = None, hue: object = None,
     ) -> _PlotOwner: ...

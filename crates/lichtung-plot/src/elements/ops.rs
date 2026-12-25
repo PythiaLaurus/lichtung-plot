@@ -1090,6 +1090,36 @@ pub(crate) fn validate_member_key_payload(
     }
     match mk.value() {
         V::Index(indices) => {
+            let subject = match target {
+                ResolvedTarget::PrimaryChild {
+                    role: ElementRole::Point,
+                    ..
+                } => Some(desc),
+                ResolvedTarget::ScientificChild {
+                    role: ElementRole::Point,
+                    vec_index,
+                    ..
+                } => desc.payload.added_layers[*vec_index]
+                    .as_scientific()
+                    .map(|s| &s.source),
+                _ => None,
+            };
+            if let Some((source, shape)) =
+                subject.and_then(|s| s.input_ref().paired_shape().map(|shape| (s, shape)))
+            {
+                if indices.len() != 2
+                    || indices[0] >= shape[0]
+                    || indices[1] >= shape[1]
+                    || source
+                        .observation_index(indices[0] * shape[1] + indices[1])
+                        .is_none()
+                {
+                    return Err(unknown_key_error(format!(
+                        "cell {indices:?} outside coordinate shape {shape:?}"
+                    )));
+                }
+                return Ok(());
+            }
             if indices.is_empty() {
                 return Err(unknown_key_error("member index tuple must not be empty"));
             }
@@ -4459,7 +4489,7 @@ fn build_closed_primary_child(
     };
     match (p.input.as_ref(), role) {
         (PlotInput::Scatter { .. }, ElementRole::DataLabel) => Err("labels_at needs its scientific projection; attach the collection directly rather than flattening it into an authored layer".into()),
-        (PlotInput::Scatter { x, y }, ElementRole::Point) => {
+        (PlotInput::Scatter { x, y, .. }, ElementRole::Point) => {
             let mut l = observation_layer();
             l.x = Some(x.clone());
             l.y = Some(y.clone());

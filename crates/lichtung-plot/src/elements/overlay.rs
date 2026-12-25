@@ -850,7 +850,7 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::from_axis_values(&input.x),
             AxisDomainKind::Numeric,
         ],
-        PlotInput::Scatter { x, y }
+        PlotInput::Scatter { x, y, .. }
         | PlotInput::Line { x, y }
         | PlotInput::Trajectory { x, y, .. }
         | PlotInput::LinePath { x, y, .. } => [
@@ -1047,6 +1047,7 @@ fn extract_marginal_source(
         MarginalRegion::Joint => (
             PlotKind::Scatter,
             PlotInput::Scatter {
+                cells: false,
                 x: AxisValues::Numeric(x.clone()),
                 y: AxisValues::Numeric(y.clone()),
             },
@@ -1132,6 +1133,7 @@ pub(crate) fn extract_composite_source_view(
                 (
                     PlotKind::Scatter,
                     PlotInput::Scatter {
+                cells:false,
                         x: AxisValues::Numeric(x_var.values.clone()),
                         y: AxisValues::Numeric(y_var.values.clone()),
                     },

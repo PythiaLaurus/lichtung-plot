@@ -450,7 +450,7 @@ fn frozen(
         vec![columns[0].len(), columns.len()],
     );
     inputs
-        .with_collection(region, None, origin, columns)
+        .with_collection(region, Some(req), origin, columns)
         .map_err(crate::native_error)
 }
 

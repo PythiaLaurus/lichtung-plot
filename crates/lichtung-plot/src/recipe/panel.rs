@@ -40,7 +40,8 @@ pub(crate) enum Collection<'a> {
     Acquire,
     Projected {
         primary: bool,
-        regions: BTreeSet<&'a str>,
+        paired_x: bool,
+        regions: [BTreeSet<&'a str>; 2],
     },
 }
 
@@ -48,7 +49,9 @@ impl<'a> Collection<'a> {
     pub(crate) fn projected(columns: &'a crate::data::PanelCollections) -> Self {
         Self::Projected {
             primary: !columns.primary.columns.is_empty(),
-            regions: columns.regions.keys().map(String::as_str).collect(),
+            paired_x: !columns.paired_x.columns.is_empty(),
+            regions: [false, true]
+                .map(|x| columns.regional_axes(x).map(|(name, _)| name).collect()),
         }
     }
 
@@ -71,10 +74,15 @@ impl<'a> Collection<'a> {
                         .selectors()
                         .all(|s| matches!(s, Whole | Indices(_) | Keys(_) | Slice(_)))
             }
-            Self::Projected { primary, regions } => {
+            Self::Projected {
+                primary,
+                paired_x,
+                regions,
+            } => {
                 req.selectors().all(|s| matches!(s, Whole))
                     && match region {
-                        Some(name) => regions.remove(name),
+                        Some(name) => regions[usize::from(req.paired_x())].remove(name),
+                        None if req.paired_x() => std::mem::take(paired_x),
                         None => std::mem::take(primary),
                     }
             }
@@ -245,11 +253,16 @@ impl<T> PanelRecipe<T> {
                 return Err(invalid(format!("unused panel recipe binding {name:?}")));
             }
         }
-        if let Collection::Projected { primary, regions } = collection {
-            if primary {
+        if let Collection::Projected {
+            primary,
+            paired_x,
+            regions,
+        } = collection
+        {
+            if primary || paired_x {
                 return Err(invalid("unused panel collection"));
             }
-            if let Some(name) = regions.first() {
+            if let Some(name) = regions.iter().find_map(BTreeSet::first) {
                 return Err(invalid(format!("unused regional collection {name:?}")));
             }
         }
@@ -265,15 +278,19 @@ impl PanelRecipe {
         let independent = capture.constructor.take().expect("constructor capture");
         let mut recipe = Recipe::from_capture("plot", input, capture)?;
         if has_collection {
-            let role = recipe
+            let roles: Vec<_> = recipe
                 .bindings()
                 .iter()
                 .flat_map(super::BindingInfo::requirements)
-                .find(|r| r.is_cell_input() || r.role() == "plot.input.columns.variables")
-                .ok_or_else(|| invalid("missing primary panel collection"))?
-                .role()
-                .to_owned();
-            recipe.set_selector(&role, BindingSelector::Whole)?;
+                .filter(|r| r.is_cell_input() || r.role() == "plot.input.columns.variables")
+                .map(|r| r.role().to_owned())
+                .collect();
+            if roles.is_empty() {
+                return Err(invalid("missing primary panel collection"));
+            }
+            for role in roles {
+                recipe.set_selector(&role, BindingSelector::Whole)?;
+            }
         }
         let mut draw = Self::new(recipe);
         draw.independent = independent;
@@ -482,13 +499,20 @@ impl Bindings<'_> {
         &self,
         req: &BindingRequirement,
     ) -> Option<&crate::data::PanelCollection> {
-        self.panel_data?.region_collection(req.collection_region()?)
+        self.panel_data?
+            .region_collection(req.collection_region()?, req.paired_x())
     }
 
     pub(super) fn selected_panel_columns(
         &self,
+        paired_x: bool,
     ) -> Option<(BindingObject<'_>, crate::data::DataSourceInfo)> {
-        let columns = self.panel_data?.collection();
+        let panel = self.panel_data?;
+        let columns = if paired_x {
+            panel.paired_x()
+        } else {
+            panel.collection()
+        };
         if let Some(first) = columns.first() {
             let fields = columns
                 .iter()

@@ -5138,6 +5138,13 @@ def scatter(
 
 @overload
 def scatter(
+    data: _DataSource | None = None, *, x_cells: _NumericRectangle, y_cells: _NumericRectangle,
+    hue: _CategoryInput | None = None,
+) -> Scatter: ...
+
+
+@overload
+def scatter(
     *,
     points: Sequence[object],
     unpack: Callable[[Any], tuple[float, float]],
@@ -5152,6 +5159,8 @@ def scatter(
     y: _NumericInput | _NumericRectangle = cast(
         "_NumericInput | _NumericRectangle", _UNSET
     ),
+    x_cells: _NumericRectangle | None = None,
+    y_cells: _NumericRectangle | None = None,
     points: Sequence[object] | None = None,
     unpack: Callable[[Any], tuple[float, float]] | None = None,
     hue: _CategoryInput | None = None,
@@ -5159,6 +5168,13 @@ def scatter(
     numeric_only: bool = False,
 ) -> Scatter:
     """Bind direct values, source columns, or unpacked domain point objects."""
+    if x_cells is not None or y_cells is not None:
+        if (x_cells is None or y_cells is None or x is not _UNSET or y is not _UNSET
+                or points is not None or unpack is not None or by_row_position or numeric_only):
+            raise TypeError("scatter requires both x_cells and y_cells, without other coordinate inputs")
+        return Scatter._from_owner(_native._PlotOwner.scatter_cells(
+            data, x=x_cells, y=y_cells, hue=hue,
+        ))
     if points is not None or unpack is not None:
         return Scatter._from_owner(
             _native._PlotOwner.scatter(
@@ -5584,6 +5600,22 @@ def line_path(
 
 @overload
 def line_path(
+    data: _DataSource | None = None, *,
+    x_columns: _NumericRectangle, y_columns: _NumericRectangle | _NumericColumnInput,
+    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    data: _DataSource | None = None, *,
+    x_columns: _NumericColumnInput, y_columns: _NumericRectangle,
+    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+) -> LinePath: ...
+
+
+@overload
+def line_path(
     *, series: Iterable[tuple[RawKey, _NumericInput, _NumericInput] | tuple[RawKey, _DataSource, _NumericInput, _NumericInput]],
     hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
@@ -5591,10 +5623,19 @@ def line_path(
 
 def line_path(
     data: _DataSource | None = None, *, x: _NumericInput | None = None, y: _NumericInput | None = None,
+    x_columns: _NumericRectangle | _NumericColumnInput | None = None,
+    y_columns: _NumericRectangle | _NumericColumnInput | None = None,
     series: object = None, group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
     gaps: _GapPolicy = "family_default",
 ) -> LinePath:
     """Connect rows in source order, optionally in independent keyed series."""
+    if x_columns is not None or y_columns is not None:
+        if (x_columns is None or y_columns is None or x is not None or y is not None
+                or series is not None or group is not None):
+            raise TypeError("line_path requires both x_columns and y_columns, without x, y, series or group")
+        return LinePath._from_owner(_native._PlotOwner.line_path_columns(
+            data, x=x_columns, y=y_columns, hue=hue,
+        )).gaps(gaps)
     return LinePath._from_owner(_native._PlotOwner.line_path(
         data, x=x, y=y, series=series, group=group, hue=hue,
     )).gaps(gaps)

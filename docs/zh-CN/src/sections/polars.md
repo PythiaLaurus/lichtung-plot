@@ -67,6 +67,7 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | 显式操作 | 含义 |
 | --- | --- |
 | `Line::from_data(&frame, "time", ["b", "a"])` 及 Scatter、样本分布对应形式 | 保留真实的 x 或类别以及所选变量的顺序；列标签用于原生分组、着色或定位系列。直接多 y 调用接受有序借用的 Series／Column 集合。 |
+| `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | 路径逐列配对，散点逐格配对。用 `_from_data` 从表中选列。 |
 | `LinePath::series(paths)` / `LinePath::series_from_data([("A", &a, "time", "value")])` | 每条路径按原键保留各自的坐标和行顺序。 |
 | `Line::indexed(&series)` 或 `Line::indexed_from_data(&frame, "a")` | 单个响应按从零开始的行位置排列。若改选 `["a"]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed_from_data(&frame, ["a", "b"])` 及 Scatter 对应方法 | 用行位置作 x；`indexed_numeric_from_data` 按模式顺序发现受支持的数值列。 |

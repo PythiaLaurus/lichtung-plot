@@ -14,27 +14,6 @@ pub(super) fn is_collection(kind: &str) -> bool {
     matches!(kind, "collection" | "rectangle" | "discover")
 }
 
-fn selected(
-    inputs: PanelInputs,
-    region: Option<&str>,
-    req: Option<&BindingRequirement>,
-    source: &Source<'_>,
-    selected: binding::Selected,
-    roots: &mut InputRoots,
-    aliases: &mut Vec<(String, String)>,
-) -> PyResult<(PanelInputs, binding::Y)> {
-    let discovery = matches!(
-        selected.selector,
-        lichtung_plot::data::BindingSelector::NumericOnly
-    );
-    let mut series = binding::selected_series(source, selected, discovery, roots, aliases)?;
-    let (origin, columns) = series.take_columns()?;
-    let inputs = inputs
-        .with_collection(region, req, origin, columns)
-        .map_err(crate::native_error)?;
-    Ok((inputs, series))
-}
-
 pub(super) fn scope<'a>(
     region: Option<&'a str>,
     req: &'a BindingRequirement,
@@ -60,15 +39,16 @@ pub(super) fn capture(
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<()> {
     for (req, selection) in collections {
-        (*inputs, _) = selected(
-            std::mem::take(inputs),
-            scope(region, req)?,
-            Some(req),
-            source,
-            selection,
-            roots,
-            aliases,
-        )?;
+        let region = scope(region, req)?;
+        let discovery = matches!(
+            selection.selector,
+            lichtung_plot::data::BindingSelector::NumericOnly
+        );
+        let mut series = binding::selected_series(source, selection, discovery, roots, aliases)?;
+        let (origin, columns) = series.take_columns()?;
+        *inputs = std::mem::take(inputs)
+            .with_collection(region, Some(req), origin, columns)
+            .map_err(crate::native_error)?;
     }
     Ok(())
 }
@@ -78,29 +58,37 @@ pub(super) fn prepare(
     source: Option<&Source<'_>>,
     selector: &Bound<'_, PyAny>,
     kind: &str,
+    paired_x: bool,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<(PanelInputs, binding::Y)> {
-    if kind == "rectangle" {
-        let (origin, columns, schema) = binding::direct_columns(source, selector, roots, aliases)?;
-        return Ok((
-            inputs
-                .with_collection(None, None, origin, columns)
-                .map_err(crate::native_error)?,
-            schema,
-        ));
-    }
-    let source =
-        source.ok_or_else(|| crate::data_error("column selection requires a source table"))?;
-    let selection = if kind == "discover" {
-        source.discover()?
+    let (origin, columns, schema) = if kind == "rectangle" {
+        binding::direct_columns(source, selector, roots, aliases)?
     } else {
-        source
-            .resolve(selector)?
-            .filter(|s| s.collection)
-            .ok_or_else(|| pyo3::exceptions::PyTypeError::new_err("expected a column collection"))?
+        let source =
+            source.ok_or_else(|| crate::data_error("column selection requires a source table"))?;
+        let discovery = kind == "discover";
+        let selection = if discovery {
+            source.discover()?
+        } else {
+            source
+                .resolve(selector)?
+                .filter(|s| s.collection)
+                .ok_or_else(|| {
+                    pyo3::exceptions::PyTypeError::new_err("expected a column collection")
+                })?
+        };
+        let mut schema = binding::selected_series(source, selection, discovery, roots, aliases)?;
+        let (origin, columns) = schema.take_columns()?;
+        (origin, columns, schema)
     };
-    selected(inputs, None, None, source, selection, roots, aliases)
+    let bound = if paired_x {
+        inputs.with_x_collection(origin, columns)
+    } else {
+        inputs.with_collection(None, None, origin, columns)
+    }
+    .map_err(crate::native_error)?;
+    Ok((bound, schema))
 }
 
 #[pyclass(frozen, skip_from_py_object)]

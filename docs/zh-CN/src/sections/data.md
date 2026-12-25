@@ -916,6 +916,12 @@ x = 0、1、2。Rust 用 `Plot::line_indexed(y)`，其中 y 为 `NumericValues`�
 行位置按输入顺序生成，缺失观测也占一行，pandas 索引不参与计算。
 给同一配方换入五个样本时，新 x 从 0 排到 4。采样间隔不等时请显式给出 x。
 
+三台传感器各测两次，把两种坐标分别排成两行三列。
+`line_path(x_columns=X, y_columns=Y)` 为每台传感器连接两次读数，
+`scatter(x_cells=X, y_cells=Y)` 绘出六个点。Rust 对应
+`Plot::line_path_columns(x, y)?` 和 `Plot::scatter_cells(x, y)?`。
+若三台传感器共用两个时刻，路径的 x 可传长度为二的向量。单列矩阵仍表示一台传感器。
+
 两台仪器的采样次数可以不同。用 `line_path(series=[("A", xa, ya), ("B", xb, yb)])`，
 Rust 用 `Plot::line_path_series([("A", xa, ya), ("B", xb, yb)])`。
 同一仪器内的 x 和 y 必须等长；路径沿各自的输入顺序连接。配方换源时，
