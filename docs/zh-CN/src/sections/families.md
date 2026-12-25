@@ -8,7 +8,7 @@
 列出可用签名；不适用于某个图族的选项会被拒绝，而不会悄悄忽略。选图族时，先看手里
 的数据和要表达的比较，而不只看图元外形。
 
-下表列出全部 35 个图族及相应的示例和用法：
+下表列出全部 36 个图族及相应的示例和用法：
 
 | 构造函数 | 用途与必需输入 | 图形及源码讲解 |
 | --- | --- | --- |
@@ -18,6 +18,7 @@
 | `ecdf` | 经验累计分布，可带权重与尾部方向 | [分布诊断](#distribution-diagnostics) |
 | `rugplot` | 在同一轴上按每条观测的位置绘制短线 | [边缘短线](#python) |
 | `eventplot` | 按原始观测时刻在单轨或多轨（含异长与空轨）绘制事件刻痕的事件栅图 | [时间响应](#time-response) |
+| `dotplot` | 堆叠点图（`dotdensity`／`histodot` 样本分箱、给定箱计数）与同族等概率分位点图（`quantiles(k)`、`stack`/`weave`/`swarm`） | [分布诊断](#distribution-diagnostics) |
 | `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |
@@ -92,7 +93,7 @@ plot = lp.waterfall(
 整图加入 `facet_series` 时，会保留各自的内部区域；`facet_map` 可按分组行构造
 复合图。参见[分面与 Canvas](#composition)。
 
-[Python 接口](#python)同样以精确类提供这 35 个图族及各自的选项。可按科学问题浏览
+[Python 接口](#python)同样以精确类提供这 36 个图族及各自的选项。可按科学问题浏览
 [图库](#gallery)，找到完整图形和源码。
 
 <a id="stackplot"></a>

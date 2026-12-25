@@ -3852,6 +3852,54 @@ retaining `(row_slot, row_id)`, optional `hue`/`group` keys, and exact
   scientific overlays, freezing, all output devices, and recipe capture/rebind
   (`events` and `sets` input modes, `orientation`, `event_length`).
 
+### Dotplot and Equal-Probability Quantile Dotplot (`Plot::dotplot`, `Plot::dotplot_bins`, `Plot::dotplot_bin_edges`, `Plot::dotplot_quantiles`)
+
+`PlotKind::Dotplot` (`kind::Dotplot`) covers binned observation/count dotplots
+and equal-probability quantile dotplots in one standalone family with mutually
+exclusive input and statistical modes, emitting `ElementRole::Point` marks
+without introducing a second renderer or duplicating statistical kernels:
+
+- **Sample Binned Dotplot (`Plot::dotplot(v)`):** Defaults to per-group
+  Wilkinson dot-density (`DotplotBinning::dotdensity()`, `DistributionScope::Group`,
+  `StackDirection::Up`) scanning sorted raw sample values (`x >= bin_start +
+  bin_width`, bin center = midpoint of bin extremes; automatic width `span / 30`
+  rejects zero-span scopes). Fixed-edge `DotplotBinning::histodot(...)` reuses
+  the shared histogram edge engine with `BinClosure::Left` / `BinClosure::Right`.
+  Shared binning (`bin_scope(Panel | Plot | By)`) is independent of mark
+  stacking (`Position::Identity`, `Position::Stack`, `Position::Dodge`).
+  Unweighted sample dots retain original `(row_slot, row_id)` identity; exact
+  nonnegative integer frequency weights emit `MemberKey::repeat(row_id | slot,
+  ordinal)` while preserving `row_id` lineage (non-integer, negative, or
+  budget-exceeding counts fail before allocation). `render_with_results()`
+  produces `ScientificResult::Dotplot(DotplotResult)`.
+- **Supplied Bins (`Plot::dotplot_bins(centers, counts)`, `Plot::dotplot_bin_edges(edges, counts)`):**
+  Accept only exact nonnegative integer counts and expose only the real roles
+  (`DataRole::Center` + `DataRole::Count` or `DataRole::Edges` + `DataRole::Count`,
+  never fabricating `Center` for edge inputs or observation `Value` rows). Dots
+  carry `MemberKey::repeat(Index([bin]) | Bin(lo, hi), ordinal)` and trace to
+  supplied bin slots; `source_rows` is rejected.
+- **Equal-Probability Quantile Dotplot (`Plot::dotplot(samples).quantiles(k)?`, `Plot::dotplot_quantiles(probs, q)?`):**
+  Represents `k` equal-probability midpoints `(i + 0.5) / k` (each dot carries
+  probability mass `1 / k`, never an observation count) and is mutually
+  exclusive with binning (`binning`, `bin_scope`) and supplied count modes.
+  Sample mode reuses `OrderedSample` (exact unweighted type-7 interpolation or
+  weighted mass generalized inverse with case/frequency weights); supplied mode
+  validates the exact midpoint set `{(i + 0.5) / k}` (rejecting duplicates,
+  arbitrary quantiles, or scaled percentages). Supports
+  `QuantileDotLayout::{Stack, Weave, Swarm}` (`Swarm` reuses beeswarm packing),
+  preserving `ElementRole::Point`, original group keys, `MemberKey::level(p)`,
+  and `QuantileDotResult` (`sample_count = Some(n)` vs `None`).
+- **Geometry, Breaks, Units, Edits & Recipes:** `dot_size`, `stack_direction`
+  (`Up`, `Down`, `Center`, `CenterWhole`), `stack_ratio`, and `orientation`
+  (`Horizontal` default or `Vertical`) adjust display geometry only without
+  altering underlying bin assignments, counts, quantile values, or member keys.
+  Binning and quantile computation execute in author units before display unit
+  conversion; dots falling inside open axis breaks are clipped without altering
+  scientific results. Supports point styling, `edit_elements` (by `row_id`,
+  `group`, `MemberKey::repeat`, and `MemberKey::level`), non-contiguous facets,
+  overlays, Canvas composition, and recipe capture/rebind (`samples`, `bins`,
+  `bin_edges`, `quantiles` input modes).
+
 ### Density results and group selection
 
 Density results retain each actual group's evaluation grid, values, bandwidth,

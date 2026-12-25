@@ -467,3 +467,15 @@ quantities (numeric delta units or exact `DurationValues`). For each lane `i`,
 unit, endpoints `[center_i - length_i / 2, center_i + length_i / 2]` are
 computed in that source unit first, and only the resulting endpoints convert to
 the lane axis display unit.
+
+## Dotplot and quantile dotplot units
+
+`Plot::dotplot`, `Plot::dotplot_bins`, `Plot::dotplot_bin_edges`, and
+`Plot::dotplot_quantiles` perform all Wilkinson dot-density binning, histodot
+edge binning, and equal-probability quantile computation in the author's
+recorded source unit on the value axis (`X` for `Orientation::Horizontal`, `Y`
+for `Orientation::Vertical`). Display positions, `DotplotResult` centers and
+bounds, and `QuantileDotResult` quantile values convert to the value axis target
+display unit (including non-affine temperature scales) only after scientific
+preparation completes. Supplied `quantile_probabilities` must remain
+dimensionless probabilities in `(0, 1)` (units such as `%` are rejected).

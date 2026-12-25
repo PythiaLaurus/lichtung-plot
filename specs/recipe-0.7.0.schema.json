@@ -1977,6 +1977,7 @@
                     "ecdf",
                     "rugplot",
                     "eventplot",
+                    "dotplot",
                     "qq",
                     "stackplot",
                     "point_interval",
@@ -2054,6 +2055,7 @@
                     "ecdf",
                     "rugplot",
                     "eventplot",
+                    "dotplot",
                     "qq",
                     "stackplot",
                     "point_interval",
@@ -2107,6 +2109,7 @@
                     "ecdf",
                     "rugplot",
                     "eventplot",
+                    "dotplot",
                     "qq",
                     "stackplot",
                     "point_interval",
@@ -2162,6 +2165,7 @@
                     "ecdf",
                     "rugplot",
                     "eventplot",
+                    "dotplot",
                     "qq",
                     "stackplot",
                     "point_interval",
@@ -2218,6 +2222,7 @@
                     "ecdf",
                     "rugplot",
                     "eventplot",
+                    "dotplot",
                     "qq",
                     "stackplot",
                     "point_interval",
@@ -2273,6 +2278,7 @@
                     "ecdf",
                     "rugplot",
                     "eventplot",
+                    "dotplot",
                     "qq",
                     "stackplot",
                     "point_interval",
@@ -2329,6 +2335,7 @@
                     "ecdf",
                     "rugplot",
                     "eventplot",
+                    "dotplot",
                     "qq",
                     "stackplot",
                     "point_interval",
@@ -2385,6 +2392,7 @@
                     "ecdf",
                     "rugplot",
                     "eventplot",
+                    "dotplot",
                     "qq",
                     "stackplot",
                     "point_interval",
@@ -2644,6 +2652,7 @@
               "ecdf",
               "rugplot",
               "eventplot",
+              "dotplot",
               "qq",
               "stackplot",
               "point_interval",
@@ -10006,6 +10015,46 @@
         "ignore",
         "x_only",
         "y_only"
+      ]
+    },
+    "DotplotBinning": {
+      "$ref": "#/$defs/DotplotBinning_2"
+    },
+    "DotplotBinning_2": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bin_width": {
+              "$ref": "#/$defs/f64"
+            },
+            "kind": {
+              "const": "dotdensity"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bins": {
+              "$ref": "#/$defs/HistogramBins"
+            },
+            "closure": {
+              "$ref": "#/$defs/BinClosure"
+            },
+            "kind": {
+              "const": "histodot"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
       ]
     },
     "DrawnSelector": {
@@ -26430,6 +26479,60 @@
             "key"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "kind": {
+              "const": "repeat"
+            },
+            "ordinal": {
+              "$ref": "#/$defs/usize"
+            },
+            "row_id": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [
+            "kind",
+            "row_id",
+            "ordinal"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/MemberKey"
+            },
+            "group": {
+              "items": {
+                "$ref": "#/$defs/RawKey"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "kind": {
+              "const": "repeat"
+            },
+            "ordinal": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "ordinal"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -34754,6 +34857,7 @@
                       "ecdf",
                       "rugplot",
                       "eventplot",
+                      "dotplot",
                       "qq",
                       "stackplot",
                       "line",
@@ -34844,6 +34948,7 @@
                       "ecdf",
                       "rugplot",
                       "eventplot",
+                      "dotplot",
                       "qq",
                       "stackplot",
                       "line",
@@ -34936,6 +35041,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -36352,6 +36464,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -37689,6 +37808,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -38942,6 +39068,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -40157,6 +40290,13 @@
                         "stem_head",
                         "orientation",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -41400,6 +41540,13 @@
                         "rug_side",
                         "rug_length",
                         "rug_baseline",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -42747,6 +42894,1320 @@
                         "matrix",
                         "color_label",
                         "raincloud_hue_label",
+                        "series",
+                        "series_key",
+                        "labels_at",
+                        "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
+                        "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "histogram_bin_space",
+                        "histogram_bin_measure",
+                        "histogram_bin_closure",
+                        "histogram_cumulative",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
+                        "density_support",
+                        "density_boundary",
+                        "density_support_norm",
+                        "density_grid_scope",
+                        "histogram_bin_scope",
+                        "histogram_normalization",
+                        "density_normalization",
+                        "ecdf_normalization",
+                        "ecdf_complementary",
+                        "ecdf_tail",
+                        "ecdf_stat",
+                        "summary_statistic",
+                        "summary_interval",
+                        "summary_omit_null",
+                        "summary_output_unit",
+                        "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "alignment",
+                        "normalization",
+                        "stack_baseline",
+                        "line_path_style",
+                        "stem_head",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "connection",
+                        "gaps",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interaction_connectors",
+                        "heatmap_layout",
+                        "native_scale",
+                        "category_order",
+                        "x_order",
+                        "y_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "drawing_axes",
+                        "band",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "matrix_units",
+                        "continuous_color_scale",
+                        "significance_layout",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "histogram_composite",
+                        "histogram_kde_overlay",
+                        "histogram_element",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "interval_selection",
+                        "line_alpha",
+                        "fill_alpha",
+                        "significance",
+                        "point_size_label",
+                        "line_width_label"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "breaks": {
+                          "items": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
+                        "format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "minor_ticks": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count": {
+                              "maximum": 20,
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "enum": [
+                                "none",
+                                "automatic",
+                                "subdivisions",
+                                "log_subdivisions",
+                                "positions"
+                              ],
+                              "type": "string"
+                            },
+                            "positions": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "type": "array"
+                            },
+                            "show_labels": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
+                        },
+                        "reversed": {
+                          "$ref": "#/$defs/bool"
+                        },
+                        "scale": {
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "linear",
+                                "log10",
+                                "logit"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "log"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "base"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "symlog"
+                                },
+                                "linscale": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "linthresh": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linthresh"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "asinh"
+                                },
+                                "linear_width": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linear_width"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
+                        },
+                        "ticks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "label": {
+                                "$ref": "#/$defs/TextContent"
+                              },
+                              "position": {
+                                "oneOf": [
+                                  {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "date": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "date"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "fold": {
+                                        "$ref": "#/$defs/Option_u32"
+                                      },
+                                      "offset_seconds": {
+                                        "$ref": "#/$defs/Option_i32"
+                                      },
+                                      "timestamp": {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      "timezone": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/String"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "offset_seconds": {
+                                                "$ref": "#/$defs/i32"
+                                              }
+                                            },
+                                            "required": [
+                                              "offset_seconds"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "timestamp"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "duration_ns": {
+                                        "pattern": "^-?[0-9]+$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "duration_ns"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "position",
+                              "label"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "time_generation": {
+                          "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
+                          "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
+                            "elapsed_ns": {
+                              "pattern": "^[1-9][0-9]*$",
+                              "type": "string"
+                            },
+                            "format": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "context_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 0,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "kind": {
+                                      "const": "concise"
+                                    },
+                                    "locale": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "show_context": {
+                                      "type": "boolean"
+                                    },
+                                    "zero_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "enum": [
+                                "automatic",
+                                "calendar",
+                                "elapsed"
+                              ],
+                              "type": "string"
+                            },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
+                            "step": {
+                              "maximum": 4294967295,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "enum": [
+                                "year",
+                                "quarter",
+                                "month",
+                                "week",
+                                "day",
+                                "hour",
+                                "minute",
+                                "second"
+                              ],
+                              "type": "string"
+                            },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
+                            "zone": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "maximum": 86399,
+                                  "minimum": -86399,
+                                  "type": "integer"
+                                }
+                              ]
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
+                          },
+                          "type": "object"
+                        },
+                        "window": {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "date": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "date"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fold": {
+                                    "$ref": "#/$defs/Option_u32"
+                                  },
+                                  "offset_seconds": {
+                                    "$ref": "#/$defs/Option_i32"
+                                  },
+                                  "timestamp": {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  "timezone": {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "offset_seconds": {
+                                            "$ref": "#/$defs/i32"
+                                          }
+                                        },
+                                        "required": [
+                                          "offset_seconds"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "timestamp"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "duration_ns": {
+                                    "pattern": "^-?[0-9]+$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "duration_ns"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "breaks": {
+                          "items": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
+                        "format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "minor_ticks": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count": {
+                              "maximum": 20,
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "enum": [
+                                "none",
+                                "automatic",
+                                "subdivisions",
+                                "log_subdivisions",
+                                "positions"
+                              ],
+                              "type": "string"
+                            },
+                            "positions": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "type": "array"
+                            },
+                            "show_labels": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
+                        },
+                        "reversed": {
+                          "$ref": "#/$defs/bool"
+                        },
+                        "scale": {
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "linear",
+                                "log10",
+                                "logit"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "log"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "base"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "symlog"
+                                },
+                                "linscale": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "linthresh": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linthresh"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "asinh"
+                                },
+                                "linear_width": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linear_width"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
+                        },
+                        "ticks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "label": {
+                                "$ref": "#/$defs/TextContent"
+                              },
+                              "position": {
+                                "oneOf": [
+                                  {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "date": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "date"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "fold": {
+                                        "$ref": "#/$defs/Option_u32"
+                                      },
+                                      "offset_seconds": {
+                                        "$ref": "#/$defs/Option_i32"
+                                      },
+                                      "timestamp": {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      "timezone": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/String"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "offset_seconds": {
+                                                "$ref": "#/$defs/i32"
+                                              }
+                                            },
+                                            "required": [
+                                              "offset_seconds"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "timestamp"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "duration_ns": {
+                                        "pattern": "^-?[0-9]+$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "duration_ns"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "position",
+                              "label"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "time_generation": {
+                          "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
+                          "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
+                            "elapsed_ns": {
+                              "pattern": "^[1-9][0-9]*$",
+                              "type": "string"
+                            },
+                            "format": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "context_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 0,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "kind": {
+                                      "const": "concise"
+                                    },
+                                    "locale": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "show_context": {
+                                      "type": "boolean"
+                                    },
+                                    "zero_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "enum": [
+                                "automatic",
+                                "calendar",
+                                "elapsed"
+                              ],
+                              "type": "string"
+                            },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
+                            "step": {
+                              "maximum": 4294967295,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "enum": [
+                                "year",
+                                "quarter",
+                                "month",
+                                "week",
+                                "day",
+                                "hour",
+                                "minute",
+                                "second"
+                              ],
+                              "type": "string"
+                            },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
+                            "zone": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "maximum": 86399,
+                                  "minimum": -86399,
+                                  "type": "integer"
+                                }
+                              ]
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
+                          },
+                          "type": "object"
+                        },
+                        "window": {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "date": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "date"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fold": {
+                                    "$ref": "#/$defs/Option_u32"
+                                  },
+                                  "offset_seconds": {
+                                    "$ref": "#/$defs/Option_i32"
+                                  },
+                                  "timestamp": {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  "timezone": {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "offset_seconds": {
+                                            "$ref": "#/$defs/i32"
+                                          }
+                                        },
+                                        "required": [
+                                          "offset_seconds"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "timestamp"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "duration_ns": {
+                                    "pattern": "^-?[0-9]+$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "duration_ns"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "samples": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "dependentRequired": {
+                                "weight_kind": [
+                                  "weights"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "value": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "weight_kind": {
+                              "enum": [
+                                "case",
+                                "frequency"
+                              ]
+                            },
+                            "weights": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "value"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "samples"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "bins": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "centers": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "counts": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "centers",
+                            "counts"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "bins"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "bin_edges": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "counts": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "edges": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "edges",
+                            "counts"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "bin_edges"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "quantiles": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "quantile_probabilities": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "quantile_values": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "quantile_probabilities",
+                            "quantile_values"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "quantiles"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "dotplot"
+                },
+                "labels": {
+                  "$ref": "#/$defs/NonGridLabels"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "marginal",
+                        "matrix",
+                        "color_label",
+                        "raincloud_hue_label",
                         "hue",
                         "series",
                         "series_key",
@@ -42811,6 +44272,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -44022,6 +45490,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -45447,6 +46922,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -46981,6 +48463,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "step_where",
                         "position",
                         "stairs_orientation",
@@ -48395,6 +49884,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "position",
@@ -49650,6 +51146,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -50930,6 +52433,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -52204,6 +53714,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "step_where",
                         "position",
@@ -53509,6 +55026,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "step_where",
                         "position",
                         "stairs_orientation",
@@ -54956,6 +56480,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -56197,6 +57728,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -57477,6 +59015,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -58231,6 +59776,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -59000,6 +60552,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -59750,6 +61309,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -61044,6 +62610,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -61407,6 +62980,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -63454,6 +65034,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -65500,6 +67087,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -66776,6 +68370,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -68053,6 +69654,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -69707,6 +71315,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -71589,6 +73204,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -73766,6 +75388,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -75525,6 +77154,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -76738,6 +78374,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -77963,6 +79606,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -78237,6 +79887,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -79537,6 +81194,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -80302,6 +81966,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -81525,6 +83196,13 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
                         "connection",
                         "gaps",
                         "step_where",
@@ -84208,8 +85886,14 @@
             }
           ]
         },
+        "bin_scope": {
+          "$ref": "#/$defs/DistributionScope"
+        },
         "binding": {
           "$ref": "#/$defs/String"
+        },
+        "binning": {
+          "$ref": "#/$defs/DotplotBinning"
         },
         "boxenplot_k_depth": {
           "$ref": "#/$defs/KDepth"
@@ -85857,6 +87541,9 @@
         "display_mask": {
           "$ref": "#/$defs/DataReference"
         },
+        "dot_size": {
+          "$ref": "#/$defs/f64"
+        },
         "drawing_axes": {
           "$ref": "#/$defs/Vec_AxisRef"
         },
@@ -87116,6 +88803,7 @@
             "ecdf",
             "rugplot",
             "eventplot",
+            "dotplot",
             "qq",
             "stackplot",
             "point_interval",
@@ -87157,6 +88845,9 @@
         },
         "layer_draw_order": {
           "$ref": "#/$defs/Vec_LayerSlot"
+        },
+        "layout": {
+          "$ref": "#/$defs/QuantileDotLayout"
         },
         "legend": {
           "$ref": "#/$defs/LegendPolicy"
@@ -88518,6 +90209,9 @@
         "qq_line": {
           "$ref": "#/$defs/QqLine"
         },
+        "quantiles": {
+          "$ref": "#/$defs/usize"
+        },
         "raincloud_hue_label": {
           "$ref": "#/$defs/Text"
         },
@@ -89723,6 +91417,12 @@
         "stack_baseline": {
           "$ref": "#/$defs/StackBaseline"
         },
+        "stack_direction": {
+          "$ref": "#/$defs/StackDirection"
+        },
+        "stack_ratio": {
+          "$ref": "#/$defs/f64"
+        },
         "stairs_close_chord": {
           "$ref": "#/$defs/bool"
         },
@@ -90286,6 +91986,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -90450,6 +92154,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -90592,6 +92300,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -90734,6 +92446,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -90876,6 +92592,10 @@
                         "stairs_fill",
                         "stairs_close_chord",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -91020,6 +92740,10 @@
                         "rug_side",
                         "rug_length",
                         "rug_baseline",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -91182,6 +92906,154 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        }
+                      ]
+                    },
+                    "y": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "dotplot"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -91308,6 +93180,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -91479,6 +93355,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -91637,6 +93517,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -91796,6 +93680,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -91960,6 +93848,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -92121,6 +94013,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -92275,6 +94171,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -92439,6 +94339,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -92603,6 +94507,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -92740,6 +94648,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -92904,6 +94816,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -93033,6 +94949,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -93153,6 +95073,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -93281,6 +95205,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -93446,6 +95374,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -93557,6 +95489,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -93713,6 +95649,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -93867,6 +95807,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -94025,6 +95969,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -94181,6 +96129,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -94338,6 +96290,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -94494,6 +96450,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -94650,6 +96610,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -94807,6 +96771,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -94949,6 +96917,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -95102,6 +97074,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -95224,6 +97200,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -95389,6 +97369,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
@@ -95513,6 +97497,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -95680,6 +97668,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -96377,6 +98369,9 @@
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
+        "dot_size": {
+          "$ref": "#/$defs/f64"
+        },
         "element_overrides": {
           "$ref": "#/$defs/ElementOverrideStyles"
         },
@@ -96614,6 +98609,7 @@
             "ecdf",
             "rugplot",
             "eventplot",
+            "dotplot",
             "qq",
             "stackplot",
             "point_interval",
@@ -96649,6 +98645,9 @@
         },
         "labels_at": {
           "$ref": "#/$defs/PointLabelStyle"
+        },
+        "layout": {
+          "$ref": "#/$defs/QuantileDotLayout"
         },
         "legend": {
           "$ref": "#/$defs/LegendPolicy"
@@ -96949,6 +98948,12 @@
         },
         "significance_mark_style": {
           "$ref": "#/$defs/Option_SignificanceMarkStyle"
+        },
+        "stack_direction": {
+          "$ref": "#/$defs/StackDirection"
+        },
+        "stack_ratio": {
+          "$ref": "#/$defs/f64"
         },
         "stairs_close_chord": {
           "$ref": "#/$defs/bool"
@@ -97274,6 +99279,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -97438,6 +99447,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -97580,6 +99593,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -97722,6 +99739,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -97864,6 +99885,10 @@
                         "stairs_fill",
                         "stairs_close_chord",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -98008,6 +100033,10 @@
                         "rug_side",
                         "rug_length",
                         "rug_baseline",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -98170,6 +100199,154 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        }
+                      ]
+                    },
+                    "y": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "dotplot"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -98296,6 +100473,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -98467,6 +100648,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -98625,6 +100810,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -98784,6 +100973,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -98948,6 +101141,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -99109,6 +101306,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -99263,6 +101464,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -99427,6 +101632,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -99591,6 +101800,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -99728,6 +101941,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -99892,6 +102109,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -100021,6 +102242,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -100141,6 +102366,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -100269,6 +102498,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -100434,6 +102667,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -100545,6 +102782,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -100701,6 +102942,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -100855,6 +103100,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -101013,6 +103262,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -101169,6 +103422,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -101326,6 +103583,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -101482,6 +103743,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -101638,6 +103903,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -101795,6 +104064,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -101937,6 +104210,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -102090,6 +104367,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -102212,6 +104493,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -102377,6 +104662,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "bar_spacing",
                         "histogram_element",
@@ -102501,6 +104790,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -102668,6 +104961,10 @@
                         "rug_length",
                         "rug_baseline",
                         "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
                         "interaction_connectors",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -103365,6 +105662,9 @@
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
+        "dot_size": {
+          "$ref": "#/$defs/f64"
+        },
         "element_overrides": {
           "$ref": "#/$defs/ElementOverrideStyles"
         },
@@ -103602,6 +105902,7 @@
             "ecdf",
             "rugplot",
             "eventplot",
+            "dotplot",
             "qq",
             "stackplot",
             "point_interval",
@@ -103637,6 +105938,9 @@
         },
         "labels_at": {
           "$ref": "#/$defs/PointLabelStyle"
+        },
+        "layout": {
+          "$ref": "#/$defs/QuantileDotLayout"
         },
         "legend": {
           "$ref": "#/$defs/LegendPolicy"
@@ -103937,6 +106241,12 @@
         },
         "significance_mark_style": {
           "$ref": "#/$defs/Option_SignificanceMarkStyle"
+        },
+        "stack_direction": {
+          "$ref": "#/$defs/StackDirection"
+        },
+        "stack_ratio": {
+          "$ref": "#/$defs/f64"
         },
         "stairs_close_chord": {
           "$ref": "#/$defs/bool"
@@ -105370,6 +107680,13 @@
       },
       "required": [],
       "type": "object"
+    },
+    "QuantileDotLayout": {
+      "enum": [
+        "stack",
+        "weave",
+        "swarm"
+      ]
     },
     "QuartileMethod": {
       "enum": [
@@ -107929,6 +110246,14 @@
         "sym",
         "wiggle",
         "weighted_wiggle"
+      ]
+    },
+    "StackDirection": {
+      "enum": [
+        "up",
+        "down",
+        "center",
+        "center_whole"
       ]
     },
     "StackNorm": {

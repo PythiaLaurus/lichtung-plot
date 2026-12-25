@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [35 families](#families), add labels and export it. The same plot can serve
+the [36 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -419,6 +419,21 @@ or more lanes, preserving duplicates, empty lanes, original keys, and per-lane
 `line_lengths` (`DataRole.LINE_LENGTHS`) are independent per-lane raw quantities
 whose endpoints `[center - length/2, center + length/2]` convert to display
 units after computation.
+
+`dotplot(data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, binning=None, bin_width=None, bin_edges=None, bin_closure=None, bin_scope=None, quantiles=None, layout=None, stack_direction=None, dot_size=None, stack_ratio=None, orientation=None, weights=None, weight_kind=None, hue=None, group=None)`
+builds a standalone `Dotplot` (`ElementRole.POINT`) in one of four mutually
+exclusive forms: sample binned dotplots (`value=...`, defaulting to per-group
+Wilkinson `binning="dotdensity"` and upward stacking, or fixed-edge
+`binning="histodot"` with `bin_closure`, shared `bin_scope`, independent
+`position`, and exact integer frequency weights), supplied integer-count bins
+(`centers=..., counts=...` or `edges=..., counts=...`, preserving exact roles
+without fake centers/edges and using `MemberKey.repeat(...)`), sample
+equal-probability quantile dotplots (`value=..., quantiles=k`, mutually
+exclusive with binning options, supporting unweighted type-7 or weighted mass
+quantiles and `layout="stack" | "weave" | "swarm"` with `MemberKey.level(p)`),
+or supplied equal-probability quantile dots (`quantile_values=...,
+quantile_probabilities=...`). `render_with_results()` returns `DotplotResult`
+or `QuantileDotResult`.
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
