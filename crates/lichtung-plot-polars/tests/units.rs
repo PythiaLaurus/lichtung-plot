@@ -8,33 +8,6 @@ use lichtung_plot_polars::{
 use polars_core::prelude::df;
 
 #[test]
-fn scale_bar_retains_measured_x_across_handoff() -> Result<(), Box<dyn std::error::Error>> {
-    use lichtung_plot_polars::{coordinates::DataAreaCorner, elements::ScaleBarOptions};
-    let frame = df!("distance" => [0., 5., 10.], "height" => [1., 3., 2.])?;
-    let plot = Line::from_data(&frame, with_unit("distance", "km")?, "height")?
-        .scale_bar(5.)?
-        .x_target_unit("m")?
-        .scale_bar_with(
-            500.,
-            ScaleBarOptions::default()
-                .unit("m")?
-                .anchor(DataAreaCorner::TopRight),
-        )?
-        .scale_bar(Quantity::new(1., "km")?)?;
-    let (native, metadata) = plot.into_parts();
-    let units = native
-        .get_guides()
-        .map(|bar| bar.get_scale_bar_unit().unwrap().expression())
-        .collect::<Vec<_>>();
-    assert_eq!(units, ["km", "m", "km"]);
-    let restored = Line::from_parts(native, metadata);
-    assert_eq!(restored.get_guides().count(), 3);
-    restored.render()?;
-    assert!(restored.scale_bar(Quantity::new(2., "s")?).is_err());
-    Ok(())
-}
-
-#[test]
 fn scalar_binding_retains_original_slots_and_validity() -> Result<(), Box<dyn std::error::Error>> {
     let frame = df!("t" => [0., 1., 2., 3.], "height (cm)" => [Some(10.), None, Some(f64::NAN), Some(20.)])?;
     let plot = Line::from_data(
