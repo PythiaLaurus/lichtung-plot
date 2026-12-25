@@ -781,6 +781,7 @@ struct ReferenceAxisConfig<'a, 'src> {
 pub(crate) fn prepare_panel_axes(
     panel: &mut PlotRegistrationBuild<'_>,
     override_labels: bool,
+    resources: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
     let source = panel.source;
     let family = panel.family.as_mut().expect("prepared family");
@@ -810,6 +811,8 @@ pub(crate) fn prepare_panel_axes(
             _ => {}
         }
     }
+    prepare_host_curves(std::slice::from_mut(panel), false, resources)?;
+    let family = panel.family.as_mut().expect("prepared family");
     let config = ReferenceAxisConfig {
         explicit_training: panel.scope.facet_shrink.is_some(),
         linked: panel.policy.linked_axes.each_ref().map(Option::is_some),
@@ -836,6 +839,64 @@ pub(crate) fn prepare_panel_axes(
         axis.canvas = member.take();
     }
     panel.axes = Some(axes);
+    Ok(())
+}
+
+/// Collect the same independent numeric contributions as axis training. Pending
+/// curves have no prepared marks yet, so cannot contribute to their own domain.
+fn independent_x_window(panel: &PlotRegistrationBuild<'_>) -> crate::Result<Option<(f64, f64)>> {
+    if let Some(window) = panel.source.x_axis_spec().window {
+        return Ok(Some((window.lower, window.upper)));
+    }
+    let mut bounds = panel
+        .axes
+        .as_ref()
+        .and_then(|axes| axes.coordinate())
+        .and_then(|axes| axes.sources()[0].base_seed)
+        .map(DisplayExtent::pair);
+    collect_added_layer_numeric_bounds(
+        panel.source,
+        true,
+        panel.scope.numeric_owner.original_facet.as_ref(),
+        &panel.scientific_overlays,
+        OverlayBounds::Automatic,
+        &mut bounds,
+    )?;
+    Ok(bounds)
+}
+
+/// Resolve one occurrence per mounted curve, after every fixed-axis facet
+/// contributes its data and before any curve trains the dependent axis.
+fn prepare_host_curves(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    shared_x: bool,
+    resources: &crate::font::canonical::OperationContext,
+) -> crate::Result<()> {
+    use crate::orchestrator::scientific_overlay::{
+        has_deferred_host_axis_overlays, resolve_deferred_host_axis_overlays,
+    };
+    if !panels.iter().any(has_deferred_host_axis_overlays) {
+        return Ok(());
+    }
+    let mut union: Option<(f64, f64)> = None;
+    if shared_x {
+        for panel in panels.iter() {
+            if let Some((lo, hi)) = independent_x_window(panel)? {
+                union = Some(union.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+            }
+        }
+    }
+    for panel in panels
+        .iter_mut()
+        .filter(|panel| has_deferred_host_axis_overlays(panel))
+    {
+        let range = if shared_x {
+            union
+        } else {
+            independent_x_window(panel)?
+        };
+        resolve_deferred_host_axis_overlays(panel, range.filter(|(lo, hi)| lo < hi), resources)?;
+    }
     Ok(())
 }
 
@@ -924,7 +985,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Drawing
     ) {
         prepare_plot_registration(panel, resources)?;
-        prepare_panel_axes(panel, false)?;
+        prepare_panel_axes(panel, false, resources)?;
         return Ok(());
     }
     let source_data = panel.data(resources)?;
@@ -932,7 +993,7 @@ pub(crate) fn prepare_single_plot_axes(
         let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, source_data)?;
         panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
         panel.family = Some(PreparedFamily::Scatter(marks));
-        prepare_panel_axes(panel, false)?;
+        prepare_panel_axes(panel, false, resources)?;
         return Ok(());
     }
     if matches!(
@@ -960,7 +1021,7 @@ pub(crate) fn prepare_single_plot_axes(
             [conditions, None],
         )?);
         panel.family = Some(PreparedFamily::Line { kind, marks });
-        prepare_panel_axes(panel, false)?;
+        prepare_panel_axes(panel, false, resources)?;
         return Ok(());
     }
     let axes = prepare(
@@ -1262,15 +1323,15 @@ pub(crate) fn prepare_registered(
                 )?)
             })
             .transpose()?;
+        let facet = crate::data::FacetAxisSources {
+            hues: hues.as_deref(),
+            groups: groups.as_deref(),
+            conditions: conditions.as_deref(),
+        };
         for panel in panels.iter_mut() {
             let source = panel.source;
             let prepared = panel.family.take();
             let data = panel.data(resources)?;
-            let facet = crate::data::FacetAxisSources {
-                hues: hues.as_deref(),
-                groups: groups.as_deref(),
-                conditions: conditions.as_deref(),
-            };
             let family = match source.kind() {
                 PlotKind::Table => {
                     return Err(crate::Error::Data("Table is not a scientific layer".into()))
@@ -1591,11 +1652,22 @@ pub(crate) fn prepare_registered(
                     continue;
                 }
             };
+            panel.family = Some(family);
+        }
+        prepare_host_curves(
+            panels,
+            !topology.shared_axis_members[0].is_empty(),
+            resources,
+        )?;
+        for panel in panels.iter_mut() {
+            if matches!(panel.source.kind(), PlotKind::Matrix | PlotKind::Marginal) {
+                continue;
+            }
             let axes = prepare(
-                source,
+                panel.source,
                 &panel.scope.id,
                 Some(facet),
-                Some(&family),
+                panel.family.as_ref(),
                 Some(ReferenceAxisConfig {
                     explicit_training: panel.scope.facet_shrink.is_some(),
                     members: panel.canvas_axes.each_ref().map(Option::as_ref),
@@ -1611,10 +1683,7 @@ pub(crate) fn prepare_registered(
                 }),
                 panel.axes.take(),
             )?;
-            panel.family = Some(family);
             panel.axes = Some(axes);
-        }
-        for panel in panels.iter_mut() {
             if panel.canvas_axes.iter().any(Option::is_some) {
                 let axes = panel.axes.as_mut().expect("prepared facet axes");
                 for (axis, member) in axes.sources_mut().iter_mut().zip(&mut panel.canvas_axes) {

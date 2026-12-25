@@ -4776,6 +4776,24 @@ fn build_closed_primary_child(
             };
             Ok((el, l))
         }
+        (
+            PlotInput::LineFunction(_) | PlotInput::LinePathFunction(_),
+            ElementRole::Line | ElementRole::Point,
+        ) => {
+            let l = observation_layer();
+            let el = if role == ElementRole::Line {
+                let mut el = Element::line();
+                if let Some(connection) = desc.line_connection_spec() {
+                    el = el
+                        .connection(connection.clone())
+                        .map_err(|error| error.to_string())?;
+                }
+                el
+            } else {
+                Element::point()
+            };
+            Ok((el, l))
+        }
         (PlotInput::Line { x, .. }, ElementRole::Band) => {
             let Some(crate::input::SuppliedIntervals::Single(band)) = p.line_band.as_ref() else {
                 return Err(

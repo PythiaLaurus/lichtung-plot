@@ -75,6 +75,9 @@ impl PlotDescription {
                 && self
                     .authored_layers()
                     .any(crate::elements::AuthoredLayer::owns_observations))
+            || self
+                .line_function_input()
+                .is_some_and(|input| input.domain.get_unit().is_some())
             || self.payload.axes.iter().any(|a| a.units.is_some())
             || (0..2).any(|side| self.supplied_positions_have_units(side))
             || self
@@ -138,6 +141,9 @@ impl PlotDescription {
             }
             if plot.custom_bar_axis(side) {
                 visit(plot.source_unit(side).or(host), "custom bar estimate")?;
+            }
+            if plot.is_function_curve() {
+                visit(plot.source_unit(side).or(host), "function curve")?;
             }
         }
         let primary = [AxisRef::X, AxisRef::Y];
@@ -583,6 +589,10 @@ impl PlotDescription {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "collects shared measurement training bounds across authored plots, secondary axes, and curve domains"
+    )]
     fn training_domain(
         plots: &[&Self],
         side: usize,
@@ -688,6 +698,32 @@ impl PlotDescription {
                 },
             )?;
             plot.train_interval_bands(side, key, host, source, relation, &mut domain)?;
+            if key.is_none() {
+                if let Some(input) = plot.line_function_input() {
+                    if plot.payload.axis_order.pair([0, 1])[side] == 0 {
+                        if let Some(from) = plot.source_unit(side).or(host) {
+                            match &input.domain {
+                                crate::stats::CurveDomain::Interval { start, end, .. }
+                                    if start.is_finite() && end.is_finite() =>
+                                {
+                                    include_extent(
+                                        &mut domain,
+                                        from,
+                                        source,
+                                        relation,
+                                        (start.min(*end), start.max(*end)),
+                                    )?;
+                                }
+                                crate::stats::CurveDomain::Nodes { values, .. } => {
+                                    let extent = plot.observation_extent(values, from, None)?;
+                                    include_extent(&mut domain, from, source, relation, extent)?;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
         }
         if domain.0 > domain.1 {
             domain = (0., 0.);
@@ -1548,6 +1584,8 @@ impl PlotInput {
             // The prepared producer maps its finished fields.
             Self::Stackplot(_)
             | Self::Drawing
+            | Self::LineFunction(_)
+            | Self::LinePathFunction(_)
             | Self::Stairs { .. }
             | Self::Marginal { .. }
             | Self::Histogram { .. }

@@ -241,7 +241,12 @@ impl PlotInput {
             P::BoxenplotSummary { summary, .. } => [None, Some(summary.measurement())],
             P::ViolinCurves { profiles, .. } => [None, Some(profiles.coordinate())],
             P::Raincloud { input } => [None, Some(input.measurement())],
-            P::Drawing | P::Matrix { .. } | P::Table(_) | P::Heatmap { .. } => [None, None],
+            P::Drawing
+            | P::Matrix { .. }
+            | P::Table(_)
+            | P::Heatmap { .. }
+            | P::LineFunction(_)
+            | P::LinePathFunction(_) => [None, None],
         }
     }
 }
@@ -357,6 +362,15 @@ impl PlotDescription {
                 }
             })
             .or_else(|| self.input_measurement(side)?.get_unit())
+            .or_else(|| {
+                let logical = self.payload.axis_order.pair([0, 1])[side];
+                if logical == 0 {
+                    self.line_function_input()
+                        .and_then(|input| input.domain.get_unit())
+                } else {
+                    None
+                }
+            })
             .or_else(|| {
                 if self.distribution_height_side() == Some(side) {
                     self.histogram_geometry_input()
@@ -483,6 +497,26 @@ impl PlotDescription {
         } else {
             self.input_measurement(side)
         };
+        if let (Some(declared), Some(domain_unit)) = (
+            self.declared_input_unit(side),
+            (self.payload.axis_order.pair([0, 1])[side] == 0)
+                .then(|| {
+                    self.line_function_input()
+                        .and_then(|input| input.domain.get_unit())
+                })
+                .flatten(),
+        ) {
+            if !domain_unit.accepts_declaration(declared) {
+                return Err(Error::Data(
+                    format!(
+                        "{axis} source unit {} conflicts with curve domain unit {}; use {axis}_target_unit to convert",
+                        declared.expression(),
+                        domain_unit.expression()
+                    )
+                    .into(),
+                ));
+            }
+        }
         if let (Some(declared), Some(column)) = (
             self.input_unit(side),
             column.and_then(NumericValues::get_unit),

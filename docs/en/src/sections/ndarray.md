@@ -57,6 +57,7 @@ one another, while `.labels(...)` replaces the complete label policy.
 | `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | Pair coordinates by column for paths or by cell for points. Add `_from_data` to select columns from a table. |
 | `Histogram::sample_sets(s)` / `Boxplot::sample_sets(s)` / `Violin::sample_sets(s)` | Each `(key, values)` vector keeps its own length. Use `sample_sets_from_data` for a separate source per key. |
 | `LinePath::series(paths)` / `LinePath::series_from_data([("A", a.view(), 0, 1)])` | Each keyed path keeps its own coordinates and row order. |
+| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(a.view(), 0, f)` / `LinePath::function((0., TAU), g)` | Evaluate univariate or 2D parametric curves on intervals or ndarray evaluation nodes and forward `.sampling(...)`, `.periodic(...)`, and `.sample_result()`. |
 | `Line::indexed(v.view())` with a vector, or `Line::indexed_from_data(a.view(), 1)` | Pair each sample with its row position. Selecting `[1]` keeps the column identity as group and hue. |
 | `Line::indexed(view2)` and equivalent Scatter methods | Use zero-based row positions as x; source-bound forms select indices or `..`. |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | Bind `n + 1` monotonic edges and `n` heights (or explicit `0..=n` indexed edges); `from_data` / `indexed_from_data` retain a source table for `.baseline(...)`. |

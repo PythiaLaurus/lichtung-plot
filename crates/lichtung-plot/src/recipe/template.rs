@@ -75,7 +75,7 @@ fn binding(text: &mut String, name: &str, prefix: &str) {
 }
 
 fn bindings(text: &mut String, mode: Mode) {
-    if mode.grouped {
+    if mode.grouped && mode.name != "function" {
         binding(text, "data", "");
     }
     // A grouped input can also require an independently keyed table.
@@ -145,8 +145,16 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
     } else {
         writeln!(text, "\n[{input}]").expect("write to String");
     }
-    if mode.grouped {
+    if mode.grouped && mode.name != "function" {
         text.push_str("binding = \"data\"\n");
+    }
+    if mode.name == "function" {
+        text.push_str("# To sample a column instead, replace the interval with nodes = { binding = \"data\", key = \"t\" } and declare [bindings.data].\n");
+        if kind == PlotKind::Line {
+            text.push_str("domain = [-1.0, 1.0]\n");
+        } else {
+            text.push_str("parameter = [0.0, 6.283185307179586]\nperiodic = true\n");
+        }
     }
     if kind == PlotKind::Table {
         match mode.name {
@@ -327,7 +335,7 @@ mod tests {
                 assert!(template.contains('#'));
                 std::fs::write(&path, template).unwrap();
                 let recipe = Recipe::read(&path).unwrap();
-                if mode.fields.is_empty() && !mode.grouped {
+                if mode.name == "function" || (mode.fields.is_empty() && !mode.grouped) {
                     assert!(recipe.bindings().is_empty(), "{name} {}", mode.name);
                     recipe.check().unwrap();
                 } else {

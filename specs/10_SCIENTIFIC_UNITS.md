@@ -467,3 +467,19 @@ quantities (numeric delta units or exact `DurationValues`). For each lane `i`,
 unit, endpoints `[center_i - length_i / 2, center_i + length_i / 2]` are
 computed in that source unit first, and only the resulting endpoints convert to
 the lane axis display unit.
+
+## Function curve source-quantity evaluation and display units
+
+Univariate function lines (`Plot::line_function`) and 2D parametric curves
+(`Plot::line_path_function`) always evaluate in source quantity units before
+converting sampled coordinates to effective display target units. A univariate
+interval constructed with `CurveDomain::quantities` or `.with_unit(...)` (or
+measured explicit `nodes`) supplies the x-axis source unit and participates in
+`UnitTarget::Automatic` training without pre-converting the evaluation domain;
+`SampleResult` preserves the source units on `parameters`, `x`, and `y`, while
+rendering converts to `x_target_unit` / `y_target_unit`. Overlaid
+`CurveDomain::HostAxis` windows convert back from the host display unit to the
+curve's source unit before evaluation. For `LinePath`, `parameter_unit` stays
+independent of the spatial `x` and `y` display axes.
+When rebinding a measured evaluation grid, convert compatible replacement
+nodes to the captured parameter unit before applying native coefficients.

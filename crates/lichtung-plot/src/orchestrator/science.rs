@@ -139,7 +139,7 @@ pub(crate) fn collect(
     Ok(results.into())
 }
 
-const fn family_produces_result(family: &super::registration::PreparedFamily) -> bool {
+fn family_produces_result(family: &super::registration::PreparedFamily) -> bool {
     use super::registration::PreparedFamily;
     matches!(
         family,
@@ -155,7 +155,7 @@ const fn family_produces_result(family: &super::registration::PreparedFamily) ->
             | PreparedFamily::Waterfall(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
-    )
+    ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
 }
 
 #[expect(
@@ -320,6 +320,17 @@ pub(crate) fn collect_family_results(
             let value = marks.scientific_result(registered.source, layer)?;
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
         }
+        PreparedFamily::Line { marks, .. } => {
+            if let Some(sample) = marks.sample_result() {
+                let bound = sample.bind_owner(layer)?;
+                push_result(
+                    results,
+                    layer.clone(),
+                    None,
+                    ScientificResult::Sample(bound),
+                )?;
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -471,6 +482,56 @@ macro_rules! stat_result_api {
     };
 }
 pub(crate) use stat_result_api;
+
+macro_rules! sample_result_api {
+    ($kind:ident) => {
+        impl crate::Plot<crate::kind::$kind> {
+            /// Sample the declared function curve without fonts, layout, or a scene.
+            ///
+            /// Each call performs an independent sampling pass in source quantity space.
+            pub fn sample_result(&self) -> crate::Result<crate::stats::SampleResult> {
+                self.sample_result_with_operation(&crate::operation::OperationOptions::default())
+            }
+
+            /// Sample the declared function curve with explicit per-call resource options.
+            pub fn sample_result_with_operation(
+                &self,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.sample_result_in_with_operation(&crate::layout::PanelPath::root(), options)
+            }
+
+            /// Sample the declared function curve in the selected panel.
+            pub fn sample_result_in(
+                &self,
+                panel: &crate::layout::PanelPath,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.sample_result_in_with_operation(
+                    panel,
+                    &crate::operation::OperationOptions::default(),
+                )
+            }
+
+            /// Sample the selected panel with explicit per-call resource and cancellation options.
+            pub fn sample_result_in_with_operation(
+                &self,
+                panel: &crate::layout::PanelPath,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                crate::orchestrator::science::with_scope(
+                    self.description(),
+                    panel,
+                    options,
+                    |source, _data, layer| {
+                        crate::plots::line::sample_curve(source, None, Some(layer))
+                    },
+                )
+            }
+        }
+    };
+}
+sample_result_api!(Line);
+sample_result_api!(LinePath);
 
 impl crate::Plot<crate::kind::Drawing> {
     /// Compute the drawing's single unambiguous statistical result without

@@ -7,6 +7,13 @@ pub(crate) use axis::select as select_axis;
 mod bins;
 pub(crate) mod cell;
 pub use bins::{HistogramEdgesFunction, HistogramWidthFunction};
+pub(crate) mod curve;
+pub use curve::{
+    CurveDomain, CurveSampling, Function, IntoFunction, IntoParametricFunction, Parametric2DOutput,
+    ParametricFunction, ParametricFunctionHandle, SampleResult, SampleSegment, SampleValue,
+    ScalarFunctionHandle, ScalarOutput, TrigParameters, DEFAULT_ADAPTIVE_INITIAL_SEGMENTS,
+    DEFAULT_ADAPTIVE_MAX_DEPTH, DEFAULT_ADAPTIVE_MAX_EVALS, DEFAULT_CURVE_SAMPLES,
+};
 /// KDE, quantiles, and other distribution primitives.
 pub mod distribution;
 mod field;

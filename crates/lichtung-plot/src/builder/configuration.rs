@@ -3734,6 +3734,66 @@ impl Plot<crate::kind::Line> {
     pub fn get_connection(&self) -> Option<&crate::plots::ConnectionTemplate> {
         self.description.line_connection_spec()
     }
+
+    /// Configure the curve sampling policy for a function-backed line (`§19`).
+    ///
+    /// Does not invoke the function. Calling this on a supplied `(x, y)` line
+    /// is rejected during preparation.
+    #[must_use]
+    pub fn sampling(mut self, sampling: crate::stats::CurveSampling) -> Self {
+        if let PlotInput::LineFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.sampling = sampling;
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("sampling");
+        }
+        self
+    }
+
+    /// Replace the evaluation domain or explicit nodes for a function-backed line.
+    ///
+    /// Does not invoke the function or mutate any previously frozen output.
+    #[must_use]
+    pub fn domain(mut self, domain: impl Into<crate::stats::CurveDomain>) -> Self {
+        let domain = domain.into();
+        if let PlotInput::LineFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.domain = domain;
+            self.description
+                .renew_role(crate::data::DataRole::EvaluationGrid);
+            self.description
+                .renew_domain(crate::data::DomainSlot::EvaluationGrid);
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("domain");
+        }
+        self
+    }
+
+    /// Read the declared curve domain without evaluating the function.
+    #[must_use]
+    pub fn get_domain(&self) -> Option<&crate::stats::CurveDomain> {
+        self.description
+            .line_function_input()
+            .map(|input| &input.domain)
+    }
+
+    /// Read the declared curve sampling policy without evaluating the function.
+    #[must_use]
+    pub fn get_sampling(&self) -> Option<&crate::stats::CurveSampling> {
+        self.description
+            .line_function_input()
+            .map(|input| &input.sampling)
+    }
+
+    /// Read the declared univariate function without evaluating it.
+    #[must_use]
+    pub fn get_function(&self) -> Option<&crate::stats::Function> {
+        self.description
+            .line_function_input()
+            .map(|input| &input.function)
+    }
 }
 
 impl Plot<crate::kind::Step> {
@@ -4051,6 +4111,100 @@ impl Plot<crate::kind::LinePath> {
             self.description.prune_group_overrides(previous.as_deref());
         }
         self
+    }
+
+    /// Configure the curve sampling policy for a parametric function path (`§19`).
+    ///
+    /// Does not invoke the function. Calling this on a supplied coordinate path
+    /// is rejected during preparation.
+    #[must_use]
+    pub fn sampling(mut self, sampling: crate::stats::CurveSampling) -> Self {
+        if let PlotInput::LinePathFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.sampling = sampling;
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("sampling");
+        }
+        self
+    }
+
+    /// Replace the parameter interval or explicit parameter nodes for a parametric curve.
+    #[must_use]
+    pub fn parameter(mut self, domain: impl Into<crate::stats::CurveDomain>) -> Self {
+        let domain = domain.into();
+        if let PlotInput::LinePathFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.domain = domain;
+            self.description
+                .renew_role(crate::data::DataRole::EvaluationGrid);
+            self.description
+                .renew_domain(crate::data::DomainSlot::EvaluationGrid);
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("parameter");
+        }
+        self
+    }
+
+    /// Enable or disable periodic half-open sampling and seam closure on a parametric curve.
+    #[must_use]
+    pub fn periodic(mut self, enabled: bool) -> Self {
+        if let PlotInput::LinePathFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.domain = input.domain.clone().periodic(enabled);
+        } else {
+            self.description.payload_mut().invalid_function_option = Some("periodic");
+        }
+        self
+    }
+
+    /// Declare the physical unit of the parameter `t` in source space.
+    pub fn parameter_unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        let unit = unit.into_unit()?;
+        if let PlotInput::LinePathFunction(input) =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            input.domain = input.domain.clone().with_unit(unit)?;
+            Ok(self)
+        } else {
+            Err(crate::Error::Data(
+                "line_path: parameter_unit applies only to parametric function curves".into(),
+            ))
+        }
+    }
+
+    /// Read the declared parameter domain without evaluating the function.
+    #[must_use]
+    pub fn get_domain(&self) -> Option<&crate::stats::CurveDomain> {
+        self.description
+            .line_path_function_input()
+            .map(|input| &input.domain)
+    }
+
+    /// Read the declared curve sampling policy without evaluating the function.
+    #[must_use]
+    pub fn get_sampling(&self) -> Option<&crate::stats::CurveSampling> {
+        self.description
+            .line_path_function_input()
+            .map(|input| &input.sampling)
+    }
+
+    /// Read the declared 2D parametric function without evaluating it.
+    #[must_use]
+    pub fn get_function(&self) -> Option<&crate::stats::ParametricFunction> {
+        self.description
+            .line_path_function_input()
+            .map(|input| &input.function)
+    }
+
+    /// Whether periodic half-open sampling and seam closure is enabled.
+    #[must_use]
+    pub fn get_periodic(&self) -> Option<bool> {
+        self.description
+            .line_path_function_input()
+            .map(|input| input.domain.is_periodic())
     }
 }
 

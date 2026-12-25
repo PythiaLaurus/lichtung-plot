@@ -2506,6 +2506,117 @@ stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Boxenplot, crate::plots::LetterValues);
 stat_result!(Violin, crate::plots::DensityProfiles);
 
+macro_rules! sample_result {
+    ($kind:ident) => {
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Sample the declared function curve without rendering.
+            pub fn sample_result(&self) -> crate::Result<crate::stats::SampleResult> {
+                self.plot.sample_result()
+            }
+            /// Sample the declared function curve with native operation options.
+            pub fn sample_result_with_operation(
+                &self,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.plot.sample_result_with_operation(options)
+            }
+            /// Sample the declared function curve in the selected panel.
+            pub fn sample_result_in(
+                &self,
+                panel: &crate::layout::PanelPath,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.plot.sample_result_in(panel)
+            }
+            /// Sample the selected panel with explicit operation options.
+            pub fn sample_result_in_with_operation(
+                &self,
+                panel: &crate::layout::PanelPath,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.plot.sample_result_in_with_operation(panel, options)
+            }
+        }
+    };
+}
+sample_result!(Line);
+sample_result!(LinePath);
+
+impl PlotAdapter<'_, kind::Line> {
+    /// Configure the curve sampling policy for a function-backed line.
+    #[must_use]
+    pub fn sampling(mut self, sampling: crate::stats::CurveSampling) -> Self {
+        self.plot = self.plot.sampling(sampling);
+        self
+    }
+    /// Replace the evaluation domain or explicit nodes for a function-backed line.
+    #[must_use]
+    pub fn domain(mut self, domain: impl Into<crate::stats::CurveDomain>) -> Self {
+        self.plot = self.plot.domain(domain);
+        self
+    }
+    /// Read the declared curve domain without evaluating the function.
+    #[must_use]
+    pub fn get_domain(&self) -> Option<&crate::stats::CurveDomain> {
+        self.plot.get_domain()
+    }
+    /// Read the declared curve sampling policy without evaluating the function.
+    #[must_use]
+    pub fn get_sampling(&self) -> Option<&crate::stats::CurveSampling> {
+        self.plot.get_sampling()
+    }
+    /// Read the declared univariate function without evaluating it.
+    #[must_use]
+    pub fn get_function(&self) -> Option<&crate::stats::Function> {
+        self.plot.get_function()
+    }
+}
+
+impl PlotAdapter<'_, kind::LinePath> {
+    /// Configure the curve sampling policy for a parametric function path.
+    #[must_use]
+    pub fn sampling(mut self, sampling: crate::stats::CurveSampling) -> Self {
+        self.plot = self.plot.sampling(sampling);
+        self
+    }
+    /// Replace the parameter interval or explicit parameter nodes.
+    #[must_use]
+    pub fn parameter(mut self, domain: impl Into<crate::stats::CurveDomain>) -> Self {
+        self.plot = self.plot.parameter(domain);
+        self
+    }
+    /// Enable or disable periodic half-open sampling and seam closure.
+    #[must_use]
+    pub fn periodic(mut self, enabled: bool) -> Self {
+        self.plot = self.plot.periodic(enabled);
+        self
+    }
+    /// Declare the physical unit of the parameter `t` in source space.
+    pub fn parameter_unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        self.plot = self.plot.parameter_unit(unit)?;
+        Ok(self)
+    }
+    /// Read the declared parameter domain without evaluating the function.
+    #[must_use]
+    pub fn get_domain(&self) -> Option<&crate::stats::CurveDomain> {
+        self.plot.get_domain()
+    }
+    /// Read the declared curve sampling policy without evaluating the function.
+    #[must_use]
+    pub fn get_sampling(&self) -> Option<&crate::stats::CurveSampling> {
+        self.plot.get_sampling()
+    }
+    /// Read the declared 2D parametric function without evaluating it.
+    #[must_use]
+    pub fn get_function(&self) -> Option<&crate::stats::ParametricFunction> {
+        self.plot.get_function()
+    }
+    /// Whether periodic half-open sampling and seam closure is enabled.
+    #[must_use]
+    pub fn get_periodic(&self) -> Option<bool> {
+        self.plot.get_periodic()
+    }
+}
+
 impl PlotAdapter<'_, kind::Boxplot> {
     /// Select the sample quartile estimation algorithm.
     #[must_use]

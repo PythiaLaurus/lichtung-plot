@@ -26,6 +26,8 @@ pub(super) enum ElementCallback {
     Build(core::elements::CustomElementCallback),
     Forward(core::scales::CustomNormalization),
     Inverse(core::scales::CustomNormalization),
+    ScalarFunction(core::stats::ScalarFunctionHandle),
+    ParametricFunction(core::stats::ParametricFunctionHandle),
 }
 
 // Kernel configurations contain floating-point data. Identify the allocation

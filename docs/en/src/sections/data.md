@@ -1186,6 +1186,70 @@ let bump = pl::Line::from_data(&frame, "year", "rank")?
 bump.render()?;
 ```
 
+### Univariate function lines and 2D parametric curves
+
+`line` and `line_path` also accept direct mathematical functions as a mutually
+exclusive alternative to coordinate columns. Construction never calls the
+function; `sample_result()` performs one fresh evaluation, `render_with_results()`
+evaluates once and shares the `SampleResult` across both `output` and `results`,
+and replaying a frozen `Output` invokes the function zero times.
+
+```python
+import math
+from lichtung_plot import line, line_path
+from lichtung_plot.stats import CurveSampling, Function
+
+parabola = line(function=lambda x: x * x, domain=(0.0, 2.0), samples=3)
+sample = parabola.sample_result()
+assert list(sample.x) == [0.0, 1.0, 2.0]
+assert list(sample.y) == [0.0, 1.0, 4.0]
+
+circle = line_path(
+    function=Function.parametric(Function.cos(), Function.sin()),
+    parameter=(0.0, math.tau),
+    periodic=True,
+    sampling=CurveSampling.fixed(4),
+)
+```
+
+In Rust, `Plot::line_function` and `Plot::line_path_function` use the same
+`CurveDomain`, `CurveSampling`, `Function`, `ParametricFunction`, and
+`SampleResult` types under `stats`:
+
+```rust
+use std::f64::consts::TAU;
+use lichtung_plot::{Plot, stats::{CurveSampling, Function, ParametricFunction}};
+
+let parabola = Plot::line_function((0.0, 2.0), |x: f64| x * x)
+    .sampling(CurveSampling::fixed(3)?);
+let sample = parabola.sample_result()?;
+
+let circle = Plot::line_path_function(
+    (0.0, TAU),
+    ParametricFunction::components(Function::cos(), Function::sin()),
+)
+.periodic(true)
+.sampling(CurveSampling::fixed(4)?);
+```
+
+Adaptive sampling tests 1/4, 1/2, and 3/4 probes against each chord while
+reusing shared endpoints and interior probes; returning `None` creates an
+explicit curve break without bridging, whereas non-finite outputs fail as
+`InvalidValue`. Evaluation runs in source quantity units before display-unit
+conversion, and `domain="host_axis"` (`CurveDomain::host_axis()`) adopts an
+overlaid host's independent x-axis window. Fixed x axes share the window across
+facets; free x axes sample each panel's own window.
+
+`parameter(...)` replaces the full domain, including its unit and periodicity.
+To reverse the circle, use `circle.parameter((math.tau, 0.0)).periodic()` in
+Python or `circle.parameter((TAU, 0.0)).periodic(true)` in Rust. This evaluates
+four distinct nodes and closes the seam without sampling both ends.
+
+Portable recipes serialize native
+`Function` declarations and composed parametric curves without data bindings
+(or rebind explicit `nodes`), and reject arbitrary closures naming the
+offending `function` field.
+
 ### Compare bin counts and density
 
 The first bin has one record and the second has three. Their masses are

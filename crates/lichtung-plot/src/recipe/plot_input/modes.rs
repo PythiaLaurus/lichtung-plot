@@ -978,6 +978,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
             group("indexed_vector", INDEXED_VECTOR),
+            group("function", super::function::LINE_FUNCTION_FIELDS),
         ],
         K::Step => vec![group("xy", STEP)],
         K::Stairs => vec![
@@ -995,6 +996,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("xy", LINE_PATH),
             group("series", PATH_SERIES),
             group("columns", PATH_COLUMNS),
+            group("function", super::function::LINE_PATH_FUNCTION_FIELDS),
         ],
         K::Stem => vec![group("records", STEM_RECORDS)],
         K::Rugplot => vec![group("values", RUGPLOT_VALUES)],
@@ -1056,6 +1058,9 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         } else {
             grammar::record(ctx,mode.fields)
         };
+        if mode.name == "function" {
+            shape = super::function::domain_schema(shape, kind);
+        }
         if shape["properties"].get("lower").is_some() && shape["properties"].get("upper").is_some(){
             shape=grammar::dependent_pair(shape,"lower","upper");
         }

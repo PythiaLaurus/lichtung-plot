@@ -426,6 +426,16 @@ A clone retains its own declarations and child snapshots.
   versioned JSON Schema and commented task templates. A CompositionPlan retains
   independently ordered placement steps while its editable native base remains
   an ordinary figure.
+- Univariate function lines (`Plot::line_function`) and 2D parametric curves
+  (`Plot::line_path_function`) extend `PlotKind::Line` and `PlotKind::LinePath`
+  without introducing a new `PlotKind`. Construction never evaluates callbacks;
+  each scientific preparation evaluates once under the active operation and
+  shares its `SampleResult` across `render_with_results()`, while frozen `Output`
+  replay performs zero evaluations. Sampled vertices are not observation records
+  and never fabricate `SourceRows`. Portable recipes serialize native
+  mathematical `Function` declarations and composed parametric curves with zero
+  data bindings (or rebind explicit `nodes`), and explicitly reject arbitrary
+  closures naming the offending `function` field.
 
 ## Validation And Failure
 

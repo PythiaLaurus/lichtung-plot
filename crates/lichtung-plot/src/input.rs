@@ -548,6 +548,22 @@ impl SuppliedIntervals {
     }
 }
 
+/// Owned declaration for a univariate function line (`PlotKind::Line`).
+#[derive(Debug, Clone)]
+pub(crate) struct LineFunctionInput {
+    pub(crate) function: crate::stats::Function,
+    pub(crate) domain: crate::stats::CurveDomain,
+    pub(crate) sampling: crate::stats::CurveSampling,
+}
+
+/// Owned declaration for a 2D parametric curve (`PlotKind::LinePath`).
+#[derive(Debug, Clone)]
+pub(crate) struct LinePathFunctionInput {
+    pub(crate) function: crate::stats::ParametricFunction,
+    pub(crate) domain: crate::stats::CurveDomain,
+    pub(crate) sampling: crate::stats::CurveSampling,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum PlotInput {
     Scatter {
@@ -587,6 +603,7 @@ pub(crate) enum PlotInput {
         x: AxisValues,
         y: AxisValues,
     },
+    LineFunction(Box<LineFunctionInput>),
     Step {
         x: AxisValues,
         y: NumericValues,
@@ -614,6 +631,7 @@ pub(crate) enum PlotInput {
         y: AxisValues,
         group: Option<CategoryValues>,
     },
+    LinePathFunction(Box<LinePathFunctionInput>),
     Stem {
         position: AxisValues,
         value: NumericValues,
@@ -910,9 +928,16 @@ impl PlotInput {
             Self::ViolinCurves { profiles, .. } => profiles.groups().len(),
             Self::BoxplotSummary { summary, .. } => summary.groups().len(),
             Self::BoxenplotSummary { summary, .. } => summary.get_centers().len(),
-            Self::Drawing => 0,
+            Self::Drawing | Self::LineFunction(_) | Self::LinePathFunction(_) => 0,
             Self::Table(table) => table.shape.0,
         }
+    }
+
+    pub(crate) fn rug_axis(&self, axis: usize) -> Option<&AxisValues> {
+        let Self::Rugplot { values, side } = self else {
+            return None;
+        };
+        (crate::plots::rugplot::value_axis_index(*side) == axis).then_some(values)
     }
 
     pub(crate) fn x_name(&self) -> Option<&str> {
@@ -948,12 +973,7 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => position.raw_name(),
                 crate::coordinates::Orientation::Horizontal => value.raw_name(),
             }),
-            Self::Rugplot { values, side } => match side {
-                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => {
-                    Some(values.raw_name())
-                }
-                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => None,
-            },
+            Self::Rugplot { .. } => self.rug_axis(0).map(AxisValues::raw_name),
             Self::Strip {
                 category,
                 value,
@@ -1011,6 +1031,12 @@ impl PlotInput {
                 .samples_input()
                 .map(|(category, _)| category.values().raw_name()),
             Self::Beeswarm { value, .. } => Some(value.raw_name()),
+            Self::LineFunction(input) => input
+                .domain
+                .get_nodes()
+                .map(NumericValues::raw_name)
+                .or(Some("x")),
+            Self::LinePathFunction(_) => Some("x"),
             Self::Matrix { .. } | Self::Drawing | Self::Table(_) => None,
         }
     }
@@ -1033,12 +1059,7 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => value.raw_name(),
                 crate::coordinates::Orientation::Horizontal => position.raw_name(),
             }),
-            Self::Rugplot { values, side } => match side {
-                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => {
-                    Some(values.raw_name())
-                }
-                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => None,
-            },
+            Self::Rugplot { .. } => self.rug_axis(1).map(AxisValues::raw_name),
             Self::Strip {
                 category,
                 value,
@@ -1085,6 +1106,7 @@ impl PlotInput {
             Self::Raincloud { input } => input.samples_input().map(|(_, values)| values.raw_name()),
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => Some(input.value_name()),
             Self::Heatmap { y, .. } => Some(y.name()),
+            Self::LineFunction(_) | Self::LinePathFunction(_) => Some("y"),
             Self::Histogram { .. }
             | Self::Density { .. }
             | Self::Ecdf { .. }

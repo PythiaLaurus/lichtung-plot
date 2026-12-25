@@ -1034,6 +1034,13 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
             },
         )?
         .into_any()),
+        ScientificResult::Sample(native) => Ok(Py::new(
+            py,
+            super::curve::PySampleResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
         _ => Err(PyTypeError::new_err("unsupported scientific result")),
     }
 }

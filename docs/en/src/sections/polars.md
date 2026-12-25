@@ -79,6 +79,7 @@ current row positions rather than guessing original IDs.
 | `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | Pair coordinates by column for paths or by cell for points. Add `_from_data` to select columns from a table. |
 | `Histogram::sample_sets(s)` / `Boxplot::sample_sets(s)` / `Violin::sample_sets(s)` | Each `(key, values)` vector keeps its own length. Use `sample_sets_from_data` for a separate source per key. |
 | `LinePath::series(paths)` / `LinePath::series_from_data([("A", &a, "time", "value")])` | Each keyed path keeps its own coordinates and row order. |
+| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(&frame, "t", f)` / `LinePath::function((0., TAU), g)` | Evaluate univariate or 2D parametric curves on intervals or Polars Series/DataFrame evaluation nodes and forward `.sampling(...)`, `.periodic(...)`, and `.sample_result()`. |
 | `Line::indexed(&series)` or `Line::indexed_from_data(&frame, "a")` | Use zero-based row positions for one response. Selecting `["a"]` keeps the column identity as group and hue. |
 | `Line::indexed_from_data(&frame, ["a", "b"])`, with equivalent Scatter methods | Use row positions as x. `indexed_numeric_from_data` discovers supported numeric columns in schema order. |
 | `Stairs::from_data(&frame, &edges, "h")?.baseline("b")?.fill(true)` / `Stairs::indexed_from_data(&frame, "h")` | Bind `n + 1` monotonic edges (or explicit `0..=n` indexed edges) and `n` DataFrame heights with optional shared `.baseline(...)`. |

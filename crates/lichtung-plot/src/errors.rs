@@ -139,6 +139,8 @@ pub enum BudgetResource {
     RasterDimension,
     /// Dash count estimated for a native raster stroke.
     RasterDashes,
+    /// Function evaluations performed while sampling a curve or field.
+    FunctionEvaluations,
 }
 
 /// Known reason that an iterative process did not finish.

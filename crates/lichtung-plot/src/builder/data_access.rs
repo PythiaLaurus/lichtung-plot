@@ -1905,6 +1905,16 @@ impl<'a> RoleInventory<'a> {
                     }
                 }
             },
+            PlotInput::LineFunction(input) => {
+                if let Some(nodes) = input.domain.get_nodes() {
+                    self.density_grid(&crate::data::EvaluationGrid::points(nodes.clone()));
+                }
+            }
+            PlotInput::LinePathFunction(input) => {
+                if let Some(nodes) = input.domain.get_nodes() {
+                    self.density_grid(&crate::data::EvaluationGrid::points(nodes.clone()));
+                }
+            }
             PlotInput::Drawing | PlotInput::Table(_) => {}
         }
     }

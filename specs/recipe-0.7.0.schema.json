@@ -9175,6 +9175,94 @@
         "reverse"
       ]
     },
+    "CurveSampling": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "max_evals": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "mode": {
+              "const": "fixed"
+            },
+            "samples": {
+              "maximum": 1000000,
+              "minimum": 2,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "atol": {
+              "anyOf": [
+                {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                }
+              ]
+            },
+            "initial_segments": {
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_depth": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "max_evals": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "mode": {
+              "const": "adaptive"
+            },
+            "rtol": {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "second_derivative_bound": {
+              "anyOf": [
+                {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "DataAreaCorner": {
       "enum": [
         "top_left",
@@ -48264,6 +48352,92 @@
                         "indexed_vector"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "function": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "oneOf": [
+                                {
+                                  "required": [
+                                    "domain"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "nodes"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "dependentRequired": {
+                                "binding": [
+                                  "nodes"
+                                ],
+                                "domain_unit": [
+                                  "domain"
+                                ]
+                              },
+                              "if": {
+                                "required": [
+                                  "domain_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "domain": {
+                                    "type": "array"
+                                  }
+                                }
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "domain": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  "maxItems": 2,
+                                  "minItems": 2,
+                                  "type": "array"
+                                },
+                                {
+                                  "const": "host_axis"
+                                }
+                              ]
+                            },
+                            "domain_unit": {
+                              "$ref": "#/$defs/ScientificUnit"
+                            },
+                            "function": {
+                              "$ref": "#/$defs/PortableFunction"
+                            },
+                            "nodes": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "sampling": {
+                              "$ref": "#/$defs/CurveSampling"
+                            }
+                          },
+                          "required": [
+                            "function"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "function"
+                      ],
+                      "type": "object"
                     }
                   ]
                 },
@@ -54826,6 +55000,92 @@
                       },
                       "required": [
                         "columns"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "function": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "oneOf": [
+                                {
+                                  "required": [
+                                    "parameter"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "nodes"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "dependentRequired": {
+                                "binding": [
+                                  "nodes"
+                                ],
+                                "parameter_unit": [
+                                  "parameter"
+                                ]
+                              },
+                              "if": {
+                                "required": [
+                                  "parameter_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "parameter": {
+                                    "type": "array"
+                                  }
+                                }
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "nodes": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "parameter": {
+                              "items": {
+                                "$ref": "#/$defs/f64"
+                              },
+                              "maxItems": 2,
+                              "minItems": 2,
+                              "type": "array"
+                            },
+                            "parameter_unit": {
+                              "$ref": "#/$defs/ScientificUnit"
+                            },
+                            "periodic": {
+                              "$ref": "#/$defs/bool"
+                            },
+                            "sampling": {
+                              "$ref": "#/$defs/CurveSampling"
+                            },
+                            "x": {
+                              "$ref": "#/$defs/PortableFunction"
+                            },
+                            "y": {
+                              "$ref": "#/$defs/PortableFunction"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "function"
                       ],
                       "type": "object"
                     }
@@ -104909,6 +105169,123 @@
           },
           "required": [
             "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PortableFunction": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "coefficients": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "polynomial"
+            }
+          },
+          "required": [
+            "kind",
+            "coefficients"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "coefficients": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "degree": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "bspline"
+            },
+            "knots": {
+              "allOf": [
+                {
+                  "minItems": 2
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "knots",
+            "coefficients",
+            "degree"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "amplitude": {
+              "$ref": "#/$defs/f64"
+            },
+            "frequency": {
+              "$ref": "#/$defs/f64"
+            },
+            "kind": {
+              "const": "sin"
+            },
+            "offset": {
+              "$ref": "#/$defs/f64"
+            },
+            "phase": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "amplitude": {
+              "$ref": "#/$defs/f64"
+            },
+            "frequency": {
+              "$ref": "#/$defs/f64"
+            },
+            "kind": {
+              "const": "cos"
+            },
+            "offset": {
+              "$ref": "#/$defs/f64"
+            },
+            "phase": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         }

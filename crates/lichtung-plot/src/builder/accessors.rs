@@ -1066,11 +1066,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn x_col(&self) -> Option<&'static str> {
-        self.payload.input.x_name().map(|_| X)
+        (!self.is_function_curve() && self.payload.input.x_name().is_some()).then_some(X)
     }
 
     pub(crate) fn y_col(&self) -> Option<&'static str> {
-        self.payload.input.y_name().map(|_| Y)
+        (!self.is_function_curve() && self.payload.input.y_name().is_some()).then_some(Y)
     }
 
     pub(crate) fn hue_col(&self) -> Option<&'static str> {
@@ -1390,12 +1390,7 @@ impl PlotDescription {
                 crate::coordinates::Orientation::Vertical => Self::axis_column(position),
                 crate::coordinates::Orientation::Horizontal => Some(DataColumn::Numeric(value)),
             },
-            PlotInput::Rugplot { values, side } => match side {
-                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => {
-                    Self::axis_column(values)
-                }
-                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => None,
-            },
+            input @ PlotInput::Rugplot { .. } => Self::axis_column(input.rug_axis(0)?),
             input @ PlotInput::Strip { .. } => Some(self.strip_columns(input).ok()?[0]),
             PlotInput::Eventplot { .. } => self.event_time_column(0),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
@@ -1463,7 +1458,11 @@ impl PlotDescription {
                 .and_then(|(category, _)| category.groups(self.payload.native_scale).ok())
                 .map(DataColumn::Category),
             PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
-            PlotInput::Drawing | PlotInput::Table(_) | PlotInput::Matrix { .. } => None,
+            PlotInput::Drawing
+            | PlotInput::Table(_)
+            | PlotInput::Matrix { .. }
+            | PlotInput::LineFunction(_)
+            | PlotInput::LinePathFunction(_) => None,
         }
     }
 
@@ -1489,12 +1488,7 @@ impl PlotDescription {
                 crate::coordinates::Orientation::Vertical => Some(DataColumn::Numeric(value)),
                 crate::coordinates::Orientation::Horizontal => Self::axis_column(position),
             },
-            PlotInput::Rugplot { values, side } => match side {
-                crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => {
-                    Self::axis_column(values)
-                }
-                crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => None,
-            },
+            input @ PlotInput::Rugplot { .. } => Self::axis_column(input.rug_axis(1)?),
             input @ PlotInput::Strip { .. } => Some(self.strip_columns(input).ok()?[1]),
             PlotInput::Eventplot { .. } => self.event_time_column(1),
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
@@ -1549,7 +1543,9 @@ impl PlotDescription {
             | PlotInput::Density { .. }
             | PlotInput::Ecdf { .. }
             | PlotInput::Qq { .. }
-            | PlotInput::Matrix { .. } => None,
+            | PlotInput::Matrix { .. }
+            | PlotInput::LineFunction(_)
+            | PlotInput::LinePathFunction(_) => None,
         }
     }
 
@@ -1887,6 +1883,8 @@ impl PlotDescription {
             PlotInput::BoxplotSummary { .. }
             | PlotInput::BoxenplotSummary { .. }
             | PlotInput::ViolinCurves { .. }
+            | PlotInput::LineFunction(_)
+            | PlotInput::LinePathFunction(_)
             | PlotInput::Drawing
             | PlotInput::Table(_) => Vec::new(),
         };

@@ -992,6 +992,8 @@ pub enum ScientificResult {
     Profiles(crate::plots::DensityProfiles),
     /// Actual raincloud geometry and independent original domains.
     Raincloud(crate::plots::RaincloudGeometry),
+    /// Actual sampled univariate function line or 2D parametric curve (`§19`).
+    Sample(crate::stats::SampleResult),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.
