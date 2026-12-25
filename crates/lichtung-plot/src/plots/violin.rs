@@ -852,7 +852,7 @@ pub(crate) fn prepare(
         }
         let mut sorted: Vec<f64> = group.observations.iter().map(|o| o.value).collect();
         crate::data::source::sort_numeric_source(&mut sorted)?;
-        let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
+        let mean = crate::numeric::binary::exact_mean(&sorted)?;
         let extrema = (sorted[0], sorted[sorted.len() - 1]);
         let quantiles: Vec<(f64, f64)> = requested_quantiles
             .iter()

@@ -1166,6 +1166,17 @@ impl DataRoleInfo {
     pub fn domains(&self) -> &[DataDomainInfo] {
         &self.domains
     }
+    pub(crate) fn bound_domain(&self, slot: DomainSlot) -> Result<&DataDomainInfo> {
+        let mut matches = self.domains.iter().filter(|domain| {
+            matches!(&domain.reference.0, DomainIdentity::Bound { slot: actual, .. } if *actual==slot)
+        });
+        match (matches.next(), matches.next()) {
+            (Some(domain), None) => Ok(domain),
+            _ => Err(Error::Render(
+                format!("expected a unique input domain for {slot:?}").into(),
+            )),
+        }
+    }
     /// Declared alias for a named input, otherwise the native value name.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
