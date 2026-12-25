@@ -285,6 +285,12 @@ equal and instants compared in UTC. Retain the first representative and the
 original observation values. Group and series keys remain discrete for paint,
 comparisons and supplemental points.
 
+For supplied distributions, `*_with_series_from_data` binds the series as
+a discrete key axis. Primitive integer and Boolean series retain their exact
+types through the summary or curve, independent observations and recipe
+rebinding. A numeric first dimension can still supply physical positions.
+Explicitly typed axis inputs retain their declared representation.
+
 Relative widths use the smallest positive spacing of distinct anchors across
 the declaration's facets, independent of the visible window. On a log axis
 take spacing and relative offsets in transformed coordinates. A singleton

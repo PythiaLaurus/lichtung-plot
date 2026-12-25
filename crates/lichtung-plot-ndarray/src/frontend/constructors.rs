@@ -281,10 +281,10 @@ impl PlotAdapter<'_, kind::Bar> {
     ) -> BindingResult<Self> {
         let capture = Capture::new(None);
         let category = capture.bind(category, 1, |input, source| {
-            input.bind_matrix_axis(source, "category", false)
+            input.bind_key_axis(source, "category", false)
         })?;
         let series_keys = capture.bind(series_keys, 1, |input, source| {
-            input.bind_matrix_axis(source, "series_keys", true)
+            input.bind_key_axis(source, "series_keys", true)
         })?;
         category
             .validate_unique_keys("categories (category)")

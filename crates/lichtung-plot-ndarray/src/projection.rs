@@ -338,6 +338,21 @@ impl ArraySource for ColumnProjection<'_> {
         Ok(self.columns.iter().map(|(index, _)| *index).collect())
     }
 
+    fn key_axis_column(
+        &self,
+        index: usize,
+        role: &'static str,
+        name: &str,
+        keys_only: bool,
+    ) -> BindingResult<AxisValues> {
+        if self.units.contains_key(&index) {
+            return self.axis_column(index, role);
+        }
+        self.column(index, role)?
+            .key_axis_column(0, role, name, keys_only)
+            .map_err(|error| original_column(error, index))
+    }
+
     fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues> {
         match sealed::Sealed::axis_kind(self, index, role)? {
             AxisKind::Numeric => {

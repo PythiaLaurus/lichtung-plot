@@ -386,16 +386,16 @@ impl PlotAdapter<'_, kind::Histogram> {
     }
 }
 
-fn violin_group_keys(
+fn distribution_keys(
     category: crate::data::AxisValues,
-    series: Option<crate::CategoryValues>,
+    series: Option<crate::data::AxisValues>,
 ) -> BindingResult<crate::data::GroupKeys> {
     let cat_dim = crate::data::GroupDimensionRef::Named(crate::data::RawKey::from(category.name()));
     let mut dims = vec![cat_dim];
     let mut cols = vec![category];
     if let Some(s) = series {
         dims.push(crate::data::GroupDimension::Series.into());
-        cols.push(crate::data::AxisValues::Category(s));
+        cols.push(s);
     }
     Ok(crate::data::GroupKeys::new(dims, cols)?)
 }
@@ -420,7 +420,7 @@ impl<'source> PlotAdapter<'source, kind::Boxplot> {
         Self::bind_summary(
             context(source)?,
             category,
-            None::<crate::CategoryValues>,
+            None::<crate::data::AxisValues>,
             q1,
             median,
             q3,
@@ -437,7 +437,7 @@ impl<'source> PlotAdapter<'source, kind::Boxplot> {
     pub fn summary_with_series_from_data(
         source: impl ArraySource + 'source,
         category: impl AxisInput,
-        series: impl CategoryInput,
+        series: impl AxisInput,
         q1: impl NumericInput,
         median: impl NumericInput,
         q3: impl NumericInput,
@@ -463,7 +463,7 @@ impl<'source> PlotAdapter<'source, kind::Boxplot> {
     fn bind_summary(
         source: Context<'source>,
         category: impl AxisInput,
-        series: Option<impl CategoryInput>,
+        series: Option<impl AxisInput>,
         q1: impl NumericInput,
         median: impl NumericInput,
         q3: impl NumericInput,
@@ -473,7 +473,7 @@ impl<'source> PlotAdapter<'source, kind::Boxplot> {
         let capture = Capture::new(source.as_deref());
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
         let ser = series
-            .map(|s| capture.bind(s, 1, |input, src| input.bind_category(src, "series")))
+            .map(|s| capture.bind(s, 1, |input, src| input.bind_key_axis(src, "series", true)))
             .transpose()?;
         let q1 = capture.bind(q1, 1, |input, s| input.bind_numeric(s, "q1"))?;
         let median = capture.bind(median, 1, |input, s| input.bind_numeric(s, "median"))?;
@@ -481,7 +481,7 @@ impl<'source> PlotAdapter<'source, kind::Boxplot> {
         let low = capture.bind(low, 1, |input, s| input.bind_numeric(s, "low"))?;
         let high = capture.bind(high, 1, |input, s| input.bind_numeric(s, "high"))?;
         let source_ref = capture.reference();
-        let keys = violin_group_keys(cat, ser)?;
+        let keys = distribution_keys(cat, ser)?;
         let summary = crate::plots::BoxSummary::from_groups(keys, q1, median, q3, low, high)?;
         Ok(Self::bound(
             Plot::boxplot_summary(summary),
@@ -557,7 +557,7 @@ impl<'source> PlotAdapter<'source, kind::Boxplot> {
         let capture = Capture::new(Some(&source));
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
         let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
-        let keys = violin_group_keys(cat, None)?;
+        let keys = distribution_keys(cat, None)?;
         let updated = self
             .plot
             .get_summary()
@@ -576,15 +576,15 @@ impl<'source> PlotAdapter<'source, kind::Boxplot> {
         mut self,
         source: impl ArraySource,
         category: impl AxisInput,
-        series: impl CategoryInput,
+        series: impl AxisInput,
         value: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
         source.validate()?;
         let capture = Capture::new(Some(&source));
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
-        let ser = capture.bind(series, 1, |input, s| input.bind_category(s, "series"))?;
+        let ser = capture.bind(series, 1, |input, s| input.bind_key_axis(s, "series", true))?;
         let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
-        let keys = violin_group_keys(cat, Some(ser))?;
+        let keys = distribution_keys(cat, Some(ser))?;
         let updated = self
             .plot
             .get_summary()
@@ -641,7 +641,7 @@ impl PlotAdapter<'_, kind::Boxenplot> {
         let capture = Capture::new(Some(&source));
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
         let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
-        let keys = violin_group_keys(cat, None)?;
+        let keys = distribution_keys(cat, None)?;
         let updated = self
             .plot
             .get_summary()
@@ -660,15 +660,15 @@ impl PlotAdapter<'_, kind::Boxenplot> {
         mut self,
         source: impl ArraySource,
         category: impl AxisInput,
-        series: impl CategoryInput,
+        series: impl AxisInput,
         value: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
         source.validate()?;
         let capture = Capture::new(Some(&source));
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
-        let ser = capture.bind(series, 1, |input, s| input.bind_category(s, "series"))?;
+        let ser = capture.bind(series, 1, |input, s| input.bind_key_axis(s, "series", true))?;
         let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
-        let keys = violin_group_keys(cat, Some(ser))?;
+        let keys = distribution_keys(cat, Some(ser))?;
         let updated = self
             .plot
             .get_summary()
@@ -701,7 +701,7 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
         Self::bind_curves(
             context(source)?,
             category,
-            None::<crate::CategoryValues>,
+            None::<crate::data::AxisValues>,
             coordinate,
             density,
         )
@@ -711,7 +711,7 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
     pub fn curves_with_series_from_data(
         source: impl ArraySource + 'source,
         category: impl AxisInput,
-        series: impl CategoryInput,
+        series: impl AxisInput,
         coordinate: impl NumericInput,
         density: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
@@ -727,21 +727,21 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
     fn bind_curves(
         source: Context<'source>,
         category: impl AxisInput,
-        series: Option<impl CategoryInput>,
+        series: Option<impl AxisInput>,
         coordinate: impl NumericInput,
         density: impl NumericInput,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source.as_deref());
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
         let ser = series
-            .map(|s| capture.bind(s, 1, |input, src| input.bind_category(src, "series")))
+            .map(|s| capture.bind(s, 1, |input, src| input.bind_key_axis(src, "series", true)))
             .transpose()?;
         let coord = capture.bind(coordinate, 1, |input, s| {
             input.bind_numeric(s, "coordinate")
         })?;
         let dens = capture.bind(density, 1, |input, s| input.bind_numeric(s, "density"))?;
         let source_ref = capture.reference();
-        let keys = violin_group_keys(cat, ser)?;
+        let keys = distribution_keys(cat, ser)?;
         let profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
         Ok(Self::bound(
             Plot::violin_curves(profiles),
@@ -762,7 +762,7 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
         let capture = Capture::new(Some(&source));
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
         let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
-        let keys = violin_group_keys(cat, None)?;
+        let keys = distribution_keys(cat, None)?;
         let updated = self
             .plot
             .get_profiles()
@@ -781,15 +781,15 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
         mut self,
         source: impl ArraySource,
         category: impl AxisInput,
-        series: impl CategoryInput,
+        series: impl AxisInput,
         value: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
         source.validate()?;
         let capture = Capture::new(Some(&source));
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
-        let ser = capture.bind(series, 1, |input, s| input.bind_category(s, "series"))?;
+        let ser = capture.bind(series, 1, |input, s| input.bind_key_axis(s, "series", true))?;
         let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
-        let keys = violin_group_keys(cat, Some(ser))?;
+        let keys = distribution_keys(cat, Some(ser))?;
         let updated = self
             .plot
             .get_profiles()
@@ -813,7 +813,7 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
         source.validate()?;
         let capture = Capture::new(Some(&source));
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
-        let keys = violin_group_keys(cat, None)?;
+        let keys = distribution_keys(cat, None)?;
         let updated = self
             .plot
             .get_profiles()
@@ -838,7 +838,7 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
         let capture = Capture::new(Some(&source));
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
         let val = capture.bind(mean, 1, |input, s| input.bind_numeric(s, "mean"))?;
-        let keys = violin_group_keys(cat, None)?;
+        let keys = distribution_keys(cat, None)?;
         let updated = self
             .plot
             .get_profiles()
@@ -865,7 +865,7 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
         let lo = capture.bind(low, 1, |input, s| input.bind_numeric(s, "low"))?;
         let hi = capture.bind(high, 1, |input, s| input.bind_numeric(s, "high"))?;
-        let keys = violin_group_keys(cat, None)?;
+        let keys = distribution_keys(cat, None)?;
         let updated = self
             .plot
             .get_profiles()
@@ -894,7 +894,7 @@ impl<'source> PlotAdapter<'source, kind::Violin> {
             input.bind_numeric(s, "probability")
         })?;
         let v = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
-        let keys = violin_group_keys(cat, None)?;
+        let keys = distribution_keys(cat, None)?;
         let updated = self
             .plot
             .get_profiles()
@@ -926,7 +926,7 @@ impl<'source> PlotAdapter<'source, kind::Ridgeline> {
         Self::bind_curves(
             context(source)?,
             category,
-            None::<crate::CategoryValues>,
+            None::<crate::data::AxisValues>,
             coordinate,
             density,
         )
@@ -936,7 +936,7 @@ impl<'source> PlotAdapter<'source, kind::Ridgeline> {
     pub fn curves_with_series_from_data(
         source: impl ArraySource + 'source,
         category: impl AxisInput,
-        series: impl CategoryInput,
+        series: impl AxisInput,
         coordinate: impl NumericInput,
         density: impl NumericInput,
     ) -> std::result::Result<Self, AdapterError> {
@@ -952,21 +952,21 @@ impl<'source> PlotAdapter<'source, kind::Ridgeline> {
     fn bind_curves(
         source: Context<'source>,
         category: impl AxisInput,
-        series: Option<impl CategoryInput>,
+        series: Option<impl AxisInput>,
         coordinate: impl NumericInput,
         density: impl NumericInput,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source.as_deref());
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
         let ser = series
-            .map(|s| capture.bind(s, 1, |input, src| input.bind_category(src, "series")))
+            .map(|s| capture.bind(s, 1, |input, src| input.bind_key_axis(src, "series", true)))
             .transpose()?;
         let coord = capture.bind(coordinate, 1, |input, s| {
             input.bind_numeric(s, "coordinate")
         })?;
         let dens = capture.bind(density, 1, |input, s| input.bind_numeric(s, "density"))?;
         let source_ref = capture.reference();
-        let keys = violin_group_keys(cat, ser)?;
+        let keys = distribution_keys(cat, ser)?;
         let profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
         Ok(Self::bound(
             Plot::ridgeline_curves(profiles),
@@ -986,7 +986,7 @@ impl<'source> PlotAdapter<'source, kind::Ridgeline> {
         source.validate()?;
         let capture = Capture::new(Some(&source));
         let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
-        let keys = violin_group_keys(cat, None)?;
+        let keys = distribution_keys(cat, None)?;
         let updated = self
             .plot
             .get_profiles()
