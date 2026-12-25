@@ -1252,7 +1252,7 @@ pub(crate) fn direct_axis(value: &Bound<'_, PyAny>) -> PyResult<AxisValues> {
     )
 }
 
-/// Bind a standalone grouping/key column for `DensityProfiles` / `BoxSummary`.
+/// The first profile dimension can also supply a physical axis.
 pub(crate) fn direct_profile_axis(
     value: &Bound<'_, PyAny>,
     role: &'static str,
@@ -1261,6 +1261,21 @@ pub(crate) fn direct_profile_axis(
         None,
         value,
         role,
+        &mut InputRoots::default(),
+        &mut Vec::new(),
+    )
+}
+
+/// Series and facet labels are grouping keys, never inferred coordinates.
+pub(crate) fn direct_group_axis(
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<AxisValues> {
+    key_axis(
+        None,
+        value,
+        role,
+        false,
         &mut InputRoots::default(),
         &mut Vec::new(),
     )
@@ -1456,12 +1471,13 @@ fn numeric_from_float_keys(keys: &RawKeyValues) -> PyResult<AxisValues> {
     Ok(AxisValues::Numeric(numeric))
 }
 
-/// Bind one bar-matrix axis while preserving original keys and exact types.
-pub(super) fn matrix_axis(
+/// Bind an ordinal axis or discrete group, retaining exact key types.
+/// Only bar-matrix category axes infer a coordinate from all-float keys.
+pub(super) fn key_axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     role: &'static str,
-    categories: bool,
+    infer_float_axis: bool,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
@@ -1496,14 +1512,14 @@ pub(super) fn matrix_axis(
                 && values
                     .iter()
                     .all(|key| matches!(key, None | Some(RawKey::Float(_))));
-            if categories && all_floats {
+            if infer_float_axis && all_floats {
                 numeric_from_float_keys(&values)
             } else {
                 Ok(AxisValues::Keys(values))
             }
         }
         _ => Err(PyTypeError::new_err(format!(
-            "{role}: unsupported matrix key representation"
+            "{role}: unsupported key representation"
         ))),
     }
 }

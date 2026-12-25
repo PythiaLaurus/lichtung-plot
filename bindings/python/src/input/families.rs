@@ -2066,7 +2066,7 @@ pub(crate) fn bar_matrix(
     let _ = args.unset;
     let (source, mut roots) = context(data)?;
     let mut aliases = Vec::new();
-    let categories = columns::matrix_axis(
+    let categories = columns::key_axis(
         source.as_ref(),
         args.categories,
         "categories",
@@ -2077,7 +2077,7 @@ pub(crate) fn bar_matrix(
     categories
         .validate_unique_keys("categories (category)")
         .map_err(crate::native_error)?;
-    let series_keys = columns::matrix_axis(
+    let series_keys = columns::key_axis(
         source.as_ref(),
         args.series_keys,
         "series_keys",

@@ -478,10 +478,11 @@ pub(crate) fn boxplot_summary_data(
     let mut dims = vec![cat_dim];
     let mut cols = vec![cat];
     if let Some(series) = args.series.filter(|s| !s.is_none()) {
-        let ser = columns::profile_axis_scoped(
+        let ser = columns::key_axis(
             source.as_ref(),
             series,
             "series",
+            false,
             &mut roots,
             &mut aliases,
         )?;
@@ -650,10 +651,11 @@ fn bind_profile_curves<K: kind::ExactFamily>(
     let mut dims = vec![cat_dim];
     let mut cols = vec![cat];
     if let Some(series) = args.series.filter(|s| !s.is_none()) {
-        let ser = columns::profile_axis_scoped(
+        let ser = columns::key_axis(
             source.as_ref(),
             series,
             "series",
+            false,
             &mut roots,
             &mut aliases,
         )?;

@@ -47,7 +47,7 @@ pub(crate) use channels::{
     x_labels, y_labels, LayerBinder,
 };
 pub(crate) use columns::{
-    bootstrap_units, direct_axis, direct_profile_axis, direct_profile_numeric,
+    bootstrap_units, direct_axis, direct_group_axis, direct_profile_axis, direct_profile_numeric,
 };
 pub(crate) use facets::{
     facet_axes, facet_axes_mode, facet_column, facet_column_cells, facet_columns_column,

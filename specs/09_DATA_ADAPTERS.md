@@ -983,6 +983,11 @@ adapter before splitting again so its policy caches stay synchronized.
 - Ordinary primitive integers/floats normalize to f64 with ordinary rounding,
   without a losslessness gate or general strictness switch. Null remains distinct
   from present NaN, infinity and signed zero.
+- In supplied distribution summaries and profiles the first dimension can
+  be a numeric or temporal position. Use `RawKeyValues` for explicit ordinal
+  keys. Series and facet labels are discrete: retain exact integer keys,
+  including through recipe replacement. Never infer an axis from these
+  labels. An explicitly typed `AxisValues` keeps its declared type.
 - Binding does not compact, sort, impute, aggregate, infer tests, parse strings or
   invent temporal units. Native families retain their own statistics, validation
   and applicability. In particular, Line, Trajectory and LinePath keep their

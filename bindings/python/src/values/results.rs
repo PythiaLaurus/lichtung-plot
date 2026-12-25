@@ -243,7 +243,7 @@ fn py_box_group_keys(
         ),
     ] {
         if let Some(arg) = opt.filter(|a| !a.is_none()) {
-            let col = crate::input::direct_profile_axis(arg, label)?;
+            let col = crate::input::direct_group_axis(arg, label)?;
             dims.push(role.into());
             cols.push(col);
         }
@@ -270,7 +270,7 @@ fn py_profile_group_keys(
     let mut dims = vec![cat_dim];
     let mut cols = vec![cat];
     if let Some(s) = series.filter(|s| !s.is_none()) {
-        let ser = crate::input::direct_profile_axis(s, "series")?;
+        let ser = crate::input::direct_group_axis(s, "series")?;
         dims.push(lichtung_plot::data::GroupDimension::Series.into());
         cols.push(ser);
     }
