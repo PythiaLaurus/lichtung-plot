@@ -518,6 +518,29 @@ before display unit conversion. Use `.lane(...)`, `.clear_lane()`,
 `.length(...)`, `.get_length()`, and `.clear_length()` on the returned
 `Eventplot` owner.
 
+### Timeline interval plots (`timeline`)
+
+`timeline(data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None)`
+draws horizontal interval spans (`ElementRole.TIMELINE_SPAN`) from either
+`start` + `end` (`DataRole.START`, `DataRole.END`) or `start` + nonnegative
+`duration` (`DataRole.START`, `DataRole.DURATION`, preserving the authored
+duration role without fabricating an `End` column). `end` and `duration` are
+mutually exclusive; reversed intervals and negative durations report their
+source row, while zero-duration intervals remain visible and pickable as
+instantaneous ticks. Without `lane` or `lane_lower`/`lane_height`, all spans
+occupy one implicit categorical lane. Optional `lane` (`DataRole.LANE`) places
+spans across categorical lanes in first-seen order; `overlap="overlay"`
+(default) draws spans in source order on the lane band, and `overlap="pack"`
+assigns deterministic non-overlapping sub-rows independently within each lane
+without altering times or affecting other lanes. For explicit per-span vertical
+bar extents, pass paired `lane_lower` and positive `lane_height`
+(`DataRole.LANE_LOWER`, `DataRole.LANE_HEIGHT`), which are mutually exclusive
+with `lane` and `overlap="pack"` and derive Y-axis units from vertical
+positioning rather than the horizontal time axis. Use `.lane(...)`,
+`.clear_lane()`, `.lane_extent(lane_lower, lane_height)`,
+`.clear_lane_extent()`, `.overlap(...)`, `.get_overlap()`, and
+`.clear_overlap()` on the returned `Timeline` owner.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal

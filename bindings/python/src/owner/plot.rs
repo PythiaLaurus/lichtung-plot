@@ -356,11 +356,11 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip], $config => $body)
@@ -378,7 +378,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Stackplot, Qq, PointInterval,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -399,14 +399,14 @@ macro_rules! prepare_capability {
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
-            Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall], $config => $body)
+            Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline], $config => $body)
     };
     ($kind:ident, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [$kind], $config => $body)
@@ -4052,6 +4052,49 @@ owner_api! {
         )?;
         Ok(Self::from_prepared(
             PreparedPlot::new(prepared, NativePlot::Eventplot),
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Python timeline constructor exposes endpoints/durations and categorical/extent placement keywords"
+    )]
+    fn timeline(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        start: &Bound<'_, PyAny>,
+        end: Option<&Bound<'_, PyAny>>,
+        duration: Option<&Bound<'_, PyAny>>,
+        lane: Option<&Bound<'_, PyAny>>,
+        lane_lower: Option<&Bound<'_, PyAny>>,
+        lane_height: Option<&Bound<'_, PyAny>>,
+        overlap: &str,
+        hue: Option<&Bound<'_, PyAny>>,
+        group: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let overlap = core::plots::TimelineOverlap::parse(overlap).map_err(|err| {
+            pyo3::exceptions::PyValueError::new_err(err.to_string())
+        })?;
+        let default_theme = PyTheme::capture_default(py)?;
+        let prepared = input::timeline(
+            data,
+            input::TimelineArgs {
+                start,
+                end,
+                duration,
+                lane,
+                lane_lower,
+                lane_height,
+                overlap,
+                hue,
+                group,
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::Timeline),
             default_theme,
         ))
     }
@@ -9117,6 +9160,92 @@ owner_api! {
             .native
             .get_length()
             .map(core::layout::RelativeSpacing::as_f64))
+    }
+
+    fn timeline_lane(slf: &Bound<'_, Self>, lane: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let Some(lane) = lane else {
+            return Self::update(slf, |native| {
+                let NativePlot::Timeline(mut config) = native else {
+                    return Err(PyTypeError::new_err("lane requires a Timeline"));
+                };
+                config.native = config.native.clear_lane();
+                Ok(NativePlot::Timeline(config))
+            });
+        };
+        let (native, inputs) = {
+            let owner = slf.try_borrow()?;
+            (
+                native_snapshot(owner.native.as_ref())?,
+                owner.inputs.clone_ref(slf.py()),
+            )
+        };
+        let NativePlot::Timeline(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("lane requires a Timeline"));
+        };
+        let prepared = input::timeline_lane(config, &inputs, lane)?;
+        let next = PreparedPlot::new(prepared, NativePlot::Timeline);
+        let mut owner = slf.try_borrow_mut()?;
+        owner.native = Some(Arc::new(next.native));
+        owner.inputs = next.roots;
+        Ok(())
+    }
+
+    fn timeline_lane_extent(
+        slf: &Bound<'_, Self>,
+        lane_lower: Option<&Bound<'_, PyAny>>,
+        lane_height: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        match (lane_lower, lane_height) {
+            (None, None) => Self::update(slf, |native| {
+                let NativePlot::Timeline(mut config) = native else {
+                    return Err(PyTypeError::new_err("lane_extent requires a Timeline"));
+                };
+                config.native = config.native.clear_lane_extent();
+                Ok(NativePlot::Timeline(config))
+            }),
+            (Some(lower), Some(height)) => {
+                let (native, inputs) = {
+                    let owner = slf.try_borrow()?;
+                    (
+                        native_snapshot(owner.native.as_ref())?,
+                        owner.inputs.clone_ref(slf.py()),
+                    )
+                };
+                let NativePlot::Timeline(config) = native.as_ref() else {
+                    return Err(PyTypeError::new_err("lane_extent requires a Timeline"));
+                };
+                let prepared = input::timeline_lane_extent(config, &inputs, lower, height)?;
+                let next = PreparedPlot::new(prepared, NativePlot::Timeline);
+                let mut owner = slf.try_borrow_mut()?;
+                owner.native = Some(Arc::new(next.native));
+                owner.inputs = next.roots;
+                Ok(())
+            }
+            _ => Err(PyTypeError::new_err(
+                "timeline lane_extent requires both lane_lower and lane_height",
+            )),
+        }
+    }
+
+    fn timeline_overlap(slf: &Bound<'_, Self>, overlap: &str) -> PyResult<()> {
+        let overlap = core::plots::TimelineOverlap::parse(overlap).map_err(|err| {
+            pyo3::exceptions::PyValueError::new_err(err.to_string())
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Timeline(mut config) = native else {
+                return Err(PyTypeError::new_err("overlap requires a Timeline"));
+            };
+            config.native = config.native.overlap(overlap);
+            Ok(NativePlot::Timeline(config))
+        })
+    }
+
+    fn get_timeline_overlap(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Timeline(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("overlap requires a Timeline"));
+        };
+        Ok(config.native.get_overlap().as_str())
     }
 
     fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {

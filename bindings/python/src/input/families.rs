@@ -108,6 +108,18 @@ pub(crate) struct EventplotArgs<'a, 'py> {
     pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
     pub(crate) group: Option<&'a Bound<'py, PyAny>>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct TimelineArgs<'a, 'py> {
+    pub(crate) start: &'a Bound<'py, PyAny>,
+    pub(crate) end: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) duration: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) lane: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) lane_lower: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) lane_height: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) overlap: core::plots::TimelineOverlap,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -590,6 +602,190 @@ pub(crate) fn eventplot_line_lengths(
     next.native = next
         .native
         .line_lengths(lengths)
+        .map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "timeline constructor binds start/end or start/duration plus optional lane or paired lane_extent and hue/group in one atomic pass"
+)]
+pub(crate) fn timeline(
+    data: Option<&Bound<'_, PyAny>>,
+    args: TimelineArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Timeline>> {
+    let TimelineArgs {
+        start,
+        end,
+        duration,
+        lane,
+        lane_lower,
+        lane_height,
+        overlap,
+        hue,
+        group,
+    } = args;
+    if end.is_some() && duration.is_some() {
+        return Err(PyTypeError::new_err(
+            "timeline accepts either end=... or duration=..., not both",
+        ));
+    }
+    if end.is_none() && duration.is_none() {
+        return Err(PyTypeError::new_err(
+            "timeline requires either end=... or duration=...",
+        ));
+    }
+    if lane_lower.is_some() != lane_height.is_some() {
+        return Err(PyTypeError::new_err(
+            "timeline lane_lower and lane_height must be supplied together as a pair",
+        ));
+    }
+    let mut inputs = KeyedBindings::default();
+    let (table, mut roots) = context(data)?;
+    let starts = bind_role!(
+        table.as_ref(),
+        start,
+        &mut roots,
+        &mut inputs.aliases,
+        start,
+        axis
+    )?;
+    let mut native = if let Some(end) = end {
+        let ends = bind_role!(
+            table.as_ref(),
+            end,
+            &mut roots,
+            &mut inputs.aliases,
+            end,
+            axis
+        )?;
+        Plot::timeline(starts, ends)
+    } else {
+        let duration = duration.expect("checked above");
+        let durs = bind_role!(
+            table.as_ref(),
+            duration,
+            &mut roots,
+            &mut inputs.aliases,
+            duration,
+            axis
+        )?;
+        Plot::timeline_durations(starts, durs)
+    };
+    native = native.overlap(overlap);
+    if let Some(lane) = lane {
+        let lanes = bind_role!(
+            table.as_ref(),
+            lane,
+            &mut roots,
+            &mut inputs.aliases,
+            lane,
+            category
+        )?;
+        native = native.lane(lanes).map_err(crate::native_error)?;
+    }
+    if let (Some(lower), Some(height)) = (lane_lower, lane_height) {
+        let lo = bind_role!(
+            table.as_ref(),
+            lower,
+            &mut roots,
+            &mut inputs.aliases,
+            lane_lower,
+            axis
+        )?;
+        let ht = bind_role!(
+            table.as_ref(),
+            height,
+            &mut roots,
+            &mut inputs.aliases,
+            lane_height,
+            axis
+        )?;
+        native = native.lane_extent(lo, ht).map_err(crate::native_error)?;
+    }
+    let config = Config {
+        native,
+        origin: Origin::Core,
+    };
+    let config =
+        super::channels::initial_hue(config, table.as_ref(), &mut roots, &mut inputs.aliases, hue)?;
+    let config = super::channels::initial_group(
+        config,
+        table.as_ref(),
+        &mut roots,
+        &mut inputs.aliases,
+        group,
+    )?;
+    if let Some(source) = table {
+        source.verify()?;
+    }
+    inputs.finish(config, roots)
+}
+
+pub(crate) fn timeline_lane(
+    config: &Config<kind::Timeline>,
+    roots: &InputRoots,
+    lane: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Timeline>> {
+    let mut staged = roots.stage(lane.py())?;
+    let table = staged
+        .source
+        .as_ref()
+        .map(|obj| Source::new(obj.bind(lane.py())))
+        .transpose()?;
+    let mut aliases = Vec::new();
+    let lanes = bind_role!(
+        table.as_ref(),
+        lane,
+        &mut staged,
+        &mut aliases,
+        lane,
+        category
+    )?;
+    if let Some(table) = table {
+        table.verify()?;
+    }
+    let mut next = config.clone();
+    next.native = next.native.lane(lanes).map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn timeline_lane_extent(
+    config: &Config<kind::Timeline>,
+    roots: &InputRoots,
+    lane_lower: &Bound<'_, PyAny>,
+    lane_height: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Timeline>> {
+    let mut staged = roots.stage(lane_lower.py())?;
+    let table = staged
+        .source
+        .as_ref()
+        .map(|obj| Source::new(obj.bind(lane_lower.py())))
+        .transpose()?;
+    let mut aliases = Vec::new();
+    let lower = bind_role!(
+        table.as_ref(),
+        lane_lower,
+        &mut staged,
+        &mut aliases,
+        lane_lower,
+        axis
+    )?;
+    let height = bind_role!(
+        table.as_ref(),
+        lane_height,
+        &mut staged,
+        &mut aliases,
+        lane_height,
+        axis
+    )?;
+    if let Some(table) = table {
+        table.verify()?;
+    }
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .lane_extent(lower, height)
         .map_err(crate::native_error)?;
     Ok(finish(next, staged, aliases))
 }
