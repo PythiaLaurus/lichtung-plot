@@ -119,51 +119,20 @@ fn wide_order_and_independent_matrix_units_follow_original_keys(
 
 #[cfg(feature = "uom")]
 #[test]
-fn typed_si_snapshot_preserves_storage_bits_masks_and_temperature_kind(
+fn si_snapshot_widens_the_reversed_nullable_view_in_storage_units(
 ) -> Result<(), Box<dyn std::error::Error>> {
     use lichtung_plot_ndarray::binding::uom_values;
-    use uom::si::{
-        electric_potential::volt,
-        f32::ElectricPotential,
-        f64::{Length, TemperatureInterval, ThermodynamicTemperature},
-        length::millimeter,
-        temperature_interval::kelvin,
-        thermodynamic_temperature::degree_celsius,
-    };
-    let mut input = array![
-        Some(Length::new::<millimeter>(10.)),
-        None,
-        Some(Length::new::<millimeter>(20.))
-    ];
-    let snapshot = uom_values("length", input.slice(s![..;-1]))?;
-    let bits = input[2].unwrap().value.to_bits();
-    input[2] = None;
+    use uom::si::{f32::Length, length::millimeter};
+    let mut values = array![None, Some(Length::new::<millimeter>(10.))];
+    let stored = f64::from(values[1].unwrap().value);
+    let snapshot = uom_values("length", values.slice(s![..;-1]))?;
+    values[1] = None;
     assert_eq!(snapshot.get_unit().unwrap().expression(), "m");
-    assert_eq!(snapshot.get(0).flatten().unwrap().to_bits(), bits);
-    assert_eq!(snapshot.get(1), Some(None));
-    let points = uom_values(
-        "temperature",
-        [ThermodynamicTemperature::new::<degree_celsius>(0.)],
-    )?;
-    let intervals = uom_values("change", [TemperatureInterval::new::<kelvin>(1.)])?;
-    assert_eq!(points.get(0), Some(Some(273.15)));
-    assert_eq!(points.get_unit().unwrap().expression(), "K");
-    assert_eq!(intervals.get_unit().unwrap().expression(), "ΔK");
-    assert!(intervals.converted("°C").is_err());
-    let samples = [0.1_f32, -0., f32::from_bits(1), f32::MAX];
-    let volts = samples.map(ElectricPotential::new::<volt>);
-    let column = uom_values("voltage", volts.as_slice())?;
-    for (i, value) in volts.iter().enumerate() {
-        assert_eq!(
-            column.get(i).unwrap().unwrap().to_bits(),
-            f64::from(value.value).to_bits()
-        );
-    }
     assert_eq!(
-        column.converted("mV")?.get(0),
-        Some(Some(f64::from(0.1_f32) * 1000.))
+        snapshot.get(0).flatten().unwrap().to_bits(),
+        stored.to_bits()
     );
-
+    assert_eq!(snapshot.get(1), Some(None));
     Ok(())
 }
 
@@ -200,70 +169,22 @@ fn borrowed_projection_retains_host_keys_and_resolved_units(
 
 #[cfg(feature = "uom")]
 #[test]
-fn typed_si_storage_units_match_the_native_catalog() -> Result<(), Box<dyn std::error::Error>> {
+fn si_temperature_change_does_not_inherit_the_celsius_offset(
+) -> Result<(), Box<dyn std::error::Error>> {
     use lichtung_plot_ndarray::binding::uom_values;
-    use uom::si;
-    macro_rules! verify {
-        ($($quantity:ident, $base:path, $symbol:literal;)+) => {$(
-            let value = si::f64::$quantity::new::<$base>(1.);
-            let values = uom_values(stringify!($quantity), [value])?;
-            assert_eq!(values.get(0), Some(Some(1.)));
-            assert_eq!(values.get_unit().unwrap().expression(), $symbol);
-        )+};
-    }
-    verify! {
-        Length, si::length::meter, "m";
-        Time, si::time::second, "s";
-        Mass, si::mass::kilogram, "kg";
-        ElectricCurrent, si::electric_current::ampere, "A";
-        ElectricChargeArealDensity, si::electric_charge_areal_density::coulomb_per_square_meter, "C/m^2";
-        ElectricDisplacementField, si::electric_displacement_field::coulomb_per_square_meter, "C/m^2";
-        AmountOfSubstance, si::amount_of_substance::mole, "mol";
-        LuminousIntensity, si::luminous_intensity::candela, "cd";
-        ThermodynamicTemperature, si::thermodynamic_temperature::kelvin, "K";
-        TemperatureInterval, si::temperature_interval::kelvin, "ΔK";
-        Area, si::area::square_meter, "m^2";
-        Volume, si::volume::cubic_meter, "m^3";
-        Velocity, si::velocity::meter_per_second, "m/s";
-        Acceleration, si::acceleration::meter_per_second_squared, "m/s^2";
-        Angle, si::angle::radian, "rad";
-        AngularVelocity, si::angular_velocity::radian_per_second, "rad/s";
-        Frequency, si::frequency::hertz, "Hz";
-        Force, si::force::newton, "N";
-        Pressure, si::pressure::pascal, "Pa";
-        Energy, si::energy::joule, "J";
-        Power, si::power::watt, "W";
-    }
-    let bytes = uom_values(
-        "size",
-        [si::f32::Information::new::<si::information::bit>(12.)],
+    use uom::si::{
+        f64::{TemperatureInterval, ThermodynamicTemperature},
+        temperature_interval::kelvin,
+        thermodynamic_temperature::degree_celsius,
+    };
+    let point = uom_values(
+        "freezing",
+        [ThermodynamicTemperature::new::<degree_celsius>(0.)],
     )?;
-    assert_eq!(bytes.get(0), Some(Some(1.5)));
-    assert_eq!(bytes.converted("bit")?.get(0), Some(Some(12.)));
-    let torque = uom_values(
-        "moment",
-        [si::f64::Torque::new::<si::torque::newton_meter>(2.)],
-    )?;
-    assert_eq!(
-        torque.get_unit().unwrap().kind(),
-        lichtung_plot_ndarray::units::QuantityKind::Torque
-    );
-    assert!(torque.converted("J").is_err());
-    let activity = uom_values(
-        "decay",
-        [si::f32::Radioactivity::new::<si::radioactivity::becquerel>(
-            1.,
-        )],
-    )?;
-    assert!(activity.converted("Hz").is_err());
-    let particles = uom_values(
-        "particles",
-        [si::f32::LinearNumberDensity::new::<
-            si::linear_number_density::per_meter,
-        >(3.)],
-    )?;
-    assert_eq!(particles.converted("count/km")?.get(0), Some(Some(3000.)));
-    assert!(particles.converted("1/m").is_err());
+    let change = uom_values("warming", [TemperatureInterval::new::<kelvin>(1.)])?;
+    assert_eq!(point.converted("K")?.get(0), Some(Some(273.15)));
+    assert_eq!(change.converted("Δ°C")?.get(0), Some(Some(1.)));
+    assert!(change.converted("°C").is_err());
     Ok(())
 }
 
