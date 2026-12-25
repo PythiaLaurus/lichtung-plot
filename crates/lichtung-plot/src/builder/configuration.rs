@@ -4466,3 +4466,143 @@ impl Plot<crate::kind::Violin> {
         Ok(self)
     }
 }
+
+impl Plot<crate::kind::Boxplot> {
+    /// Select the sample quartile estimation algorithm (DF16 §27ce).
+    #[must_use]
+    pub fn quartile_method(mut self, method: crate::plots::QuartileMethod) -> Self {
+        self.description.payload_mut().boxplot.quartile_method = method;
+        self
+    }
+
+    /// Inspect the declared sample quartile estimation algorithm.
+    #[must_use]
+    pub fn get_quartile_method(&self) -> crate::plots::QuartileMethod {
+        self.description.payload.boxplot.quartile_method
+    }
+
+    /// Configure the whisker extent policy for sampled boxplots (DF16 §27g, §27ce).
+    pub fn whiskers(mut self, whiskers: crate::plots::BoxWhiskers) -> crate::Result<Self> {
+        whiskers.validate()?;
+        self.description.payload_mut().boxplot.whiskers = whiskers;
+        Ok(self)
+    }
+
+    /// Inspect the declared whisker extent policy.
+    #[must_use]
+    pub fn get_whiskers(&self) -> crate::plots::BoxWhiskers {
+        self.description.payload.boxplot.whiskers
+    }
+
+    /// Extend observed IQR whiskers across the full data range when `IQR == 0` (DF16 §27g).
+    #[must_use]
+    pub fn auto_range(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().boxplot.auto_range = enabled;
+        self
+    }
+
+    /// Inspect whether zero-IQR `auto_range` is enabled.
+    #[must_use]
+    pub fn get_auto_range(&self) -> bool {
+        self.description.payload.boxplot.auto_range
+    }
+
+    /// Configure the median confidence-interval notch policy (DF16 §27g).
+    pub fn notch(mut self, notch: crate::plots::BoxNotch) -> crate::Result<Self> {
+        notch.validate()?;
+        self.description.payload_mut().boxplot.notch = Some(notch);
+        Ok(self)
+    }
+
+    /// Inspect the effective notch policy.
+    #[must_use]
+    pub fn get_notch(&self) -> crate::plots::BoxNotch {
+        self.description.payload.boxplot.notch.unwrap_or_else(|| {
+            if self
+                .description
+                .boxplot_summary_input()
+                .is_some_and(|s| s.get_notches().is_some())
+            {
+                crate::plots::BoxNotch::Supplied
+            } else {
+                crate::plots::BoxNotch::None
+            }
+        })
+    }
+
+    /// Toggle the independent group mean mark (DF16 §27g).
+    #[must_use]
+    pub fn show_means(mut self, show: bool) -> Self {
+        self.description.payload_mut().boxplot.show_means = show;
+        self
+    }
+
+    /// Inspect whether the independent group mean mark is enabled.
+    #[must_use]
+    pub fn get_show_means(&self) -> bool {
+        self.description.payload.boxplot.show_means
+    }
+
+    /// Select whether the independent group mean mark is rendered as a point or a line (DF16 §27g).
+    #[must_use]
+    pub fn mean_style(mut self, style: crate::plots::BoxMeanStyle) -> Self {
+        self.description.payload_mut().boxplot.mean_style = style;
+        self
+    }
+
+    /// Inspect the independent group mean mark style.
+    #[must_use]
+    pub fn get_mean_style(&self) -> crate::plots::BoxMeanStyle {
+        self.description.payload.boxplot.mean_style
+    }
+
+    /// Toggle display of outlier markers independently of `raw_overlay` (DF16 §27g).
+    #[must_use]
+    pub fn show_fliers(mut self, show: bool) -> Self {
+        let fliers = &mut self.description.payload_mut().boxplot.fliers;
+        if !show {
+            *fliers = crate::plots::BoxFliers::None;
+        } else if matches!(*fliers, crate::plots::BoxFliers::None) {
+            *fliers = crate::plots::BoxFliers::All;
+        }
+        self
+    }
+
+    /// Inspect whether outlier markers are displayed.
+    #[must_use]
+    pub fn get_show_fliers(&self) -> bool {
+        self.description.payload.boxplot.show_fliers()
+    }
+
+    /// Configure outlier display and severity classification (DF16 §27g, §27ce).
+    #[must_use]
+    pub fn fliers(mut self, fliers: crate::plots::BoxFliers) -> Self {
+        self.description.payload_mut().boxplot.fliers = fliers;
+        self
+    }
+
+    /// Inspect the declared outlier display and severity classification mode.
+    #[must_use]
+    pub fn get_fliers(&self) -> crate::plots::BoxFliers {
+        self.description.payload.boxplot.fliers
+    }
+
+    /// Borrow the caller-supplied box summary when constructed via [`Plot::boxplot_summary`].
+    #[must_use]
+    pub fn get_summary(&self) -> Option<&crate::plots::BoxSummary> {
+        self.description.boxplot_summary_input()
+    }
+
+    /// Replace the caller-supplied box summary on a supplied-summary boxplot.
+    pub fn with_summary(mut self, summary: crate::plots::BoxSummary) -> crate::Result<Self> {
+        if self.description.boxplot_summary_input().is_none() {
+            return Err(crate::Error::Data(
+                "boxplot: with_summary requires a supplied-summary boxplot".into(),
+            ));
+        }
+        let category = crate::input::Positions::new(summary.groups().columns()[0].clone());
+        self.description.payload_mut().input =
+            std::sync::Arc::new(crate::input::PlotInput::BoxplotSummary { summary, category });
+        Ok(self)
+    }
+}

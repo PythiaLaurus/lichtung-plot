@@ -43,6 +43,7 @@ mod cells;
 mod components;
 mod extras;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
+mod boxplot;
 mod insets;
 mod intervals;
 mod marginal;
@@ -730,6 +731,13 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("summary_omit_null"),
     grammar::optional::<String>("summary_output_unit"),
     grammar::optional::<bool>("density_cumulative"),
+    grammar::optional::<crate::plots::QuartileMethod>("boxplot_quartile_method"),
+    grammar::optional::<crate::plots::BoxWhiskers>("boxplot_whiskers"),
+    grammar::optional::<bool>("boxplot_auto_range"),
+    grammar::optional::<crate::plots::BoxNotch>("boxplot_notch"),
+    grammar::optional::<bool>("boxplot_show_means"),
+    grammar::optional::<crate::plots::BoxMeanStyle>("boxplot_mean_style"),
+    grammar::optional::<crate::plots::BoxFliers>("boxplot_fliers"),
     grammar::optional::<crate::plots::ViolinSide>("violin_side"),
     grammar::optional::<crate::plots::ViolinInner>("violin_inner"),
     grammar::optional::<crate::plots::ViolinNormalization>("violin_normalization"),
@@ -1287,6 +1295,30 @@ impl Blueprint {
                 density_cumulative: density_domain.cumulative,
             },
         )?;
+        let boxplot_spec = crate::spec::BoxplotSpec {
+            quartile_method: field(
+                fields,
+                "boxplot_quartile_method",
+                Some(crate::plots::QuartileMethod::Linear),
+            )?,
+            whiskers: field(
+                fields,
+                "boxplot_whiskers",
+                Some(crate::plots::BoxWhiskers::default()),
+            )?,
+            auto_range: field(fields, "boxplot_auto_range", Some(false))?,
+            notch: fields
+                .contains_key("boxplot_notch")
+                .then(|| field(fields, "boxplot_notch", None))
+                .transpose()?,
+            show_means: field(fields, "boxplot_show_means", Some(false))?,
+            mean_style: field(
+                fields,
+                "boxplot_mean_style",
+                Some(crate::plots::BoxMeanStyle::Point),
+            )?,
+            fliers: field(fields, "boxplot_fliers", Some(crate::plots::BoxFliers::All))?,
+        };
         let violin_gap = field(fields, "violin_gap", Some(0.0_f64))?;
         if !violin_gap.is_finite() || !(0.0..1.0).contains(&violin_gap) {
             return Err(invalid("violin_gap must be finite and in [0, 1)"));
@@ -1554,6 +1586,7 @@ impl Blueprint {
                 payload.ecdf_tail = ecdf_tail;
                 payload.ecdf_complementary = ecdf_complementary;
                 payload.ecdf_stat = ecdf_stat;
+                payload.boxplot = boxplot_spec;
                 payload.violin = violin_spec;
                 payload.summary_line_spec = summary_line_spec;
                 payload.qq_line = qq_line;
@@ -2818,6 +2851,46 @@ impl PlotDescription {
             "stack_baseline",
             &self.stack.baseline,
             &crate::plots::StackBaseline::default(),
+        );
+        let boxplot = &payload.boxplot;
+        authored(
+            &mut fields,
+            "boxplot_quartile_method",
+            &boxplot.quartile_method,
+            &crate::plots::QuartileMethod::Linear,
+        );
+        authored(
+            &mut fields,
+            "boxplot_whiskers",
+            &boxplot.whiskers,
+            &crate::plots::BoxWhiskers::default(),
+        );
+        authored(
+            &mut fields,
+            "boxplot_auto_range",
+            &boxplot.auto_range,
+            &false,
+        );
+        if let Some(notch) = &boxplot.notch {
+            fields.insert("boxplot_notch", notch.encode());
+        }
+        authored(
+            &mut fields,
+            "boxplot_show_means",
+            &boxplot.show_means,
+            &false,
+        );
+        authored(
+            &mut fields,
+            "boxplot_mean_style",
+            &boxplot.mean_style,
+            &crate::plots::BoxMeanStyle::Point,
+        );
+        authored(
+            &mut fields,
+            "boxplot_fliers",
+            &boxplot.fliers,
+            &crate::plots::BoxFliers::All,
         );
         let violin = &payload.violin;
         authored(

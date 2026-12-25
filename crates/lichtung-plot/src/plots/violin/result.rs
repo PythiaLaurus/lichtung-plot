@@ -781,6 +781,8 @@ impl super::PreparedViolin {
             q3: numeric_column("q3", self.densities.iter().map(|d| d.summary.q3))?,
             low: numeric_column("low", self.densities.iter().map(|d| d.summary.lo_whisker))?,
             high: numeric_column("high", self.densities.iter().map(|d| d.summary.hi_whisker))?,
+            means: None,
+            notches: None,
             fences: Some(Bounds::new(
                 numeric_column(
                     "lower_fence",
@@ -798,6 +800,7 @@ impl super::PreparedViolin {
             groups,
             fields.measured(self.measure.as_ref().map(|m| m.position.target()))?,
             members,
+            None,
             None,
         )
     }
@@ -1139,6 +1142,16 @@ impl super::PreparedViolin {
                         ))
                     })
                     .transpose()?;
+                let means = s.get_means().map(|m| m.select(&rows)).transpose()?;
+                let notches = s
+                    .get_notches()
+                    .map(|nt| -> Result<Bounds> {
+                        Ok(Bounds::new(
+                            nt.lower().select(&rows)?,
+                            nt.upper().select(&rows)?,
+                        ))
+                    })
+                    .transpose()?;
                 let outliers = s
                     .get_outliers()
                     .map(|o| slice_observations(owner, o, &panel_keys, dim_count, "outliers"))
@@ -1152,10 +1165,13 @@ impl super::PreparedViolin {
                         q3: s.q3().select(&rows)?,
                         low: s.low().select(&rows)?,
                         high: s.high().select(&rows)?,
+                        means,
+                        notches,
                         fences,
                     },
                     empty_members(rows.len())?,
                     outliers,
+                    None,
                 )
             })
             .transpose()?;

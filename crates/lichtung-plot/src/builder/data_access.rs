@@ -1439,6 +1439,10 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::Category, category.values());
                 self.numeric(Role::Value, value);
             }
+            PlotInput::BoxplotSummary { summary, category } => {
+                self.axis(Role::Category, category.values());
+                self.numeric(Role::Value, summary.median());
+            }
             PlotInput::ViolinCurves { profiles, category } => {
                 self.axis(Role::Category, category.values());
                 self.numeric(Role::Value, profiles.coordinate());

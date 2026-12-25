@@ -66,9 +66,10 @@ pub use crate::geometry::{
 };
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
-    BarAlign, BarInput, BarSamples, BarSpacing, Baseline, CoefficientInput, DumbbellEndpoints,
-    EcdfStat, EcdfTail, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite,
-    HistogramElement, HistogramKde, InteractionStyle, KdeOverlay, LabelEndpoints, LinePathStyle,
-    MarkWidth, PlotKind, QqLine, RawOverlay, Side, StemHead, StepWhere, ViolinInner,
-    ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
+    BarAlign, BarInput, BarSamples, BarSpacing, Baseline, BoxFliers, BoxMeanStyle, BoxNotch,
+    BoxWhiskers, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail, GapUnit, HeatmapLayout,
+    HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde, InteractionStyle,
+    KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, PlotKind, QqLine, QuartileMethod,
+    RawOverlay, Side, StemHead, StepWhere, ViolinInner, ViolinNormalization, ViolinSide,
+    ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

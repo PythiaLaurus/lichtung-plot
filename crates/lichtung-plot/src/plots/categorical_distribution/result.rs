@@ -140,8 +140,11 @@ struct BoxData {
     q3: NumericValues,
     low: NumericValues,
     high: NumericValues,
+    means: Option<NumericValues>,
+    notches: Option<Bounds>,
     fences: Option<Bounds>,
     outliers: Option<GroupedObservations>,
+    far_outliers: Option<GroupedObservations>,
     domains: ResultDomains,
 }
 
@@ -151,6 +154,8 @@ pub(crate) struct BoxColumns {
     pub(crate) q3: NumericValues,
     pub(crate) low: NumericValues,
     pub(crate) high: NumericValues,
+    pub(crate) means: Option<NumericValues>,
+    pub(crate) notches: Option<Bounds>,
     pub(crate) fences: Option<Bounds>,
 }
 
@@ -162,6 +167,15 @@ impl BoxColumns {
             self.q3 = self.q3.unit(unit)?;
             self.low = self.low.unit(unit)?;
             self.high = self.high.unit(unit)?;
+            if let Some(means) = self.means {
+                self.means = Some(means.unit(unit)?);
+            }
+            if let Some(notches) = self.notches {
+                self.notches = Some(Bounds::new(
+                    notches.lower.unit(unit)?,
+                    notches.upper.unit(unit)?,
+                ));
+            }
             if let Some(fences) = self.fences {
                 self.fences = Some(Bounds::new(
                     fences.lower.unit(unit)?,
@@ -261,8 +275,97 @@ impl BoxSummary {
             q3,
             low,
             high,
+            means: None,
+            notches: None,
             fences: None,
             outliers: None,
+            far_outliers: None,
+            domains: ResultDomains::default(),
+        })?))
+    }
+
+    /// Attach or replace group means aligned to this summary's group domain.
+    pub fn means(&self, means: NumericValues) -> Result<Self> {
+        let n = self.0.groups.len();
+        if means.len() != n {
+            return Err(crate::Error::Data(
+                format!(
+                    "box summary means: length ({}) differs from summary groups ({n})",
+                    means.len()
+                )
+                .into(),
+            ));
+        }
+        for row in 0..n {
+            let v = means.get(row).flatten().ok_or_else(|| {
+                crate::Error::Data(format!("box summary means: missing value at row {row}").into())
+            })?;
+            if !v.is_finite() {
+                return Err(crate::Error::Data(
+                    format!("box summary means: non-finite value {v} at row {row}").into(),
+                ));
+            }
+        }
+        Ok(Self(crate::data::source::source_arc(BoxData {
+            groups: self.0.groups.clone(),
+            q1: self.0.q1.clone(),
+            median: self.0.median.clone(),
+            q3: self.0.q3.clone(),
+            low: self.0.low.clone(),
+            high: self.0.high.clone(),
+            means: Some(means),
+            notches: self.0.notches.clone(),
+            fences: self.0.fences.clone(),
+            outliers: self.0.outliers.clone(),
+            far_outliers: self.0.far_outliers.clone(),
+            domains: ResultDomains::default(),
+        })?))
+    }
+
+    /// Attach or replace median notch bounds aligned to this summary's group domain.
+    ///
+    /// Supplied notch bounds may extend beyond `[q1, q3]` and are never clamped to quartiles.
+    pub fn notches(&self, lower: NumericValues, upper: NumericValues) -> Result<Self> {
+        let n = self.0.groups.len();
+        if lower.len() != n || upper.len() != n {
+            return Err(crate::Error::Data(
+                format!(
+                    "box summary notches: length ({}, {}) differs from summary groups ({n})",
+                    lower.len(),
+                    upper.len()
+                )
+                .into(),
+            ));
+        }
+        for row in 0..n {
+            let lo = lower.get(row).flatten().ok_or_else(|| {
+                crate::Error::Data(
+                    format!("box summary notches: missing lower at row {row}").into(),
+                )
+            })?;
+            let hi = upper.get(row).flatten().ok_or_else(|| {
+                crate::Error::Data(
+                    format!("box summary notches: missing upper at row {row}").into(),
+                )
+            })?;
+            if !lo.is_finite() || !hi.is_finite() || lo > hi {
+                return Err(crate::Error::Data(
+                    format!("box summary notches: invalid bounds ({lo}, {hi}) at row {row}").into(),
+                ));
+            }
+        }
+        Ok(Self(crate::data::source::source_arc(BoxData {
+            groups: self.0.groups.clone(),
+            q1: self.0.q1.clone(),
+            median: self.0.median.clone(),
+            q3: self.0.q3.clone(),
+            low: self.0.low.clone(),
+            high: self.0.high.clone(),
+            means: self.0.means.clone(),
+            notches: Some(Bounds::new(lower, upper)),
+            fences: self.0.fences.clone(),
+            outliers: self.0.outliers.clone(),
+            far_outliers: self.0.far_outliers.clone(),
             domains: ResultDomains::default(),
         })?))
     }
@@ -300,15 +403,28 @@ impl BoxSummary {
             q3: self.0.q3.clone(),
             low: self.0.low.clone(),
             high: self.0.high.clone(),
+            means: self.0.means.clone(),
+            notches: self.0.notches.clone(),
             fences: Some(Bounds::new(lower, upper)),
             outliers: self.0.outliers.clone(),
+            far_outliers: self.0.far_outliers.clone(),
             domains: ResultDomains::default(),
         })?))
     }
 
     /// Attach or replace independent outlier observations.
     pub fn outliers(&self, keys: GroupKeys, values: NumericValues) -> Result<Self> {
-        let obs = GroupedObservations::new(keys, values, None)?;
+        self.outliers_with_source_rows(keys, values, None)
+    }
+
+    /// Attach or replace independent outlier observations with optional source row IDs.
+    pub fn outliers_with_source_rows(
+        &self,
+        keys: GroupKeys,
+        values: NumericValues,
+        source_rows: Option<SourceRows>,
+    ) -> Result<Self> {
+        let obs = GroupedObservations::new(keys, values, source_rows)?;
         Ok(Self(crate::data::source::source_arc(BoxData {
             groups: self.0.groups.clone(),
             q1: self.0.q1.clone(),
@@ -316,8 +432,11 @@ impl BoxSummary {
             q3: self.0.q3.clone(),
             low: self.0.low.clone(),
             high: self.0.high.clone(),
+            means: self.0.means.clone(),
+            notches: self.0.notches.clone(),
             fences: self.0.fences.clone(),
             outliers: Some(obs),
+            far_outliers: None,
             domains: ResultDomains::default(),
         })?))
     }
@@ -350,13 +469,25 @@ impl BoxSummary {
     pub fn high(&self) -> &NumericValues {
         &self.0.high
     }
-    /// Actual theoretical fences, when the producer computed them.
+    /// Actual group means, when computed from samples or supplied by the caller.
+    pub fn get_means(&self) -> Option<&NumericValues> {
+        self.0.means.as_ref()
+    }
+    /// Actual median notch bounds, when computed or supplied by the caller.
+    pub fn get_notches(&self) -> Option<&Bounds> {
+        self.0.notches.as_ref()
+    }
+    /// Actual theoretical fences, when the producer computed them or the caller supplied them.
     pub fn get_fences(&self) -> Option<&Bounds> {
         self.0.fences.as_ref()
     }
     /// Actual identified outlier observations, including a known empty set.
     pub fn get_outliers(&self) -> Option<&GroupedObservations> {
         self.0.outliers.as_ref()
+    }
+    /// Actual far outlier observations reaching `Q1 - 3*IQR` or `Q3 + 3*IQR`, when classified.
+    pub fn get_far_outliers(&self) -> Option<&GroupedObservations> {
+        self.0.far_outliers.as_ref()
     }
     /// Actual summary and optional observation domains.
     pub fn domains(&self) -> &[DataDomainInfo] {
@@ -384,6 +515,7 @@ impl BoxSummary {
         fields: BoxColumns,
         members: Vec<Option<SourceMembers>>,
         outliers: Option<GroupedObservations>,
+        far_outliers: Option<GroupedObservations>,
     ) -> Result<Self> {
         let mut components = groups.components()?;
         for (name, values) in [
@@ -397,6 +529,24 @@ impl BoxSummary {
             components.push(DataComponentInfo::scientific(
                 name,
                 &DataPayload::Numeric(values.clone()),
+            )?);
+        }
+        if let Some(means) = &fields.means {
+            crate::data::source::reserve_source(&mut components, 1)?;
+            components.push(DataComponentInfo::scientific(
+                "get_means",
+                &DataPayload::Numeric(means.clone()),
+            )?);
+        }
+        if let Some(notches) = &fields.notches {
+            crate::data::source::reserve_source(&mut components, 2)?;
+            components.push(DataComponentInfo::scientific_at(
+                vec!["get_notches".into(), "lower".into()],
+                &DataPayload::Numeric(notches.lower().clone()),
+            )?);
+            components.push(DataComponentInfo::scientific_at(
+                vec!["get_notches".into(), "upper".into()],
+                &DataPayload::Numeric(notches.upper().clone()),
             )?);
         }
         if let Some(fences) = &fields.fences {
@@ -429,8 +579,11 @@ impl BoxSummary {
             q3: fields.q3,
             low: fields.low,
             high: fields.high,
+            means: fields.means,
+            notches: fields.notches,
             fences: fields.fences,
             outliers,
+            far_outliers,
             domains,
         })?))
     }

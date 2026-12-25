@@ -2297,6 +2297,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::WhiskerCap, Some(S::Lower), 0),
             (R::WhiskerCap, Some(S::Upper), 0),
             (R::Median, None, 0),
+            (R::Endpoint, None, 0),
             (R::Outlier, None, 0),
             (R::RawPoint, None, 0),
             (R::Significance, None, 0),

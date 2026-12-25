@@ -4484,6 +4484,88 @@
       "required": [],
       "type": "object"
     },
+    "BoxFliers": {
+      "enum": [
+        "all",
+        "classified",
+        "none"
+      ]
+    },
+    "BoxMeanStyle": {
+      "enum": [
+        "point",
+        "line"
+      ]
+    },
+    "BoxNotch": {
+      "oneOf": [
+        {
+          "enum": [
+            "none",
+            "asymptotic",
+            "supplied"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bootstrap"
+            },
+            "resamples": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": -9223372036854775808,
+                  "type": "integer"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "integer": {
+                      "pattern": "^[+-]?[0-9][0-9_]*$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "integer"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "seed": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": -9223372036854775808,
+                  "type": "integer"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "integer": {
+                      "pattern": "^[+-]?[0-9][0-9_]*$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "integer"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "resamples",
+            "seed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BoxTarget": {
       "oneOf": [
         {
@@ -4563,6 +4645,74 @@
           },
           "required": [
             "box"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BoxWhiskers": {
+      "oneOf": [
+        {
+          "enum": [
+            "iqr",
+            "theoretical_fences"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "factor": {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "kind": {
+              "const": "iqr"
+            }
+          },
+          "required": [
+            "kind",
+            "factor"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "factor": {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "kind": {
+              "const": "theoretical_fences"
+            }
+          },
+          "required": [
+            "kind",
+            "factor"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "percentiles"
+            },
+            "lower": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "upper": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "lower",
+            "upper"
           ],
           "type": "object"
         }
@@ -64353,6 +64503,231 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "summary": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "outliers": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "value": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "value"
+                              ],
+                              "type": "object"
+                            },
+                            "summary": {
+                              "additionalProperties": false,
+                              "allOf": [
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_cf_time"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "instant"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "category_duration_unit"
+                                    ]
+                                  },
+                                  "then": {
+                                    "properties": {
+                                      "category_type": {
+                                        "const": "duration"
+                                      }
+                                    },
+                                    "required": [
+                                      "category_type"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "properties": {
+                                "binding": {
+                                  "$ref": "#/$defs/String"
+                                },
+                                "category": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "category_cf_time": {
+                                  "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_duration_unit": {
+                                  "enum": [
+                                    "ns",
+                                    "us",
+                                    "ms",
+                                    "s",
+                                    "min",
+                                    "h",
+                                    "d",
+                                    "w"
+                                  ]
+                                },
+                                "category_type": {
+                                  "enum": [
+                                    "category",
+                                    "numeric",
+                                    "date",
+                                    "instant",
+                                    "duration"
+                                  ]
+                                },
+                                "facet_column": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "facet_row": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "high": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "low": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "lower_fence": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "mean": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "median": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_lower": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "notch_upper": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "q1": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "q3": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "series": {
+                                  "$ref": "#/$defs/VectorReference"
+                                },
+                                "upper_fence": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              },
+                              "required": [
+                                "category",
+                                "q1",
+                                "median",
+                                "q3",
+                                "low",
+                                "high"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "summary"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "summary"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
                         "wide": {
                           "additionalProperties": false,
                           "allOf": [
@@ -74407,6 +74782,13 @@
                         "summary_omit_null",
                         "summary_output_unit",
                         "density_cumulative",
+                        "boxplot_quartile_method",
+                        "boxplot_whiskers",
+                        "boxplot_auto_range",
+                        "boxplot_notch",
+                        "boxplot_show_means",
+                        "boxplot_mean_style",
+                        "boxplot_fliers",
                         "violin_side",
                         "violin_inner",
                         "violin_normalization",
@@ -76953,6 +77335,27 @@
         },
         "binding": {
           "$ref": "#/$defs/String"
+        },
+        "boxplot_auto_range": {
+          "$ref": "#/$defs/bool"
+        },
+        "boxplot_fliers": {
+          "$ref": "#/$defs/BoxFliers"
+        },
+        "boxplot_mean_style": {
+          "$ref": "#/$defs/BoxMeanStyle"
+        },
+        "boxplot_notch": {
+          "$ref": "#/$defs/BoxNotch"
+        },
+        "boxplot_quartile_method": {
+          "$ref": "#/$defs/QuartileMethod"
+        },
+        "boxplot_show_means": {
+          "$ref": "#/$defs/bool"
+        },
+        "boxplot_whiskers": {
+          "$ref": "#/$defs/BoxWhiskers"
         },
         "caption": {
           "$ref": "#/$defs/Text"
@@ -96562,6 +96965,14 @@
       },
       "required": [],
       "type": "object"
+    },
+    "QuartileMethod": {
+      "enum": [
+        "linear",
+        "plotly_linear",
+        "inclusive",
+        "exclusive"
+      ]
     },
     "RawKey": {
       "anyOf": [

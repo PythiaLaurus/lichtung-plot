@@ -216,6 +216,10 @@ impl PreparedDistribution {
         self.guide_entries_with_colors(chart, binding, theme, &colors)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches guide entry roles across boxplot, violin, and raincloud families"
+    )]
     pub(crate) fn guide_entries_with_colors(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -235,6 +239,49 @@ impl PreparedDistribution {
         };
         let mut entries = Vec::new();
         crate::data::source::reserve_source(&mut entries, binding.local_len())?;
+        if let Self::Boxplot(prepared) = self {
+            if !prepared.series_keys.is_empty()
+                && prepared.series_keys.len() == prepared.sample.group_levels.len()
+            {
+                let field_name = chart.hue_dimension_key().unwrap_or("series");
+                let field = crate::data::category::RawField::new(field_name)?;
+                for (key, label) in prepared
+                    .series_keys
+                    .iter()
+                    .zip(&prepared.sample.group_levels)
+                {
+                    let color = if colors.index_of_key(key).is_some() {
+                        colors.color_key(key)?
+                    } else {
+                        colors.color(label)?
+                    };
+                    let identity = crate::decorations::legend::GuideEntryIdentity::Category {
+                        field: field.clone(),
+                        value: crate::data::category::RawCategory::from_key(
+                            crate::data::category::shared_text(label)?,
+                            key.clone(),
+                        ),
+                    };
+                    let entry = GuideSourceKey::hue_only(identity)?
+                        .with_role_line(
+                            theme
+                                .marks
+                                .get_strokes()
+                                .get_summaries()
+                                .get_summary()
+                                .backend_style(),
+                            LineRole::SummaryStroke,
+                        )
+                        .with_fill(
+                            theme.marks.get_fills().get_bodies().get_box_body(),
+                            color,
+                            FillRole::BoxBody,
+                        );
+                    entries.push(entry);
+                }
+                return Ok(entries);
+            }
+        }
         if let Self::Violin(prepared) = self {
             if !prepared.series_keys.is_empty()
                 && prepared.series_keys.len() == prepared.sample.group_levels.len()

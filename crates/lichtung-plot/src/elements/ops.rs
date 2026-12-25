@@ -1038,6 +1038,7 @@ fn group_key_columns(desc: &PlotDescription) -> [Option<&CategoryValues>; 3] {
     }
     let category = match desc.payload.input.as_ref() {
         PlotInput::Boxplot { category, .. }
+        | PlotInput::BoxplotSummary { category, .. }
         | PlotInput::Violin { category, .. }
         | PlotInput::ViolinCurves { category, .. }
         | PlotInput::Bar { category, .. }
@@ -8428,6 +8429,7 @@ pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> 
     if keys.is_empty() {
         let cat = match desc.payload.input.as_ref() {
             PlotInput::Boxplot { category, .. }
+            | PlotInput::BoxplotSummary { category, .. }
             | PlotInput::Violin { category, .. }
             | PlotInput::ViolinCurves { category, .. }
             | PlotInput::Bar { category, .. }
