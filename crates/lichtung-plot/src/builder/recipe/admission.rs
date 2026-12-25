@@ -376,13 +376,14 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Stem, &["stem_head"]),
         (
-            matches!(kind, PlotKind::Stem | PlotKind::Strip),
+            matches!(kind, PlotKind::Stem | PlotKind::Strip | PlotKind::Eventplot),
             &["orientation"],
         ),
         (
             kind == PlotKind::Rugplot,
             &["rug_side", "rug_length", "rug_baseline"],
         ),
+        (kind == PlotKind::Eventplot, &["event_length"]),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],

@@ -31,6 +31,26 @@ pub(crate) struct PreparedEstimate {
     value_presentation: Option<std::sync::Arc<crate::numeric::set::NumericPresentation>>,
 }
 
+pub(crate) fn intrinsic_body_minimum(
+    registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> crate::Result<(f64, f64)> {
+    let registered = registered
+        .ok_or_else(|| Error::Render("estimate intrinsic requires root-prepared rows".into()))?;
+    let crate::orchestrator::registration::FamilyRef::Estimate { marks, .. } =
+        registered.family.as_ref()
+    else {
+        return Err(Error::Render(
+            "estimate intrinsic requires prepared estimates".into(),
+        ));
+    };
+    let categories = registered
+        .axes
+        .groups(1)
+        .expect("prepared Estimate categories");
+    marks.mark_intrinsic(registered, &categories.raw, theme)
+}
+
 impl PreparedEstimate {
     pub(crate) fn numeric_explanation(&self) -> Option<&crate::Text> {
         self.value_presentation

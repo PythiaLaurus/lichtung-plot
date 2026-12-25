@@ -142,6 +142,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Density => "density",
         core::plots::PlotKind::Ecdf => "ecdf",
         core::plots::PlotKind::Rugplot => "rugplot",
+        core::plots::PlotKind::Eventplot => "eventplot",
         core::plots::PlotKind::Stackplot => "stackplot",
         core::plots::PlotKind::Qq => "qq",
         core::plots::PlotKind::PointInterval => "point_interval",

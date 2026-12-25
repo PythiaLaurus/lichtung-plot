@@ -51,6 +51,7 @@ from ._owners import (
     Density,
     Dumbbell,
     Ecdf,
+    Eventplot,
     Forest,
     Heatmap,
     Histogram,
@@ -113,6 +114,7 @@ class PlotKind(_Enum):
     DENSITY = "density"
     ECDF = "ecdf"
     RUGPLOT = "rugplot"
+    EVENTPLOT = "eventplot"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
     LINE = "line"
@@ -179,6 +181,7 @@ __all__ = [
     "Density",
     "Dumbbell",
     "Ecdf",
+    "Eventplot",
     "Forest",
     "Heatmap",
     "Histogram",

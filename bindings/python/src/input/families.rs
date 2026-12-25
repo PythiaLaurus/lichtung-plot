@@ -98,6 +98,16 @@ arguments!(RugplotArgs {
     value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
 });
+#[derive(Clone, Copy)]
+pub(crate) struct EventplotArgs<'a, 'py> {
+    pub(crate) time: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) lane: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) event_sets: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) line_offsets: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) line_lengths: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -394,6 +404,191 @@ record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(
 record!(density_curve, DensityCurveArgs, Density, curve, (x: numeric, density: numeric), (), Plot::density_curve(x, density), (hue => initial_hue, group => initial_group));
 record!(ecdf, EcdfArgs, Ecdf, new, (samples: numeric), (), Plot::ecdf(samples), (hue => initial_hue, group => initial_group));
 record!(rugplot, RugplotArgs, Rugplot, new, (value: axis), (), Plot::rugplot(value), (hue => initial_hue, group => initial_group));
+
+fn bind_event_set_times(
+    table: Option<&Source<'_>>,
+    times: &Bound<'_, PyAny>,
+    local: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::data::AxisValues> {
+    if table.is_none()
+        && (times.is_instance_of::<pyo3::types::PyList>()
+            || times.is_instance_of::<pyo3::types::PyTuple>())
+        && times.len()? == 0
+    {
+        return Ok(core::data::AxisValues::Numeric(core::NumericValues::new(
+            "time",
+            Vec::<f64>::new(),
+        )));
+    }
+    bind_role!(table, times, local, aliases, time, axis)
+}
+
+fn bind_event_sets<'py>(
+    sets: &Bound<'py, PyAny>,
+    inputs: &mut KeyedBindings<'py>,
+) -> PyResult<Vec<(core::data::RawKey, core::data::AxisValues)>> {
+    let items = sets
+        .hasattr("items")?
+        .then(|| sets.call_method0("items"))
+        .transpose()?;
+    inputs.bind(
+        items.as_ref().unwrap_or(sets),
+        "event_sets",
+        bind_event_set_times,
+    )
+}
+
+pub(crate) fn eventplot(
+    data: Option<&Bound<'_, PyAny>>,
+    args: EventplotArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let EventplotArgs {
+        time,
+        lane,
+        event_sets,
+        line_offsets,
+        line_lengths,
+        hue,
+        group,
+    } = args;
+    let mut inputs = KeyedBindings::default();
+    let (table, mut roots) = context(data)?;
+    let mut native = if let Some(sets) = event_sets {
+        if table.is_some() || time.is_some() || lane.is_some() {
+            return Err(PyTypeError::new_err(
+                "event_sets supplies its own data, time, and lanes; do not also pass data, time, or lane",
+            ));
+        }
+        Plot::eventplot_sets(bind_event_sets(sets, &mut inputs)?).map_err(crate::native_error)?
+    } else {
+        let time = time.ok_or_else(|| {
+            PyTypeError::new_err("eventplot requires either time=... or event_sets=...")
+        })?;
+        let times = bind_role!(
+            table.as_ref(),
+            time,
+            &mut roots,
+            &mut inputs.aliases,
+            time,
+            axis
+        )?;
+        let mut plot = Plot::eventplot(times);
+        if let Some(lane) = lane {
+            let lanes = bind_role!(
+                table.as_ref(),
+                lane,
+                &mut roots,
+                &mut inputs.aliases,
+                lane,
+                category
+            )?;
+            plot = plot.lane(lanes).map_err(crate::native_error)?;
+        }
+        plot
+    };
+    if let Some(offsets) = line_offsets {
+        let values = bind_role!(
+            None,
+            offsets,
+            &mut InputRoots::default(),
+            &mut inputs.aliases,
+            line_offsets,
+            axis
+        )?;
+        native = native.line_offsets(values).map_err(crate::native_error)?;
+    }
+    if let Some(lengths) = line_lengths {
+        let values = bind_role!(
+            None,
+            lengths,
+            &mut InputRoots::default(),
+            &mut inputs.aliases,
+            line_lengths,
+            axis
+        )?;
+        native = native.line_lengths(values).map_err(crate::native_error)?;
+    }
+    let config = Config {
+        native,
+        origin: Origin::Core,
+    };
+    let config =
+        super::channels::initial_hue(config, table.as_ref(), &mut roots, &mut inputs.aliases, hue)?;
+    let config = super::channels::initial_group(
+        config,
+        table.as_ref(),
+        &mut roots,
+        &mut inputs.aliases,
+        group,
+    )?;
+    if let Some(source) = table {
+        source.verify()?;
+    }
+    inputs.finish(config, roots)
+}
+
+pub(crate) fn eventplot_lane(
+    config: &Config<kind::Eventplot>,
+    roots: &InputRoots,
+    lane: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let mut staged = roots.stage(lane.py())?;
+    let table = staged
+        .source
+        .as_ref()
+        .map(|obj| Source::new(obj.bind(lane.py())))
+        .transpose()?;
+    let mut aliases = Vec::new();
+    let lanes = bind_role!(
+        table.as_ref(),
+        lane,
+        &mut staged,
+        &mut aliases,
+        lane,
+        category
+    )?;
+    if let Some(table) = table {
+        table.verify()?;
+    }
+    let mut next = config.clone();
+    next.native = next.native.lane(lanes).map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn eventplot_line_offsets(
+    config: &Config<kind::Eventplot>,
+    roots: &InputRoots,
+    offsets: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let staged = roots.stage(offsets.py())?;
+    let mut local = InputRoots::default();
+    let mut aliases = Vec::new();
+    let offsets = bind_role!(None, offsets, &mut local, &mut aliases, line_offsets, axis)?;
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .line_offsets(offsets)
+        .map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn eventplot_line_lengths(
+    config: &Config<kind::Eventplot>,
+    roots: &InputRoots,
+    lengths: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Eventplot>> {
+    let staged = roots.stage(lengths.py())?;
+    let mut local = InputRoots::default();
+    let mut aliases = Vec::new();
+    let lengths = bind_role!(None, lengths, &mut local, &mut aliases, line_lengths, axis)?;
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .line_lengths(lengths)
+        .map_err(crate::native_error)?;
+    Ok(finish(next, staged, aliases))
+}
 record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
 record!(strip, StripArgs, Strip, new, (category: axis, value: numeric), (), Plot::strip(category, value), (hue => initial_hue, group => initial_group));
 record!(summary_line, SummaryLineArgs, SummaryLine, new, (x: axis, value: numeric), (), Plot::summary_line(x, value), (hue => initial_hue, group => initial_group));
@@ -650,15 +845,39 @@ pub(crate) fn line_path_columns(
 type SampleVectors = Vec<(core::data::RawKey, core::NumericValues)>;
 
 // Keep each table alive for the duration of one call, including iteration
-// over its weights. Equal but distinct tables remain separate bindings.
+// over multiple sets and weights. Equal but distinct tables keep separate sources.
 #[derive(Default)]
-struct SampleBindings<'py> {
+struct KeyedBindings<'py> {
     tables: std::collections::HashMap<usize, (Source<'py>, InputRoots)>,
     aliases: Vec<(String, String)>,
 }
 
-impl<'py> SampleBindings<'py> {
+impl<'py> KeyedBindings<'py> {
     fn vectors(&mut self, sets: &Bound<'py, PyAny>, role: &'static str) -> PyResult<SampleVectors> {
+        self.bind(sets, role, |source, values, roots, aliases| {
+            Scalar::prepare(
+                source,
+                values,
+                super::array::Role::Numeric,
+                role,
+                roots,
+                aliases,
+            )?
+            .numeric(role)
+        })
+    }
+
+    fn bind<T>(
+        &mut self,
+        sets: &Bound<'py, PyAny>,
+        role: &'static str,
+        read: impl Fn(
+            Option<&Source<'py>>,
+            &Bound<'py, PyAny>,
+            &mut InputRoots,
+            &mut Vec<(String, String)>,
+        ) -> PyResult<T>,
+    ) -> PyResult<Vec<(core::data::RawKey, T)>> {
         use std::collections::hash_map::Entry;
         let mut parts = Vec::new();
         for row in sets.try_iter()? {
@@ -687,15 +906,7 @@ impl<'py> SampleBindings<'py> {
             } else {
                 (None, &mut standalone)
             };
-            let values = Scalar::prepare(
-                source,
-                values,
-                super::array::Role::Numeric,
-                role,
-                roots,
-                &mut self.aliases,
-            )?
-            .numeric(role)?;
+            let values = read(source, values, roots, &mut self.aliases)?;
             parts.push((key, values));
         }
         Ok(parts)
@@ -717,7 +928,7 @@ pub(crate) fn sample_sets<'py, K: kind::Marker>(
     weights: Option<&Bound<'py, PyAny>>,
     build: impl FnOnce(SampleVectors, Option<SampleVectors>) -> core::Result<Plot<K>>,
 ) -> PyResult<Prepared<K>> {
-    let mut inputs = SampleBindings::default();
+    let mut inputs = KeyedBindings::default();
     let parts = inputs.vectors(sets, "values")?;
     let weights = weights.map(|w| inputs.vectors(w, "weights")).transpose()?;
     let native = build(parts, weights).map_err(crate::native_error)?;
@@ -736,7 +947,7 @@ pub(crate) fn set_weights(
     values: &Bound<'_, PyAny>,
 ) -> PyResult<Prepared<kind::Histogram>> {
     let staged = roots.stage(values.py())?;
-    let mut inputs = SampleBindings::default();
+    let mut inputs = KeyedBindings::default();
     let mut next = config.clone();
     next.native = next
         .native

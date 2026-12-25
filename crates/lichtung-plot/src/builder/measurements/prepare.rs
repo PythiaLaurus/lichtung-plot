@@ -1048,6 +1048,7 @@ impl PlotDescription {
                                 | PlotInput::HorizontalBar { .. }
                                 | PlotInput::Stem { .. }
                                 | PlotInput::Strip { .. }
+                                | PlotInput::Eventplot { .. }
                         )
                     {
                         // Position offsets and bar bases belong to the source
@@ -1390,6 +1391,19 @@ impl PlotInput {
                     usize::from(*orientation == crate::coordinates::Orientation::Vertical);
                 if side == value_side {
                     convert(value, source, target, relation)?;
+                }
+            }
+            Self::Eventplot {
+                times, orientation, ..
+            } => {
+                // Only convert the time axis here; lane `line_offsets` and `line_lengths`
+                // are kept in their raw units so `[center - len/2, center + len/2]` is
+                // computed BEFORE converting endpoints to the lane axis display unit.
+                if side == crate::plots::eventplot::time_axis_index(*orientation) {
+                    if let AxisValues::Numeric(val) = times {
+                        convert(val, source, target, relation)?;
+                    }
+                    // Independent source vectors keep their original unit and row domain.
                 }
             }
             Self::SummaryLine { x, value, .. } => {

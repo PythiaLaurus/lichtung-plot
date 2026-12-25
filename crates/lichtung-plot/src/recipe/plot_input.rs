@@ -618,6 +618,92 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Eventplot, "events" | "sets") => {
+            let mut group = Group::new(
+                item,
+                &allowed,
+                &prefix,
+                format!("{path}.lanes"),
+                fallback,
+                requirements,
+            )?
+            .input_axes(kind, axes);
+            let offsets = EventAxis::optional(&mut group, "line_offsets")?;
+            let lengths = EventAxis::optional(&mut group, "line_lengths")?;
+            let parent_binding = group.binding().map(str::to_owned);
+            let build: BuildInput = if mode == "events" {
+                let mut rows = group!()?;
+                let (time, time_type, time_dur) = read_axis_role(&mut rows, "time", true)?;
+                let lane = rows.optional("lane", Category)?;
+                Box::new(move |resolver| {
+                    let times = resolve_axis(&time, &time_type, time_dur, resolver)?;
+                    let lanes = lane.map(|l| l.category(resolver)).transpose()?;
+                    Ok(PlotInput::Eventplot {
+                        times,
+                        layout: crate::input::events::EventLayout::Rows { lanes },
+                        line_offsets: None,
+                        line_lengths: None,
+                        orientation: crate::coordinates::Orientation::Horizontal,
+                    })
+                })
+            } else {
+                let lanes = required(group.fields, "lanes")?;
+                let allowed = grammar::names(modes::EVENTPLOT_LANE);
+                let mut specs = Vec::new();
+                for (i, entry) in crate::recipe::codec::array_items(lanes)?.enumerate() {
+                    let p = format!("{prefix}.lanes[{i}]");
+                    let mut lane = Group::new(
+                        entry,
+                        &allowed,
+                        &p,
+                        &p,
+                        parent_binding.as_deref(),
+                        requirements,
+                    )?
+                    .input_axes(kind, axes);
+                    let key = field::<crate::data::RawKey>(lane.fields, "level", None)?;
+                    let time = read_axis_role(&mut lane, "time", true)?;
+                    crate::data::source::push_source(&mut specs, (key, time))?;
+                }
+                if specs.is_empty() {
+                    return Err(invalid("eventplot_sets requires at least one lane"));
+                }
+                Box::new(move |resolver| {
+                    let parts = crate::data::source::collect_source(specs.into_iter().map(
+                        |(key, (time, kind, duration))| {
+                            resolver.with_nested_layer(|r| {
+                                Ok((key, resolve_axis(&time, &kind, duration, r)?))
+                            })
+                        },
+                    ))?;
+                    PlotInput::eventplot_sets(parts)
+                })
+            };
+            Ok(Box::new(move |resolver| {
+                let mut input = build(resolver)?;
+                let PlotInput::Eventplot {
+                    layout,
+                    line_offsets,
+                    line_lengths,
+                    ..
+                } = &mut input
+                else {
+                    return Err(invalid("expected eventplot input"));
+                };
+                let count = layout.lane_count()?;
+                if let Some(axis) = offsets {
+                    let values = axis.resolve(resolver)?;
+                    crate::input::events::validate_line_offsets(&values, count)?;
+                    *line_offsets = Some(values);
+                }
+                if let Some(axis) = lengths {
+                    let values = axis.resolve(resolver)?;
+                    crate::input::events::validate_line_lengths(&values, count)?;
+                    *line_lengths = Some(values);
+                }
+                Ok(input)
+            }))
+        }
         (
             PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
@@ -1840,6 +1926,61 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             )?;
             Ok(group_record("values", fields))
         }
+        PlotInput::Eventplot {
+            times,
+            layout,
+            line_offsets,
+            line_lengths,
+            ..
+        } => {
+            let mode = match layout {
+                crate::input::events::EventLayout::Rows { lanes } => {
+                    let time_path = format!("{path}.input.events.time");
+                    capture_axis_at(times, "time", "time_type", &time_path, &mut fields, context)?;
+                    if let Some(lanes) = lanes {
+                        put!("events", "lane", lanes, category);
+                    }
+                    "events"
+                }
+                crate::input::events::EventLayout::Sets { sets, .. } => {
+                    let mut lanes = toml_edit::Array::new();
+                    for (i, set) in sets.iter().enumerate() {
+                        crate::recipe::capture::check_portable_key(&set.key)?;
+                        let mut row = InlineTable::new();
+                        row.insert("level", set.key.encode());
+                        let time_path = format!("{path}.input.sets.lanes[{i}].time");
+                        capture_axis_at(
+                            &set.times,
+                            "time",
+                            "time_type",
+                            &time_path,
+                            &mut row,
+                            context,
+                        )?;
+                        lanes.push(row);
+                    }
+                    fields.insert("lanes", lanes.into());
+                    "sets"
+                }
+            };
+            for (name, axis) in [
+                ("line_offsets", line_offsets),
+                ("line_lengths", line_lengths),
+            ] {
+                if let Some(values) = axis {
+                    let input_path = format!("{path}.input.{mode}.{name}");
+                    capture_axis_at(
+                        values,
+                        name,
+                        &format!("{name}_type"),
+                        &input_path,
+                        &mut fields,
+                        context,
+                    )?;
+                }
+            }
+            Ok(group_record(mode, fields))
+        }
         PlotInput::PointInterval {
             category,
             estimate,
@@ -2361,6 +2502,39 @@ pub(crate) fn read_duration_unit(
         Some(_) => Err(invalid(format!(
             "{unit_field} is only valid when axis type is \"duration\""
         ))),
+    }
+}
+
+// The track table is independent of the observation rows even when k == n.
+struct EventAxis {
+    binding: BindingRequirement,
+    kind: String,
+    duration: crate::data::DurationUnit,
+}
+
+impl EventAxis {
+    fn optional(group: &mut Group<'_, '_>, name: &str) -> Result<Option<Self>> {
+        if !group.fields.contains_key(name) {
+            for suffix in ["type", "duration_unit", "cf_time"] {
+                if group.fields.contains_key(&format!("{name}_{suffix}")) {
+                    return Err(invalid(format!("{name}_{suffix} requires {name}")));
+                }
+            }
+            return Ok(None);
+        }
+        let (binding, kind, duration) = read_axis_role(group, name, false)?;
+        if name == "line_lengths" && !matches!(kind.as_str(), "numeric" | "duration") {
+            return Err(invalid("line_lengths requires numeric or duration values"));
+        }
+        Ok(Some(Self {
+            binding,
+            kind,
+            duration,
+        }))
+    }
+
+    fn resolve(self, resolver: &mut Resolver<'_>) -> Result<AxisValues> {
+        resolver.with_nested_layer(|r| resolve_axis(&self.binding, &self.kind, self.duration, r))
     }
 }
 

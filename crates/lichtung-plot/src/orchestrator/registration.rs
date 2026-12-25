@@ -699,7 +699,8 @@ impl PlotRegistration<'_> {
             | PlotKind::Stem
             | PlotKind::Interaction
             | PlotKind::Ecdf
-            | PlotKind::Rugplot => ScaleChannel::LineColor,
+            | PlotKind::Rugplot
+            | PlotKind::Eventplot => ScaleChannel::LineColor,
             _ => ScaleChannel::FillColor,
         }
     }
@@ -721,6 +722,7 @@ impl PlotRegistration<'_> {
             | PlotKind::LinePath
             | PlotKind::Stem
             | PlotKind::Rugplot
+            | PlotKind::Eventplot
             | PlotKind::Interaction => {
                 let a = marks.get_data_lines().get_series_line().get_alpha();
                 (AlphaTarget::Line, a)
@@ -1748,6 +1750,7 @@ pub(crate) enum PreparedFamily {
     Density(crate::plots::density::PreparedDensity),
     Ecdf(crate::plots::ecdf::PreparedEcdf),
     Rugplot(crate::plots::rugplot::PreparedRugplot),
+    Eventplot(crate::plots::eventplot::PreparedEventplot),
     Stackplot(crate::plots::stackplot::PreparedStack),
     Stairs(crate::plots::stairs::PreparedStairs),
     Qq(crate::plots::qq::PreparedQq),
@@ -1816,6 +1819,7 @@ impl PreparedFamily {
             Self::Density(marks) => FamilyRef::Density(marks),
             Self::Ecdf(marks) => FamilyRef::Ecdf(marks),
             Self::Rugplot(marks) => FamilyRef::Rugplot(marks),
+            Self::Eventplot(marks) => FamilyRef::Eventplot(marks),
             Self::Stackplot(marks) => FamilyRef::Stackplot(marks),
             Self::Stairs(marks) => FamilyRef::Stairs(marks),
             Self::Qq(marks) => FamilyRef::Qq(marks),
@@ -1853,6 +1857,7 @@ pub(crate) enum FamilyRef<'v> {
     Density(&'v crate::plots::density::PreparedDensity),
     Ecdf(&'v crate::plots::ecdf::PreparedEcdf),
     Rugplot(&'v crate::plots::rugplot::PreparedRugplot),
+    Eventplot(&'v crate::plots::eventplot::PreparedEventplot),
     Stackplot(&'v crate::plots::stackplot::PreparedStack),
     Stairs(&'v crate::plots::stairs::PreparedStairs),
     Qq(&'v crate::plots::qq::PreparedQq),
@@ -1897,6 +1902,7 @@ impl<'v> FamilyRef<'v> {
             Self::Density(_) => crate::plots::PlotKind::Density,
             Self::Ecdf(_) => crate::plots::PlotKind::Ecdf,
             Self::Rugplot(_) => crate::plots::PlotKind::Rugplot,
+            Self::Eventplot(_) => crate::plots::PlotKind::Eventplot,
             Self::Stackplot(_) => crate::plots::PlotKind::Stackplot,
             Self::Stairs(_) => crate::plots::PlotKind::Stairs,
             Self::Qq(_) => crate::plots::PlotKind::Qq,

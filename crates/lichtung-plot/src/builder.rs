@@ -652,6 +652,25 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a flat eventplot (single lane by default; call `.lane(...)` for multi-lane tables).
+    #[must_use]
+    pub fn eventplot(time: impl Into<AxisValues>) -> Plot<crate::kind::Eventplot> {
+        Self::new(PlotInput::Eventplot {
+            times: time.into(),
+            layout: crate::input::events::EventLayout::Rows { lanes: None },
+            line_offsets: None,
+            line_lengths: None,
+            orientation: crate::coordinates::Orientation::Horizontal,
+        })
+    }
+
+    /// Construct an eventplot from independent ragged event lanes, preserving empty lanes and original keys.
+    pub fn eventplot_sets<K: Into<crate::data::RawKey>, T: Into<AxisValues>>(
+        sets: impl IntoIterator<Item = (K, T)>,
+    ) -> crate::Result<Plot<crate::kind::Eventplot>> {
+        Ok(Self::new(PlotInput::eventplot_sets(sets)?))
+    }
+
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {

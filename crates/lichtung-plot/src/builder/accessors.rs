@@ -499,6 +499,7 @@ impl PlotDescription {
                 },
                 false,
             ) => values,
+            (input @ PlotInput::Eventplot { .. }, x) => input.event_axis(usize::from(!x))?,
             _ => return None,
         };
         axis.temporal_kind().map(|_| axis)
@@ -1241,6 +1242,7 @@ impl PlotDescription {
                     }
                 }
                 PlotKind::Qq | PlotKind::Beeswarm | PlotKind::Rugplot => Role::Value,
+                PlotKind::Eventplot => self.event_axis_role(0),
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
                 }
@@ -1278,6 +1280,7 @@ impl PlotDescription {
                         Role::Estimate
                     }
                 }
+                PlotKind::Eventplot => self.event_axis_role(1),
                 PlotKind::Rugplot
                 | PlotKind::Stackplot
                 | PlotKind::StackedBar
@@ -1394,6 +1397,7 @@ impl PlotDescription {
                 crate::coordinates::AxisSide::Left | crate::coordinates::AxisSide::Right => None,
             },
             input @ PlotInput::Strip { .. } => Some(self.strip_columns(input).ok()?[0]),
+            PlotInput::Eventplot { .. } => self.event_time_column(0),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
@@ -1492,6 +1496,7 @@ impl PlotDescription {
                 crate::coordinates::AxisSide::Bottom | crate::coordinates::AxisSide::Top => None,
             },
             input @ PlotInput::Strip { .. } => Some(self.strip_columns(input).ok()?[1]),
+            PlotInput::Eventplot { .. } => self.event_time_column(1),
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
@@ -1548,6 +1553,37 @@ impl PlotDescription {
         }
     }
 
+    fn event_axis_role(&self, side: usize) -> crate::data::DataRole {
+        use crate::data::DataRole;
+        if side == crate::plots::eventplot::time_axis_index(self.event_orientation_spec()) {
+            DataRole::Time
+        } else if self.payload.input.event_axis(side).is_some() {
+            DataRole::LineOffsets
+        } else {
+            DataRole::Lane
+        }
+    }
+
+    // Only the clock column follows observation rows. Lane positions are per track.
+    fn event_time_column(&self, side: usize) -> Option<DataColumn<'_>> {
+        if self.event_axis_role(side) == crate::data::DataRole::Time {
+            Self::axis_column(self.payload.input.event_axis(side)?)
+        } else {
+            None
+        }
+    }
+
+    fn eventplot_axis_column(&self, side: usize) -> Option<DataColumn<'_>> {
+        let PlotInput::Eventplot { layout, .. } = self.payload.input.as_ref() else {
+            return None;
+        };
+        if self.event_axis_role(side) == crate::data::DataRole::Lane {
+            layout.categorical_lane_values().map(DataColumn::Category)
+        } else {
+            self.event_time_column(side)
+        }
+    }
+
     pub(crate) fn automatic_axis_category_values(
         &self,
         kind: PlotKind,
@@ -1581,6 +1617,7 @@ impl PlotDescription {
                 | PlotKind::Stem
                 | PlotKind::Rugplot
                 | PlotKind::Strip => self.x_data_column(),
+                PlotKind::Eventplot => self.eventplot_axis_column(0),
                 PlotKind::Violin => {
                     if self.violin_orientation() == crate::coordinates::Orientation::Horizontal {
                         None
@@ -1600,6 +1637,7 @@ impl PlotDescription {
                 | PlotKind::Stem
                 | PlotKind::Rugplot
                 | PlotKind::Strip => self.y_data_column(),
+                PlotKind::Eventplot => self.eventplot_axis_column(1),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedHorizontalBar
@@ -1659,6 +1697,10 @@ impl PlotDescription {
                     .chain(std::iter::once(DataColumn::Numeric(value)))
                     .collect()
             }
+            PlotInput::Eventplot { times, layout, .. } => Self::axis_column(times)
+                .into_iter()
+                .chain(layout.flat_lanes().map(DataColumn::Category))
+                .collect(),
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
@@ -3479,6 +3521,17 @@ impl PlotDescription {
             PlotInput::Strip { orientation, .. } => *orientation,
             _ => crate::coordinates::Orientation::Vertical,
         }
+    }
+
+    pub(crate) fn event_orientation_spec(&self) -> crate::coordinates::Orientation {
+        match self.payload.input.as_ref() {
+            PlotInput::Eventplot { orientation, .. } => *orientation,
+            _ => crate::coordinates::Orientation::Horizontal,
+        }
+    }
+
+    pub(crate) fn event_length_spec(&self) -> Option<&crate::theme::RelativeSpacing> {
+        self.payload.event_length.as_ref()
     }
 
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {

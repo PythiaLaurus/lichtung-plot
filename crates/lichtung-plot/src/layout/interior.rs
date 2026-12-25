@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -191,6 +191,9 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Density => crate::plots::density::measure_marks(context, request, layout),
         PlotKind::Ecdf => crate::plots::ecdf::measure_marks(context, request, layout),
         PlotKind::Rugplot => crate::plots::rugplot::measure_marks(plot, context, request, layout),
+        PlotKind::Eventplot => {
+            crate::plots::eventplot::measure_marks(plot, context, request, layout)
+        }
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
         }
@@ -369,29 +372,18 @@ impl PlotDescription {
             PlotKind::Rugplot => Some(crate::plots::rugplot::intrinsic_body_minimum(
                 registered, theme,
             )?),
+            PlotKind::Eventplot => Some(crate::plots::eventplot::intrinsic_body_minimum(
+                registered, theme,
+            )?),
             PlotKind::Stairs => Some(crate::plots::stairs::intrinsic_body_minimum(
                 registered, theme,
             )?),
             PlotKind::Histogram => Some(crate::plots::histogram::intrinsic_body_minimum(
                 registered, theme,
             )?),
-            PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {
-                let registered = registered.ok_or_else(|| {
-                    Error::Render("estimate intrinsic requires root-prepared rows".into())
-                })?;
-                let crate::orchestrator::registration::FamilyRef::Estimate { marks, .. } =
-                    registered.family.as_ref()
-                else {
-                    return Err(Error::Render(
-                        "estimate intrinsic requires prepared estimates".into(),
-                    ));
-                };
-                let categories = registered
-                    .axes
-                    .groups(1)
-                    .expect("prepared Estimate categories");
-                Some(marks.mark_intrinsic(registered, &categories.raw, theme)?)
-            }
+            PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => Some(
+                crate::plots::interval_estimate::intrinsic_body_minimum(registered, theme)?,
+            ),
             PlotKind::Dumbbell => Some(crate::plots::dumbbell::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
@@ -728,7 +720,7 @@ pub(crate) enum MarkPayload {
     Histogram(crate::plots::histogram::HistogramPayload),
     Density(crate::plots::density::DensityPayload),
     Ecdf(crate::plots::ecdf::EcdfPayload),
-    Rugplot(crate::plots::rugplot::RugplotPayload),
+    Ticks(crate::plots::ticks::TickPayload),
     Stackplot(crate::plots::stackplot::StackPayload),
     Stairs(crate::plots::stairs::StairsPayload),
     Qq(crate::plots::qq::QqPayload),
@@ -793,7 +785,7 @@ impl SelectedMarkPlan {
             MarkPayload::Histogram(payload) => payload.draw(backend),
             MarkPayload::Density(payload) => payload.draw(backend),
             MarkPayload::Ecdf(payload) => payload.draw(backend),
-            MarkPayload::Rugplot(payload) => payload.draw(backend),
+            MarkPayload::Ticks(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
             MarkPayload::Stairs(payload) => payload.draw(backend),
             MarkPayload::SummaryLine(payload) => payload.draw(backend),

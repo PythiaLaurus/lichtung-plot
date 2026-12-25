@@ -793,6 +793,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::coordinates::AxisSide>("rug_side"),
     grammar::optional::<crate::theme::RelativeSpacing>("rug_length"),
     grammar::optional::<RugBaseline>("rug_baseline"),
+    grammar::optional::<crate::theme::RelativeSpacing>("event_length"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
@@ -1143,7 +1144,11 @@ impl Blueprint {
         let stem_orientation = field(
             fields,
             "orientation",
-            Some(crate::coordinates::Orientation::Vertical),
+            Some(if kind == PlotKind::Eventplot {
+                crate::coordinates::Orientation::Horizontal
+            } else {
+                crate::coordinates::Orientation::Vertical
+            }),
         )?;
         let rug_side = field(
             fields,
@@ -1153,6 +1158,8 @@ impl Blueprint {
         let rug_length: Option<crate::theme::RelativeSpacing> =
             field(fields, "rug_length", Some(None))?;
         let rug_baseline = field(fields, "rug_baseline", Some(RugBaseline::default()))?;
+        let event_length: Option<crate::theme::RelativeSpacing> =
+            field(fields, "event_length", Some(None))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
@@ -1621,6 +1628,16 @@ impl Blueprint {
                         return Err(invalid("expected a rugplot input"));
                     };
                     *side = rug_side;
+                }
+                if kind == PlotKind::Eventplot {
+                    crate::plots::eventplot::validate_event_length(event_length.as_ref())?;
+                    payload.event_length = event_length;
+                    let crate::input::PlotInput::Eventplot { orientation, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected an eventplot input"));
+                    };
+                    *orientation = stem_orientation;
                 }
                 payload.position = position;
                 payload.caption = caption;
@@ -2824,6 +2841,17 @@ impl PlotDescription {
                 &self.payload.rug_baseline,
                 &RugBaseline::default(),
             );
+        }
+        if self.kind() == PlotKind::Eventplot {
+            authored(
+                &mut fields,
+                "orientation",
+                &self.event_orientation_spec(),
+                &crate::coordinates::Orientation::Horizontal,
+            );
+            if let Some(length) = &self.payload.event_length {
+                fields.insert("event_length", length.encode());
+            }
         }
         if !self.payload.position.steps().is_empty() {
             fields.insert(

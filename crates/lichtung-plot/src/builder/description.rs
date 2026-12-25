@@ -1849,6 +1849,7 @@ pub(crate) struct SharedPayload {
     pub(crate) stem_head: crate::plots::StemHead,
     pub(crate) rug_length: Option<crate::theme::RelativeSpacing>,
     pub(crate) rug_baseline: crate::plots::RugBaseline,
+    pub(crate) event_length: Option<crate::theme::RelativeSpacing>,
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
     pub(crate) histogram_space: crate::stats::BinSpace,
@@ -2073,6 +2074,10 @@ impl PlotDescription {
     /// Close over the family declaration at read time. Start with the shared
     /// input, not a clone of the donor tree: even an unused sibling may own
     /// callbacks, nested plots or other live resources.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "copies all authored primary settings onto the isolated snapshot"
+    )]
     pub(crate) fn primary_snapshot(&self, placement: &crate::data::InstanceId) -> Self {
         let src = &self.payload;
         let mut primary = Self::with_input(Arc::clone(&src.input), self.kind, None);
@@ -2110,6 +2115,7 @@ impl PlotDescription {
         dst.stem_head = src.stem_head;
         dst.rug_length.clone_from(&src.rug_length);
         dst.rug_baseline = src.rug_baseline;
+        dst.event_length.clone_from(&src.event_length);
         dst.inherit_distribution_settings(src);
         dst.qq_line = src.qq_line;
         dst.point_outline_visible = src.point_outline_visible;
@@ -2338,6 +2344,7 @@ impl PlotDescription {
                 stem_head: crate::plots::StemHead::default(),
                 rug_length: None,
                 rug_baseline: crate::plots::RugBaseline::default(),
+                event_length: None,
                 histogram_bins: HistogramBins::default(),
                 histogram_stat: None,
                 histogram_cumulative: crate::stats::Cumulative::Off,
@@ -3605,6 +3612,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Density
         | PlotKind::Ecdf
         | PlotKind::Rugplot
+        | PlotKind::Eventplot
         | PlotKind::Stairs
         | PlotKind::Heatmap
         | PlotKind::Bar

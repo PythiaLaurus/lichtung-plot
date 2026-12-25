@@ -21,6 +21,7 @@ pub(crate) mod distribution_sample;
 mod distribution_units;
 pub(crate) mod drawing;
 pub(crate) mod dumbbell;
+pub(crate) mod eventplot;
 pub(crate) mod heatmap;
 pub(crate) mod histogram;
 pub use histogram::HistogramResult;
@@ -58,6 +59,7 @@ pub use stackplot::{
 pub(crate) mod stairs;
 pub(crate) mod stem;
 pub(crate) mod table;
+pub(crate) mod ticks;
 pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,
 };

@@ -76,6 +76,8 @@ records!(Ecdf, new, from_data, samples_input,
     (samples: NumericInput => bind_numeric), (), Plot::ecdf(samples));
 records!(Rugplot, new, from_data, rugplot_input,
     (value: AxisInput => bind_axis), (), Plot::rugplot(value));
+records!(Eventplot, new, from_data, eventplot_input,
+    (time: AxisInput => bind_axis), (), Plot::eventplot(time));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Qq, new, from_data, samples_input,
     (value: NumericInput => bind_numeric), (), Plot::qq(value));
@@ -1175,6 +1177,42 @@ impl PlotAdapter<'_, kind::LinePath, kind::LinePath> {
         let n = parts.iter().map(|(_, x, _)| x.len()).sum();
         Ok(Self::bound(
             Plot::line_path_series(parts)?,
+            None,
+            Some(n),
+            None,
+        ))
+    }
+}
+
+impl PlotAdapter<'_, kind::Eventplot> {
+    /// Bind independent ragged event lanes in declared order, preserving empty lanes and original keys.
+    pub fn sets<K: Into<RawKey>, T: AxisInput>(
+        sets: impl IntoIterator<Item = (K, T)>,
+    ) -> BindingResult<Self> {
+        let parts = sets
+            .into_iter()
+            .map(|(key, times)| Ok((key.into(), times.bind_axis(None, "time")?)))
+            .collect::<BindingResult<Vec<_>>>()?;
+        Self::event_parts(parts)
+    }
+
+    /// Resolve each event lane against its own `DataFrame`, preserving empty lanes and original keys.
+    pub fn sets_from_data<'source, K: Into<RawKey>, T: AxisInput>(
+        sets: impl IntoIterator<Item = (K, &'source DataFrame, T)>,
+    ) -> BindingResult<Self> {
+        let mut parts = Vec::new();
+        for (key, data, times) in sets {
+            let capture = Capture::new(Some(data));
+            let times = capture.bind(times, 1, |input, source| input.bind_axis(source, "time"))?;
+            parts.push((key.into(), times));
+        }
+        Self::event_parts(parts)
+    }
+
+    fn event_parts(parts: Vec<(RawKey, AxisValues)>) -> BindingResult<Self> {
+        let n = parts.iter().map(|(_, t)| t.len()).sum();
+        Ok(Self::bound(
+            Plot::eventplot_sets(parts)?,
             None,
             Some(n),
             None,

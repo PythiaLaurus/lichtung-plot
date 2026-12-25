@@ -363,7 +363,8 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Stem
         | PlotKind::Interaction
         | PlotKind::Ecdf
-        | PlotKind::Rugplot => ScaleChannel::LineColor,
+        | PlotKind::Rugplot
+        | PlotKind::Eventplot => ScaleChannel::LineColor,
         PlotKind::Bar
         | PlotKind::Stackplot
         | PlotKind::StackedBar

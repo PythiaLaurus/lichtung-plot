@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[34 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[35 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -340,6 +340,14 @@ output = profiles.render()
 把 `lp.rugplot(value=x)` 叠加到散点图上，y 轴范围保持不变。短线在底边或顶边时，
 数值基线使用 y 轴的单位和刻度变换。
 可通过 `.get_side()`、`.get_length()` 与 `.get_baseline()` 读回配置。
+
+`eventplot(data=None, *, time=None, lane=None, event_sets=None, line_offsets=None, line_lengths=None, orientation="horizontal", length=None, hue=None, group=None)`
+按原始观测时刻绘制事件刻痕（`ElementRole.EVENT`），保留重复时刻、空轨、原始键与逐轨
+`DataRole.TIME` 独立域；单轨 `eventplot(time=...)` 不添加伪 `DataRole.LANE` 列。
+`orientation` 默认 `"horizontal"`（时间在 X、轨在 Y），也支持 `"vertical"`；
+固定 `length` 仅作样式，而 `line_offsets`（`DataRole.LINE_OFFSETS`）与
+`line_lengths`（`DataRole.LINE_LENGTHS`）为独立逐轨原量（位置与差量单位），
+先求端点 `[center - length/2, center + length/2]` 再转换到显示单位。
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及

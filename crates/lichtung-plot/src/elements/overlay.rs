@@ -902,6 +902,26 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
                 [AxisDomainKind::Numeric, cat]
             }
         }
+        PlotInput::Eventplot {
+            times,
+            layout,
+            line_offsets,
+            orientation,
+            ..
+        } => {
+            let time_domain = AxisDomainKind::from_axis_values(times);
+            let lane_domain = if let Some(offsets) = line_offsets {
+                AxisDomainKind::from_axis_values(offsets)
+            } else if layout.flat_lanes().is_some() || layout.sets().is_some() {
+                AxisDomainKind::Categorical { reversed: false }
+            } else {
+                AxisDomainKind::Numeric
+            };
+            match orientation {
+                crate::coordinates::Orientation::Horizontal => [time_domain, lane_domain],
+                crate::coordinates::Orientation::Vertical => [lane_domain, time_domain],
+            }
+        }
         PlotInput::SummaryLine { x, .. } => {
             [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric]
         }

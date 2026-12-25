@@ -1,5 +1,6 @@
 //! Closed semantic inputs for supported plot families.
 
+pub(crate) mod events;
 pub(crate) mod paired;
 mod position;
 pub(crate) mod samples;
@@ -623,6 +624,13 @@ pub(crate) enum PlotInput {
         value: NumericValues,
         orientation: crate::coordinates::Orientation,
     },
+    Eventplot {
+        times: AxisValues,
+        layout: events::EventLayout,
+        line_offsets: Option<AxisValues>,
+        line_lengths: Option<AxisValues>,
+        orientation: crate::coordinates::Orientation,
+    },
     Interaction {
         condition: CategoryValues,
         estimate: NumericValues,
@@ -881,6 +889,7 @@ impl PlotInput {
             Self::Stem { position, .. } => position.len(),
             Self::Rugplot { values, .. } => values.len(),
             Self::Strip { category, .. } => category.values().len(),
+            Self::Eventplot { times, .. } => times.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -953,6 +962,7 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => category.values().raw_name(),
                 crate::coordinates::Orientation::Horizontal => value.raw_name(),
             }),
+            Self::Eventplot { .. } => self.event_axis_name(0),
             Self::Dumbbell {
                 category: condition,
                 ..
@@ -1037,6 +1047,7 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => value.raw_name(),
                 crate::coordinates::Orientation::Horizontal => category.values().raw_name(),
             }),
+            Self::Eventplot { .. } => self.event_axis_name(1),
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::Stairs { values, .. } => Some(values.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {

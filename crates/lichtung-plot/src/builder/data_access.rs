@@ -1459,8 +1459,6 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::StackedHorizontalBar
                 | crate::plots::PlotKind::Stairs
                 | crate::plots::PlotKind::Stem
-                | crate::plots::PlotKind::Rugplot
-                | crate::plots::PlotKind::Strip
         ) {
             return;
         }
@@ -1638,6 +1636,54 @@ impl<'a> RoleInventory<'a> {
                 }
             }
             PlotInput::Rugplot { values, .. } => self.axis(Role::Value, values),
+            PlotInput::Eventplot {
+                times,
+                layout,
+                line_offsets,
+                line_lengths,
+                ..
+            } => {
+                match layout {
+                    crate::input::events::EventLayout::Rows { lanes } => {
+                        self.axis(Role::Time, times);
+                        if let Some(lanes) = lanes {
+                            self.category(Role::Lane, lanes);
+                        }
+                    }
+                    crate::input::events::EventLayout::Sets { sets, .. } => {
+                        if self.for_panel {
+                            self.axis(Role::Time, times);
+                        } else {
+                            let mut offset = 0;
+                            for set in sets.iter() {
+                                let mut group =
+                                    self.independent_group(&set.key, offset, set.times.len());
+                                group.axis(Role::Time, &set.times);
+                                self.values.extend(group.values);
+                                offset += set.times.len();
+                            }
+                        }
+                    }
+                }
+                for (role, values) in [
+                    (Role::LineOffsets, line_offsets.as_ref()),
+                    (Role::LineLengths, line_lengths.as_ref()),
+                ] {
+                    let Some(values) = values else { continue };
+                    let domain = self.domain(
+                        DomainSlot::Variable(role, 0),
+                        values.len(),
+                        vec![DataComponentInfo::position(vec![], values)],
+                    );
+                    self.push(
+                        role,
+                        DataPayload::Axis(values.clone()),
+                        Some(vec![values.len()]),
+                        Some(values.name()),
+                        vec![domain],
+                    );
+                }
+            }
             PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {
                 estimate,

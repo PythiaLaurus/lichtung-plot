@@ -196,6 +196,20 @@ impl PlotInput {
                 crate::coordinates::Orientation::Vertical => [None, Some(value)],
                 crate::coordinates::Orientation::Horizontal => [Some(value), None],
             },
+            P::Eventplot {
+                times,
+                line_offsets,
+                orientation,
+                ..
+            } => {
+                let off = line_offsets
+                    .as_ref()
+                    .and_then(crate::input::AxisValues::as_numeric);
+                match orientation {
+                    crate::coordinates::Orientation::Horizontal => [times.as_numeric(), off],
+                    crate::coordinates::Orientation::Vertical => [off, times.as_numeric()],
+                }
+            }
             P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],

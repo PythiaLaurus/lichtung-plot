@@ -409,6 +409,8 @@ impl InteriorRoute {
             Self::StandardCoordinate(StandardCoordinate::Rugplot) => {
                 !has_categories[1 - crate::plots::rugplot::value_axis_index(plot.rug_side_spec())]
             }
+            // Both a categorical observation clock and keyed lanes are valid.
+            Self::StandardCoordinate(StandardCoordinate::Eventplot) => true,
             Self::StandardCoordinate(family) => {
                 !logarithmic
                     && !has_categories[1]

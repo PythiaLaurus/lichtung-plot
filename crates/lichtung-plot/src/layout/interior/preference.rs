@@ -411,9 +411,16 @@ pub(crate) fn mark_preference(
         PlotKind::Rugplot => {
             let marks = standard!("Rugplot", F::Rugplot(marks) => marks);
             let stroke = crate::render::geometry::line_ink_width(
-                &crate::plots::rugplot::rug_base_line_style(theme, None),
+                &crate::plots::ticks::base_line_style(theme, None),
             )?;
-            (marks.primary_mark_count(), stroke)
+            (marks.ticks.primary_mark_count(), stroke)
+        }
+        PlotKind::Eventplot => {
+            let marks = standard!("Eventplot", F::Eventplot(marks) => marks);
+            let stroke = crate::render::geometry::line_ink_width(
+                &crate::plots::ticks::base_line_style(theme, None),
+            )?;
+            (marks.ticks.primary_mark_count(), stroke)
         }
         PlotKind::Stairs => {
             let marks = standard!("Stairs", F::Stairs(marks) => marks);

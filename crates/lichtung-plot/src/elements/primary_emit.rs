@@ -1567,6 +1567,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             (ElementRole::Point | ElementRole::DataLabel, PlotInput::Strip { .. }) => {
                 &[DataRole::Category, DataRole::Value]
             }
+            (ElementRole::Event, PlotInput::Eventplot { .. }) => &[DataRole::Time, DataRole::Lane],
             (ElementRole::Rug, PlotInput::Rugplot { .. }) => &[DataRole::Value],
             (
                 ElementRole::RawPoint
@@ -1592,6 +1593,22 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 self.sample_sources
                     .insert(crate::input::samples::SampleSources::new(
                         &originals, roles,
+                    )?)
+            };
+            tag.source_members = Some(sources.shared([slot])?);
+            return Ok(());
+        }
+        if tag.role == ElementRole::Event && self.source.kind() == crate::plots::PlotKind::Eventplot
+        {
+            use crate::data::DataRole;
+            let sources = if let Some(sources) = &self.sample_sources {
+                sources
+            } else {
+                let originals = inputs(self)?;
+                self.sample_sources
+                    .insert(crate::input::samples::SampleSources::new(
+                        &originals,
+                        &[DataRole::Time, DataRole::Lane],
                     )?)
             };
             tag.source_members = Some(sources.shared([slot])?);

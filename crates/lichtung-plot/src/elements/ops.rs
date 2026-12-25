@@ -156,6 +156,7 @@ pub(crate) fn active_primary_children_in(
         }
         PlotKind::Ecdf => out.push((R::Line, None, 0)),
         PlotKind::Rugplot => out.push((R::Rug, None, 0)),
+        PlotKind::Eventplot => out.push((R::Event, None, 0)),
         PlotKind::Stackplot => out.push((R::Area, None, 0)),
         PlotKind::Qq => {
             out.push((R::Point, None, 0));
@@ -548,7 +549,8 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::ErrorCap
         | R::Connector
         | R::Stem
-        | R::Rug => vec![
+        | R::Rug
+        | R::Event => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -875,6 +877,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         | R::ErrorCap
         | R::ReferenceLine
         | R::Rug
+        | R::Event
         | R::Connector
         | R::Stem => vec![G::Segment],
         R::Path | R::MissingMark => vec![G::Path],
@@ -1053,6 +1056,7 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
             | PlotKind::Density
             | PlotKind::Ecdf
             | PlotKind::Rugplot
+            | PlotKind::Eventplot
             | PlotKind::SummaryLine
     )
     .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))
@@ -4884,6 +4888,27 @@ fn build_closed_primary_child(
             Ok((Element::segment_template(), l))
         }
         (
+            PlotInput::Eventplot {
+                times, orientation, ..
+            },
+            ElementRole::Event,
+        ) => {
+            let mut l = observation_layer();
+            match orientation {
+                crate::coordinates::Orientation::Horizontal => {
+                    l.x0 = Some(times.clone());
+                    l.x1 = Some(times.clone());
+                }
+                crate::coordinates::Orientation::Vertical => {
+                    l.y0 = Some(times.clone());
+                    l.y1 = Some(times.clone());
+                }
+            }
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            Ok((Element::segment_template(), l))
+        }
+        (
             PlotInput::Stem {
                 position,
                 value,
@@ -5145,7 +5170,8 @@ pub(crate) fn read_element(
                             | ElementRole::ErrorBar
                             | ElementRole::ErrorCap
                             | ElementRole::ReferenceLine
-                            | ElementRole::Rug => Element::segment_template(),
+                            | ElementRole::Rug
+                            | ElementRole::Event => Element::segment_template(),
                             ElementRole::Band | ElementRole::Area | ElementRole::DensityFill => {
                                 Element::ribbon_template()
                             }
@@ -5252,7 +5278,8 @@ pub(crate) fn read_element(
                             | ElementRole::ErrorBar
                             | ElementRole::ErrorCap
                             | ElementRole::ReferenceLine
-                            | ElementRole::Rug => Element::segment_template(),
+                            | ElementRole::Rug
+                            | ElementRole::Event => Element::segment_template(),
                             ElementRole::Band | ElementRole::Area | ElementRole::DensityFill => {
                                 Element::ribbon_template()
                             }

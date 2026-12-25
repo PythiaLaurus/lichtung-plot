@@ -499,6 +499,25 @@ a finite perpendicular coordinate. Use `.side(...)`, `.get_side()`, `.length(...
 `.get_length()`, `.clear_length()`, `.baseline(...)`, `.get_baseline()`, and
 `.clear_baseline()` on the returned `Rugplot` owner.
 
+### Event raster plots (`eventplot`)
+
+`eventplot(data=None, *, time=None, lane=None, event_sets=None, line_offsets=None, line_lengths=None, orientation="horizontal", length=None, hue=None, group=None)`
+draws event ticks (`ElementRole.EVENT`) at original observed times without
+deduplication or jitter. Pass either flat `time` (single lane without adding a
+synthetic `DataRole.LANE`, or multi-lane with `lane=...`) or ragged keyed
+`event_sets` (`{key: times}` or `(key, times)` / `(key, table, col)`),
+preserving empty lanes, original keys, and per-lane `DataRole.TIME` domains.
+`orientation` defaults to `"horizontal"` (time on X, lanes on Y) and also
+supports `"vertical"`. Fixed `length` (`None`/`"theme"` or a fraction in
+`[0, 1]`) is a style-only extent; `line_offsets` (`DataRole.LINE_OFFSETS`) and
+`line_lengths` (`DataRole.LINE_LENGTHS`) are independent per-lane raw quantities
+(position and delta units), computing `[center - length/2, center + length/2]`
+before display unit conversion. Use `.lane(...)`, `.clear_lane()`,
+`.line_offsets(...)`, `.clear_line_offsets()`, `.line_lengths(...)`,
+`.clear_line_lengths()`, `.orientation(...)`, `.get_orientation()`,
+`.length(...)`, `.get_length()`, and `.clear_length()` on the returned
+`Eventplot` owner.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal
