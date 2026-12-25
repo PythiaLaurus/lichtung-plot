@@ -410,6 +410,18 @@ nonlinear value axes (such as `log10`) require an explicit in-domain baseline.
 `ElementRole.STEM_HEAD`; `orientation="horizontal"` swaps the displayed axes.
 Use `.get_baseline()`, `.get_head()`, and `.get_orientation()` for readback.
 
+`strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
+draws individual observations on a categorical or `native_scale` axis with real
+`DataRole.CATEGORY` and `DataRole.VALUE` roles and original row IDs
+(`source_rows`). `position` defaults to identity (`None`) and accepts `Position`
+declarations or `"identity"`, `"jitter"`, `"dodge"`, and `"jitter_dodge"`
+shortcuts, reusing the common position and scatter point projection, color,
+size, label, editing (`ElementRole.POINT`), and picking pipelines.
+`orientation="horizontal"` swaps the displayed category and value axes without
+changing data meaning, with default jitter and dodge displacing along the
+category axis. Use `.get_position()`, `.get_orientation()`, and
+`.get_native_scale()` for readback.
+
 `summary_line(data, x=..., value=...)` summarizes repeated observations per
 actual `(group, hue, x)` cell using the same engine as `Stat.summary`, without
 changing ordinary `line`'s unique-x contract. It defaults to `statistic="mean"`

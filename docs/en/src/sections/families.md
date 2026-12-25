@@ -9,7 +9,7 @@ lists the available signatures, and options that do not apply to a family are
 rejected rather than silently ignored. Choose a family from the data you have
 and the comparison you want to show, not just from the shape of a mark.
 
-The table below lists all 31 families and links each one to a worked figure and
+The table below lists all 32 families and links each one to a worked figure and
 source walkthrough in this guide:
 
 | Constructor | Use and required input | Figure and code walkthrough |
@@ -28,6 +28,7 @@ source walkthrough in this guide:
 | `stackplot` | Contributions on a shared or independently sampled x axis | [Stacked areas](#stackplot) |
 | `line_path` | Numeric paths connected in input order | [Ordered processes](#ordered-processes) |
 | `stem` | Two-dimensional stems from a true baseline to each value, with optional circle heads and vertical or horizontal orientation | [Ordered processes](#ordered-processes) |
+| `strip` | Individual observations on a categorical or native-scale axis with default identity, stable jitter, within-group dodge, and vertical or horizontal orientation | [Distribution diagnostics](#distribution-diagnostics) |
 | `interaction` | Profiles across categorical conditions, with grouped estimates and bounds | [Ordered processes](#ordered-processes) |
 | `coefficient` | Named additive contrasts or estimates, with optional availability status, detail and value labels | [Estimate comparisons](#estimate-comparisons) |
 | `forest` | Estimates and intervals around a reference, optionally on a Log10 display | [Effects and intervals](#effect-intervals) |

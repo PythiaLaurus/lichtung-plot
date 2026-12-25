@@ -382,6 +382,15 @@ p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
 p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
 ```
 
+`strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
+绘制分类轴或原尺度轴上的单个原始观测点，保留 `DataRole.CATEGORY`、`DataRole.VALUE`
+角色与原始行 ID（`source_rows`）。`position` 默认为 `identity`（`None`），
+支持通用 `Position` 声明或 `"identity"`、`"jitter"`、`"dodge"`、`"jitter_dodge"`
+简写，直接复用公共位置与散点投影、颜色、点大小、标签、编辑（`ElementRole.POINT`）
+与拾取通道。`orientation="horizontal"` 仅交换显示的类别轴与量值轴，不改变数据含义；
+默认 jitter 与 dodge 沿类别轴位移。可用 `.get_position()`、`.get_orientation()`、
+`.get_native_scale()` 读回声明。
+
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、
 `Violin` 和 `Raincloud`。调用 `significance_attached` 或

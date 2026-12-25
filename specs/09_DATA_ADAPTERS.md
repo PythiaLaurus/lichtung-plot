@@ -134,6 +134,7 @@ from lengths or a similar upstream plotting signature.
 | LinePath | x, y, group | Numeric x and original source-order paths; optional shared connection template between adjacent retained endpoints. |
 | Stairs | edges, values (or `indexed(values)`) | `n + 1` strictly monotonic numeric or exact temporal edges paired with `n` supplied heights, optional shared `Baseline`, `fill`, `close_chord`, and `Orientation`. |
 | Stem | position, value | Two-dimensional stem/lollipop plot accepting categorical, key, numeric, or temporal positions; `baseline` (`constant` or bound `values`, default true zero), `head` (`circle` or `none`), and `orientation` (`vertical` or `horizontal`) with readback. |
+| Strip | category, value | Individual-observation strip plot accepting categorical, key, numeric, or temporal positions; default `identity` placement with shared `Position` (`jitter`, `dodge`, `jitter_dodge`, `nudge`, `swarm`), `native_scale`, `orientation` (`vertical` or `horizontal`), and shared observation point channels. |
 | Interaction | condition, estimate, group, lower, upper | Constructor-owned group and supplied bounds. |
 | Coefficient | term, estimate | Point-only; with_intervals chooses supplied bounds. |
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |

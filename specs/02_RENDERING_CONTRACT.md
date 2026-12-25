@@ -3749,6 +3749,33 @@ rather than a bound data role.
   shared picking, local edits, clipping, freezing, faceting, cross-layer
   overlays, and full recipe roundtrip / source rebinding.
 
+### Observation Strip (`Plot::strip`)
+
+`Plot::strip(category, value)` constructs a native individual-observation strip
+plot with authored `DataRole::Category` (`AxisValues`: categorical, raw-key,
+numeric, Gregorian date, exact UTC instant, or exact duration) and
+`DataRole::Value` (`NumericValues`).
+
+- **Projection, Orientation & Native Scale.** `Orientation::Vertical` (default)
+  maps `category` to the horizontal axis and `value` to the vertical axis;
+  `Orientation::Horizontal` swaps displayed axes without altering data meaning.
+  With `native_scale(false)` (default), `category` maps into discrete category
+  slots; with `native_scale(true)`, numeric or temporal `category` values
+  project at their true physical coordinates and units while pure string or
+  raw-key categories remain discrete.
+- **Shared Position & Scatter Pipeline.** `Plot::strip` reuses the shared
+  `Position` and scatter point projection, color, size, outline, alpha, label,
+  editing (`ElementRole::Point`), and picking pipelines rather than duplicating
+  jitter or dodge logic. Default placement is `Position::identity()`. Default
+  `Position::jitter()`, `Position::dodge()`, and `Position::jitter_dodge()`
+  displace along the category axis (`X` when vertical, `Y` when horizontal)
+  using each observation's stable `row_id` (or source slot) and bound
+  `group`/`hue` keys. `PositionOffset::Data` is rejected on categorical axes.
+- **Identity & Composition.** Every observation retains its exact original
+  `(row_slot, row_id)` and binding roles, without aggregation or pseudo rows,
+  and supports faceting, standalone rendering, overlays, Canvas layout
+  composition, and full recipe roundtrip / source rebinding.
+
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.
 A standalone query of Density, a native Matrix diagonal or a native Marginal
