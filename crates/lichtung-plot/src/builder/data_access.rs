@@ -1772,14 +1772,9 @@ impl<'a> RoleInventory<'a> {
             PlotInput::BoxenplotSummary { summary, .. } => {
                 self.letter_values(summary);
             }
-            PlotInput::ViolinCurves {
-                profiles, category, ..
-            }
-            | PlotInput::RidgelineCurves {
-                profiles, category, ..
-            } => {
-                self.axis(Role::Category, category.values());
-                self.numeric(Role::Value, profiles.coordinate());
+            PlotInput::ViolinCurves { profiles, .. }
+            | PlotInput::RidgelineCurves { profiles, .. } => {
+                self.density_profiles(profiles);
             }
             PlotInput::Raincloud { input } => {
                 if let Some((category, value)) = input.samples_input() {
@@ -2311,6 +2306,117 @@ impl<'a> RoleInventory<'a> {
         self.push(
             Role::Summary,
             DataPayload::LetterValues(summary.clone()),
+            None,
+            None,
+            domains,
+        );
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits the curve domain and all six optional auxiliary domains in one pass"
+    )]
+    fn density_profiles(&mut self, profiles: &crate::plots::DensityProfiles) {
+        let mut curve_cols = profiles.groups().components().unwrap_or_default();
+        curve_cols.push(DataComponentInfo::numeric(
+            vec!["coordinate".into()],
+            profiles.coordinate(),
+        ));
+        curve_cols.push(DataComponentInfo::numeric(
+            vec!["density".into()],
+            profiles.density(),
+        ));
+        let curve_domain = self
+            .domain(
+                DomainSlot::ProfileCurves,
+                profiles.groups().len(),
+                curve_cols,
+            )
+            .with_source_rows(
+                self.description
+                    .and_then(crate::builder::PlotDescription::source_row_map),
+            );
+        let mut domains = vec![curve_domain];
+        if let Some(summary) = profiles.get_summaries() {
+            let mut cols = summary.groups().components().unwrap_or_default();
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_summaries".into(), "q1".into()],
+                summary.q1(),
+            ));
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_summaries".into(), "median".into()],
+                summary.median(),
+            ));
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_summaries".into(), "q3".into()],
+                summary.q3(),
+            ));
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_summaries".into(), "low".into()],
+                summary.low(),
+            ));
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_summaries".into(), "high".into()],
+                summary.high(),
+            ));
+            domains.push(self.domain(DomainSlot::ProfileSummaries, summary.groups().len(), cols));
+        }
+        if let Some(obs) = profiles.get_observations() {
+            let mut cols = obs.groups().components().unwrap_or_default();
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_observations".into(), "values".into()],
+                obs.values(),
+            ));
+            domains.push(
+                self.domain(DomainSlot::ProfileObservations, obs.values().len(), cols)
+                    .with_source_rows(obs.source_rows()),
+            );
+        }
+        if let Some(counts) = profiles.get_counts() {
+            let mut cols = counts.groups().components().unwrap_or_default();
+            if let Ok(c) = DataComponentInfo::scientific(
+                "counts",
+                &DataPayload::Integer(counts.counts().clone()),
+            ) {
+                cols.push(c);
+            }
+            domains.push(self.domain(DomainSlot::ProfileCounts, counts.groups().len(), cols));
+        }
+        if let Some(means) = profiles.get_means() {
+            let mut cols = means.groups().components().unwrap_or_default();
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_means".into(), "means".into()],
+                means.means(),
+            ));
+            domains.push(self.domain(DomainSlot::ProfileMeans, means.groups().len(), cols));
+        }
+        if let Some(extrema) = profiles.get_extrema() {
+            let mut cols = extrema.groups().components().unwrap_or_default();
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_extrema".into(), "low".into()],
+                extrema.low(),
+            ));
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_extrema".into(), "high".into()],
+                extrema.high(),
+            ));
+            domains.push(self.domain(DomainSlot::ProfileExtrema, extrema.groups().len(), cols));
+        }
+        if let Some(quantiles) = profiles.get_quantiles() {
+            let mut cols = quantiles.groups().components().unwrap_or_default();
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_quantiles".into(), "probabilities".into()],
+                quantiles.probabilities(),
+            ));
+            cols.push(DataComponentInfo::numeric(
+                vec!["get_quantiles".into(), "values".into()],
+                quantiles.values(),
+            ));
+            domains.push(self.domain(DomainSlot::ProfileQuantiles, quantiles.groups().len(), cols));
+        }
+        self.push(
+            Role::Curves,
+            DataPayload::DensityProfiles(profiles.clone()),
             None,
             None,
             domains,

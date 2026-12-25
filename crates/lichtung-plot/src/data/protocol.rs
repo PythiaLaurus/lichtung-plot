@@ -74,6 +74,13 @@ pub(crate) enum DomainSlot {
     LetterValueCenters,
     LetterValueLayers,
     LetterValueOutliers,
+    ProfileCurves,
+    ProfileSummaries,
+    ProfileObservations,
+    ProfileCounts,
+    ProfileMeans,
+    ProfileExtrema,
+    ProfileQuantiles,
     Cells(DataRole),
     Alpha(DataRole),
     Variable(DataRole, usize),
@@ -1326,6 +1333,14 @@ impl DataValue {
         match self.value() {
             DataPayload::LetterValues(summary) => Ok(summary),
             _ => Err(self.incompatible(DataValueType::LetterValues)),
+        }
+    }
+
+    /// Read a caller-supplied [`crate::plots::DensityProfiles`] payload.
+    pub fn density_profiles(&self) -> Result<&crate::plots::DensityProfiles> {
+        match self.value() {
+            DataPayload::DensityProfiles(profiles) => Ok(profiles),
+            _ => Err(self.incompatible(DataValueType::DensityProfiles)),
         }
     }
 

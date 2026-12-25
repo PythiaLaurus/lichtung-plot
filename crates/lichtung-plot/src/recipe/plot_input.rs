@@ -3329,6 +3329,51 @@ fn read_violin_curves(
     }))
 }
 
+fn detach_derived_axis(col: &AxisValues) -> Result<AxisValues> {
+    use crate::data::DataSourceInfo;
+    let needs_detach = |proj: &crate::data::binding::VectorSource, src: &DataSourceInfo| {
+        !proj.is_identity() && src.generation().is_none()
+    };
+    Ok(match col {
+        AxisValues::Category(c) if needs_detach(c.vector_source(), c.get_source()) => {
+            AxisValues::Category(
+                c.clone()
+                    .with_source(DataSourceInfo::direct(vec![c.len()]))?,
+            )
+        }
+        AxisValues::Keys(k) if needs_detach(k.vector_source(), k.get_source()) => AxisValues::Keys(
+            k.clone()
+                .with_source(DataSourceInfo::direct(vec![k.len()]))?,
+        ),
+        AxisValues::Numeric(n) if needs_detach(n.vector_source(), n.get_source()) => {
+            AxisValues::Numeric(
+                n.clone()
+                    .with_source(DataSourceInfo::direct(vec![n.len()]))?,
+            )
+        }
+        AxisValues::Date(d) if needs_detach(d.vector_source(), d.get_source()) => {
+            AxisValues::Date(d.clone().into_direct_source())
+        }
+        AxisValues::Instant(t) if needs_detach(t.vector_source(), t.get_source()) => {
+            AxisValues::Instant(t.clone().into_direct_source())
+        }
+        AxisValues::Duration(d) if needs_detach(d.vector_source(), d.get_source()) => {
+            AxisValues::Duration(d.clone().into_direct_source())
+        }
+        other => other.clone(),
+    })
+}
+
+fn detach_derived_numeric(col: &crate::NumericValues) -> Result<crate::NumericValues> {
+    let src = col.get_source();
+    if !col.vector_source().is_identity() && src.generation().is_none() {
+        col.clone()
+            .with_source(crate::data::DataSourceInfo::direct(vec![col.len()]))
+    } else {
+        Ok(col.clone())
+    }
+}
+
 fn capture_profile_keys(
     keys: &crate::data::GroupKeys,
     prefix: &str,
@@ -3336,9 +3381,10 @@ fn capture_profile_keys(
     context: &mut Capture,
 ) -> Result<()> {
     use crate::data::{GroupDimension, GroupDimensionRef};
-    let pos = crate::input::Positions::new(keys.columns()[0].clone());
+    let pos = crate::input::Positions::new(detach_derived_axis(&keys.columns()[0])?);
     position::capture(&pos, prefix, fields, context)?;
     for (dim, col) in keys.dimensions().iter().zip(keys.columns()).skip(1) {
+        let col = detach_derived_axis(col)?;
         let field_name = match dim {
             GroupDimensionRef::Role(GroupDimension::Series) => "series",
             GroupDimensionRef::Role(GroupDimension::FacetRow) => "facet_row",
@@ -3363,7 +3409,7 @@ fn capture_profile_keys(
                 field_name,
                 context.category(cat, field_name, &format!("{prefix}.{field_name}"))?,
             );
-        } else if let AxisValues::Keys(rk) = col {
+        } else if let AxisValues::Keys(rk) = &col {
             let cat = rk.to_categories()?;
             fields.insert(
                 field_name,
@@ -3453,9 +3499,10 @@ fn capture_violin_curves(
         let mut sub = InlineTable::new();
         let p = format!("{prefix}.{name}");
         capture_profile_keys(obs.groups(), &p, &mut sub, context)?;
+        let obs_vals = detach_derived_numeric(obs.values())?;
         sub.insert(
             "value",
-            context.numeric(obs.values(), "value", &format!("{p}.value"))?,
+            context.numeric(&obs_vals, "value", &format!("{p}.value"))?,
         );
         outer.insert(name, Value::InlineTable(sub));
     }
