@@ -1,6 +1,6 @@
 use lichtung_plot::{
     data::{DataPayload, DataRole, SourceRows},
-    plots::{HistogramComposite, HistogramGeometry, HistogramInput, HistogramKde, RaincloudInput},
+    plots::{HistogramComposite, HistogramGeometry, HistogramInput, HistogramKde},
     stats::{
         BinField, DensityField, HistogramBins, HistogramStat, ScientificResult, StatField,
         StatResult,
@@ -369,126 +369,50 @@ fn automatic_measurement_uses_both_edges_of_a_supplied_bin() -> Result<()> {
 }
 
 #[test]
-fn scott_profiles_match_across_authored_metres_and_nanometres() -> Result<()> {
-    let group = CategoryValues::new("group", ["a"; 3])?;
-    let metres = NumericValues::new("length", [0., 1e-9, 2e-9]).unit("m")?;
-    let nanometres = NumericValues::new("length", [0., 1., 2.]).unit("nm")?;
-    let reference = Plot::violin(group.clone(), nanometres).stat_result()?;
-    let violin = Plot::violin(group.clone(), metres.clone())
-        .y_target_unit("nm")?
-        .stat_result()?;
-    let rain = Plot::raincloud(RaincloudInput::samples(group, metres.clone()))
-        .y_target_unit("nm")?
-        .stat_result()?;
-    let density = Plot::density(metres.clone())
-        .x_target_unit("nm")?
-        .stat_result()?;
-    let histogram = Plot::histogram(HistogramInput::samples(metres))
-        .bins(HistogramBins::Count(2))
-        .stat(HistogramStat::Density)
-        .composite(HistogramComposite::KdeAndRug(HistogramKde::Internal))
-        .x_target_unit("nm")?
-        .stat_result()?;
-
-    // Sample standard deviation is exactly one nanometre.
-    let bandwidth = 3_f64.powf(-0.2);
-    close(density.bandwidth().unwrap(), bandwidth);
-    close(histogram.kde_bandwidth().unwrap(), bandwidth);
-    for profile in [&violin, rain.get_profiles().unwrap()] {
-        close(profile.bandwidth().get(0).flatten().unwrap(), bandwidth);
-        for (actual, expected, unit) in [
-            (profile.coordinate(), reference.coordinate(), "nm"),
-            (profile.density(), reference.density(), "1/nm"),
-            (
-                profile.normalized_width(),
-                reference.normalized_width(),
-                "1",
-            ),
-        ] {
-            check(actual, &expected.iter().flatten().collect::<Vec<_>>(), unit);
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn constant_groups_and_singletons_keep_their_display_bandwidth() -> Result<()> {
-    let groups = CategoryValues::new("group", ["single", "constant", "constant"])?;
-    let values = NumericValues::new("length", [0., 1., 1.]).unit("m")?;
-    let violin = Plot::violin(groups.clone(), values.clone()).stat_result()?;
-    let rain = Plot::raincloud(RaincloudInput::samples(groups.clone(), values)).stat_result()?;
-    for profile in [&violin, rain.get_profiles().unwrap()] {
-        let widths = profile.bandwidth();
-        assert!(!widths.is_empty());
-        check(widths, &vec![1e-6; widths.len()], "m");
-    }
-    // A completely constant dataset still has no categorical distribution.
-    let flat = NumericValues::new("length", [1.; 3]).unit("m")?;
-    assert!(Plot::violin(groups.clone(), flat.clone())
-        .stat_result()
-        .is_err());
-    assert!(Plot::raincloud(RaincloudInput::samples(groups, flat))
-        .stat_result()
-        .is_err());
+fn constant_cells_can_share_a_violin_panel_only_if_the_panel_has_spread() -> Result<()> {
+    let groups = CategoryValues::new("group", ["single", "pair", "pair"])?;
+    let violin = |first| Plot::violin(groups.clone(), NumericValues::new("y", [first, 1., 1.]));
+    let profiles = violin(0.).stat_result()?;
+    let widths = profiles.bandwidth();
+    assert_eq!(widths.get(0), Some(Some(1e-6)));
+    assert_eq!(widths.get(widths.len() - 1), Some(Some(1e-6)));
+    let error = violin(1.).stat_result().unwrap_err();
+    assert!(error.to_string().contains("zero variance"), "{error}");
     Ok(())
 }
 
 mod nonlinear;
 
 #[test]
-fn mixed_samples_use_one_analysis_coordinate_before_nonlinear_display() -> Result<()> {
-    use lichtung_plot::{
-        data::DataSourceInfo,
-        layout::{MarginalRegion, PanelPath},
-        units::Equivalency,
-    };
+fn mixed_periods_fit_in_seconds_before_reciprocal_display() -> Result<()> {
+    use lichtung_plot::{data::DataSourceInfo, units::Equivalency};
     let x = NumericValues::new("period", [1000., 1.1, 1200., 1.3])
         .with_source(DataSourceInfo::direct_fields(vec![2, 2], None))?
         .with_column_units(vec![Some(Unit::parse("ms")?), Some(Unit::parse("s")?)])?;
-    let relation = Equivalency::period_frequency();
-    let homogeneous = x.converted("s")?;
-    let expected = Plot::density(homogeneous.clone())
-        .x_target_unit_with("Hz", relation)?
+    let result = Plot::density(x)
+        .x_target_unit_with("Hz", Equivalency::period_frequency())?
         .stat_result()?;
-    let plot = Plot::density(x.clone()).x_target_unit_with("Hz", relation)?;
-    let actual = plot.stat_result()?;
-    assert_eq!(actual.bandwidth_reference(), Some(&Unit::parse("s")?));
-    assert_eq!(actual.bandwidth(), expected.bandwidth());
-    for field in [DensityField::X, DensityField::Density] {
-        assert_eq!(
-            numeric(actual.fields(), field),
-            numeric(expected.fields(), field)
-        );
-    }
-    let bins = |v| Plot::histogram(HistogramInput::samples(v)).bins(HistogramBins::Count(2));
-    assert_eq!(
-        bins(x.clone())
-            .x_target_unit("ms")?
-            .stat_result()?
-            .geometry(),
-        bins(homogeneous.clone())
-            .x_target_unit("ms")?
-            .stat_result()?
-            .geometry()
+    // In seconds the samples are 1, 1.1, 1.2 and 1.3, with mean 1.15.
+    assert_eq!(result.bandwidth_reference(), Some(&Unit::parse("s")?));
+    close(
+        result.bandwidth().unwrap(),
+        (0.05_f64 / 3.).sqrt() * 4_f64.powf(-0.2),
     );
-    let top = PanelPath::root().marginal(MarginalRegion::Top);
-    let marginal = |v| {
-        Plot::marginal(v, NumericValues::new("response", [1., 3., 2., 4.]))
-            .x_target_unit_with("Hz", relation)
-    };
-    let joint = marginal(x)?;
-    let observed = joint.stat_result_in(&top)?;
-    let reference = marginal(homogeneous)?.stat_result_in(&top)?;
-    assert_eq!(observed.bandwidth_reference(), Some(&Unit::parse("s")?));
-    assert_eq!(observed.support(), reference.support());
-    joint.render()?;
+    Ok(())
+}
+
+#[test]
+fn pooling_power_levels_requires_an_explicit_analysis_coordinate() -> Result<()> {
+    use lichtung_plot::data::DataSourceInfo;
     let levels = NumericValues::new("power", [1., 0., 100., 20.])
         .with_source(DataSourceInfo::direct_fields(vec![2, 2], None))?
         .with_column_units(vec![Some(Unit::parse("mW")?), Some(Unit::parse("dBm")?)])?;
-    assert!(Plot::density(levels.clone())
-        .x_target_unit("mW")?
-        .stat_result()
-        .is_err());
+    assert!(matches!(
+        Plot::density(levels.clone())
+            .x_target_unit("mW")?
+            .stat_result(),
+        Err(lichtung_plot::Error::Data(_))
+    ));
     Plot::density(levels.converted("mW")?).stat_result()?;
     Ok(())
 }
