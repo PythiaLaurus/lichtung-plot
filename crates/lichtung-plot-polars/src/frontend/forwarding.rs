@@ -1707,6 +1707,109 @@ impl PlotAdapter<'_, kind::Eventplot> {
     }
 }
 
+impl PlotAdapter<'_, kind::Dotplot> {
+    /// Select the sample binning strategy (`dotdensity` by default, or `histodot`).
+    #[must_use]
+    pub fn binning(mut self, spec: lichtung_plot::plots::DotplotBinning) -> Self {
+        self.plot = self.plot.binning(spec);
+        self
+    }
+
+    /// Read the configured sample binning specification.
+    #[must_use]
+    pub fn get_binning(&self) -> &lichtung_plot::plots::DotplotBinning {
+        self.plot.get_binning()
+    }
+
+    /// Select which observed groups share a binning scope (`Group` by default).
+    #[must_use]
+    pub fn bin_scope(mut self, scope: lichtung_plot::stats::DistributionScope) -> Self {
+        self.plot = self.plot.bin_scope(scope);
+        self
+    }
+
+    /// Read the configured binning scope.
+    #[must_use]
+    pub fn get_bin_scope(&self) -> &lichtung_plot::stats::DistributionScope {
+        self.plot.get_bin_scope()
+    }
+
+    /// Select equal-probability quantile dot mode (`G13`) with `count` representative dots.
+    pub fn quantiles(mut self, count: usize) -> BindingResult<Self> {
+        self.plot = self.plot.quantiles(count)?;
+        Ok(self)
+    }
+
+    /// Read the configured equal-probability quantile dot count, if set.
+    #[must_use]
+    pub fn get_quantiles(&self) -> Option<usize> {
+        self.plot.get_quantiles()
+    }
+
+    /// Select the stacking layout for equal-probability quantile dotplots (`Stack` by default).
+    #[must_use]
+    pub fn layout(mut self, layout: lichtung_plot::plots::QuantileDotLayout) -> Self {
+        self.plot = self.plot.layout(layout);
+        self
+    }
+
+    /// Read the configured quantile dot layout.
+    #[must_use]
+    pub fn get_layout(&self) -> lichtung_plot::plots::QuantileDotLayout {
+        self.plot.get_layout()
+    }
+
+    /// Select the stacking direction (`Up` by default).
+    #[must_use]
+    pub fn stack_direction(mut self, direction: lichtung_plot::plots::StackDirection) -> Self {
+        self.plot = self.plot.stack_direction(direction);
+        self
+    }
+
+    /// Read the configured stacking direction.
+    #[must_use]
+    pub fn get_stack_direction(&self) -> lichtung_plot::plots::StackDirection {
+        self.plot.get_stack_direction()
+    }
+
+    /// Set the positive finite dot diameter scale multiplier (default `1.0`).
+    pub fn dot_size(mut self, size: f64) -> BindingResult<Self> {
+        self.plot = self.plot.dot_size(size)?;
+        Ok(self)
+    }
+
+    /// Read the configured dot diameter scale multiplier.
+    #[must_use]
+    pub fn get_dot_size(&self) -> f64 {
+        self.plot.get_dot_size()
+    }
+
+    /// Set the positive finite vertical spacing ratio between stacked dots (default `1.0`).
+    pub fn stack_ratio(mut self, ratio: f64) -> BindingResult<Self> {
+        self.plot = self.plot.stack_ratio(ratio)?;
+        Ok(self)
+    }
+
+    /// Read the configured stack spacing ratio.
+    #[must_use]
+    pub fn get_stack_ratio(&self) -> f64 {
+        self.plot.get_stack_ratio()
+    }
+
+    /// Select the dotplot orientation (`Horizontal` by default).
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the configured dotplot orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
 impl PlotAdapter<'_, kind::Strip> {
     /// Select the strip orientation (`Vertical` or `Horizontal`).
     #[must_use]

@@ -208,6 +208,7 @@ families!(
     Ecdf,
     Rugplot,
     Eventplot,
+    Dotplot,
     Stackplot,
     Qq,
     PointInterval,
