@@ -233,13 +233,15 @@ pub(crate) fn bootstrap_median(
     if resamples == 0 {
         return Err(stat_error("bootstrap resamples must be positive"));
     }
-    if values.len() == 1 {
-        return Ok((values[0], values[0]));
-    }
-    if resamples.saturating_mul(values.len()) > weighted::MAX_DRAWS {
+    if resamples > weighted::MAX_DRAWS
+        || resamples.saturating_mul(values.len()) > weighted::MAX_DRAWS
+    {
         return Err(stat_error(
             "bootstrap exceeds its observation budget; reduce resamples or choose an asymptotic notch",
         ));
+    }
+    if values.len() == 1 {
+        return Ok((values[0], values[0]));
     }
     let seed = keys.seed(seed)?;
     percentile_bootstrap(values, None, 0.95, resamples, seed, &Summary::Median, None)

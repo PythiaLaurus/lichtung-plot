@@ -137,13 +137,15 @@ fn exact_mean(values: &[f64]) -> Result<f64> {
 }
 
 fn scaled_fences(q1: f64, q3: f64, factor: f64) -> Result<(f64, f64)> {
-    if factor == 0.0 {
+    if factor == 0.0 || q3 <= q1 {
         return Ok((q1, q3));
     }
-    let iqr = q3 - q1;
-    let delta = factor * iqr;
-    let lo = q1 - delta;
-    let hi = q3 + delta;
+    let lo = crate::numeric::binary::linear_combination(q1, q3, -factor).map_err(|_| {
+        Error::Data("boxplot: whisker fences exceed finite binary64 representation".into())
+    })?;
+    let hi = crate::numeric::binary::linear_combination(q3, q1, -factor).map_err(|_| {
+        Error::Data("boxplot: whisker fences exceed finite binary64 representation".into())
+    })?;
     if !lo.is_finite() || !hi.is_finite() {
         return Err(Error::Data(
             "boxplot: whisker fences exceed finite binary64 representation".into(),
@@ -166,12 +168,18 @@ fn compute_notch(
             "boxplot: BoxNotch::Supplied requires a supplied BoxSummary with notches".into(),
         )),
         BoxNotch::Asymptotic => {
-            let iqr = q3 - q1;
             #[allow(clippy::cast_precision_loss)]
-            let half = if iqr == 0.0 {
+            let sqrt_n = (sorted.len() as f64).sqrt();
+            let half = if q3 <= q1 {
                 0.0
             } else {
-                1.57 * iqr / (sorted.len() as f64).sqrt()
+                let iqr = q3 - q1;
+                if iqr.is_finite() {
+                    1.57 * iqr / sqrt_n
+                } else {
+                    let half_iqr = 0.5 * q3 - 0.5 * q1;
+                    (2.0 * 1.57 / sqrt_n) * half_iqr
+                }
             };
             let lo = median - half;
             let hi = median + half;
@@ -208,13 +216,12 @@ pub(crate) fn compute_box_stats(
     }
     crate::data::source::sort_numeric_source(values)?;
     let (q1, median, q3) = quartiles(values, method);
-    let iqr = q3 - q1;
     let mean = exact_mean(values)?;
 
     let (lo_whisker, hi_whisker, fences, auto_ranged) = match whiskers {
         BoxWhiskers::Iqr(factor) => {
             let (lo_fence, hi_fence) = scaled_fences(q1, q3, factor)?;
-            if auto_range && iqr == 0.0 {
+            if auto_range && q3 <= q1 {
                 (
                     values[0],
                     values[values.len() - 1],
@@ -281,11 +288,12 @@ pub(crate) fn is_outlier(value: f64, stats: &BoxStatistics) -> bool {
 /// Whether an already-identified outlier `value` reaches the 3-IQR outer fence
 /// in the common authored analysis unit.
 pub(crate) fn is_far_outlier(value: f64, q1: f64, q3: f64) -> bool {
-    let iqr = q3 - q1;
-    let delta = 3.0 * iqr;
-    let lo_far = q1 - delta;
-    let hi_far = q3 + delta;
-    let lo_hit = lo_far.is_finite() && value <= lo_far;
-    let hi_hit = hi_far.is_finite() && value >= hi_far;
+    if q3 <= q1 {
+        return value <= q1 || value >= q3;
+    }
+    let lo_hit = crate::numeric::binary::linear_combination(q1, q3, -3.0)
+        .is_ok_and(|lo_far| lo_far.is_finite() && value <= lo_far);
+    let hi_hit = crate::numeric::binary::linear_combination(q3, q1, -3.0)
+        .is_ok_and(|hi_far| hi_far.is_finite() && value >= hi_far);
     lo_hit || hi_hit
 }

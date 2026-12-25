@@ -183,6 +183,24 @@ impl PlotInput {
                         summary.high(),
                     ]
                     .into_iter()
+                    .chain(summary.get_means())
+                    .chain(
+                        summary
+                            .get_notches()
+                            .into_iter()
+                            .flat_map(|b| [b.lower(), b.upper()]),
+                    )
+                    .chain(
+                        summary
+                            .get_fences()
+                            .into_iter()
+                            .flat_map(|b| [b.lower(), b.upper()]),
+                    )
+                    .chain(
+                        summary
+                            .get_outliers()
+                            .map(crate::data::GroupedObservations::values),
+                    )
                     .find(|c| c.get_unit().is_some())
                     .unwrap_or_else(|| summary.median()),
                 ),
