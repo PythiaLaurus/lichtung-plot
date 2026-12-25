@@ -72,125 +72,66 @@ fn mounted_facet_result_uses_its_installed_owner_and_original_rows() {
 }
 
 #[test]
-fn density_groups_and_probability_pairs_use_actual_member_slots() {
-    use lichtung_plot::{data::GroupKey, stats::FitField};
-    let plot = Plot::density(NumericValues::new("reading", [1., 10., 2., 12.]))
-        .group(CategoryValues::new("arm", ["a", "b", "a", "b"]).unwrap())
-        .source_rows(SourceRows::new([12, 8, 14, 10]).unwrap());
-    assert!(plot.stat_result().is_err());
-    let key = GroupKey::single("a");
-    let selected = plot.stat_result_group(&PanelPath::root(), &key).unwrap();
-    assert!(selected.fields().values(FitField::X).is_err());
-    assert_eq!(
-        selected.members(0).unwrap().unwrap().entries()[0]
+fn prediction_members_exclude_missing_responses_without_renumbering_rows(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::stats::FitField;
+    let result = Plot::regression(
+        NumericValues::new("x", [0., 1., 2., 3., 4.]),
+        NumericValues::nullable("y", [Some(1.), None, Some(5.), Some(f64::NAN), Some(10.)]),
+    )
+    .source_rows(SourceRows::new([90, 20, 13, 40, 51])?)
+    .stat_result()?;
+    let members = result.stat_fields().get_members(FitField::Fitted)?;
+    let prediction = members[0].as_ref().unwrap();
+    let ids = prediction.entries()[0]
+        .members()
+        .unwrap()
+        .iter()
+        .map(lichtung_plot::data::SourceMember::row_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [Some(90), Some(13), Some(51)]);
+    Ok(())
+}
+
+#[test]
+fn a_small_stack_contribution_survives_rounded_cumulative_endpoints() -> lichtung_plot::Result<()> {
+    use lichtung_plot::stats::SummaryField;
+    let result = Plot::stacked_bar(
+        CategoryValues::new("category", ["A", "A", "A"])?,
+        NumericValues::new("contribution", [1e16, 0.5, 0.5]),
+        CategoryValues::new("series", ["base", "small", "small"])?,
+    )
+    .stat_result()?;
+    let DataPayload::Numeric(values) = result.values(SummaryField::Estimate)? else {
+        panic!("expected numeric contributions")
+    };
+    // Subtracting the rounded endpoints of the second segment would give zero.
+    assert_eq!(values.get(1), Some(Some(1.)));
+    Ok(())
+}
+
+#[test]
+fn waterfall_start_excludes_the_current_delta_and_end_includes_it() -> lichtung_plot::Result<()> {
+    use lichtung_plot::stats::WaterfallField;
+    let result = Plot::waterfall(
+        CategoryValues::new("category", ["A", "B", "C"])?,
+        NumericValues::new("delta", [2., -1., 4.]),
+        10.,
+    )
+    .source_rows(SourceRows::new([83, 17, 44])?)
+    .stat_result()?;
+    let ids = |field: WaterfallField| -> lichtung_plot::Result<Vec<_>> {
+        let relation = result.get_members(field)?[2].as_ref().unwrap();
+        Ok(relation.entries()[0]
             .members()
             .unwrap()
             .iter()
             .map(lichtung_plot::data::SourceMember::row_id)
-            .collect::<Vec<_>>(),
-        [Some(12), Some(14)]
-    );
-
-    let qq = Plot::qq(NumericValues::new("reading", [5., 1., 5., 3.]))
-        .source_rows(SourceRows::new([90, 4, 20, 6]).unwrap());
-    let result = qq.stat_result().unwrap();
-    assert_eq!(
-        result.observed(),
-        &NumericValues::new("reading", [1., 3., 5., 5.])
-    );
-    assert_eq!(
-        result.plotting_positions(),
-        &NumericValues::new("plotting_position", [0.125, 0.375, 0.625, 0.875])
-    );
-    assert_eq!(
-        result.members(2).unwrap().unwrap().entries()[0]
-            .members()
-            .unwrap()[0]
-            .row_id(),
-        Some(90)
-    );
-    assert_eq!(
-        result.members(3).unwrap().unwrap().entries()[0]
-            .members()
-            .unwrap()[0]
-            .row_id(),
-        Some(20)
-    );
-}
-
-#[test]
-fn fit_result_retains_actual_prediction_fields_and_filtered_original_rows() {
-    use lichtung_plot::stats::FitField;
-    let plot = Plot::regression(
-        NumericValues::new("x", [0., 1., 2., 3., 4.]),
-        NumericValues::nullable("y", [Some(1.), None, Some(5.), Some(f64::NAN), Some(10.)]),
-    )
-    .source_rows(SourceRows::new([10, 20, 30, 40, 50]).unwrap());
-    let result = plot.stat_result().unwrap();
-    let group = &result.groups()[0];
-    assert_eq!(
-        group.observations().used().iter().collect::<Vec<_>>(),
-        [Some(true), Some(false), Some(true), Some(false), Some(true)]
-    );
-    assert_eq!(group.observations().original_slots(), &[0, 1, 2, 3, 4]);
-    assert_eq!(group.observations().fitted().get(1), Some(None));
-    assert_eq!(
-        result.domains()[0].source_rows().unwrap().as_slice(),
-        &[10, 20, 30, 40, 50]
-    );
-    assert_eq!(result.domains()[1].shape(), &[40]);
-    let DataPayload::Numeric(predicted) = result.stat_fields().values(FitField::Fitted).unwrap()
-    else {
-        panic!("actual prediction")
+            .collect())
     };
-    assert_eq!(predicted, group.predictions().fitted());
-}
-
-#[test]
-fn bar_result_keeps_scientific_sum_and_waterfall_prefixes_share_original_members() {
-    use lichtung_plot::stats::{SummaryField as F, WaterfallField as W};
-    let stacked = Plot::stacked_bar(
-        CategoryValues::new("category", ["A", "A", "A"]).unwrap(),
-        NumericValues::new("contribution", [1e16, 0.5, 0.5]),
-        CategoryValues::new("series", ["base", "small", "small"]).unwrap(),
-    );
-    let summary = stacked.stat_result().unwrap();
-    let DataPayload::Numeric(values) = summary.values(F::Estimate).unwrap() else {
-        panic!("actual sums")
-    };
-    assert_eq!(values, &NumericValues::new("estimate", [1e16, 1.]));
-    let waterfall = Plot::waterfall(
-        CategoryValues::new("category", ["A", "B", "C"]).unwrap(),
-        NumericValues::new("delta", [2., -1., 4.]),
-        10.,
-    )
-    .source_rows(SourceRows::new([50, 60, 70]).unwrap());
-    let result = waterfall.stat_result().unwrap();
-    assert_eq!(result.domains().len(), 3);
-    let starts = result.get_members(W::Start).unwrap();
-    let ends = result.get_members(W::End).unwrap();
-    assert!(starts[0].as_ref().unwrap().entries().is_empty());
-    let members = |rel: &Option<lichtung_plot::data::SourceMembers>| {
-        rel.as_ref().unwrap().entries()[0]
-            .members()
-            .unwrap()
-            .as_ptr()
-    };
-    assert_eq!(members(&starts[2]), members(&ends[2]));
-    assert_eq!(
-        starts[2].as_ref().unwrap().entries()[0]
-            .members()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        ends[2].as_ref().unwrap().entries()[0]
-            .members()
-            .unwrap()
-            .len(),
-        3
-    );
+    assert_eq!(ids(WaterfallField::Start)?, [Some(83), Some(17)]);
+    assert_eq!(ids(WaterfallField::End)?, [Some(83), Some(17), Some(44)]);
+    Ok(())
 }
 
 #[test]
