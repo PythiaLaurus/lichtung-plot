@@ -40,7 +40,7 @@ pub(crate) fn independent_rows(
     })
 }
 pub(crate) use channels::{
-    column_labels, direct_numeric, estimate_status, estimate_status_boolean,
+    bound_numeric, column_labels, direct_numeric, estimate_status, estimate_status_boolean,
     estimate_status_categorical, group, group_cells, group_columns, highlight_cells, hue,
     hue_cells, hue_columns, line_width, point_color_categorical, point_color_components,
     point_color_numeric, point_size, series, series_cells, series_columns, waterfall_base,

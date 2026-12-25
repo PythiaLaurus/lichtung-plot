@@ -844,14 +844,35 @@ pub(crate) fn direct_numeric(
     name: &str,
     role: &'static str,
 ) -> PyResult<core::NumericValues> {
+    bound_numeric(None, value, name, role)
+}
+
+pub(crate) fn bound_numeric(
+    data: Option<&Bound<'_, PyAny>>,
+    value: &Bound<'_, PyAny>,
+    name: &str,
+    role: &'static str,
+) -> PyResult<core::NumericValues> {
     if value.is_none() {
         return Err(PyTypeError::new_err(format!("{name} cannot be None")));
     }
     reject_dataframe(value, name)?;
+    let source = data.map(binding::Source::new).transpose()?;
     let mut roots = InputRoots::default();
     let mut aliases = Vec::new();
-    let scalar = Scalar::prepare(None, value, Role::Numeric, name, &mut roots, &mut aliases)?;
-    scalar.numeric(role)
+    let scalar = Scalar::prepare(
+        source.as_ref(),
+        value,
+        Role::Numeric,
+        name,
+        &mut roots,
+        &mut aliases,
+    )?;
+    let out = scalar.numeric(role)?;
+    if let Some(src) = &source {
+        src.verify()?;
+    }
+    Ok(out)
 }
 
 pub(crate) fn point_size(

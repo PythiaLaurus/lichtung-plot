@@ -78,7 +78,18 @@ from .style import (
 from ._panel_options import prepare as _prepare_panel_options
 from . import _composite
 from .scales import Alpha, AlphaValues, ColorChannel, ScaleChannel
-from .stats import Bandwidth, Kernel, KernelFunction, SampleView, Stat
+from .stats import (
+    Bandwidth,
+    CurveDomain,
+    CurveSampling,
+    Function,
+    Kernel,
+    KernelFunction,
+    ParametricFunction,
+    SampleResult,
+    SampleView,
+    Stat,
+)
 from ._native import (
     AxisInterval,
     AxisRef,
@@ -3900,6 +3911,40 @@ class Line(
     def get_connection(self) -> _ConnectionReadback:
         return self._owner.get_connection()
 
+    def sampling(self, sampling: CurveSampling) -> Line:
+        self._owner.curve_sampling(sampling)
+        return self
+
+    def domain(
+        self,
+        domain: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | Literal["host_axis"] | None = None,
+        *,
+        data: _DataSource | None = None,
+        nodes: _NumericInput | None = None,
+    ) -> Line:
+        self._owner.curve_domain(domain, data=data, nodes=nodes)
+        return self
+
+    def get_domain(self) -> CurveDomain | None:
+        return self._owner.get_curve_domain()
+
+    def get_sampling(self) -> CurveSampling | None:
+        return self._owner.get_curve_sampling()
+
+    def get_function(self) -> Function | Callable[[float], float | None] | None:
+        return cast(
+            "Function | Callable[[float], float | None] | None",
+            self._owner.get_curve_function(),
+        )
+
+    def sample_result(
+        self,
+        *,
+        panel: PanelPath | None = None,
+        cancel: CancelToken | None = None,
+    ) -> SampleResult:
+        return self._owner.sample_result(panel=panel, cancel=cancel)
+
     def line_width_label_format(self, format: _NumericFormatInput | None) -> Line:
         """Set or clear numeric formatting on line-width legend labels.
 
@@ -4084,6 +4129,53 @@ class LinePath(
 
     def get_connection(self) -> _ConnectionReadback:
         return self._owner.get_connection()
+
+    def sampling(self, sampling: CurveSampling) -> LinePath:
+        self._owner.curve_sampling(sampling)
+        return self
+
+    def parameter(
+        self,
+        parameter: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | None = None,
+        *,
+        data: _DataSource | None = None,
+        nodes: _NumericInput | None = None,
+    ) -> LinePath:
+        self._owner.curve_parameter(parameter, data=data, nodes=nodes)
+        return self
+
+    def periodic(self, periodic: bool = True) -> LinePath:
+        self._owner.curve_periodic(periodic)
+        return self
+
+    def parameter_unit(self, unit: Unit | str) -> LinePath:
+        self._owner.curve_parameter_unit(unit)
+        return self
+
+    def get_domain(self) -> CurveDomain | None:
+        return self._owner.get_curve_domain()
+
+    def get_sampling(self) -> CurveSampling | None:
+        return self._owner.get_curve_sampling()
+
+    def get_function(
+        self,
+    ) -> ParametricFunction | Callable[[float], tuple[float, float] | None] | None:
+        return cast(
+            "ParametricFunction | Callable[[float], tuple[float, float] | None] | None",
+            self._owner.get_curve_function(),
+        )
+
+    def get_periodic(self) -> bool | None:
+        return self._owner.get_curve_periodic()
+
+    def sample_result(
+        self,
+        *,
+        panel: PanelPath | None = None,
+        cancel: CancelToken | None = None,
+    ) -> SampleResult:
+        return self._owner.sample_result(panel=panel, cancel=cancel)
 
 
 class Interaction(
@@ -5777,6 +5869,34 @@ def line(
 ) -> Line: ...
 
 
+@overload
+def line(
+    *,
+    function: Function | Callable[[float], float | None],
+    domain: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | Literal["host_axis"],
+    samples: int,
+) -> Line: ...
+
+
+@overload
+def line(
+    *,
+    function: Function | Callable[[float], float | None],
+    domain: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | Literal["host_axis"],
+    sampling: CurveSampling | None = None,
+) -> Line: ...
+
+
+@overload
+def line(
+    data: _DataSource | None = None,
+    *,
+    function: Function | Callable[[float], float | None],
+    nodes: _NumericInput,
+    sampling: CurveSampling | None = None,
+) -> Line: ...
+
+
 def line(
     data: _DataSource | None = None, *,
     x: _NumericInput = cast("_NumericInput", _UNSET),
@@ -5784,7 +5904,44 @@ def line(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     by_row_position: bool = False, numeric_only: bool = False,
     gaps: _GapPolicy = "family_default",
+    function: Function | Callable[[float], float | None] | None = None,
+    domain: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | Literal["host_axis"] | None = None,
+    nodes: _NumericInput | None = None,
+    samples: int | None = None,
+    sampling: CurveSampling | None = None,
 ) -> Line:
+    if (
+        function is not None
+        or domain is not None
+        or nodes is not None
+        or samples is not None
+        or sampling is not None
+    ):
+        if function is None:
+            raise TypeError("line() function mode requires function=")
+        if (
+            x is not _UNSET
+            or y is not _UNSET
+            or hue is not None
+            or group is not None
+            or by_row_position
+            or numeric_only
+            or gaps != "family_default"
+        ):
+            raise TypeError(
+                "line() function mode is mutually exclusive with x, y, hue, group, "
+                "by_row_position, numeric_only, and gaps"
+            )
+        return Line._from_owner(
+            _native._PlotOwner.line_function(
+                data,
+                function=function,
+                domain=domain,
+                nodes=nodes,
+                samples=samples,
+                sampling=sampling,
+            )
+        )
     return Line._from_owner(_native._PlotOwner.line(
         data, x=x, y=y, hue=hue, group=group, by_row_position=by_row_position,
         numeric_only=numeric_only, unset=_UNSET,
@@ -5924,14 +6081,101 @@ def line_path(
 ) -> LinePath: ...
 
 
+@overload
+def line_path(
+    *,
+    function: ParametricFunction
+    | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
+    | Callable[[float], tuple[float, float] | None],
+    parameter: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain,
+    samples: int,
+    periodic: bool = False,
+    parameter_unit: Unit | str | None = None,
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    *,
+    function: ParametricFunction
+    | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
+    | Callable[[float], tuple[float, float] | None],
+    parameter: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain,
+    sampling: CurveSampling | None = None,
+    periodic: bool = False,
+    parameter_unit: Unit | str | None = None,
+) -> LinePath: ...
+
+
+@overload
+def line_path(
+    data: _DataSource | None = None,
+    *,
+    function: ParametricFunction
+    | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
+    | Callable[[float], tuple[float, float] | None],
+    nodes: _NumericInput,
+    sampling: CurveSampling | None = None,
+    periodic: bool = False,
+    parameter_unit: Unit | str | None = None,
+) -> LinePath: ...
+
+
 def line_path(
     data: _DataSource | None = None, *, x: _NumericInput | None = None, y: _NumericInput | None = None,
     x_columns: _NumericRectangle | _NumericColumnInput | None = None,
     y_columns: _NumericRectangle | _NumericColumnInput | None = None,
     series: object = None, group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
     gaps: _GapPolicy = "family_default",
+    function: ParametricFunction
+    | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
+    | Callable[[float], tuple[float, float] | None]
+    | None = None,
+    parameter: tuple[float, float] | tuple[Quantity, Quantity] | CurveDomain | None = None,
+    nodes: _NumericInput | None = None,
+    samples: int | None = None,
+    sampling: CurveSampling | None = None,
+    periodic: bool = False,
+    parameter_unit: Unit | str | None = None,
 ) -> LinePath:
-    """Connect rows in source order, optionally in independent keyed series."""
+    """Connect rows in source order, optionally in independent keyed series, or sample a 2D parametric curve."""
+    if (
+        function is not None
+        or parameter is not None
+        or nodes is not None
+        or samples is not None
+        or sampling is not None
+        or periodic
+        or parameter_unit is not None
+    ):
+        if function is None:
+            raise TypeError("line_path() function mode requires function=")
+        if (
+            x is not None
+            or y is not None
+            or x_columns is not None
+            or y_columns is not None
+            or series is not None
+            or group is not None
+            or hue is not None
+            or gaps != "family_default"
+        ):
+            raise TypeError(
+                "line_path() function mode is mutually exclusive with x, y, x_columns, "
+                "y_columns, series, group, hue, and gaps"
+            )
+        return LinePath._from_owner(
+            _native._PlotOwner.line_path_function(
+                data,
+                function=function,
+                parameter=parameter,
+                nodes=nodes,
+                samples=samples,
+                sampling=sampling,
+                periodic=periodic,
+                parameter_unit=parameter_unit,
+            )
+        )
     if x_columns is not None or y_columns is not None:
         if (x_columns is None or y_columns is None or x is not None or y is not None
                 or series is not None or group is not None):

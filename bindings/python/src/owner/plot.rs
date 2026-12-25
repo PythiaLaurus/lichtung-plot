@@ -2448,6 +2448,250 @@ owner_api! {
     }
     manual {
     #[staticmethod]
+    #[pyo3(signature = (data=None, *, function, domain=None, nodes=None, samples=None, sampling=None))]
+    fn line_function(
+        data: Option<&Bound<'_, PyAny>>,
+        function: &Bound<'_, PyAny>,
+        domain: Option<&Bound<'_, PyAny>>,
+        nodes: Option<&Bound<'_, PyAny>>,
+        samples: Option<&Bound<'_, PyAny>>,
+        sampling: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let py = function.py();
+        let default_theme = PyTheme::capture_default(py)?;
+        let (func, func_roots) = values::curve::extract_scalar_function(function)?;
+        let curve_domain = values::curve::extract_line_domain(data, domain, nodes)?;
+        let curve_sampling = values::curve::extract_sampling(samples, sampling, nodes.is_some())?;
+        let mut native = core::Plot::line_function(curve_domain, func).default_theme(default_theme);
+        if let Some(s) = curve_sampling {
+            native = native.sampling(s);
+        }
+        let mut roots = PlotRoots::default();
+        if !func_roots.is_empty() {
+            roots.prepare_slot(&CallbackSlot::CurveFunction, &func_roots)?;
+            let _ = roots.replace(CallbackSlot::CurveFunction, func_roots);
+        }
+        Ok(Self {
+            native: Some(Arc::new(NativePlot::Line(input::Config::restored(native)?))),
+            roots,
+            inputs: input::InputRoots::default(),
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, function, parameter=None, nodes=None, samples=None, sampling=None, periodic=false, parameter_unit=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "explicit 2D parametric curve constructor keywords match public Python API"
+    )]
+    fn line_path_function(
+        data: Option<&Bound<'_, PyAny>>,
+        function: &Bound<'_, PyAny>,
+        parameter: Option<&Bound<'_, PyAny>>,
+        nodes: Option<&Bound<'_, PyAny>>,
+        samples: Option<&Bound<'_, PyAny>>,
+        sampling: Option<&Bound<'_, PyAny>>,
+        periodic: bool,
+        parameter_unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let py = function.py();
+        let default_theme = PyTheme::capture_default(py)?;
+        let (func, func_roots) = values::curve::extract_parametric_function(function)?;
+        let curve_domain =
+            values::curve::extract_parametric_domain(data, parameter, nodes, periodic, parameter_unit)?;
+        let curve_sampling = values::curve::extract_sampling(samples, sampling, nodes.is_some())?;
+        let mut native =
+            core::Plot::line_path_function(curve_domain, func).default_theme(default_theme);
+        if let Some(s) = curve_sampling {
+            native = native.sampling(s);
+        }
+        let mut roots = PlotRoots::default();
+        if !func_roots.is_empty() {
+            roots.prepare_slot(&CallbackSlot::CurveFunction, &func_roots)?;
+            let _ = roots.replace(CallbackSlot::CurveFunction, func_roots);
+        }
+        Ok(Self {
+            native: Some(Arc::new(NativePlot::LinePath(input::Config::restored(native)?))),
+            roots,
+            inputs: input::InputRoots::default(),
+        })
+    }
+
+    fn curve_sampling(
+        slf: &Bound<'_, Self>,
+        sampling: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let parsed = sampling
+            .extract::<PyRef<'_, values::curve::PyCurveSampling>>()?
+            .native
+            .clone();
+        Self::update(slf, |native| match native {
+            NativePlot::Line(config) => Ok(NativePlot::Line(
+                config.map_native(|plot| plot.sampling(parsed)),
+            )),
+            NativePlot::LinePath(config) => Ok(NativePlot::LinePath(
+                config.map_native(|plot| plot.sampling(parsed)),
+            )),
+            _ => Err(PyTypeError::new_err(
+                "sampling() applies only to Line and LinePath",
+            )),
+        })
+    }
+
+    #[pyo3(signature = (domain=None, *, data=None, nodes=None))]
+    fn curve_domain(
+        slf: &Bound<'_, Self>,
+        domain: Option<&Bound<'_, PyAny>>,
+        data: Option<&Bound<'_, PyAny>>,
+        nodes: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let parsed = values::curve::extract_line_domain(data, domain, nodes)?;
+        Self::update(slf, |native| match native {
+            NativePlot::Line(config) => Ok(NativePlot::Line(
+                config.map_native(|plot| plot.domain(parsed)),
+            )),
+            _ => Err(PyTypeError::new_err("domain() applies only to Line")),
+        })
+    }
+
+    #[pyo3(signature = (parameter=None, *, data=None, nodes=None))]
+    fn curve_parameter(
+        slf: &Bound<'_, Self>,
+        parameter: Option<&Bound<'_, PyAny>>,
+        data: Option<&Bound<'_, PyAny>>,
+        nodes: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let parsed = values::curve::extract_parametric_domain(data, parameter, nodes, false, None)?;
+        Self::update(slf, |native| match native {
+            NativePlot::LinePath(config) => Ok(NativePlot::LinePath(
+                config.map_native(|plot| plot.parameter(parsed)),
+            )),
+            _ => Err(PyTypeError::new_err("parameter() applies only to LinePath")),
+        })
+    }
+
+    fn curve_periodic(slf: &Bound<'_, Self>, periodic: bool) -> PyResult<()> {
+        Self::update(slf, |native| match native {
+            NativePlot::LinePath(config) => Ok(NativePlot::LinePath(
+                config.map_native(|plot| plot.periodic(periodic)),
+            )),
+            _ => Err(PyTypeError::new_err("periodic() applies only to LinePath")),
+        })
+    }
+
+    fn curve_parameter_unit(slf: &Bound<'_, Self>, unit: &Bound<'_, PyAny>) -> PyResult<()> {
+        let parsed = extract_unit(unit)?;
+        Self::update(slf, |native| match native {
+            NativePlot::LinePath(config) => {
+                let plot = config
+                    .native
+                    .parameter_unit(parsed)
+                    .map_err(crate::native_error)?;
+                Ok(NativePlot::LinePath(input::Config {
+                    native: plot,
+                    origin: config.origin,
+                }))
+            }
+            _ => Err(PyTypeError::new_err(
+                "parameter_unit() applies only to LinePath",
+            )),
+        })
+    }
+
+    fn get_curve_domain(&self) -> PyResult<Option<values::curve::PyCurveDomain>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let domain = match native.as_ref() {
+            NativePlot::Line(config) => config.native.get_domain().cloned(),
+            NativePlot::LinePath(config) => config.native.get_domain().cloned(),
+            _ => None,
+        };
+        Ok(domain.map(|native| values::curve::PyCurveDomain { native }))
+    }
+
+    fn get_curve_sampling(&self) -> PyResult<Option<values::curve::PyCurveSampling>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let sampling = match native.as_ref() {
+            NativePlot::Line(config) => config.native.get_sampling().cloned(),
+            NativePlot::LinePath(config) => config.native.get_sampling().cloned(),
+            _ => None,
+        };
+        Ok(sampling.map(|native| values::curve::PyCurveSampling { native }))
+    }
+
+    fn get_curve_periodic(&self) -> PyResult<Option<bool>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(match native.as_ref() {
+            NativePlot::LinePath(config) => config.native.get_periodic(),
+            _ => None,
+        })
+    }
+
+    fn get_curve_function(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Line(config) => {
+                let Some(func) = config.native.get_function() else {
+                    return Ok(py.None());
+                };
+                if func.is_portable() {
+                    Ok(Py::new(py, values::curve::PyFunction { native: func.clone() })?.into_any())
+                } else {
+                    let slot_roots = self.roots.slot_roots(&CallbackSlot::CurveFunction);
+                    if let Some(holder) = slot_roots.first() {
+                        holder.try_borrow(py)?.callable(py)
+                    } else {
+                        Ok(Py::new(py, values::curve::PyFunction { native: func.clone() })?.into_any())
+                    }
+                }
+            }
+            NativePlot::LinePath(config) => {
+                let Some(func) = config.native.get_function() else {
+                    return Ok(py.None());
+                };
+                let slot_roots = self.roots.slot_roots(&CallbackSlot::CurveFunction);
+                if func.custom_handle().is_some() {
+                    if let Some(holder) = slot_roots.first() {
+                        return holder.try_borrow(py)?.callable(py);
+                    }
+                }
+                let roots = callbacks::clone_live_roots(py, slot_roots)?;
+                Ok(Py::new(
+                    py,
+                    values::curve::PyParametricFunction {
+                        native: func.clone(),
+                        roots,
+                    },
+                )?
+                .into_any())
+            }
+            _ => Ok(py.None()),
+        }
+    }
+
+    #[pyo3(signature = (*, panel=None, cancel=None))]
+    fn sample_result(
+        slf: &Bound<'_, Self>,
+        panel: Option<&values::data::access::PyPanelPath>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<values::curve::PySampleResult> {
+        let panel = panel.map_or_else(core::layout::PanelPath::root, |p| p.native.clone());
+        let result = Self::with_snapshot(slf, operation::options(cancel), move |native, options| {
+            match native {
+                NativePlot::Line(config) => {
+                    config.native.sample_result_in_with_operation(&panel, options)
+                }
+                NativePlot::LinePath(config) => {
+                    config.native.sample_result_in_with_operation(&panel, options)
+                }
+                _ => Err(core::Error::Data(
+                    "sample_result() applies only to function-backed Line and LinePath".into(),
+                )),
+            }
+        })?;
+        Ok(values::curve::PySampleResult { native: result })
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (*, axes=None))]
     fn drawing(py: Python<'_>, axes: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         let default_theme = PyTheme::capture_default(py)?;

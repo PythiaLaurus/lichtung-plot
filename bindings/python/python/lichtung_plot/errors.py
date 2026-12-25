@@ -52,6 +52,7 @@ class BudgetResource(_Enum):
     PIXELS = "pixels"
     RASTER_DIMENSION = "raster_dimension"
     RASTER_DASHES = "raster_dashes"
+    FUNCTION_EVALUATIONS = "function_evaluations"
 
 
 class NonConvergenceReason(_Enum):
