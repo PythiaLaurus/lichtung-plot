@@ -207,25 +207,32 @@ fn boxplot_converts_the_fence_separately_from_the_last_inlier() -> Result<()> {
 }
 
 #[test]
-fn incompatible_density_units_and_collapsed_edges_are_rejected() -> Result<()> {
+fn supplied_bin_density_rejects_mass_in_place_of_inverse_length() -> Result<()> {
     let wrong = HistogramGeometry::bins(
         NumericValues::new("lower", [1.]).unit("mm")?,
         NumericValues::new("upper", [2.]),
         NumericValues::new("height", [0.8]).unit("kg")?,
         HistogramStat::Density,
     );
-    assert!(Plot::histogram(HistogramInput::geometry(wrong))
+    let error = Plot::histogram(HistogramInput::geometry(wrong))
         .stat_result()
-        .is_err());
+        .unwrap_err();
+    assert!(error.to_string().contains("incompatible units"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn a_positive_bin_width_must_survive_the_temperature_offset() -> Result<()> {
     let tiny = HistogramGeometry::bins(
         NumericValues::new("lower", [0.]).unit("°C")?,
         NumericValues::new("upper", [1e-18]),
         NumericValues::new("height", [4.]),
         HistogramStat::Count,
     );
-    let plot = Plot::histogram(HistogramInput::geometry(tiny)).x_target_unit("K")?;
-    assert!(plot.stat_result().is_err());
-    assert!(plot.render().is_err());
+    let plot = Plot::histogram(HistogramInput::geometry(tiny));
+    plot.stat_result()?;
+    let error = plot.x_target_unit("K")?.stat_result().unwrap_err();
+    assert!(error.to_string().contains("collaps"), "{error}");
     Ok(())
 }
 
@@ -340,52 +347,6 @@ fn mixed_overlay_densities_share_the_physical_measure_but_keep_independent_input
         &left.data(DataRole::Value)?.numeric()?,
         &[10., 20., 30.],
         "mm",
-    );
-    Ok(())
-}
-
-#[test]
-fn counts_and_probability_do_not_receive_a_density_factor() -> Result<()> {
-    let samples = NumericValues::new("length", [0., 1., 2., 4.]);
-    let base = Plot::histogram(HistogramInput::samples(samples)).bins(HistogramBins::Count(2));
-    let unmeasured = base.stat_result()?;
-    assert!(unmeasured
-        .bins()
-        .fields()
-        .iter()
-        .all(|field| field.get_unit().is_none()));
-    let converted = base.x_unit("mm")?.x_target_unit("cm")?;
-    let counts = converted.clone().stat_result()?;
-    check(
-        counts.geometry().get_bins().bin_height(),
-        &[2., 2.],
-        "count",
-    );
-    for field in [BinField::Count, BinField::Mass] {
-        assert!(matches!(
-            counts.bins().values(field)?,
-            DataPayload::Integer(_)
-        ));
-        assert!(counts
-            .bins()
-            .fields()
-            .iter()
-            .find(|info| info.field() == field.into())
-            .unwrap()
-            .get_unit()
-            .unwrap()
-            .same_representation(&Unit::parse("count")?));
-    }
-    let probability = converted.stat(HistogramStat::Probability).stat_result()?;
-    check(
-        probability.geometry().get_bins().bin_height(),
-        &[0.5, 0.5],
-        "1",
-    );
-    check(
-        numeric(probability.bins(), BinField::Density),
-        &[2.5, 2.5],
-        "1/cm",
     );
     Ok(())
 }

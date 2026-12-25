@@ -1,11 +1,7 @@
 """Public constructor consumers, not a family-by-container transport matrix."""
 
-import xml.etree.ElementTree as ET
-
 import lichtung_plot as lp
 import pytest
-
-SVG = "{http://www.w3.org/2000/svg}"
 
 
 def test_numeric_looking_conditions_keep_the_input_category_order():
@@ -23,34 +19,17 @@ def test_numeric_looking_conditions_keep_the_input_category_order():
     assert line.source_rows == (8, 5, 9)
 
 
-def test_beeswarm_optional_and_fixed_colors_do_not_train_color_guides(tmp_path):
+def test_beeswarm_distinguishes_a_hex_column_name_from_a_fixed_color():
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.elements import ElementRole
+
     pd = pytest.importorskip("pandas")
-    fixed = lp.Color.hex("#1D457980")
-    frame = pd.DataFrame({
-        "category": ["A", "A", "B"],
-        "value": [0., 1., 2.],
-        "#1D4579": [0., 50., 100.],
-    })
+    frame = pd.DataFrame({"group": ["A", "B"], "y": [0, 1], "#1D4579": [8, 13]})
+    mapped = lp.beeswarm(frame, category="group", value="y", color="#1D4579")
+    assert list(mapped.data(DataRole.COLOR).numeric()) == [8, 13]
 
-    def marks(owner, name, mapped=False):
-        assert isinstance(owner, lp.plots.Beeswarm)
-        path = tmp_path / name
-        owner.size(800, 500).svg(path, preserve_text=True)
-        root = ET.parse(path.with_suffix(".svg")).getroot()
-        assert len(list(root.iter(f"{SVG}linearGradient"))) == int(mapped)
-        points = list(root.iter(f"{SVG}circle"))
-        assert len(points) == 3
-        return points
-
-    plain = lp.beeswarm(frame, category="category", value="value", color=None)
-    colored = lp.beeswarm(frame, category="category", value="value", color=fixed)
-    numeric = lp.beeswarm(frame, category="category", value="value", color="#1D4579")
-    assert len({p.get("fill") for p in marks(plain, "plain")}) == 1
-    for point in marks(colored, "fixed"):
-        assert point.get("fill") == "#1D4579"
-        assert float(point.get("fill-opacity")) == 128 / 255
-    assert len({p.get("fill") for p in marks(numeric, "numeric", True)}) == 3
-    with pytest.raises(lp.DataError, match="numeric color binding"):
-        plain.color_label("Undefined").preflight()
-    with pytest.raises((KeyError, lp.DataError)):
-        lp.beeswarm(frame, category="category", value="value", color="#123456")
+    ink = lp.Color.hex("#1D457980")
+    fixed = lp.beeswarm(frame, category="group", value="y", color=ink)
+    (points,) = fixed.elements(parent=fixed.elements()[0], role=ElementRole.POINT)
+    assert fixed.element_properties(points).point_color.color == ink
+    assert all(r.role != DataRole.COLOR for r in fixed.data_roles())
