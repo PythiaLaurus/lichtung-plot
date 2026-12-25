@@ -945,9 +945,15 @@ impl super::PreparedViolin {
                 .zip(&self.profiles)
                 .flat_map(|(group, p)| std::iter::repeat_n(group, p.grid.len()).map(Ok)),
         )?;
+        let is_ridgeline = chart.kind() == crate::plots::PlotKind::Ridgeline;
         let mut domains = ResultDomains::default();
         domains.push(owner, None, components, node_members)?;
-        domains.extend(summaries.result_domains())?;
+        let summaries = if is_ridgeline {
+            None
+        } else {
+            domains.extend(summaries.result_domains())?;
+            Some(summaries)
+        };
         domains.extend(observations.result_domains())?;
         domains.extend(&counts.0.domains)?;
         domains.extend(&means.0.domains)?;
@@ -961,7 +967,7 @@ impl super::PreparedViolin {
                 bandwidth,
                 has_bandwidth: true,
                 display_maximum,
-                summaries: Some(summaries),
+                summaries,
                 observations: Some(observations),
                 counts: Some(counts),
                 means: Some(means),
@@ -1097,6 +1103,28 @@ impl super::PreparedViolin {
                 supplied.0.bandwidth.select(&selected_rows)?,
             )
         };
+        let units = self.measure.as_deref();
+        let (coordinate, density) = if let Some(u) = units {
+            let coord = measured(
+                numeric_column(
+                    coordinate.name(),
+                    self.profiles.iter().flat_map(|p| p.grid.iter().copied()),
+                )?,
+                Some(u.position.target()),
+            )?;
+            let dens = measured(
+                numeric_column(
+                    density.name(),
+                    self.profiles
+                        .iter()
+                        .flat_map(|p| p.densities.iter().copied()),
+                )?,
+                Some(u.height.target()),
+            )?;
+            (coord, dens)
+        } else {
+            (coordinate, density)
+        };
         let norm_w: Vec<f64> = self
             .profiles
             .iter()
@@ -1109,6 +1137,12 @@ impl super::PreparedViolin {
             .collect();
         let normalized_width = numeric_column("normalized_width", norm_w.into_iter())?;
         let display_maximum = numeric_column("display_maximum", disp_max.into_iter())?;
+        let normalized_width = if units.is_some() {
+            normalized_width.unit("1")?
+        } else {
+            normalized_width
+        };
+        let display_maximum = measured(display_maximum, units.map(|u| u.height.target()))?;
         let components = profile_components(
             &groups,
             [
@@ -1283,7 +1317,7 @@ fn prepare_result(
     data: PlotData<'_, '_>,
     owner: &ElementRef,
 ) -> Result<DensityProfiles> {
-    if let Some(profiles) = chart.violin_curves_input() {
+    if let Some(profiles) = chart.supplied_profiles_input() {
         super::curves::prepare_curves(chart, profiles, data, None)?
             .0
             .scientific_result(chart, owner)
@@ -1297,3 +1331,9 @@ fn prepare_result(
 crate::orchestrator::science::stat_result_api!(Violin, DensityProfiles, |source, data, layer| {
     prepare_result(source, data, layer)
 });
+
+crate::orchestrator::science::stat_result_api!(
+    Ridgeline,
+    DensityProfiles,
+    |source, data, layer| { prepare_result(source, data, layer) }
+);

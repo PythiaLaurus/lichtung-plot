@@ -1493,9 +1493,11 @@ fn plan_plot_attempt(
             crate::layout::interior::MarkPayload::Rugplot(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Bars(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Distribution(payload) => {
-                let horizontal = factory.registered.source.kind() == crate::plots::PlotKind::Violin
-                    && factory.registered.source.violin_orientation()
-                        == crate::coordinates::Orientation::Horizontal;
+                let horizontal = factory.registered.source.kind()
+                    == crate::plots::PlotKind::Ridgeline
+                    || (factory.registered.source.kind() == crate::plots::PlotKind::Violin
+                        && factory.registered.source.violin_orientation()
+                            == crate::coordinates::Orientation::Horizontal);
                 let sig_expansions = if horizontal {
                     [
                         result

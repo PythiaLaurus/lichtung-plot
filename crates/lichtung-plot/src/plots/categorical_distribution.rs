@@ -208,8 +208,10 @@ impl PreparedDistribution {
         }
         let keys = binding.axis_categories(axes).unwrap_or_else(|| {
             let cat_axis = usize::from(
-                chart.kind() == PlotKind::Violin
-                    && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal,
+                chart.kind() == PlotKind::Ridgeline
+                    || (chart.kind() == PlotKind::Violin
+                        && chart.violin_orientation()
+                            == crate::coordinates::Orientation::Horizontal),
             );
             &axes
                 .groups(cat_axis)
@@ -248,6 +250,57 @@ impl PreparedDistribution {
         // color reader's original projection.
         let colors = self.resolved_colors(chart, axes, binding, theme, operation, false)?;
         self.guide_entries_with_colors(chart, binding, theme, &colors)
+    }
+
+    fn style_guide_entry(
+        entry: GuideSourceKey,
+        chart: &crate::builder::PlotDescription,
+        theme: &crate::theme::ResolvedTheme,
+        color: (u8, u8, u8),
+        boxplot: bool,
+        include_strip: bool,
+    ) -> GuideSourceKey {
+        if boxplot {
+            entry
+                .with_role_line(
+                    theme
+                        .marks
+                        .get_strokes()
+                        .get_summaries()
+                        .get_summary()
+                        .backend_style(),
+                    LineRole::SummaryStroke,
+                )
+                .with_fill(
+                    theme.marks.get_fills().get_bodies().get_box_body(),
+                    color,
+                    FillRole::BoxBody,
+                )
+        } else if chart.kind() == PlotKind::Ridgeline {
+            entry.with_fill(
+                theme.marks.get_fills().get_densities().get_density_area(),
+                color,
+                FillRole::DensityArea,
+            )
+        } else {
+            let entry = entry.with_fill(
+                theme.marks.get_fills().get_bodies().get_violin_body(),
+                color,
+                FillRole::ViolinBody,
+            );
+            if include_strip && chart.kind() != PlotKind::Violin {
+                entry.with_point(
+                    chart.legend_distribution_point_style(
+                        theme,
+                        theme.marks.get_points().get_mandatory_strip(),
+                        color,
+                    ),
+                    PointRole::MandatoryStrip,
+                )
+            } else {
+                entry
+            }
+        }
     }
 
     pub(crate) fn guide_entries_with_colors(
@@ -289,70 +342,18 @@ impl PreparedDistribution {
                     ),
                 };
                 let entry = GuideSourceKey::hue_only(identity)?;
-                entries.push(if boxplot {
-                    entry
-                        .with_role_line(
-                            theme
-                                .marks
-                                .get_strokes()
-                                .get_summaries()
-                                .get_summary()
-                                .backend_style(),
-                            LineRole::SummaryStroke,
-                        )
-                        .with_fill(
-                            theme.marks.get_fills().get_bodies().get_box_body(),
-                            color,
-                            FillRole::BoxBody,
-                        )
-                } else {
-                    entry.with_fill(
-                        theme.marks.get_fills().get_bodies().get_violin_body(),
-                        color,
-                        FillRole::ViolinBody,
-                    )
-                });
+                entries.push(Self::style_guide_entry(
+                    entry, chart, theme, color, boxplot, false,
+                ));
             }
             return Ok(entries);
         }
         for label in sample.observed_hue_levels(binding.local_values()) {
             let color = colors.color(label)?;
             let key = GuideSourceKey::hue_only(chart.point_legend_identity(label)?)?;
-            let key = if boxplot {
-                key.with_role_line(
-                    theme
-                        .marks
-                        .get_strokes()
-                        .get_summaries()
-                        .get_summary()
-                        .backend_style(),
-                    LineRole::SummaryStroke,
-                )
-                .with_fill(
-                    theme.marks.get_fills().get_bodies().get_box_body(),
-                    color,
-                    FillRole::BoxBody,
-                )
-            } else {
-                let key = key.with_fill(
-                    theme.marks.get_fills().get_bodies().get_violin_body(),
-                    color,
-                    FillRole::ViolinBody,
-                );
-                if chart.kind() == PlotKind::Violin {
-                    key
-                } else {
-                    key.with_point(
-                        chart.legend_distribution_point_style(
-                            theme,
-                            theme.marks.get_points().get_mandatory_strip(),
-                            color,
-                        ),
-                        PointRole::MandatoryStrip,
-                    )
-                }
-            };
-            entries.push(key);
+            entries.push(Self::style_guide_entry(
+                key, chart, theme, color, boxplot, true,
+            ));
         }
         Ok(entries)
     }
@@ -388,15 +389,15 @@ impl PreparedDistribution {
                 let (marks, categories, hues) = crate::plots::violin::precomputed::prepare(chart)?;
                 Ok((Self::Supplied(marks), categories, hues))
             }
-            PlotKind::Violin if chart.violin_curves_input().is_some() => {
+            PlotKind::Violin | PlotKind::Ridgeline if chart.supplied_profiles_input().is_some() => {
                 let profiles = chart
-                    .violin_curves_input()
-                    .expect("checked supplied violin curves");
+                    .supplied_profiles_input()
+                    .expect("checked supplied density profiles");
                 let (marks, categories, hues) =
                     crate::plots::violin::curves::prepare_curves(chart, profiles, data, facet)?;
                 Ok((Self::Violin(marks), categories, hues))
             }
-            PlotKind::Violin | PlotKind::Raincloud => {
+            PlotKind::Violin | PlotKind::Ridgeline | PlotKind::Raincloud => {
                 let (marks, categories, hues) = crate::plots::violin::prepare(chart, data, facet)?;
                 Ok((Self::Violin(marks), categories, hues))
             }

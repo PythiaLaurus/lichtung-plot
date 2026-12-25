@@ -1008,6 +1008,8 @@ impl PlotDescription {
                         | PlotInput::Raincloud { .. }
                         | PlotInput::Violin { .. }
                         | PlotInput::ViolinCurves { .. }
+                        | PlotInput::Ridgeline { .. }
+                        | PlotInput::RidgelineCurves { .. }
                 );
             let source = self.normalize_samples(side, source, distribution)?;
             // A fully typed mixed collection has no common source. Each
@@ -1546,7 +1548,9 @@ impl PlotInput {
             | Self::Boxenplot { .. }
             | Self::BoxenplotSummary { .. }
             | Self::Violin { .. }
-            | Self::ViolinCurves { .. } => {}
+            | Self::ViolinCurves { .. }
+            | Self::Ridgeline { .. }
+            | Self::RidgelineCurves { .. } => {}
             Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {
                 if !source.same_representation(target) {
                     return Err(Error::Data(

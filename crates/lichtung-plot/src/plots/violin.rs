@@ -125,7 +125,39 @@ impl PreparedViolin {
         use crate::alpha::AlphaUnitKind;
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
         let raincloud = chart.kind() == crate::plots::PlotKind::Raincloud;
-        let fill = theme.marks.get_fills().get_bodies().get_violin_body();
+        let ridgeline = chart.kind() == crate::plots::PlotKind::Ridgeline;
+        let fill = if ridgeline {
+            theme
+                .marks
+                .get_fills()
+                .get_densities()
+                .get_density_area()
+                .backend_style((0, 0, 0))
+        } else {
+            theme
+                .marks
+                .get_fills()
+                .get_bodies()
+                .get_violin_body()
+                .backend_style((0, 0, 0))
+        };
+        let has_outline = if ridgeline {
+            theme
+                .marks
+                .get_fills()
+                .get_densities()
+                .get_density_area()
+                .get_outline()
+                .is_some_and(|outline| outline.mapped_width().is_some())
+        } else {
+            theme
+                .marks
+                .get_fills()
+                .get_bodies()
+                .get_violin_body()
+                .get_outline()
+                .is_some_and(|outline| outline.mapped_width().is_some())
+        };
         let point = chart.legend_distribution_point_style(
             theme,
             if raincloud {
@@ -142,10 +174,12 @@ impl PreparedViolin {
                 AlphaUnitKind::Aggregate,
                 unit.clone(),
                 group.fill_alpha,
-                fill.backend_style((0, 0, 0)),
-                fill.get_outline()
-                    .is_some_and(|outline| outline.mapped_width().is_some()),
+                fill.clone(),
+                has_outline,
             )?;
+            if ridgeline {
+                continue;
+            }
             if !raincloud {
                 guide.line(
                     AlphaGlyphRole::Summary,
@@ -289,8 +323,9 @@ pub(crate) fn intrinsic_body_minimum(
     };
     let sample = &prepared.sample;
     let raincloud = chart.kind() == crate::plots::PlotKind::Raincloud;
-    let horizontal =
-        !raincloud && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal;
+    let horizontal = chart.kind() == crate::plots::PlotKind::Ridgeline
+        || (!raincloud
+            && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal);
     let cat_axis = usize::from(horizontal);
     let val_axis = 1 - cat_axis;
     let x_levels = &registered
@@ -462,39 +497,45 @@ pub(crate) fn prepare(
     facet: Option<crate::data::FacetAxisSources<'_>>,
 ) -> Result<(PreparedViolin, Vec<String>, Vec<String>), Error> {
     let is_violin = chart.kind() == crate::plots::PlotKind::Violin;
-    let family = if is_violin { "violin" } else { "raincloud" };
+    let is_ridgeline = chart.kind() == crate::plots::PlotKind::Ridgeline;
+    let is_profile_family = is_violin || is_ridgeline;
+    let family = chart.kind().name();
     if is_violin {
         geometry::resolve_placement(chart)?;
     }
     let val_axis = usize::from(
-        !(is_violin && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal),
+        !(is_ridgeline
+            || (is_violin
+                && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal)),
     );
     let measure = super::distribution_units::Measure::new(chart, val_axis)?;
     let (mut sample, categories, mut hue_levels) =
         crate::plots::distribution_sample::prepare_scoped(chart, data, family, facet)?;
-    if is_violin {
-        if let Some(order) = &chart.violin_spec().series_order {
-            geometry::validate_series_declarations(chart, &sample.group_levels)?;
+    if is_profile_family {
+        if let Some(order) = chart.profile_series_order() {
+            if is_violin {
+                geometry::validate_series_declarations(chart, &sample.group_levels)?;
+            }
             let order_index: std::collections::HashMap<&str, usize> = order
                 .iter()
                 .enumerate()
                 .map(|(i, s)| (s.as_str(), i))
                 .collect();
-            sample.group_levels.clone_from(order);
-            hue_levels.clone_from(order);
+            sample.group_levels = order.to_vec();
+            hue_levels = order.to_vec();
             for group in &mut sample.groups {
                 if let Some(label) = &group.group_label {
                     group.group_index = *order_index.get(label.as_str()).ok_or_else(|| {
                         Error::Data(
                             format!(
-                                "violin series_order is missing observed series level {label:?}"
+                                "{family} series_order is missing observed series level {label:?}"
                             )
                             .into(),
                         )
                     })?;
                 }
             }
-        } else {
+        } else if is_violin {
             geometry::validate_series_declarations(chart, &sample.group_levels)?;
         }
     }
@@ -599,20 +640,19 @@ pub(crate) fn prepare(
             .map_err(|e| e.with_prefix(&format!("{family}: group {:?}", group.label)))
     }))?;
 
-    let pop_keys = is_violin.then(|| curves::violin_population_keys(chart));
+    let pop_keys = is_profile_family.then(|| curves::violin_population_keys(chart));
     let mut partition_rows: Vec<Vec<crate::data::RawKey>> = Vec::with_capacity(sample.groups.len());
     let mut group_grids: Vec<Vec<f64>> = Vec::with_capacity(sample.groups.len());
     if let Some(pop_keys) = &pop_keys {
-        let spec = chart.violin_spec();
-        let grid_scope = spec.effective_grid_scope();
+        let grid_scope = chart.profile_grid_scope();
         let grid_part = crate::stats::Partition::new(pop_keys, grid_scope)?;
-        let _ = pop_keys.resolve(&spec.profile_scope)?;
+        let _ = pop_keys.resolve(chart.profile_scope())?;
         for group in &sample.groups {
             let slot = group
                 .observations
                 .first()
                 .map(|o| o.alpha.slot)
-                .ok_or_else(|| Error::Data("violin: empty observation group".into()))?;
+                .ok_or_else(|| Error::Data(format!("{family}: empty observation group").into()))?;
             partition_rows.push(pop_keys.row(slot)?);
         }
         if chart.has_facets()
@@ -771,7 +811,11 @@ pub(crate) fn prepare(
         .iter()
         .map(|label| crate::data::RawKey::from(label.as_str()))
         .collect();
-    let requested_quantiles = &chart.violin_spec().quantiles;
+    let requested_quantiles: &[f64] = if is_ridgeline {
+        &[]
+    } else {
+        &chart.violin_spec().quantiles
+    };
     let mut profiles = Vec::with_capacity(sample.groups.len());
     let mut overall_lo = grid[0];
     let mut overall_hi = grid[grid.len() - 1];
@@ -886,6 +930,11 @@ pub(crate) fn measure_marks(
     let PreparedDistribution::Violin(prepared) = retained else {
         return Err(Error::Render("violin requires retained density samples".into()).into());
     };
+    if chart.kind() == crate::plots::PlotKind::Ridgeline {
+        return crate::plots::ridgeline::measure_marks(
+            chart, prepared, retained, context, request, layout,
+        );
+    }
     if chart.kind() == crate::plots::PlotKind::Violin {
         return measure_violin_marks(chart, prepared, retained, context, request, layout);
     }

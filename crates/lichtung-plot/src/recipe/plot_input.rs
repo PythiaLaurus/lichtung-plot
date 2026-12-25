@@ -297,7 +297,11 @@ pub(crate) fn read(
             }))
         }
         (
-            PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud,
+            PlotKind::Boxplot
+            | PlotKind::Boxenplot
+            | PlotKind::Violin
+            | PlotKind::Ridgeline
+            | PlotKind::Raincloud,
             "samples",
         ) => {
             let mut group = group!()?;
@@ -325,6 +329,10 @@ pub(crate) fn read(
                     },
                     PlotKind::Violin => PlotInput::Violin {
                         sets: None,
+                        category: crate::input::Positions::new(category),
+                        value,
+                    },
+                    PlotKind::Ridgeline => PlotInput::Ridgeline {
                         category: crate::input::Positions::new(category),
                         value,
                     },
@@ -1001,7 +1009,12 @@ pub(crate) fn read(
             read_boxenplot_summary(item, &prefix, fallback, requirements)
         }
         (PlotKind::Boxenplot, "flat") => read_boxenplot_flat(item, &prefix, fallback, requirements),
-        (PlotKind::Violin, "curves") => read_violin_curves(item, &prefix, fallback, requirements),
+        (PlotKind::Violin, "curves") => {
+            read_violin_curves(item, &prefix, fallback, requirements, false)
+        }
+        (PlotKind::Ridgeline, "curves") => {
+            read_violin_curves(item, &prefix, fallback, requirements, true)
+        }
         (PlotKind::Raincloud, "geometry") => {
             read_raincloud_geometry(item, &prefix, fallback, requirements)
         }
@@ -1696,7 +1709,8 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         | PlotInput::Boxenplot { category, value }
         | PlotInput::Violin {
             category, value, ..
-        } => {
+        }
+        | PlotInput::Ridgeline { category, value } => {
             put_position!("samples", category);
             put!("samples", "value", value, numeric);
             Ok(group_record("samples", fields))
@@ -1707,7 +1721,9 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         PlotInput::BoxenplotSummary { summary, .. } => {
             capture_boxenplot_summary(summary, context, path)
         }
-        PlotInput::ViolinCurves { profiles, .. } => capture_violin_curves(profiles, context, path),
+        PlotInput::ViolinCurves { profiles, .. } | PlotInput::RidgelineCurves { profiles, .. } => {
+            capture_violin_curves(profiles, context, path)
+        }
         PlotInput::Heatmap { x, y, fill } => {
             group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
         }
@@ -3124,6 +3140,7 @@ fn read_violin_curves(
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
+    is_ridgeline: bool,
 ) -> Result<BuildInput> {
     use BindingValueType::{Numeric, RecordId};
     let fields = grammar::record_fields(item, modes::VIOLIN_CURVES)?;
@@ -3304,7 +3321,11 @@ fn read_violin_curves(
             profiles = profiles.quantiles(qk, prob.numeric(resolver)?, val.numeric(resolver)?)?;
         }
 
-        Ok(PlotInput::violin_curves(profiles))
+        if is_ridgeline {
+            Ok(PlotInput::ridgeline_curves(profiles))
+        } else {
+            Ok(PlotInput::violin_curves(profiles))
+        }
     }))
 }
 

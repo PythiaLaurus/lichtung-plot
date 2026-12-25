@@ -374,6 +374,9 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Significance, None, 0));
             }
         }
+        PlotKind::Ridgeline => {
+            out.push((R::DensityFill, None, 0));
+        }
         PlotKind::Violin => {
             out.push((R::ViolinBody, None, 0));
             out.push((R::Whisker, None, 0));
@@ -899,7 +902,9 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) => vec![M::Level],
-        (PlotKind::Boxplot, R::Mean) | (PlotKind::Boxenplot, R::Median) => vec![M::Aggregate],
+        (PlotKind::Boxplot, R::Mean)
+        | (PlotKind::Boxenplot, R::Median)
+        | (PlotKind::Ridgeline, R::DensityFill) => vec![M::Aggregate],
         (
             PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
             R::BoxBody | R::ViolinBody | R::Median | R::Whisker | R::WhiskerCap,
@@ -1100,6 +1105,8 @@ fn group_key_columns(desc: &PlotDescription) -> [Option<&CategoryValues>; 3] {
         | PlotInput::BoxenplotSummary { category, .. }
         | PlotInput::Violin { category, .. }
         | PlotInput::ViolinCurves { category, .. }
+        | PlotInput::Ridgeline { category, .. }
+        | PlotInput::RidgelineCurves { category, .. }
         | PlotInput::Bar { category, .. }
         | PlotInput::HorizontalBar { category, .. } => {
             category.groups(desc.payload.native_scale).ok()

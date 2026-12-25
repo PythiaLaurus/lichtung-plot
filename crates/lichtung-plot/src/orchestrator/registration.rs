@@ -755,7 +755,7 @@ impl PlotRegistration<'_> {
                 };
                 (AlphaTarget::Fill, a)
             }
-            PlotKind::Density | PlotKind::Stairs => {
+            PlotKind::Density | PlotKind::Ridgeline | PlotKind::Stairs => {
                 let a = marks
                     .get_fills()
                     .get_densities()
@@ -1386,6 +1386,7 @@ fn composed_groups<'v>(
             | crate::plots::PlotKind::Boxplot
             | crate::plots::PlotKind::Boxenplot
             | crate::plots::PlotKind::Violin
+            | crate::plots::PlotKind::Ridgeline
             | crate::plots::PlotKind::Raincloud
     ) && (!source.has_facets() || source.group_col().is_none())
     {

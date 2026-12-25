@@ -978,6 +978,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
                 | PlotKind::Marginal
@@ -1013,6 +1014,7 @@ impl PlotDescription {
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
                 | PlotKind::Dumbbell
@@ -1074,7 +1076,7 @@ impl PlotDescription {
         }
         if matches!(
             kind,
-            PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin
+            PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Ridgeline
         ) && self
             .hue_col()
             .is_some_and(|column| Some(column) == self.x_col())

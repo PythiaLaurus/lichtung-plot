@@ -372,6 +372,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Boxplot
         | PlotKind::Boxenplot
         | PlotKind::Violin
+        | PlotKind::Ridgeline
         | PlotKind::Raincloud
         | PlotKind::Histogram
         | PlotKind::Density

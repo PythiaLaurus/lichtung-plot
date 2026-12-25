@@ -907,6 +907,14 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("wide", WIDE_DISTRIBUTION),
             group("columns", COLUMNS),
         ],
+        K::Ridgeline => vec![
+            group("samples", DISTRIBUTION),
+            Mode {
+                name: "curves",
+                fields: VIOLIN_CURVES,
+                grouped: false,
+            },
+        ],
         K::Heatmap => vec![group("cells", CELLS), group("grid", GRID)],
         K::StackedBar | K::StackedHorizontalBar => vec![group("estimates", STACKED)],
         K::Line => vec![

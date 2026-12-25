@@ -227,7 +227,12 @@ impl Measure {
             // The axis target belongs to probability. The measured
             // statistic itself follows the displayed position unit.
             None
-        } else if logical == 0 {
+        } else if logical == 0
+            && !matches!(
+                chart.kind(),
+                PlotKind::Violin | PlotKind::Ridgeline | PlotKind::Raincloud
+            )
+        {
             if let Some(declared) = chart.source_unit(y) {
                 if chart.histogram_geometry_input().is_none()
                     && !chart.is_supplied_density()

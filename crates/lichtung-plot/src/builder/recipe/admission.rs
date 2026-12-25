@@ -278,6 +278,14 @@ const WATERFALL_FIELDS: &[&str] = &[
     "total_format",
 ];
 
+const RIDGELINE_FIELDS: &[&str] = &[
+    "ridgeline_overlap",
+    "ridgeline_normalization",
+    "ridgeline_profile_scope",
+    "ridgeline_grid_scope",
+    "ridgeline_series_order",
+];
+
 const VIOLIN_FIELDS: &[&str] = &[
     "violin_side",
     "violin_inner",
@@ -355,6 +363,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (kind == PlotKind::Raincloud, &["raincloud_hue_label"]),
         (kind == PlotKind::Violin, VIOLIN_FIELDS),
+        (kind == PlotKind::Ridgeline, RIDGELINE_FIELDS),
         (
             kind == PlotKind::Line,
             &["band", "point_layers", "line_width_label"],

@@ -279,7 +279,11 @@ pub(crate) fn collect_family_results(
         PreparedFamily::Distribution {
             marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
             ..
-        } if registered.source.kind() == crate::plots::PlotKind::Violin => {
+        } if matches!(
+            registered.source.kind(),
+            crate::plots::PlotKind::Violin | crate::plots::PlotKind::Ridgeline
+        ) =>
+        {
             let value = marks.scientific_result(registered.source, layer)?;
             push_result(
                 results,

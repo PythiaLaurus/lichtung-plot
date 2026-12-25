@@ -939,6 +939,8 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         }
         PlotInput::HorizontalBar { .. }
         | PlotInput::StackedHorizontalBar { .. }
+        | PlotInput::Ridgeline { .. }
+        | PlotInput::RidgelineCurves { .. }
         | PlotInput::Beeswarm { .. }
         | PlotInput::Waterfall { .. } => [
             AxisDomainKind::Numeric,

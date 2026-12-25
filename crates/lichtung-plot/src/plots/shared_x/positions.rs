@@ -244,6 +244,7 @@ impl NativePositions {
             crate::plots::PlotKind::Boxplot
             | crate::plots::PlotKind::Boxenplot
             | crate::plots::PlotKind::Violin
+            | crate::plots::PlotKind::Ridgeline
             | crate::plots::PlotKind::Raincloud => [ElementRole::ViolinBody, ElementRole::BoxBody]
                 .into_iter()
                 .filter_map(|role| resolve_body_width_override(chart, role))

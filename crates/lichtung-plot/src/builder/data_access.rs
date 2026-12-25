@@ -1761,7 +1761,8 @@ impl<'a> RoleInventory<'a> {
             | PlotInput::Boxenplot { category, value }
             | PlotInput::Violin {
                 category, value, ..
-            } => {
+            }
+            | PlotInput::Ridgeline { category, value } => {
                 self.axis(Role::Category, category.values());
                 self.sample_inputs(Role::Value, value, None);
             }
@@ -1772,6 +1773,9 @@ impl<'a> RoleInventory<'a> {
                 self.letter_values(summary);
             }
             PlotInput::ViolinCurves {
+                profiles, category, ..
+            }
+            | PlotInput::RidgelineCurves {
                 profiles, category, ..
             } => {
                 self.axis(Role::Category, category.values());

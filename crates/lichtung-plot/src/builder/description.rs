@@ -1872,6 +1872,7 @@ pub(crate) struct SharedPayload {
     pub(crate) boxplot: crate::spec::BoxplotSpec,
     pub(crate) boxenplot: crate::spec::BoxenplotSpec,
     pub(crate) violin: crate::spec::ViolinSpec,
+    pub(crate) ridgeline: crate::spec::RidgelineSpec,
     pub(crate) summary_line_spec: crate::stats::grouped::SummarySpec,
     pub(crate) qq_line: QqLine,
     pub(crate) point_outline_visible: bool,
@@ -2361,6 +2362,7 @@ impl PlotDescription {
                 boxplot: crate::spec::BoxplotSpec::default(),
                 boxenplot: crate::spec::BoxenplotSpec::default(),
                 violin: crate::spec::ViolinSpec::default(),
+                ridgeline: crate::spec::RidgelineSpec::default(),
                 summary_line_spec: crate::stats::grouped::SummarySpec::default(),
                 qq_line: QqLine::default(),
                 point_outline_visible: true,
@@ -3613,6 +3615,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Stackplot
         | PlotKind::StackedHorizontalBar
         | PlotKind::Waterfall
+        | PlotKind::Ridgeline
         | PlotKind::Drawing
         | PlotKind::Table => None,
     }

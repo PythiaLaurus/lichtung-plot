@@ -16,8 +16,9 @@ use crate::{
 };
 
 pub(crate) fn keys_for_slots(chart: &PlotDescription, slots: &[usize]) -> Result<GroupKeys> {
-    let is_x = !(chart.kind() == crate::plots::PlotKind::Violin
-        && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal);
+    let is_x = !(chart.kind() == crate::plots::PlotKind::Ridgeline
+        || (chart.kind() == crate::plots::PlotKind::Violin
+            && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal));
     let category = chart
         .automatic_axis_category_values(chart.kind(), is_x)
         .expect("actual distribution category");

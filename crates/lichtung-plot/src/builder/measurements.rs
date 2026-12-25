@@ -210,6 +210,7 @@ impl PlotInput {
             }
             | P::Dumbbell { left: values, .. }
             | P::Beeswarm { value: values, .. }
+            | P::Ridgeline { value: values, .. }
             | P::StackedHorizontalBar { value: values, .. } => [Some(values), None],
             P::Waterfall { input } => [Some(input.numeric()), None],
             P::Coefficient { input, .. } => [Some(input.values()), None],
@@ -226,6 +227,7 @@ impl PlotInput {
             P::BoxplotSummary { summary, .. } => [None, Some(summary.measurement())],
             P::BoxenplotSummary { summary, .. } => [None, Some(summary.measurement())],
             P::ViolinCurves { profiles, .. } => [None, Some(profiles.coordinate())],
+            P::RidgelineCurves { profiles, .. } => [Some(profiles.coordinate()), None],
             P::Raincloud { input } => [None, Some(input.measurement())],
             P::Drawing | P::Matrix { .. } | P::Table(_) | P::Heatmap { .. } => [None, None],
         }

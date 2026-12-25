@@ -46,6 +46,7 @@ pub use position::{
 pub(crate) mod qq;
 pub use qq::ProbabilityPlotResult;
 pub(crate) mod regression;
+pub(crate) mod ridgeline;
 pub(crate) mod rugplot;
 pub(crate) mod scatter;
 pub(crate) mod shared_x;

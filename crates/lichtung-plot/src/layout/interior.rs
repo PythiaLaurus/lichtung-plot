@@ -60,7 +60,7 @@ macro_rules! interior_routes {
 
 interior_routes! {
     StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, Regression },
-    OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Interaction },
+    OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
 
@@ -213,7 +213,7 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Boxenplot => {
             crate::plots::boxenplot::measure_marks(plot, context, request, layout)
         }
-        PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Violin | PlotKind::Ridgeline | PlotKind::Raincloud => {
             crate::plots::violin::measure_marks(plot, context, request, layout)
         }
         PlotKind::Interaction => {
@@ -410,7 +410,7 @@ impl PlotDescription {
             PlotKind::Raincloud if self.raincloud_geometry_input().is_some() => Some(
                 crate::plots::violin::precomputed::intrinsic_body_minimum(self, registered, theme)?,
             ),
-            PlotKind::Violin | PlotKind::Raincloud => Some(
+            PlotKind::Violin | PlotKind::Ridgeline | PlotKind::Raincloud => Some(
                 crate::plots::violin::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Interaction => Some(crate::plots::interaction::intrinsic_body_minimum(

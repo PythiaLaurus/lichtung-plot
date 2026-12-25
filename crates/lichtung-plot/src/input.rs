@@ -697,6 +697,15 @@ pub(crate) enum PlotInput {
         category: Positions,
         series: Option<Positions>,
     },
+    Ridgeline {
+        category: Positions,
+        value: NumericValues,
+    },
+    RidgelineCurves {
+        profiles: crate::plots::DensityProfiles,
+        category: Positions,
+        series: Option<Positions>,
+    },
     Raincloud {
         input: RaincloudInput,
     },
@@ -736,7 +745,8 @@ impl PlotInput {
         match self {
             Self::BoxplotSummary { series, .. }
             | Self::BoxenplotSummary { series, .. }
-            | Self::ViolinCurves { series, .. } => series.as_ref(),
+            | Self::ViolinCurves { series, .. }
+            | Self::RidgelineCurves { series, .. } => series.as_ref(),
             _ => None,
         }
     }
@@ -768,6 +778,15 @@ impl PlotInput {
         }
     }
 
+    pub(crate) fn ridgeline_curves(profiles: crate::plots::DensityProfiles) -> Self {
+        let (category, series) = Self::summary_positions(profiles.groups());
+        Self::RidgelineCurves {
+            profiles,
+            category,
+            series,
+        }
+    }
+
     pub(crate) fn line_indexed(y: NumericValues) -> Self {
         Self::Line {
             x: y.row_positions().into(),
@@ -790,7 +809,9 @@ impl PlotInput {
             | Self::StackedHorizontalBar { category, .. }
             | Self::Dumbbell { category, .. }
             | Self::PointInterval { category, .. }
-            | Self::Beeswarm { category, .. } => Some((category, 1)),
+            | Self::Beeswarm { category, .. }
+            | Self::Ridgeline { category, .. }
+            | Self::RidgelineCurves { category, .. } => Some((category, 1)),
             Self::Raincloud { input } => input
                 .samples_input()
                 .map(|(category, _)| (category, 0))
@@ -890,6 +911,7 @@ impl PlotInput {
             | Self::Boxplot { category: x, .. }
             | Self::Boxenplot { category: x, .. }
             | Self::Violin { category: x, .. }
+            | Self::Ridgeline { category: x, .. }
             | Self::Beeswarm { category: x, .. } => x.values().len(),
             Self::Raincloud { input } => input
                 .samples_input()
@@ -898,7 +920,9 @@ impl PlotInput {
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
             Self::Waterfall { input } => input.category().len(),
-            Self::ViolinCurves { profiles, .. } => profiles.groups().len(),
+            Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
+                profiles.groups().len()
+            }
             Self::BoxplotSummary { summary, .. } => summary.groups().len(),
             Self::BoxenplotSummary { summary, .. } => summary.get_centers().len(),
             Self::Drawing => 0,
@@ -906,6 +930,10 @@ impl PlotInput {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive plot-input x-name dispatch"
+    )]
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
             Self::Stackplot(input) => Some(input.x.raw_name()),
@@ -996,6 +1024,14 @@ impl PlotInput {
             | Self::ViolinCurves {
                 category: condition,
                 ..
+            }
+            | Self::Ridgeline {
+                category: condition,
+                ..
+            }
+            | Self::RidgelineCurves {
+                category: condition,
+                ..
             } => Some(condition.values().raw_name()),
             Self::Raincloud { input } => input
                 .samples_input()
@@ -1064,9 +1100,14 @@ impl PlotInput {
             }
             | Self::Violin {
                 value: estimate, ..
+            }
+            | Self::Ridgeline {
+                value: estimate, ..
             } => Some(estimate.raw_name()),
             Self::Waterfall { input } => Some(input.numeric().raw_name()),
-            Self::ViolinCurves { profiles, .. } => Some(profiles.coordinate().raw_name()),
+            Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
+                Some(profiles.coordinate().raw_name())
+            }
             Self::BoxplotSummary { summary, .. } => Some(summary.median().raw_name()),
             Self::BoxenplotSummary { summary, .. } => {
                 Some(summary.get_centers().median().raw_name())

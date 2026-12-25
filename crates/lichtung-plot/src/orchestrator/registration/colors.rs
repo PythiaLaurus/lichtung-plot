@@ -114,6 +114,7 @@ impl CategoricalBinding {
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
+                | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Interaction
                 | PlotKind::Marginal
@@ -141,20 +142,25 @@ impl CategoricalBinding {
                     },
                 ))
             }
-            PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud
+            PlotKind::Boxplot
+            | PlotKind::Boxenplot
+            | PlotKind::Violin
+            | PlotKind::Ridgeline
+            | PlotKind::Raincloud
                 if source.hue_dimension_key().is_none() =>
             {
                 if source.has_facets()
                     && source.raincloud_geometry_input().is_none()
                     && source.boxplot_summary_input().is_none()
                     && source.boxenplot_summary_input().is_none()
-                    && source.violin_curves_input().is_none()
+                    && source.supplied_profiles_input().is_none()
                 {
                     CategoricalDomainSource::DistributionFacetCategories
                 } else {
-                    let side = if source.kind() == PlotKind::Violin
-                        && source.violin_orientation()
-                            == crate::coordinates::Orientation::Horizontal
+                    let side = if source.kind() == PlotKind::Ridgeline
+                        || (source.kind() == PlotKind::Violin
+                            && source.violin_orientation()
+                                == crate::coordinates::Orientation::Horizontal)
                     {
                         crate::layout::AxisSide::Left
                     } else {
@@ -489,9 +495,10 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
             CategoricalDomainSource::DistributionFacetCategories
         ) {
             let cat_axis = usize::from(
-                panel.source.kind() == PlotKind::Violin
-                    && panel.source.violin_orientation()
-                        == crate::coordinates::Orientation::Horizontal,
+                panel.source.kind() == PlotKind::Ridgeline
+                    || (panel.source.kind() == PlotKind::Violin
+                        && panel.source.violin_orientation()
+                            == crate::coordinates::Orientation::Horizontal),
             );
             let categories = &axes
                 .groups(cat_axis)
