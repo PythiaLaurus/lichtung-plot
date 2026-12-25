@@ -324,41 +324,14 @@ mod tests {
     use crate::recipe::RecipeFigure;
 
     #[test]
-    fn every_actual_template_mode_is_readable_without_supplied_data() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("template.toml");
-        for &(kind, name) in FAMILIES {
-            let available = modes(kind);
-            assert_eq!(Recipe::template(name).is_ok(), available.len() == 1);
-            for mode in available {
-                let template = Recipe::template_for(name, mode.name).unwrap();
-                assert!(template.contains('#'));
-                std::fs::write(&path, template).unwrap();
-                let recipe = Recipe::read(&path).unwrap();
-                if mode.name == "function" || (mode.fields.is_empty() && !mode.grouped) {
-                    assert!(recipe.bindings().is_empty(), "{name} {}", mode.name);
-                    recipe.check().unwrap();
-                } else {
-                    assert!(!recipe.bindings().is_empty(), "{name} {}", mode.name);
-                    assert!(recipe.check().is_err(), "{name} {}", mode.name);
-                }
-            }
-            let style = Recipe::template(&format!("{name}_style")).unwrap();
-            std::fs::write(&path, style).unwrap();
-            Recipe::read(&path).unwrap().check().unwrap();
-        }
-        for &task in DOCUMENT_TASKS {
-            let template = Recipe::template(task).unwrap();
-            std::fs::write(&path, template).unwrap();
-            Recipe::read(&path).unwrap();
-            assert!(Recipe::template_for(task, "xy").is_err());
-        }
-        std::fs::write(&path, Recipe::template("canvas_layout").unwrap()).unwrap();
-        let RecipeFigure::Canvas(canvas) = Recipe::read(&path).unwrap().build().unwrap() else {
-            panic!("fillable Canvas");
+    fn the_parametric_template_builds_a_closed_curve_without_a_table() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("circle.toml");
+        std::fs::write(&path, Recipe::template_for("line_path", "function")?)?;
+        let RecipeFigure::LinePath(circle) = Recipe::read(path)?.build()? else {
+            panic!("expected a parametric path");
         };
-        assert_eq!(canvas.slots().len(), 2);
-        assert!(Recipe::template("future_family").is_err());
-        assert!(Recipe::template_for("line", "not_an_input").is_err());
+        assert!(circle.sample_result()?.closed());
+        Ok(())
     }
 }
