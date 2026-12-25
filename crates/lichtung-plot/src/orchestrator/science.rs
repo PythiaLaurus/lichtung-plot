@@ -146,6 +146,7 @@ const fn family_produces_result(family: &super::registration::PreparedFamily) ->
         PreparedFamily::Histogram(_)
             | PreparedFamily::Density(_)
             | PreparedFamily::Ecdf(_)
+            | PreparedFamily::Dotplot(_)
             | PreparedFamily::Stackplot(_)
             | PreparedFamily::SummaryLine(_)
             | PreparedFamily::Qq(_)

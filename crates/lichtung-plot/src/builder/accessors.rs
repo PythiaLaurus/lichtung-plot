@@ -1716,9 +1716,7 @@ impl PlotDescription {
                 crate::input::dotplot::DotplotInput::BinCenters { centers, .. } => {
                     vec![DataColumn::Numeric(centers)]
                 }
-                crate::input::dotplot::DotplotInput::BinEdges { edges, .. } => {
-                    vec![DataColumn::Numeric(edges)]
-                }
+                crate::input::dotplot::DotplotInput::BinEdges { .. } => Vec::new(),
                 crate::input::dotplot::DotplotInput::Quantiles {
                     probabilities,
                     values,

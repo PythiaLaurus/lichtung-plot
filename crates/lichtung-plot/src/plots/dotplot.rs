@@ -476,6 +476,27 @@ impl PreparedDotplot {
 
                     let mut by_bin: BTreeMap<usize, (binning::AssignedBin, Vec<(usize, usize)>)> =
                         BTreeMap::new();
+                    if let Some(&first_local) = local_rows.first() {
+                        let first_parent = data.row_index(first_local);
+                        if let Some((base_id, edges)) =
+                            active_plan.histodot_bins_for_slot(first_parent)
+                        {
+                            for (j, win) in edges.windows(2).enumerate() {
+                                let bin_id = base_id + j;
+                                by_bin.entry(bin_id).or_insert_with(|| {
+                                    (
+                                        binning::AssignedBin {
+                                            bin_id,
+                                            center: win[0].midpoint(win[1]),
+                                            lower: win[0],
+                                            upper: win[1],
+                                        },
+                                        Vec::new(),
+                                    )
+                                });
+                            }
+                        }
+                    }
                     for &local_row in &local_rows {
                         crate::operation::check()?;
                         let parent_slot = data.row_index(local_row);
@@ -549,7 +570,12 @@ impl PreparedDotplot {
                                 )?;
                             }
                         }
-                        if !dots.is_empty() {
+                        if !dots.is_empty()
+                            || matches!(
+                                spec.binning,
+                                crate::input::dotplot::DotplotBinning::Histodot { .. }
+                            )
+                        {
                             max_stack = max_stack.max(dots.len());
                             bins.push(PreparedBin {
                                 center_display,
@@ -839,12 +865,7 @@ impl PreparedDotplot {
         Ok(())
     }
 
-    fn resolved_colors(
-        &self,
-        binding: &crate::orchestrator::registration::CategoricalBinding,
-        theme: &crate::theme::ResolvedTheme,
-        operation: &crate::font::canonical::OperationContext,
-    ) -> Result<std::sync::Arc<CategoryColors>> {
+    pub(crate) fn hue_levels(&self) -> Vec<&str> {
         let mut keys: Vec<&str> = Vec::new();
         let mut seen: HashSet<&str> = HashSet::new();
         let labels: Vec<&str> = match &self.mode {
@@ -862,7 +883,16 @@ impl PreparedDotplot {
                 keys.push(label);
             }
         }
-        binding.resolve(keys.into_iter(), theme, operation)
+        keys
+    }
+
+    fn resolved_colors(
+        &self,
+        binding: &crate::orchestrator::registration::CategoricalBinding,
+        theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<std::sync::Arc<CategoryColors>> {
+        binding.resolve(self.hue_levels().into_iter(), theme, operation)
     }
 
     pub(crate) fn guide_entries(

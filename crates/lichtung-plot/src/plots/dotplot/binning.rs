@@ -30,8 +30,11 @@ pub(crate) struct AssignedBin {
 pub(crate) struct DotplotPlan {
     /// Per-parent-slot bin assignment (`None` when outside explicit histodot edges).
     assignments: Vec<Option<AssignedBin>>,
-    /// For histodot scopes, full edge arrays keyed by partition index so empty bins can be
-    /// preserved in scientific results.
+    /// Per-parent-slot index into `histodot_scopes` when histodot binning is active.
+    slot_histodot_scope: Vec<Option<usize>>,
+    /// `(base_bin_id, edges)` for each histodot partition so empty bins are preserved in results.
+    histodot_scopes: Vec<(usize, Vec<f64>)>,
+    /// Resolved bin width when uniform across the plan.
     pub(crate) explicit_width: Option<f64>,
 }
 
@@ -79,6 +82,10 @@ impl DotplotPlan {
         let mut assignments = Vec::new();
         reserve_source(&mut assignments, raw_values.len())?;
         assignments.resize(raw_values.len(), None);
+        let mut slot_histodot_scope = Vec::new();
+        reserve_source(&mut slot_histodot_scope, raw_values.len())?;
+        slot_histodot_scope.resize(raw_values.len(), None);
+        let mut histodot_scopes: Vec<(usize, Vec<f64>)> = Vec::new();
         let mut next_bin_id = 0usize;
         let mut explicit_width = spec.binning.bin_width();
 
@@ -108,6 +115,7 @@ impl DotplotPlan {
                         bins,
                         class_dims.get(part_idx).map(Vec::as_slice),
                     )?;
+                    let base_bin_id = next_bin_id;
                     assign_histodot_scope(
                         &edges,
                         *closure,
@@ -120,18 +128,35 @@ impl DotplotPlan {
                         &mut next_bin_id,
                         &mut assignments,
                     )?;
+                    let scope_idx = histodot_scopes.len();
+                    for &slot in scope_slots {
+                        slot_histodot_scope[slot] = Some(scope_idx);
+                    }
+                    push_source(&mut histodot_scopes, (base_bin_id, edges))?;
                 }
             }
         }
 
         Ok(Some(Self {
             assignments,
+            slot_histodot_scope,
+            histodot_scopes,
             explicit_width,
         }))
     }
 
     pub(crate) fn assignment(&self, parent_slot: usize) -> Option<AssignedBin> {
         self.assignments.get(parent_slot).copied().flatten()
+    }
+
+    pub(crate) fn histodot_bins_for_slot(&self, parent_slot: usize) -> Option<(usize, &[f64])> {
+        let idx = self
+            .slot_histodot_scope
+            .get(parent_slot)
+            .copied()
+            .flatten()?;
+        let (base, edges) = self.histodot_scopes.get(idx)?;
+        Some((*base, edges.as_slice()))
     }
 }
 
