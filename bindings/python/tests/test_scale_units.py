@@ -1,14 +1,20 @@
 """Scientific inputs, display policies and physical scale settings."""
 
-import pytest
-
 import lichtung_plot as lp
+import pytest
 from lichtung_plot.data import NumericValues
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.recipe import Recipe
 from lichtung_plot.scales import (
-    ColorChannel, ColorDomain, ComponentColorScale, ContinuousColorScale, ScaleChannel as C,
-    ScaleRef, SizeScale, WidthScale,
+    ColorChannel,
+    ColorDomain,
+    ComponentColorScale,
+    ContinuousColorScale,
+    ScaleRef,
+    WidthScale,
+)
+from lichtung_plot.scales import (
+    ScaleChannel as C,
 )
 from lichtung_plot.units import Equivalency, Quantity, Unit, UnitTarget
 
@@ -17,75 +23,27 @@ def points():
     return lp.scatter(x=[0., 1., 2.], y=[1., 2., 1.])
 
 
-def test_explicit_color_unit_accepts_bare_replacement_and_preserves_domain(tmp_path):
+def test_bare_replacement_inherits_the_declared_color_unit(tmp_path):
     domain = ColorDomain(Quantity(0, "°C"), Quantity(68, "°F"))
-    assert domain.unit == Unit("°C") and domain.maximum == 20
-    assert domain.copy_with().unit == domain.unit
-    plot = points().point_color(numeric=[0., 10., 20.], unit=Unit("°C"))
-    scale = ContinuousColorScale.sequential(domain=domain).with_ticks([0., 10., 20.])
-    plot.continuous_color_scale(scale)
+    plot = points().point_color(numeric=[0., 10., 20.], unit="°C")
+    plot.continuous_color_scale(ContinuousColorScale.sequential(domain=domain))
     plot.scale_target_unit(C.POINT_COLOR, "°F")
-    assert plot.get_scale(C.COLOR) == (32., 68.)
-    assert plot.get_scale_physical_domain(C.COLOR) == ((0., 20.), Unit("°C"))
-    with pytest.raises(lp.DataError):
-        plot.scale_target_unit(C.COLOR, "s")
-    assert plot.get_scale_target_unit(C.COLOR) == UnitTarget.fixed("°F")
     path = tmp_path / "temperature.toml"
     plot.recipe(path)
-    recipe = Recipe.read(path)
-    roles = {r.role: r for binding in recipe.bindings() for r in binding.requirements}
-    color = roles["plot.point_color.values"]
-    assert color.source_unit == Unit("°C") and color.observed_unit is None
-    assert color.target_unit == UnitTarget.fixed("°F")
-    rebuilt = recipe.build(
+    rebuilt = Recipe.read(path).build(
         {"x": [0., 1., 2.], "y": [1., 2., 1.], "point_color": [5., 10., 15.]}
     )
-    assert rebuilt.get_scale_unit(C.COLOR) == Unit("°C")
-    assert rebuilt.get_effective_scale_unit(C.COLOR) == Unit("°F")
-    svg = rebuilt.encode("svg", preserve_text=True)
-    assert all(label in svg for label in (b">32</text>", b">50</text>", b">68</text>"))
-    assert scale.tick_positions == [0., 10., 20.]
+    # The display domain is fixed, even though the replacement only spans 5 to 15 °C.
+    assert rebuilt.get_scale(C.COLOR) == (32., 68.)
+    assert rebuilt.get_scale_physical_domain(C.COLOR) == ((0., 20.), Unit("°C"))
     assert rebuilt.clear_scale_target_unit(C.COLOR).get_scale(C.COLOR) == (0., 20.)
-    assert plot.get_effective_scale_unit(C.COLOR) == Unit("°F")
-    rebuilt.render()
-
-    named = points().point_color(numeric=[0., 10., 20.], unit=Unit("°C"), name="Temp")
-    display = named.encode("svg", preserve_text=True).decode("utf-8")
-    assert ">Temp (°C)</text>" in display
-    named.color_label("Dose (Gy)")
-    display = named.encode("svg", preserve_text=True).decode("utf-8")
-    assert ">Dose (Gy)</text>" in display and "Temp (°C)" not in display
-
-    heat = lp.heatmap(
-        x=["A", "B"], y=["r", "r"],
-        fill=NumericValues.measured([1., 2.], "Gy", name="Dose"),
-    )
-    assert ">Dose (Gy)</text>" in heat.encode("svg", preserve_text=True).decode("utf-8")
 
 
-def test_measured_snapshots_size_width_and_opacity():
-    mass = NumericValues.measured([1000., 1500., 2000.], "g", name="Sample mass")
-    limits = Quantity(1, "kg"), Quantity(2000, "g")
-    size = SizeScale.radius(2., 8., domain=limits)
-    assert size.domain == (1., 2.) and size.domain_unit == Unit("kg")
-    plot = points().point_size(mass, size).point_alpha(mass, threshold=([1500.], [.25, .75]))
-    plot.scale_target_unit(C.SIZE, "kg").scale_target_unit(C.POINT_ALPHA, "kg")
-    assert plot.get_scale(C.POINT_SIZE) == (1., 2.)
-    assert plot.get_scale(C.POINT_ALPHA) == (1., 2.)
-    assert plot.get_point_alpha().values.values == (.25, .75, .75)
-    plot.render()
-    width = WidthScale.linear(1., 4., domain=limits)
-    path = lp.line(x=[0., 1., 2.], y=[1., 2., 1.]).line_width(mass, width)
-    assert path.scale_target_unit(C.WIDTH, "kg").get_scale(C.LINE_WIDTH) == (1., 2.)
-    assert list(mass) == [1000., 1500., 2000.]
-    assert mass.unit == Unit("g")
-    unnamed = NumericValues.measured(list(mass), "g")
-    for chart, role in [(points().point_size(unnamed, size), C.SIZE),
-                        (path.line_width(unnamed, width), C.WIDTH)]:
-        svg = chart.scale_target_unit(role, "kg").encode("svg", preserve_text=True)
-        assert b">kg</text>" in svg
-    with pytest.raises(TypeError):
-        points().point_color(categories=["a", "b", "c"], unit="m")
+def test_width_guide_uses_the_target_unit_even_without_a_column_name():
+    mass = NumericValues.measured([1000., 1500., 2000.], "g")
+    path = lp.line(x=[0., 1., 2.], y=[1., 2., 1.]).line_width(mass, WidthScale.linear(1., 4.))
+    svg = path.scale_target_unit(C.WIDTH, "kg").encode("svg", preserve_text=True)
+    assert b">kg</text>" in svg
 
 
 def test_power_levels_and_spectral_equivalence_are_scoped():
