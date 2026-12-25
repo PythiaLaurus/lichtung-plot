@@ -127,6 +127,7 @@ from lengths or a similar upstream plotting signature.
 | Ecdf | samples | Native empirical CDF with optional mass weights; `normalization`, `complementary`, `tail` and `stat` configure the denominator, endpoint convention and vertical statistic, with `get_tail`, `get_complementary`, `get_stat` and `get_normalization` readback. |
 | Qq | value | Native sample/reference policies. |
 | PointInterval | category, estimate, lower, upper (or `levels` / `levels_columns` / `levels_long_from_data`) | Required supplied single bounds (`Bounds`) or multi-level `IntervalBands`; explicit status is separate. |
+| Errorbar | x, y, arms (`new`/`from_data`, `horizontal`/`horizontal_from_data`, `vertical`/`vertical_from_data`, `both`/`both_from_data`) | Standalone 2D Cartesian errorbar family with reusable `ErrorArms`/`RangeErrors` (and adapter `ErrorArmsSpec`/`RangeErrorsSpec` for source columns, scalars, and Boolean limit flags), single composite `DataRole::ErrorArms` readback, `center`/`caps`/`arm_order`/`arm_*`/`cap_width`, and shared or per-axis `interval_selection_on`/`interval_selection_mask_on`. |
 | Line | x, y-or-ys | Native sorted numeric lines; `band(lower, upper)`, multi-level `band_levels` / `band_levels_columns` / `band_levels_from_data` / `band_levels_long` / ndarray `band_levels_arrays`, independent PointLayer, and optional shared connection template between adjacent retained endpoints. |
 | Step | x, y | Ordered observation step series (`StepWhere::{Pre, Post, Mid}`, default `Post`) over numeric, temporal, or categorical x (`Mid` requires an interpolable x axis); markers default hidden. |
 | SummaryLine | x, value | Native grouped repeated-observation summary series reusing `Stat::summary` with `statistic`, single- or multi-level `interval`, case or exact frequency `weights`, `sampling_units`, `omit_null`, `output_unit`, and `stat_result`/`stat_result_group` readback. |
@@ -246,11 +247,15 @@ Both full and style recipes retain `histogram_element` without changing
 statistical bindings or bin membership.
 
 `interval_selection` and `get_interval_selection` retain the native rule.
-Both Rust adapters expose `interval_selection_mask` on eligible families. It
+Both Rust adapters expose `interval_selection_mask` on eligible families, and
+`Errorbar` additionally exposes per-axis `interval_selection_on`,
+`interval_selection_mask_on`, `clear_interval_selection_on`, and
+`get_interval_selection_on` (`AxisRef::X` or `AxisRef::Y`). It
 binds one Boolean column from the retained source or a direct vector, including
-the original validity. Python uses `interval_selection(mask=...)` and reads the
+the original validity. Python uses `interval_selection(mask=...)` (plus optional
+`axis="x" | "y"` on `Errorbar`) and reads the
 same binding through `get_interval_selection().mask`. Full recipes capture
-`plot.interval_selection` with one of `every` (optional `start`), `slice`
+`plot.interval_selection` (and per-axis `plot.interval_selections.{x,y}` on `Errorbar`) with one of `every` (optional `start`), `slice`
 (start, exclusive stop, stride), `indices`, `source_rows`, `cells`, `mask`,
 `center` or `intersects`. `mask` uses a Boolean data reference in the original
 row domain and follows replacement data. Cell keys are ordered component

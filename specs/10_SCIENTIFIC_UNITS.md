@@ -437,6 +437,32 @@ converted to the effective target display unit; per-observation
 `Baseline::values` columns with compatible units convert first to the value
 source unit and then to the display unit, rejecting incompatible units.
 
+## Errorbar arm offsets, endpoints, and temperature differences
+
+`Plot::errorbar(x, y, arms)` retains each axis's source unit during preparation
+so error intervals are always computed in the original quantity domain before
+display unit conversion or nonlinear scale transforms:
+
+- **Offsets (`RangeErrors::symmetric`, `RangeErrors::offsets`).** Numeric
+  offsets are difference quantities. On an axis with source unit `U` (including
+  affine temperature scales such as `°C` or `°F`), unitless scalar/vector
+  offsets default to `U.difference()` (or the explicit `RangeErrors::unit`),
+  while unit-bearing offsets convert via difference-unit conversion into
+  `U.difference()` (rejecting affine temperature-point units such as `°C` for
+  offsets and requiring `Δ°C`, `Δ°F`, or `ΔK`). Endpoints
+  `[center_src - minus_src, center_src + plus_src]` are computed in `U` first
+  and then converted to the axis's target display unit as absolute quantities.
+- **Endpoints (`RangeErrors::endpoints`).** Explicit lower and upper endpoints
+  are absolute quantities in the axis domain; unit-bearing endpoints convert
+  directly to `U` (and then to the target display unit), preserving affine
+  temperature-point conversions.
+- **Temporal Axes & Nonlinear Scales.** On `Date`, `Instant`, and `Duration`
+  axes, offsets require real `Duration` scalars or `DurationValues` (nonnegative)
+  and add/subtract exact nanoseconds/days; endpoints require matching real
+  temporal values. On nonlinear scales (such as `Log10`, `Log`, or `Logit`),
+  original endpoints are computed first and validated against the nonlinear
+  scale domain rather than adding offsets in transformed space.
+
 ## Rugplot value axis and coordinate baseline units
 
 `Plot::rugplot(value)` converts numeric `value` observations along the active

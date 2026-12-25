@@ -21,6 +21,7 @@ The table lists all 36 families with links to examples and usage notes:
 | `eventplot` | Event raster tick marks at observed times across one or more lanes, including ragged and empty lanes | [Response over time](#time-response) |
 | `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
+| `errorbar` | Two-dimensional Cartesian centers with horizontal, vertical, or dual-axis `ErrorArms` (symmetric, asymmetric offsets, or endpoints), optional limit arrows, and per-axis interval selection | [Python](#python) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
 | `step` | Ordered observation step series (`pre`, `post`, or `mid`) | [Response over time](#time-response) |
 | `stairs` | Constant-height intervals over `n + 1` monotonic edges with optional baseline and fill | [Response over time](#time-response) |

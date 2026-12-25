@@ -20,6 +20,7 @@
 | `eventplot` | 按原始观测时刻在单轨或多轨（含异长与空轨）绘制事件刻痕的事件栅图 | [时间响应](#time-response) |
 | `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
+| `errorbar` | 二维直角坐标误差棒图，支持水平、竖直或双轴 `ErrorArms`（对称／非对称偏移或显式端点）、单／双侧限界箭头与独立逐轴区间选择 | [Python](#python) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |
 | `step` | 有序观测阶跃系列（`pre`、`post` 或 `mid`） | [时间响应](#time-response) |
 | `stairs` | `n + 1` 单调边界上的分段常量阶梯，可选基线与填充 | [时间响应](#time-response) |

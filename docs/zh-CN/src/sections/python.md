@@ -358,6 +358,18 @@ output = profiles.render()
 而不生成 `ElementRole.STEM_HEAD`；`orientation="horizontal"` 交换显示轴方向。
 可通过 `.get_baseline()`、`.get_head()` 与 `.get_orientation()` 读回配置。
 
+`errorbar(data=None, *, x=..., y=..., xerr=None, x_minus=None, x_plus=None, x_lower=None, x_upper=None, x_lower_only=None, x_upper_only=None, yerr=None, y_minus=None, y_plus=None, y_lower=None, y_upper=None, y_lower_only=None, y_upper_only=None, center="point", caps="theme", arm_order="below_center", hue=None, group=None)`
+绘制独立的二维直角坐标误差棒图，暴露 `DataRole.X`、`DataRole.Y` 与单个复合
+`DataRole.ERROR_ARMS`（`ErrorArms` / `RangeErrors` / `BooleanBinding`）。每轴在对称
+（`*err`）、非对称偏移（`*_minus` + `*_plus`）与显式端点（`*_lower` + `*_upper`）
+之间三选一，且至少声明一轴；只有显式标量大小才广播，长度为 1 的序列仍按观测数校验。
+时间轴偏移使用真实 `Duration`，端点使用真实日期／时刻／时长；数值偏移先在原单位下求端
+（区分绝对量与温度差量单位），再做目标单位换算与非线性刻度变换。
+`.interval_selection(..., axis=...)` 支持整图或 X/Y 独立逐轴区间选择（区分
+`domain="full"` 与 `"drawn"`），并在选择前校验全部源行。窗口与断轴裁切只绘制可见段，
+绝不伪造中心点、假帽或限界箭头；`ElementRole.POINT`、`LINE`、`ERROR_BAR`、`ERROR_CAP`
+与 `LIMIT_MARKER` 在检查、编辑与拾取中区分所属轴与上下侧。
+
 `summary_line(data, x=..., value=...)` 复用 `Stat.summary` 的归约与区间引擎，
 在每个实际 `(group, hue, x)` 单元处汇总重复观测，不改变普通 `line` 的唯一 x
 契约。默认计算均值且不绘制区间带；传入
