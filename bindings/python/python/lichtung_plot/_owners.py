@@ -311,7 +311,7 @@ if TYPE_CHECKING:
     _BarQuantityInput: TypeAlias = (
         AxisValueInput | _NumericInput | _NumericRectangle | _native.CellValues
     )
-    _BarBaselineInput: TypeAlias = Baseline | _BarQuantityInput
+    _BarBaselineInput: TypeAlias = Baseline | Quantity | _BarQuantityInput
     _BarMatrixInput: TypeAlias = _NumericRectangle
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
     _WaterfallMeasure: TypeAlias = Literal["relative", "absolute", "total"]
@@ -6127,9 +6127,9 @@ def area(
     plot = Area._from_owner(
         _native._PlotOwner.area(data, x=x, value=value, hue=hue, group=group)
     )
+    plot.orientation(orientation).interpolate(interpolate)
     if baseline is not None:
         plot.baseline(baseline)
-    plot.interpolate(interpolate).orientation(orientation)
     return plot
 
 

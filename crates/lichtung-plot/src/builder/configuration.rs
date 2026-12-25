@@ -4739,6 +4739,7 @@ impl Plot<crate::kind::Area> {
     #[must_use]
     pub fn baseline(mut self, baseline: impl Into<Option<crate::plots::Baseline>>) -> Self {
         self.description.payload_mut().bar_baseline = baseline.into();
+        self.description.capture_area_baseline_pending();
         self.description.renew_role(DataRole::Baseline);
         self
     }
@@ -4774,6 +4775,7 @@ impl Plot<crate::kind::Area> {
     #[must_use]
     pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
         self.description.payload_mut().fill_orientation = orientation;
+        self.description.capture_area_baseline_pending();
         self
     }
 

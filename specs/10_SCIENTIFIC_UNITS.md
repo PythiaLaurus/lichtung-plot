@@ -499,3 +499,14 @@ when resolving physical `X` vs `Y` display axes). Consequently, decreasing or
 nonlinear unit conversions (such as wavelength `nm` to frequency `THz` under
 `Equivalency::spectral()`) preserve source ordering, original-quantity crossing
 coordinates, and curved display edges through adaptive subdivision.
+
+For `Area`, a bare numeric scalar `Baseline` obeys the bare-coordinate capture
+rule on the active value axis (physical `Y` when vertical, physical `X` when
+horizontal): it captures the fixed display target in force at the edit,
+otherwise the unique established source reference, or binds at the first
+unambiguous unit declaration (including after an orientation change). An
+explicit `Quantity` scalar baseline keeps its own unit, and a bound baseline
+column keeps its column unit without double conversion. Captured scalar
+references are preserved across target edits, target clears, orientation
+changes, and recipe round trips without rewriting the authored scalar value,
+and recipes reject contradictory scalar-unit baseline declarations.

@@ -88375,6 +88375,28 @@
               "additionalProperties": false,
               "properties": {
                 "kind": {
+                  "const": "scalar"
+                },
+                "unit": {
+                  "$ref": "#/$defs/ScientificUnit"
+                },
+                "value": {
+                  "$ref": "#/$defs/f64"
+                },
+                "value_type": {
+                  "const": "numeric"
+                }
+              },
+              "required": [
+                "value",
+                "unit"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
                   "enum": [
                     "scalar",
                     "vector",

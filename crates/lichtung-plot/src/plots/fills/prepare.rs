@@ -116,6 +116,35 @@ fn resolve_display_converter(
     Ok(Some(map))
 }
 
+fn resolve_scalar_baseline(
+    chart: &PlotDescription,
+    resp_side: usize,
+    common_source: Option<&Unit>,
+    family: &str,
+    value: &AxisValue,
+    unit: Option<&Unit>,
+) -> Result<f64> {
+    let AxisValue::Numeric(raw) = value else {
+        return Err(Error::Data(
+            format!(
+                "{family}: baseline requires numeric values, got {}",
+                value.type_name()
+            )
+            .into(),
+        ));
+    };
+    if !raw.is_finite() {
+        return Err(Error::Data(
+            format!("{family}: baseline constant must be finite, got {raw}").into(),
+        ));
+    }
+    let conv = convert_to_common_source(chart, resp_side, family, "baseline", unit, common_source)?;
+    match conv {
+        Some(conv) => conv.convert(*raw),
+        None => Ok(*raw),
+    }
+}
+
 fn resolve_area_baseline_column(
     chart: &PlotDescription,
     data: PlotData<'_, '_>,
@@ -128,26 +157,15 @@ fn resolve_area_baseline_column(
         return Ok((vec![Some(0.0); count], true));
     };
 
-    let parse_scalar = |value: &AxisValue| -> Result<f64> {
-        let AxisValue::Numeric(raw) = value else {
-            return Err(Error::Data(
-                format!(
-                    "{family}: baseline requires numeric values, got {}",
-                    value.type_name()
-                )
-                .into(),
-            ));
-        };
-        if !raw.is_finite() {
-            return Err(Error::Data(
-                format!("{family}: baseline constant must be finite, got {raw}").into(),
-            ));
-        }
-        Ok(*raw)
-    };
-
     if let Some(constant) = declaration.get_constant() {
-        let val = parse_scalar(constant)?;
+        let val = resolve_scalar_baseline(
+            chart,
+            resp_side,
+            common_source,
+            family,
+            constant,
+            declaration.get_unit(),
+        )?;
         return Ok((vec![Some(val); count], false));
     }
 
@@ -159,7 +177,14 @@ fn resolve_area_baseline_column(
 
     match values {
         QuantityValues::Scalar(value) => {
-            let val = parse_scalar(value)?;
+            let val = resolve_scalar_baseline(
+                chart,
+                resp_side,
+                common_source,
+                family,
+                value,
+                declaration.get_unit(),
+            )?;
             Ok((vec![Some(val); count], false))
         }
         QuantityValues::Vector(axis) => {
