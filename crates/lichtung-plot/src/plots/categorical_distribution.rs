@@ -19,6 +19,16 @@ pub(crate) enum PreparedDistribution {
 }
 
 impl PreparedDistribution {
+    /// Category and series identities in prepared slot order, when carried by the marks.
+    pub(crate) fn position_keys(&self) -> (&[crate::data::RawKey], &[crate::data::RawKey]) {
+        match self {
+            Self::Boxplot(m) => (&m.category_keys, &m.series_keys),
+            Self::Boxenplot(m) => (&m.category_keys, &m.series_keys),
+            Self::Violin(m) => (&m.category_keys, &m.series_keys),
+            Self::Supplied(_) => (&[], &[]),
+        }
+    }
+
     pub(crate) fn positioned_groups(&self) -> Option<&[String]> {
         match self {
             Self::Boxplot(marks) => Some(&marks.sample.group_levels),
@@ -240,10 +250,6 @@ impl PreparedDistribution {
         self.guide_entries_with_colors(chart, binding, theme, &colors)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "dispatches guide entry roles across boxplot, violin, and raincloud families"
-    )]
     pub(crate) fn guide_entries_with_colors(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -264,30 +270,27 @@ impl PreparedDistribution {
         };
         let mut entries = Vec::new();
         crate::data::source::reserve_source(&mut entries, binding.local_len())?;
-        if let Some((series_keys, group_levels)) = match self {
-            Self::Boxplot(prepared) => Some((&prepared.series_keys, &prepared.sample.group_levels)),
-            Self::Boxenplot(prepared) => {
-                Some((&prepared.series_keys, &prepared.sample.group_levels))
-            }
-            _ => None,
-        } {
-            if !series_keys.is_empty() && series_keys.len() == group_levels.len() {
-                let field_name = chart.hue_dimension_key().unwrap_or("series");
-                let field = crate::data::category::RawField::new(field_name)?;
-                for (key, label) in series_keys.iter().zip(group_levels) {
-                    let color = if colors.index_of_key(key).is_some() {
-                        colors.color_key(key)?
-                    } else {
-                        colors.color(label)?
-                    };
-                    let identity = crate::decorations::legend::GuideEntryIdentity::Category {
-                        field: field.clone(),
-                        value: crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    };
-                    let entry = GuideSourceKey::hue_only(identity)?
+        let (_, series_keys) = self.position_keys();
+        if !series_keys.is_empty() && series_keys.len() == sample.group_levels.len() {
+            let field = crate::data::category::RawField::new(
+                chart.hue_dimension_key().unwrap_or("series"),
+            )?;
+            for (key, label) in series_keys.iter().zip(&sample.group_levels) {
+                let color = if colors.index_of_key(key).is_some() {
+                    colors.color_key(key)?
+                } else {
+                    colors.color(label)?
+                };
+                let identity = crate::decorations::legend::GuideEntryIdentity::Category {
+                    field: field.clone(),
+                    value: crate::data::category::RawCategory::from_key(
+                        crate::data::category::shared_text(label)?,
+                        key.clone(),
+                    ),
+                };
+                let entry = GuideSourceKey::hue_only(identity)?;
+                entries.push(if boxplot {
+                    entry
                         .with_role_line(
                             theme
                                 .marks
@@ -301,44 +304,16 @@ impl PreparedDistribution {
                             theme.marks.get_fills().get_bodies().get_box_body(),
                             color,
                             FillRole::BoxBody,
-                        );
-                    entries.push(entry);
-                }
-                return Ok(entries);
-            }
-        }
-        if let Self::Violin(prepared) = self {
-            if !prepared.series_keys.is_empty()
-                && prepared.series_keys.len() == prepared.sample.group_levels.len()
-            {
-                let field_name = chart.hue_dimension_key().unwrap_or("series");
-                let field = crate::data::category::RawField::new(field_name)?;
-                for (key, label) in prepared
-                    .series_keys
-                    .iter()
-                    .zip(&prepared.sample.group_levels)
-                {
-                    let color = if colors.index_of_key(key).is_some() {
-                        colors.color_key(key)?
-                    } else {
-                        colors.color(label)?
-                    };
-                    let identity = crate::decorations::legend::GuideEntryIdentity::Category {
-                        field: field.clone(),
-                        value: crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    };
-                    let entry = GuideSourceKey::hue_only(identity)?.with_fill(
+                        )
+                } else {
+                    entry.with_fill(
                         theme.marks.get_fills().get_bodies().get_violin_body(),
                         color,
                         FillRole::ViolinBody,
-                    );
-                    entries.push(entry);
-                }
-                return Ok(entries);
+                    )
+                });
             }
+            return Ok(entries);
         }
         for label in sample.observed_hue_levels(binding.local_values()) {
             let color = colors.color(label)?;

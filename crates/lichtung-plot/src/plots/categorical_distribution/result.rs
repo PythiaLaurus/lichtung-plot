@@ -773,3 +773,52 @@ impl BoxSummary {
         })?))
     }
 }
+
+/// Supplied box summaries and letter-value centers must agree with the
+/// authored facets before a panel selects rows from their original domain.
+pub(crate) fn validate_summary_facets(
+    chart: &PlotDescription,
+    groups: &GroupKeys,
+    family: &str,
+) -> Result<()> {
+    let facets = chart.facet_spec();
+    for (role, field) in [
+        (
+            GroupDimension::FacetRow,
+            facets.and_then(|f| f.row_values()),
+        ),
+        (
+            GroupDimension::FacetColumn,
+            facets.and_then(|f| f.column_values().or_else(|| f.wrap_values())),
+        ),
+    ] {
+        let Some(index) = groups
+            .dimensions()
+            .iter()
+            .position(|dim| *dim == GroupDimensionRef::Role(role))
+        else {
+            continue;
+        };
+        let column = &groups.columns()[index];
+        if let Some(field) = field {
+            if field.len() != groups.len() {
+                return Err(crate::Error::Data(format!("{family} summary: plot {role:?} length ({}) differs from summary rows ({})", field.len(), groups.len()).into()));
+            }
+            for row in 0..groups.len() {
+                crate::operation::check()?;
+                if column.position_key(row) != field.key_at(row) {
+                    return Err(crate::Error::Data(format!("{family} summary: {role:?} key mismatch at row {row} between summary and plot facet").into()));
+                }
+            }
+        } else {
+            let first = column.position_key(0);
+            for row in 1..groups.len() {
+                crate::operation::check()?;
+                if column.position_key(row) != first {
+                    return Err(crate::Error::Data(format!("{family} summary: carries multiple {role:?} levels without a matching plot facet").into()));
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -671,6 +671,7 @@ pub(crate) enum PlotInput {
     BoxplotSummary {
         summary: crate::plots::BoxSummary,
         category: Positions,
+        series: Option<Positions>,
     },
     Boxenplot {
         category: Positions,
@@ -679,6 +680,7 @@ pub(crate) enum PlotInput {
     BoxenplotSummary {
         summary: crate::plots::LetterValues,
         category: Positions,
+        series: Option<Positions>,
     },
     Violin {
         category: Positions,
@@ -688,6 +690,7 @@ pub(crate) enum PlotInput {
     ViolinCurves {
         profiles: crate::plots::DensityProfiles,
         category: Positions,
+        series: Option<Positions>,
     },
     Raincloud {
         input: RaincloudInput,
@@ -716,6 +719,50 @@ pub(crate) enum PlotInput {
 }
 
 impl PlotInput {
+    // Keep both axes of the grouping key in their original representation.
+    // Project them only for the categorical renderer and row selectors.
+    fn summary_positions(groups: &crate::data::GroupKeys) -> (Positions, Option<Positions>) {
+        let series = crate::plots::violin::curves::series_dim_index(groups.dimensions())
+            .map(|i| Positions::new(groups.columns()[i].clone()));
+        (Positions::new(groups.columns()[0].clone()), series)
+    }
+
+    pub(crate) fn supplied_series(&self) -> Option<&Positions> {
+        match self {
+            Self::BoxplotSummary { series, .. }
+            | Self::BoxenplotSummary { series, .. }
+            | Self::ViolinCurves { series, .. } => series.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn boxplot_summary(summary: crate::plots::BoxSummary) -> Self {
+        let (category, series) = Self::summary_positions(summary.groups());
+        Self::BoxplotSummary {
+            summary,
+            category,
+            series,
+        }
+    }
+
+    pub(crate) fn boxenplot_summary(summary: crate::plots::LetterValues) -> Self {
+        let (category, series) = Self::summary_positions(summary.get_centers().groups());
+        Self::BoxenplotSummary {
+            summary,
+            category,
+            series,
+        }
+    }
+
+    pub(crate) fn violin_curves(profiles: crate::plots::DensityProfiles) -> Self {
+        let (category, series) = Self::summary_positions(profiles.groups());
+        Self::ViolinCurves {
+            profiles,
+            category,
+            series,
+        }
+    }
+
     pub(crate) fn line_indexed(y: NumericValues) -> Self {
         Self::Line {
             x: y.row_positions().into(),

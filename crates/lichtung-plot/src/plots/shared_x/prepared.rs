@@ -191,10 +191,6 @@ pub(crate) fn prepare_pair_axes(
     prepare_category_pair(build, ranges, [x_categories, y_categories])
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "preserves raw category and series keys for supplied boxplot and violin panels"
-)]
 fn install_distribution_colors_and_axes(
     panel: &mut PlotRegistrationBuild<'_>,
     source: &PlotDescription,
@@ -203,152 +199,39 @@ fn install_distribution_colors_and_axes(
     domains: Vec<String>,
 ) -> Result<(), Error> {
     let categorical = panel.categorical.as_mut().expect("prepared color binding");
-    if let crate::plots::categorical_distribution::PreparedDistribution::Boxplot(boxplot) = marks {
-        if !boxplot.series_keys.is_empty()
-            && boxplot.series_keys.len() == boxplot.sample.group_levels.len()
-        {
-            let field_name = source.hue_dimension_key().unwrap_or("series");
-            let field = crate::data::category::RawField::new(field_name)?;
-            let ordered = boxplot
-                .series_keys
-                .iter()
-                .zip(&boxplot.sample.group_levels)
-                .map(|(key, label)| {
-                    Ok(crate::data::category::CategoryKey::from_raw(
-                        field.clone(),
-                        crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    ))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            categorical.set_local_keys(ordered)?;
-        } else if boxplot.supplied.is_some()
-            && !boxplot.category_keys.is_empty()
-            && boxplot.category_keys.len() == categories.len()
-        {
-            let field_name = source
-                .boxplot_summary_input()
-                .and_then(|s| s.groups().columns().first())
-                .map_or("category", crate::data::AxisValues::name);
-            let field = crate::data::category::RawField::new(field_name)?;
-            let ordered = boxplot
-                .category_keys
-                .iter()
-                .zip(&categories)
-                .map(|(key, label)| {
-                    Ok(crate::data::category::CategoryKey::from_raw(
-                        field.clone(),
-                        crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    ))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            categorical.set_local_keys(ordered)?;
-        } else {
-            categorical.set_local_hues(domains)?;
-        }
-    } else if let crate::plots::categorical_distribution::PreparedDistribution::Boxenplot(boxen) =
-        marks
-    {
-        if !boxen.series_keys.is_empty() && boxen.series_keys.len() == domains.len() {
-            let field_name = source.hue_dimension_key().unwrap_or("series");
-            let field = crate::data::category::RawField::new(field_name)?;
-            let ordered = boxen
-                .series_keys
-                .iter()
-                .zip(&domains)
-                .map(|(key, label)| {
-                    Ok(crate::data::category::CategoryKey::from_raw(
-                        field.clone(),
-                        crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    ))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            categorical.set_local_keys(ordered)?;
-        } else if boxen.supplied.is_some()
-            && !boxen.category_keys.is_empty()
-            && boxen.category_keys.len() == categories.len()
-        {
-            let field_name = source
-                .boxenplot_summary_input()
-                .and_then(|s| s.get_centers().groups().columns().first())
-                .map_or("category", crate::data::AxisValues::name);
-            let field = crate::data::category::RawField::new(field_name)?;
-            let ordered = boxen
-                .category_keys
-                .iter()
-                .zip(&categories)
-                .map(|(key, label)| {
-                    Ok(crate::data::category::CategoryKey::from_raw(
-                        field.clone(),
-                        crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    ))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            categorical.set_local_keys(ordered)?;
-        } else {
-            categorical.set_local_hues(domains)?;
-        }
-    } else if let crate::plots::categorical_distribution::PreparedDistribution::Violin(violin) =
-        marks
-    {
-        if !violin.series_keys.is_empty()
-            && violin.series_keys.len() == violin.sample.group_levels.len()
-        {
-            let field_name = source.hue_dimension_key().unwrap_or("series");
-            let field = crate::data::category::RawField::new(field_name)?;
-            let ordered = violin
-                .series_keys
-                .iter()
-                .zip(&violin.sample.group_levels)
-                .map(|(key, label)| {
-                    Ok(crate::data::category::CategoryKey::from_raw(
-                        field.clone(),
-                        crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    ))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            categorical.set_local_keys(ordered)?;
-        } else if violin.supplied.is_some()
-            && !violin.category_keys.is_empty()
-            && violin.category_keys.len() == categories.len()
-        {
-            let field_name = source
-                .violin_curves_input()
-                .and_then(|p| p.groups().columns().first())
-                .map_or("category", crate::data::AxisValues::name);
-            let field = crate::data::category::RawField::new(field_name)?;
-            let ordered = violin
-                .category_keys
-                .iter()
-                .zip(&categories)
-                .map(|(key, label)| {
-                    Ok(crate::data::category::CategoryKey::from_raw(
-                        field.clone(),
-                        crate::data::category::RawCategory::from_key(
-                            crate::data::category::shared_text(label)?,
-                            key.clone(),
-                        ),
-                    ))
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            categorical.set_local_keys(ordered)?;
-        } else {
-            categorical.set_local_hues(domains)?;
-        }
+    let (cat_keys, series_keys) = marks.position_keys();
+    let supplied = source.boxplot_summary_input().is_some()
+        || source.boxenplot_summary_input().is_some()
+        || source.violin_curves_input().is_some();
+    let series = marks.positioned_groups().unwrap_or_default();
+    let colors = if !series_keys.is_empty() && series_keys.len() == series.len() {
+        Some((
+            source.hue_dimension_key().unwrap_or("series"),
+            series_keys,
+            series,
+        ))
+    } else if supplied && !cat_keys.is_empty() && cat_keys.len() == categories.len() {
+        let field = source
+            .input_ref()
+            .positions()
+            .map_or("category", |(p, _)| p.values().name());
+        Some((field, cat_keys, categories.as_slice()))
+    } else {
+        None
+    };
+    if let Some((name, keys, levels)) = colors {
+        let field = crate::data::category::RawField::new(name)?;
+        let ordered =
+            crate::data::source::collect_source(keys.iter().zip(levels).map(|(key, label)| {
+                Ok(crate::data::category::CategoryKey::from_raw(
+                    field.clone(),
+                    crate::data::category::RawCategory::from_key(
+                        crate::data::category::shared_text(label)?,
+                        key.clone(),
+                    ),
+                ))
+            }))?;
+        categorical.set_local_keys(ordered)?;
     } else {
         categorical.set_local_hues(domains)?;
     }
@@ -365,48 +248,26 @@ fn install_distribution_colors_and_axes(
     } else {
         [slots, marks.range()]
     };
-    let supplied_cat_keys = match marks {
-        crate::plots::categorical_distribution::PreparedDistribution::Violin(violin)
-            if !violin.category_keys.is_empty()
-                && violin.category_keys.len() == categories.len() =>
-        {
-            Some(violin.category_keys.as_slice())
-        }
-        crate::plots::categorical_distribution::PreparedDistribution::Boxplot(boxplot)
-            if !boxplot.category_keys.is_empty()
-                && boxplot.category_keys.len() == categories.len() =>
-        {
-            Some(boxplot.category_keys.as_slice())
-        }
-        crate::plots::categorical_distribution::PreparedDistribution::Boxenplot(boxen)
-            if !boxen.category_keys.is_empty() && boxen.category_keys.len() == categories.len() =>
-        {
-            Some(boxen.category_keys.as_slice())
-        }
-        _ => None,
-    };
-    if let Some(cat_keys) = supplied_cat_keys {
-        if !cat_keys.is_empty() {
-            let labels = source.get_labels();
-            let source_displays = categories
-                .iter()
-                .zip(cat_keys)
-                .map(|(raw, key)| labels.source_explicit_display(raw, key).map(str::to_owned))
-                .collect();
-            let cat_source = PreparedCategorySource {
-                raw: categories,
-                keys: cat_keys.to_vec(),
-                source_displays,
-                ticks: Vec::new(),
-            };
-            let cat_pair = if horizontal {
-                [None, Some(cat_source)]
-            } else {
-                [Some(cat_source), None]
-            };
-            panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cat_pair)?);
-            return Ok(());
-        }
+    if !cat_keys.is_empty() && cat_keys.len() == categories.len() {
+        let labels = source.get_labels();
+        let source_displays = categories
+            .iter()
+            .zip(cat_keys)
+            .map(|(raw, key)| labels.source_explicit_display(raw, key).map(str::to_owned))
+            .collect();
+        let cat_source = PreparedCategorySource {
+            raw: categories,
+            keys: cat_keys.to_vec(),
+            source_displays,
+            ticks: Vec::new(),
+        };
+        let cat_pair = if horizontal {
+            [None, Some(cat_source)]
+        } else {
+            [Some(cat_source), None]
+        };
+        panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cat_pair)?);
+        return Ok(());
     }
     let cats = if horizontal {
         [None, Some(categories)]

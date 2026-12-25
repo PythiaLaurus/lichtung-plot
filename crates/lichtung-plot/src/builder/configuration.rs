@@ -4611,9 +4611,8 @@ impl Plot<crate::kind::Violin> {
                 "violin: with_profiles requires a supplied-curves violin plot".into(),
             ));
         }
-        let category = crate::input::Positions::new(profiles.groups().columns()[0].clone());
         self.description.payload_mut().input =
-            std::sync::Arc::new(crate::input::PlotInput::ViolinCurves { profiles, category });
+            std::sync::Arc::new(crate::input::PlotInput::violin_curves(profiles));
         Ok(self)
     }
 }
@@ -4751,9 +4750,8 @@ impl Plot<crate::kind::Boxplot> {
                 "boxplot: with_summary requires a supplied-summary boxplot".into(),
             ));
         }
-        let category = crate::input::Positions::new(summary.groups().columns()[0].clone());
         self.description.payload_mut().input =
-            std::sync::Arc::new(crate::input::PlotInput::BoxplotSummary { summary, category });
+            std::sync::Arc::new(crate::input::PlotInput::boxplot_summary(summary));
         self.description
             .renew_domain(crate::data::DomainSlot::BoxSummary);
         self.description
@@ -4815,10 +4813,8 @@ impl Plot<crate::kind::Boxenplot> {
                 "boxenplot: with_summary requires a supplied-summary boxenplot".into(),
             ));
         }
-        let category =
-            crate::input::Positions::new(summary.get_centers().groups().columns()[0].clone());
         self.description.payload_mut().input =
-            std::sync::Arc::new(crate::input::PlotInput::BoxenplotSummary { summary, category });
+            std::sync::Arc::new(crate::input::PlotInput::boxenplot_summary(summary));
         self.description.renew_role(crate::data::DataRole::Summary);
         self.description
             .renew_domain(crate::data::DomainSlot::LetterValueCenters);

@@ -1090,8 +1090,7 @@ impl Plot<crate::kind::Any> {
     /// Construct a box-and-whisker plot from caller-supplied or reused [`crate::plots::BoxSummary`].
     #[must_use]
     pub fn boxplot_summary(summary: crate::plots::BoxSummary) -> Plot<crate::kind::Boxplot> {
-        let category = crate::input::Positions::new(summary.groups().columns()[0].clone());
-        Self::new(PlotInput::BoxplotSummary { summary, category })
+        Self::new(PlotInput::boxplot_summary(summary))
     }
 
     /// Construct a deep-quantile letter-value plot (boxenplot) from raw samples.
@@ -1109,9 +1108,7 @@ impl Plot<crate::kind::Any> {
     /// Construct a deep-quantile letter-value plot (boxenplot) from caller-supplied or reused [`crate::plots::LetterValues`].
     #[must_use]
     pub fn boxenplot_summary(summary: crate::plots::LetterValues) -> Plot<crate::kind::Boxenplot> {
-        let category =
-            crate::input::Positions::new(summary.get_centers().groups().columns()[0].clone());
-        Self::new(PlotInput::BoxenplotSummary { summary, category })
+        Self::new(PlotInput::boxenplot_summary(summary))
     }
 
     /// Construct a violin plot from raw samples.
@@ -1130,8 +1127,7 @@ impl Plot<crate::kind::Any> {
     /// Construct a violin plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
     #[must_use]
     pub fn violin_curves(profiles: crate::plots::DensityProfiles) -> Plot<crate::kind::Violin> {
-        let category = crate::input::Positions::new(profiles.groups().columns()[0].clone());
-        Self::new(PlotInput::ViolinCurves { profiles, category })
+        Self::new(PlotInput::violin_curves(profiles))
     }
 
     /// Construct a raincloud plot.
