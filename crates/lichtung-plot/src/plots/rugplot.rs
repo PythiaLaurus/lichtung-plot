@@ -13,8 +13,8 @@ use crate::alpha::{
 };
 use crate::builder::PlotDescription;
 use crate::coordinates::AxisSide;
-use crate::data::category::{CategoryKey, RawCategory};
-use crate::data::{AxisValues, PlotData};
+use crate::data::category::CategoryKey;
+use crate::data::{AxisValues, DataDomainInfo, PlotData, SourceMembers};
 use crate::decorations::legend::source::LineRole;
 use crate::decorations::legend::GuideSourceKey;
 use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
@@ -30,18 +30,14 @@ use crate::{Color, Error};
 struct RugRecord {
     row: usize,
     value: f64,
+    hue: Option<usize>,
     line_alpha: ObservationAlpha,
 }
 
 #[derive(Debug)]
-struct RugGroup {
-    label: Option<String>,
-    records: Vec<RugRecord>,
-}
-
-#[derive(Debug)]
 pub(crate) struct PreparedRugplot {
-    groups: Vec<RugGroup>,
+    records: Vec<RugRecord>,
+    hue_levels: Vec<String>,
     side: AxisSide,
     baseline: RugBaseline,
     pub(crate) ranges: [(f64, f64); 2],
@@ -239,55 +235,56 @@ impl PreparedRugplot {
 
         let line_alpha_spec =
             chart.prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Observation, &[])?;
-        let make_record = |row: usize| -> Result<RugRecord, Error> {
-            let line_alpha = ObservationAlpha::resolve(data, &line_alpha_spec, row)?;
-            Ok(RugRecord {
-                row: line_alpha.slot,
-                value: resolved[row],
-                line_alpha,
-            })
-        };
 
-        let mut groups = Vec::new();
+        let mut hue_levels: Vec<String> = Vec::new();
+        let mut hue_index_by_level: HashMap<String, usize> = HashMap::new();
         let mut hues_out = Vec::new();
+        let mut row_hues: Option<Vec<usize>> = None;
+
         if let Some(hue_col) = chart.hue_col() {
-            let hue_field = chart.legend_hue_values().map_or_else(
-                || crate::data::category::RawField::new(hue_col),
-                |values| crate::data::category::RawField::new(values.name()),
-            )?;
             let hues = crate::data::strict_strings(data, hue_col, "rugplot")?;
-            let by_hue =
-                crate::elements::ops::grouped_indices(count, None, |row| Some(hues[row].as_str()))?;
-            crate::data::source::reserve_source(&mut groups, by_hue.len())?;
-            crate::data::source::reserve_source(&mut hues_out, by_hue.len())?;
-            for (indices, label) in by_hue {
-                let records =
-                    crate::data::source::collect_source(indices.into_iter().map(make_record))?;
-                let copied = label
-                    .map(crate::data::source::copy_source_string)
-                    .transpose()?;
-                if let Some(ref name) = copied {
+            let mut indices = Vec::new();
+            crate::data::source::reserve_source(&mut indices, count)?;
+            for label in hues {
+                let idx = if let Some(&existing) = hue_index_by_level.get(&label) {
+                    existing
+                } else {
+                    let idx = hue_levels.len();
+                    let copied = crate::data::source::copy_source_string(&label)?;
+                    hue_index_by_level.insert(copied.clone(), idx);
+                    crate::data::source::reserve_source(&mut hue_levels, 1)?;
+                    hue_levels.push(copied);
+                    idx
+                };
+                indices.push(idx);
+            }
+            if let Some(source) = chart.legend_hue_values() {
+                crate::data::source::reserve_source(&mut hues_out, hue_levels.len())?;
+                let field = source.raw_field();
+                for label in &hue_levels {
                     hues_out.push(CategoryKey::from_raw(
-                        hue_field.clone(),
-                        RawCategory::new(name)?,
+                        field.clone(),
+                        source.raw_category(label)?,
                     ));
                 }
-                groups.push(RugGroup {
-                    label: copied,
-                    records,
-                });
             }
-        } else {
-            crate::data::source::reserve_source(&mut groups, 1)?;
-            groups.push(RugGroup {
-                label: None,
-                records: crate::data::source::collect_source((0..count).map(make_record))?,
+            row_hues = Some(indices);
+        }
+
+        let mut records = Vec::new();
+        crate::data::source::reserve_source(&mut records, count)?;
+        for row in 0..count {
+            crate::operation::check()?;
+            let line_alpha = ObservationAlpha::resolve(data, &line_alpha_spec, row)?;
+            records.push(RugRecord {
+                row: line_alpha.slot,
+                value: resolved[row],
+                hue: row_hues.as_ref().map(|h| h[row]),
+                line_alpha,
             });
         }
 
-        chart.validate_categorical_colors(
-            groups.iter().filter_map(|group| group.label.as_deref()),
-        )?;
+        chart.validate_categorical_colors(hue_levels.iter().map(String::as_str))?;
 
         let value_range = if let Some(ref levels) = categories {
             (0.0, levels.len() as f64)
@@ -307,7 +304,8 @@ impl PreparedRugplot {
 
         Ok((
             Self {
-                groups,
+                records,
+                hue_levels,
                 side,
                 baseline,
                 ranges,
@@ -318,18 +316,12 @@ impl PreparedRugplot {
         ))
     }
 
-    pub(crate) fn checked_primary_mark_count(&self) -> Result<u128, Error> {
-        self.groups.iter().try_fold(0_u128, |count, group| {
-            count
-                .checked_add(group.records.len() as u128)
-                .ok_or_else(|| Error::Render("rugplot primary mark count overflowed".into()))
-        })
+    pub(crate) fn primary_mark_count(&self) -> u128 {
+        self.records.len() as u128
     }
 
     pub(crate) fn color_keys(&self) -> impl Iterator<Item = &str> {
-        self.groups
-            .iter()
-            .filter_map(|group| group.label.as_deref())
+        self.hue_levels.iter().map(String::as_str)
     }
 
     pub(crate) fn alpha_guide(
@@ -340,7 +332,7 @@ impl PreparedRugplot {
     ) -> Result<(), Error> {
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
         let stroke_style = rug_base_line_style(theme, None);
-        for record in self.groups.iter().flat_map(|g| &g.records) {
+        for record in &self.records {
             guide.line(
                 AlphaGlyphRole::Line,
                 AlphaUnitKind::Observation,
@@ -364,14 +356,11 @@ impl PreparedRugplot {
                 global.values().map(crate::data::source::copy_source_string),
             )?
         } else {
-            let mut keys = Vec::new();
-            crate::data::source::reserve_source(&mut keys, self.groups.len())?;
-            for group in &self.groups {
-                if let Some(label) = &group.label {
-                    keys.push(crate::data::source::copy_source_string(label)?);
-                }
-            }
-            keys
+            crate::data::source::collect_source(
+                self.hue_levels
+                    .iter()
+                    .map(|label| crate::data::source::copy_source_string(label)),
+            )?
         };
         binding.resolve(keys.iter().map(String::as_str), theme, resources)
     }
@@ -382,24 +371,20 @@ impl PreparedRugplot {
     ) -> Result<Vec<usize>, Error> {
         if let Some(global) = binding.parent.as_deref() {
             let mut order = Vec::new();
-            crate::data::source::reserve_source(&mut order, self.groups.len())?;
+            crate::data::source::reserve_source(&mut order, self.hue_levels.len())?;
             for key in global.values() {
-                if let Some(idx) = self
-                    .groups
-                    .iter()
-                    .position(|g| g.label.as_deref() == Some(key))
-                {
+                if let Some(idx) = self.hue_levels.iter().position(|label| label == key) {
                     order.push(idx);
                 }
             }
-            for (idx, group) in self.groups.iter().enumerate() {
-                if group.label.is_none() || !order.contains(&idx) {
+            for idx in 0..self.hue_levels.len() {
+                if !order.contains(&idx) {
                     order.push(idx);
                 }
             }
             Ok(order)
         } else {
-            Ok((0..self.groups.len()).collect())
+            Ok((0..self.hue_levels.len()).collect())
         }
     }
 
@@ -416,10 +401,7 @@ impl PreparedRugplot {
         if chart.hue_col().is_some() {
             crate::data::source::reserve_source(&mut entries, order.len())?;
             for &idx in order {
-                let Some(group) = self.groups.get(idx) else {
-                    continue;
-                };
-                let Some(label) = group.label.as_deref() else {
+                let Some(label) = self.hue_levels.get(idx).map(String::as_str) else {
                     continue;
                 };
                 let color = colors.color(label)?;
@@ -462,7 +444,7 @@ pub(crate) fn intrinsic_body_minimum(
             _ => None,
         })
         .ok_or_else(|| Error::Render("Rugplot intrinsic requires root-prepared marks".into()))?;
-    let count = prepared.checked_primary_mark_count()?;
+    let count = prepared.primary_mark_count();
     if count == 0 {
         return Err(Error::Render(
             "Rugplot has no retained primary marks".into(),
@@ -517,6 +499,7 @@ struct DrawnRugItem {
 pub(crate) struct RugplotPayload {
     clip: crate::layout::PixelRect,
     items: Vec<DrawnRugItem>,
+    value_domain: Option<std::sync::Arc<DataDomainInfo>>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
 
@@ -524,14 +507,41 @@ impl RugplotPayload {
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         with_clip(backend, self.clip, |backend| {
             for item in &self.items {
-                let tag = PrimaryMarkTag::role(ElementRole::Rug)
+                let mut tag = PrimaryMarkTag::role(ElementRole::Rug)
                     .with_row(item.row_slot, item.row_id)
                     .with_group(item.group_key.clone());
+                if let Some(domain) = &self.value_domain {
+                    let members = SourceMembers::from_domains(&[domain.as_ref()], [item.row_slot])?;
+                    tag = tag.with_source_members(crate::data::source::source_arc(members)?);
+                }
                 with_mark_tag(backend, &tag, |b| b.draw_line(&item.points, &item.style))?;
             }
             Ok(())
         })
     }
+}
+
+/// Resolve the installed `DataRole::Value` domain once per primary occurrence for picking.
+/// Overlaid rugplots leave this `None` so `PrimaryOverrideBackend` resolves the added-layer owner.
+fn picked_value_domain(
+    context: &PlotMeasureContext<'_, '_>,
+) -> Result<Option<std::sync::Arc<DataDomainInfo>>, Error> {
+    let registered = context.registered;
+    if context.operation.pick_collector.is_none()
+        || !registered.source.primary_present_spec()
+        || registered.scope.numeric_owner.layer_slot != crate::elements::LayerSlot::Primary
+    {
+        return Ok(None);
+    }
+    let owner = crate::orchestrator::science::primary(registered, &registered.scope.panel_path())?;
+    let inputs = registered.source.primary_layer_data(&owner.declaration());
+    let value = crate::data::select_value(&inputs, crate::data::DataRole::Value.into())?;
+    let [domain] = value.info().domains() else {
+        return Err(Error::Render(
+            "rugplot value input has no unique member domain".into(),
+        ));
+    };
+    Ok(Some(crate::data::source::source_arc(domain.clone())?))
 }
 
 fn project_rug_segment(
@@ -637,6 +647,10 @@ fn project_rug_segment(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "projects rug segments, resolves optional picking domain, and computes ink expansions together"
+)]
 pub(crate) fn measure_marks(
     chart: &PlotDescription,
     context: &PlotMeasureContext<'_, '_>,
@@ -675,34 +689,40 @@ pub(crate) fn measure_marks(
     let projection = &layout.projection;
 
     let mut items = Vec::new();
-    let total = usize::try_from(prepared.checked_primary_mark_count()?)
+    let total = usize::try_from(prepared.primary_mark_count())
         .map_err(|_| Error::Render("Rugplot mark count exceeds storage".into()))?;
     crate::data::source::reserve_source(&mut items, total)?;
 
+    let value_domain = picked_value_domain(context)?;
+
     if visible && length_fraction > 0.0 {
-        for group in &prepared.groups {
-            let group_rgb = match group.label.as_deref() {
-                Some(label) => Some(colors.color(label)?),
-                None => None,
-            };
-            let base_line = rug_base_line_style(theme, group_rgb);
-            for record in &group.records {
-                crate::operation::check()?;
-                if let Some(points) = project_rug_segment(
-                    projection,
-                    prepared.side,
-                    prepared.baseline,
-                    record.value,
-                    length_fraction,
-                )? {
-                    items.push(DrawnRugItem {
-                        row_slot: record.row,
-                        row_id: chart.source_row_map().and_then(|sr| sr.get(record.row)),
-                        group_key: crate::elements::ops::primary_row_group_key(chart, record.row),
-                        points,
-                        style: line_style(record.line_alpha.value, base_line.clone()),
-                    });
-                }
+        let mut hue_styles = Vec::new();
+        crate::data::source::reserve_source(&mut hue_styles, prepared.hue_levels.len())?;
+        for label in &prepared.hue_levels {
+            let rgb = colors.color(label)?;
+            hue_styles.push(rug_base_line_style(theme, Some(rgb)));
+        }
+        let default_line = rug_base_line_style(theme, None);
+        for record in &prepared.records {
+            crate::operation::check()?;
+            if let Some(points) = project_rug_segment(
+                projection,
+                prepared.side,
+                prepared.baseline,
+                record.value,
+                length_fraction,
+            )? {
+                let base_line = record
+                    .hue
+                    .and_then(|idx| hue_styles.get(idx))
+                    .unwrap_or(&default_line);
+                items.push(DrawnRugItem {
+                    row_slot: record.row,
+                    row_id: chart.source_row_map().and_then(|sr| sr.get(record.row)),
+                    group_key: crate::elements::ops::primary_row_group_key(chart, record.row),
+                    points,
+                    style: line_style(record.line_alpha.value, base_line.clone()),
+                });
             }
         }
     }
@@ -740,6 +760,7 @@ pub(crate) fn measure_marks(
             payload: crate::layout::interior::MarkPayload::Rugplot(RugplotPayload {
                 clip,
                 items,
+                value_domain,
                 domain_expansions,
             }),
             geometry,

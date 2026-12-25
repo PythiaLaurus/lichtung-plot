@@ -998,6 +998,7 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
             | PlotKind::Histogram
             | PlotKind::Density
             | PlotKind::Ecdf
+            | PlotKind::Rugplot
             | PlotKind::SummaryLine
     )
     .then(|| StatisticalGroups::new(desc.legend_group_values(), desc.legend_hue_values()))

@@ -3733,10 +3733,14 @@ rather than a bound data role.
 with authored `DataRole::Value` (`AxisValues`: numeric, Gregorian date, exact
 UTC instant, exact duration, categorical, or raw-key). Each admitted
 observation emits exactly one tick segment (`ElementRole::Rug`,
-`GeometryKind::Segment`) at its original value, preserving duplicates, input
-order, `(row_slot, row_id)`, and optional `hue`/`group` keys without
-aggregation or jitter. Tick length is a panel-span fraction and never encodes a
-data weight.
+`GeometryKind::Segment`) at its original value in declaration order (color
+mapping by `hue` never reorders drawn ticks), preserving duplicates,
+`(row_slot, row_id)`, `StatisticalGroups` `(group, hue)` keys (folding when one
+field serves both roles and keeping distinct fields independent), and
+`SourceMembers` pointing to the installed `DataRole::Value` domain and original
+slot (retaining explicit `SourceRows` without fabricating missing IDs or a
+second data coordinate). Tick length is a panel-span fraction and never encodes
+a data weight.
 
 - **Edge, Length & Baseline.** `side` (`AxisSide::Bottom` default, `Top`,
   `Left`, `Right`) selects the hosting panel edge and assigns the value axis

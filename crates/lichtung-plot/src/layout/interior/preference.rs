@@ -410,7 +410,7 @@ pub(crate) fn mark_preference(
             let stroke = crate::render::geometry::line_ink_width(
                 &crate::plots::rugplot::rug_base_line_style(theme, None),
             )?;
-            (marks.checked_primary_mark_count()?, stroke)
+            (marks.primary_mark_count(), stroke)
         }
         PlotKind::Stairs => {
             let marks = standard!("Stairs", F::Stairs(marks) => marks);

@@ -1536,7 +1536,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if matches!(
             tag.role,
             ElementRole::RawPoint | ElementRole::Outlier | ElementRole::Whisker | ElementRole::Rug
-        ) && self.source.input_ref().sample_sets().is_some()
+        ) && (self.source.input_ref().sample_sets().is_some()
+            || self.source.kind() == crate::plots::PlotKind::Rugplot)
         {
             use crate::data::DataRole;
             let sources = if let Some(sources) = &self.sample_sources {
