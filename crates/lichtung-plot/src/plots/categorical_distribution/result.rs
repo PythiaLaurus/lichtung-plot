@@ -187,7 +187,86 @@ impl BoxColumns {
     }
 }
 
+fn affine_unit_converter(
+    base: Option<&crate::units::Unit>,
+    col: &NumericValues,
+) -> Result<Option<crate::units::Converter>> {
+    if let (Some(base), Some(u)) = (base, col.get_unit()) {
+        if !u.same_representation(base) {
+            return u.converter_to(base).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+fn convert_opt(conv: Option<&crate::units::Converter>, value: f64) -> Result<f64> {
+    match conv {
+        Some(c) => c.convert(value),
+        None => Ok(value),
+    }
+}
+
+/// Validate that auxiliary observation group dimensions match the summary group dimensions.
+///
+/// Dimension 0 (primary category/position) allows distinct column names (e.g., `"arm"` vs
+/// `"category"` across adapters), while non-position roles and every extra dimension `1..`
+/// must match the exact [`GroupDimensionRef`] role/identity so `Series` and `FacetColumn`
+/// can never be silently confused.
+pub(crate) fn check_compatible_group_dimensions(
+    summary_dims: &[GroupDimensionRef],
+    aux_dims: &[GroupDimensionRef],
+    context: &str,
+) -> Result<()> {
+    if summary_dims.len() != aux_dims.len() {
+        return Err(crate::Error::Data(
+            format!(
+                "{context}: group dimension count ({}) differs from summary ({})",
+                aux_dims.len(),
+                summary_dims.len()
+            )
+            .into(),
+        ));
+    }
+    if let (Some(s0), Some(a0)) = (summary_dims.first(), aux_dims.first()) {
+        let both_named = matches!(
+            (s0, a0),
+            (GroupDimensionRef::Named(_), GroupDimensionRef::Named(_))
+        );
+        if !both_named && s0 != a0 {
+            return Err(crate::Error::Data(
+                format!(
+                    "{context}: primary dimension {a0:?} does not match summary dimension {s0:?}"
+                )
+                .into(),
+            ));
+        }
+    }
+    for (idx, (sd, ad)) in summary_dims.iter().zip(aux_dims.iter()).enumerate().skip(1) {
+        if sd != ad {
+            return Err(crate::Error::Data(
+                format!(
+                    "{context}: dimension {idx} ({ad:?}) does not match summary dimension {sd:?}"
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl BoxSummary {
+    fn common_unit(&self) -> Option<&crate::units::Unit> {
+        [
+            &self.0.q1,
+            &self.0.median,
+            &self.0.q3,
+            &self.0.low,
+            &self.0.high,
+        ]
+        .into_iter()
+        .find_map(NumericValues::get_unit)
+    }
+
     /// Construct caller-supplied box summaries keyed by one category/position column.
     pub fn new(
         category: impl Into<AxisValues>,
@@ -235,16 +314,31 @@ impl BoxSummary {
                 ));
             }
         }
+        let base_unit = [&q1, &median, &q3, &low, &high]
+            .into_iter()
+            .find_map(NumericValues::get_unit);
+        let q1_conv = affine_unit_converter(base_unit, &q1)?;
+        let med_conv = affine_unit_converter(base_unit, &median)?;
+        let q3_conv = affine_unit_converter(base_unit, &q3)?;
+        let lo_conv = affine_unit_converter(base_unit, &low)?;
+        let hi_conv = affine_unit_converter(base_unit, &high)?;
+
         let mut seen = std::collections::HashSet::with_capacity(n);
         for row in 0..n {
+            if row % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
             if !seen.insert(groups.keys()[row].clone()) {
                 return Err(crate::Error::Data(
                     format!("box summary: duplicate group key at row {row}").into(),
                 ));
             }
-            let read = |col: &NumericValues, name: &str| -> Result<f64> {
+            let read = |col: &NumericValues,
+                        conv: Option<&crate::units::Converter>,
+                        name: &str|
+             -> Result<f64> {
                 match col.get(row).flatten() {
-                    Some(v) if v.is_finite() => Ok(v),
+                    Some(v) if v.is_finite() => convert_opt(conv, v),
                     Some(v) => Err(crate::Error::Data(
                         format!("box summary: non-finite {name} value {v} at row {row}").into(),
                     )),
@@ -253,16 +347,16 @@ impl BoxSummary {
                     )),
                 }
             };
-            let lo = read(&low, "low")?;
-            let q1v = read(&q1, "q1")?;
-            let med = read(&median, "median")?;
-            let q3v = read(&q3, "q3")?;
-            let hi = read(&high, "high")?;
+            let lo = read(&low, lo_conv.as_ref(), "low")?;
+            let q1v = read(&q1, q1_conv.as_ref(), "q1")?;
+            let med = read(&median, med_conv.as_ref(), "median")?;
+            let q3v = read(&q3, q3_conv.as_ref(), "q3")?;
+            let hi = read(&high, hi_conv.as_ref(), "high")?;
             if !(lo <= q1v && q1v <= med && med <= q3v && q3v <= hi) {
                 return Err(crate::Error::Data(
                     format!(
                         "box summary: row {row} must satisfy low <= q1 <= median <= q3 <= high \
-                         (got {lo}, {q1v}, {med}, {q3v}, {hi})"
+                         in common units (got {lo}, {q1v}, {med}, {q3v}, {hi})"
                     )
                     .into(),
                 ));
@@ -296,7 +390,11 @@ impl BoxSummary {
                 .into(),
             ));
         }
+        let _ = affine_unit_converter(self.common_unit(), &means)?;
         for row in 0..n {
+            if row % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
             let v = means.get(row).flatten().ok_or_else(|| {
                 crate::Error::Data(format!("box summary means: missing value at row {row}").into())
             })?;
@@ -337,20 +435,42 @@ impl BoxSummary {
                 .into(),
             ));
         }
+        let base = self
+            .common_unit()
+            .or_else(|| lower.get_unit())
+            .or_else(|| upper.get_unit());
+        let lo_conv = affine_unit_converter(base, &lower)?;
+        let hi_conv = affine_unit_converter(base, &upper)?;
         for row in 0..n {
-            let lo = lower.get(row).flatten().ok_or_else(|| {
+            if row % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
+            let lo_raw = lower.get(row).flatten().ok_or_else(|| {
                 crate::Error::Data(
                     format!("box summary notches: missing lower at row {row}").into(),
                 )
             })?;
-            let hi = upper.get(row).flatten().ok_or_else(|| {
+            let hi_raw = upper.get(row).flatten().ok_or_else(|| {
                 crate::Error::Data(
                     format!("box summary notches: missing upper at row {row}").into(),
                 )
             })?;
-            if !lo.is_finite() || !hi.is_finite() || lo > hi {
+            if !lo_raw.is_finite() || !hi_raw.is_finite() {
                 return Err(crate::Error::Data(
-                    format!("box summary notches: invalid bounds ({lo}, {hi}) at row {row}").into(),
+                    format!(
+                        "box summary notches: non-finite bounds ({lo_raw}, {hi_raw}) at row {row}"
+                    )
+                    .into(),
+                ));
+            }
+            let lo = convert_opt(lo_conv.as_ref(), lo_raw)?;
+            let hi = convert_opt(hi_conv.as_ref(), hi_raw)?;
+            if lo > hi {
+                return Err(crate::Error::Data(
+                    format!(
+                        "box summary notches: invalid bounds ({lo}, {hi}) in common units at row {row}"
+                    )
+                    .into(),
                 ));
             }
         }
@@ -383,16 +503,38 @@ impl BoxSummary {
                 .into(),
             ));
         }
+        let base = self
+            .common_unit()
+            .or_else(|| lower.get_unit())
+            .or_else(|| upper.get_unit());
+        let lo_conv = affine_unit_converter(base, &lower)?;
+        let hi_conv = affine_unit_converter(base, &upper)?;
         for row in 0..n {
-            let lo = lower.get(row).flatten().ok_or_else(|| {
+            if row % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
+            let lo_raw = lower.get(row).flatten().ok_or_else(|| {
                 crate::Error::Data(format!("box summary fences: missing lower at row {row}").into())
             })?;
-            let hi = upper.get(row).flatten().ok_or_else(|| {
+            let hi_raw = upper.get(row).flatten().ok_or_else(|| {
                 crate::Error::Data(format!("box summary fences: missing upper at row {row}").into())
             })?;
-            if !lo.is_finite() || !hi.is_finite() || lo > hi {
+            if !lo_raw.is_finite() || !hi_raw.is_finite() {
                 return Err(crate::Error::Data(
-                    format!("box summary fences: invalid bounds ({lo}, {hi}) at row {row}").into(),
+                    format!(
+                        "box summary fences: non-finite bounds ({lo_raw}, {hi_raw}) at row {row}"
+                    )
+                    .into(),
+                ));
+            }
+            let lo = convert_opt(lo_conv.as_ref(), lo_raw)?;
+            let hi = convert_opt(hi_conv.as_ref(), hi_raw)?;
+            if lo > hi {
+                return Err(crate::Error::Data(
+                    format!(
+                        "box summary fences: invalid bounds ({lo}, {hi}) in common units at row {row}"
+                    )
+                    .into(),
                 ));
             }
         }
@@ -424,7 +566,28 @@ impl BoxSummary {
         values: NumericValues,
         source_rows: Option<SourceRows>,
     ) -> Result<Self> {
+        check_compatible_group_dimensions(
+            self.0.groups.dimensions(),
+            keys.dimensions(),
+            "box summary outliers",
+        )?;
+        let _ = affine_unit_converter(self.common_unit(), &values)?;
         let obs = GroupedObservations::new(keys, values, source_rows)?;
+        let known: std::collections::HashSet<&crate::data::GroupKey> =
+            self.0.groups.keys().iter().collect();
+        for (idx, key) in obs.groups().keys().iter().enumerate() {
+            if idx % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
+            if !known.contains(key) {
+                return Err(crate::Error::Data(
+                    format!(
+                        "box summary outliers: outlier at row {idx} references unknown summary group"
+                    )
+                    .into(),
+                ));
+            }
+        }
         Ok(Self(crate::data::source::source_arc(BoxData {
             groups: self.0.groups.clone(),
             q1: self.0.q1.clone(),

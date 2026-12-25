@@ -161,12 +161,74 @@ pub(crate) fn prepare_summary(
     let series_idx = series_dim_index(dims);
     let n = group_keys.len();
 
+    // Validate explicit facet dimensions on BoxSummary against active plot-level facet bindings.
+    let facet_spec = chart.facet_spec();
+    for (dim_role, plot_field) in [
+        (
+            crate::data::GroupDimension::FacetRow,
+            facet_spec.and_then(|f| f.row_values()),
+        ),
+        (
+            crate::data::GroupDimension::FacetColumn,
+            facet_spec.and_then(|f| f.column_values().or_else(|| f.wrap_values())),
+        ),
+    ] {
+        let target_dim = crate::data::GroupDimensionRef::Role(dim_role);
+        if let Some(dim_idx) = dims.iter().position(|d| *d == target_dim) {
+            if let Some(field) = plot_field {
+                if field.len() != n {
+                    return Err(Error::Data(
+                        format!(
+                            "boxplot summary: plot {dim_role:?} length ({}) differs from summary rows ({n})",
+                            field.len()
+                        )
+                        .into(),
+                    ));
+                }
+                for row in 0..n {
+                    if row % 1024 == 0 {
+                        crate::operation::checkpoint()?;
+                    }
+                    let sum_key = cols[dim_idx].position_key(row);
+                    let plot_key = field.key_at(row);
+                    if sum_key != plot_key {
+                        return Err(Error::Data(
+                            format!(
+                                "boxplot summary: {dim_role:?} key mismatch at row {row} between summary and plot facet"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+            } else {
+                // Reject multiple distinct facet values when no matching plot-level facet split exists.
+                let mut distinct = HashSet::new();
+                for row in 0..n {
+                    if let Some(k) = cols[dim_idx].position_key(row) {
+                        distinct.insert(k);
+                        if distinct.len() > 1 {
+                            return Err(Error::Data(
+                                format!(
+                                    "boxplot summary: carries multiple {dim_role:?} levels without a matching plot facet"
+                                )
+                                .into(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Global ordered series keys so faceted panels preserve consistent series colors and slots.
     let mut full_series_keys: Vec<RawKey> = Vec::new();
     let mut full_series_labels: Vec<String> = Vec::new();
     let mut full_series_index: HashMap<RawKey, usize> = HashMap::new();
     if let Some(idx) = series_idx {
         for row in 0..n {
+            if row % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
             let sk = cols[idx].position_key(row).ok_or_else(|| {
                 Error::Data(format!("boxplot summary: missing series key at row {row}").into())
             })?;
@@ -360,23 +422,20 @@ pub(crate) fn prepare_summary(
     // Attach supplied outliers and classify far outliers in the authored analysis unit
     // BEFORE any nonlinear target-unit conversion. Never synthesize missing source_rows.
     if let Some(outliers) = summary.get_outliers() {
+        crate::plots::categorical_distribution::result::check_compatible_group_dimensions(
+            group_keys.dimensions(),
+            outliers.groups().dimensions(),
+            "boxplot summary outliers",
+        )?;
         let out_auth = authored_conv(outliers.values())?;
         let out_keys = outliers.groups();
         let out_vals = outliers.values();
         let out_rows = outliers.source_rows();
-        let summary_dim_count = group_keys.dimensions().len();
-        let out_dim_count = out_keys.dimensions().len();
         for o_idx in 0..out_vals.len() {
-            let full_key = &out_keys.keys()[o_idx];
-            if out_dim_count != summary_dim_count {
-                return Err(Error::Data(
-                    format!(
-                        "boxplot summary outliers: group key dimension count ({out_dim_count}) \
-                         does not match summary ({summary_dim_count})"
-                    )
-                    .into(),
-                ));
+            if o_idx % 1024 == 0 {
+                crate::operation::checkpoint()?;
             }
+            let full_key = &out_keys.keys()[o_idx];
             if !all_summary_keys.contains(full_key) {
                 return Err(Error::Data(
                     format!(

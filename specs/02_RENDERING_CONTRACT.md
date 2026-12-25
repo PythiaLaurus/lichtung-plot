@@ -3932,7 +3932,8 @@ estimation strictly separated from caller-supplied values:
   fliers when `auto_range(true)` is enabled and `IQR == 0`);
   `theoretical_fences(factor)` places whiskers directly at the theoretical
   fences; `percentiles(lower, upper)` places whiskers at the requested sample
-  percentiles clamped to `[Q1, Q3]`. Changing the quartile method never
+  percentiles, clamped outward to `[min(p_lo, Q1), max(p_hi, Q3)]` so whiskers
+  never enter inside `[Q1, Q3]`. Changing the quartile method never
   implicitly switches between observed whiskers and theoretical fences.
 - **Notches (`BoxNotch`)**: `none` (default for sampled), `asymptotic`
   (`median ± 1.57 * IQR / sqrt(n)`), `bootstrap { resamples, seed }` (explicit

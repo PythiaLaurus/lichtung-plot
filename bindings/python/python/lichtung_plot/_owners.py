@@ -6161,7 +6161,7 @@ def boxplot(
     | tuple[Literal["iqr", "theoretical_fences"], float]
     | tuple[Literal["percentiles"], float, float] = "iqr",
     auto_range: bool = False,
-    notch: Literal["none", "asymptotic", "bootstrap", "supplied"] | None = None,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
     notch_resamples: int = 1000,
     notch_seed: int | None = None,
     show_means: bool = False,
@@ -6175,7 +6175,7 @@ def boxplot(
 def boxplot(
     *, summary: BoxSummary,
     native_scale: bool = False,
-    notch: Literal["none", "asymptotic", "bootstrap", "supplied"] | None = None,
+    notch: Literal["none", "supplied"] | None = None,
     show_means: bool = False,
     mean_style: Literal["point", "line"] = "point",
     show_fliers: bool = True,
@@ -6195,7 +6195,7 @@ def boxplot(
     lower_fence: _NumericInput | None = None,
     upper_fence: _NumericInput | None = None,
     native_scale: bool = False,
-    notch: Literal["none", "asymptotic", "bootstrap", "supplied"] | None = None,
+    notch: Literal["none", "supplied"] | None = None,
     show_means: bool = False,
     mean_style: Literal["point", "line"] = "point",
     show_fliers: bool = True,
@@ -6214,7 +6214,7 @@ def boxplot(
     | tuple[Literal["iqr", "theoretical_fences"], float]
     | tuple[Literal["percentiles"], float, float] = "iqr",
     auto_range: bool = False,
-    notch: Literal["none", "asymptotic", "bootstrap", "supplied"] | None = None,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
     notch_resamples: int = 1000,
     notch_seed: int | None = None,
     show_means: bool = False,
@@ -6234,7 +6234,7 @@ def boxplot(
     | tuple[Literal["iqr", "theoretical_fences"], float]
     | tuple[Literal["percentiles"], float, float] = "iqr",
     auto_range: bool = False,
-    notch: Literal["none", "asymptotic", "bootstrap", "supplied"] | None = None,
+    notch: Literal["none", "asymptotic", "bootstrap"] | None = None,
     notch_resamples: int = 1000,
     notch_seed: int | None = None,
     show_means: bool = False,
@@ -6276,25 +6276,68 @@ def boxplot(
     fliers: Literal["all", "classified", "none"] | None = None,
 ) -> Boxplot:
     has_summary_cols = any(col is not _UNSET for col in (q1, median, q3, low, high))
+    has_summary_aux = any(
+        col is not None for col in (mean, notch_lower, notch_upper, lower_fence, upper_fence)
+    )
+    if not show_fliers and fliers is not None and fliers != "none":
+        raise ValueError(
+            f"boxplot: show_fliers=False conflicts with fliers={fliers!r}; "
+            "pass fliers='none' or omit show_fliers=False"
+        )
     if summary is not None:
-        if data is not None or category is not _UNSET or value is not _UNSET or has_summary_cols:
-            raise ValueError("boxplot(summary=...) does not accept raw sample or flat summary column arguments")
+        if (
+            data is not None
+            or category is not _UNSET
+            or value is not _UNSET
+            or series is not None
+            or by_column_name
+            or numeric_only
+            or has_summary_cols
+            or has_summary_aux
+        ):
+            raise ValueError(
+                "boxplot(summary=...) does not accept data, category, value, series, "
+                "by_column_name, numeric_only, or flat summary column arguments"
+            )
         if quartile_method != "linear" or whiskers != "iqr" or auto_range:
-            raise ValueError("boxplot(summary=...) does not accept sample quartile_method, whiskers, or auto_range")
+            raise ValueError(
+                "boxplot(summary=...) does not accept sample quartile_method, whiskers, or auto_range"
+            )
+        if notch in ("asymptotic", "bootstrap") or notch_seed is not None or notch_resamples != 1000:
+            raise ValueError(
+                "boxplot(summary=...) does not estimate asymptotic or bootstrap notches; "
+                "attach BoxSummary.notches and use notch='supplied' or notch='none'"
+            )
         plot = Boxplot._from_owner(_native._PlotOwner.boxplot_summary(summary))
     elif has_summary_cols:
         if value is not _UNSET or by_column_name or numeric_only:
-            raise ValueError("boxplot summary columns do not accept value, by_column_name, or numeric_only")
+            raise ValueError(
+                "boxplot summary columns do not accept value, by_column_name, or numeric_only"
+            )
         if quartile_method != "linear" or whiskers != "iqr" or auto_range:
-            raise ValueError("boxplot summary columns do not accept sample quartile_method, whiskers, or auto_range")
+            raise ValueError(
+                "boxplot summary columns do not accept sample quartile_method, whiskers, or auto_range"
+            )
+        if notch in ("asymptotic", "bootstrap") or notch_seed is not None or notch_resamples != 1000:
+            raise ValueError(
+                "boxplot summary columns do not estimate asymptotic or bootstrap notches; "
+                "supply notch_lower/notch_upper and use notch='supplied' or notch='none'"
+            )
         if any(col is _UNSET for col in (category, q1, median, q3, low, high)):
-            raise ValueError("boxplot summary columns require category, q1, median, q3, low, and high")
+            raise ValueError(
+                "boxplot summary columns require category, q1, median, q3, low, and high"
+            )
         plot = Boxplot._from_owner(_native._PlotOwner.boxplot_summary_data(
             data, category=category, q1=q1, median=median, q3=q3, low=low, high=high,
             series=series, mean=mean, notch_lower=notch_lower, notch_upper=notch_upper,
             lower_fence=lower_fence, upper_fence=upper_fence,
         ))
     else:
+        if has_summary_aux:
+            raise ValueError(
+                "boxplot sample mode does not accept summary-only column arguments "
+                "(mean, notch_lower, notch_upper, lower_fence, upper_fence)"
+            )
         plot = Boxplot._from_owner(_native._PlotOwner.boxplot(
             data, category=category, value=value, series=series,
             by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,

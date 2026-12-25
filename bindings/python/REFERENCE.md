@@ -300,6 +300,13 @@ native `matrix` and `marginal` densities accept `kernel` (`"gaussian"`, `"epanec
 `"triangular"`, `"uniform"`), `bandwidth` (`"scott"`, `"silverman"`, a
 positive absolute width in source units, or `Bandwidth.absolute(h)`) and a
 positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
+
+`boxplot` supports both sampled observations and caller-supplied `BoxSummary`
+summaries without mixing sample and summary-only arguments:
+
+- Sampled: `boxplot(data=None, *, category=..., value=..., series=None, quartile_method="linear" | "plotly_linear" | "inclusive" | "exclusive", whiskers="iqr" | ("iqr", factor) | "theoretical_fences" | ("theoretical_fences", factor) | ("percentiles", lower, upper), auto_range=False, notch=None | "none" | "asymptotic" | "bootstrap", notch_resamples=1000, notch_seed=None, show_means=False, mean_style="point" | "line", show_fliers=True, fliers=None | "all" | "classified" | "none", native_scale=False)`.
+- Supplied `BoxSummary`: `boxplot(summary=BoxSummary(category, q1, median, q3, low, high, *, series=None, facet_row=None, facet_column=None).means(...).notches(lo, hi).fences(lo, hi).outliers(cat, vals, ...), *, notch=None | "none" | "supplied", show_means=False, mean_style="point" | "line", show_fliers=True, fliers=None | "all" | "classified" | "none", native_scale=False)`, or flat summary columns `boxplot(data=None, *, category=..., q1=..., median=..., q3=..., low=..., high=..., series=None, mean=None, notch_lower=None, notch_upper=None, lower_fence=None, upper_fence=None, ...)`.
+- Cross-mode arguments (such as `mean=` in sample mode, `series=`/`numeric_only=True`/`mean=` with `summary=`, estimated `notch="asymptotic" | "bootstrap"` on supplied summaries, or `show_fliers=False` combined with `fliers="all" | "classified"`) raise `ValueError`. Supplied summaries are exposed under `DataRole.SUMMARY` (`DataValueType.BOX_SUMMARY`).
 `.adjust(...)` and read the declarations with `.get_kernel()`,
 `.get_bandwidth()`, `.get_adjust()`. `DensityResult.kernel` and
 `.bandwidth` and frozen results retain the actual computation; an explicit

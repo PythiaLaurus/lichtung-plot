@@ -14,6 +14,56 @@ use crate::{
     Result,
 };
 
+fn build_box_columns(stats: &[super::BoxStats]) -> Result<BoxColumns> {
+    crate::operation::checkpoint()?;
+    let has_fences = stats.iter().all(|s| s.fences.is_some());
+    let has_notches = stats.iter().all(|s| s.notch.is_some());
+    let has_means = stats.iter().all(|s| s.mean.is_some());
+    Ok(BoxColumns {
+        q1: numeric_column("q1", stats.iter().map(|stat| stat.q1))?,
+        median: numeric_column("median", stats.iter().map(|stat| stat.median))?,
+        q3: numeric_column("q3", stats.iter().map(|stat| stat.q3))?,
+        low: numeric_column("low", stats.iter().map(|stat| stat.lo_whisker))?,
+        high: numeric_column("high", stats.iter().map(|stat| stat.hi_whisker))?,
+        means: if has_means {
+            Some(numeric_column(
+                "mean",
+                stats.iter().map(|stat| stat.mean.unwrap()),
+            )?)
+        } else {
+            None
+        },
+        notches: if has_notches {
+            Some(Bounds::new(
+                numeric_column(
+                    "notch_lower",
+                    stats.iter().map(|stat| stat.notch.unwrap().0),
+                )?,
+                numeric_column(
+                    "notch_upper",
+                    stats.iter().map(|stat| stat.notch.unwrap().1),
+                )?,
+            ))
+        } else {
+            None
+        },
+        fences: if has_fences {
+            Some(Bounds::new(
+                numeric_column(
+                    "lower_fence",
+                    stats.iter().map(|stat| stat.fences.unwrap().0),
+                )?,
+                numeric_column(
+                    "upper_fence",
+                    stats.iter().map(|stat| stat.fences.unwrap().1),
+                )?,
+            ))
+        } else {
+            None
+        },
+    })
+}
+
 impl super::PreparedBoxplot {
     pub(crate) fn scientific_result(
         &self,
@@ -26,52 +76,7 @@ impl super::PreparedBoxplot {
         let input = sample_value(chart, owner)?;
         let groups = keys_for_slots(chart, &group_slots(&self.sample)?)?;
         let members = group_members(&self.sample, &input)?;
-        let has_fences = self.stats.iter().all(|s| s.fences.is_some());
-        let has_notches = self.stats.iter().all(|s| s.notch.is_some());
-        let has_means = self.stats.iter().all(|s| s.mean.is_some());
-        let fields = BoxColumns {
-            q1: numeric_column("q1", self.stats.iter().map(|stat| stat.q1))?,
-            median: numeric_column("median", self.stats.iter().map(|stat| stat.median))?,
-            q3: numeric_column("q3", self.stats.iter().map(|stat| stat.q3))?,
-            low: numeric_column("low", self.stats.iter().map(|stat| stat.lo_whisker))?,
-            high: numeric_column("high", self.stats.iter().map(|stat| stat.hi_whisker))?,
-            means: if has_means {
-                Some(numeric_column(
-                    "mean",
-                    self.stats.iter().map(|stat| stat.mean.unwrap()),
-                )?)
-            } else {
-                None
-            },
-            notches: if has_notches {
-                Some(Bounds::new(
-                    numeric_column(
-                        "notch_lower",
-                        self.stats.iter().map(|stat| stat.notch.unwrap().0),
-                    )?,
-                    numeric_column(
-                        "notch_upper",
-                        self.stats.iter().map(|stat| stat.notch.unwrap().1),
-                    )?,
-                ))
-            } else {
-                None
-            },
-            fences: if has_fences {
-                Some(Bounds::new(
-                    numeric_column(
-                        "lower_fence",
-                        self.stats.iter().map(|stat| stat.fences.unwrap().0),
-                    )?,
-                    numeric_column(
-                        "upper_fence",
-                        self.stats.iter().map(|stat| stat.fences.unwrap().1),
-                    )?,
-                ))
-            } else {
-                None
-            },
-        };
+        let fields = build_box_columns(&self.stats)?;
         let outliers = observations(
             chart,
             owner,
@@ -141,53 +146,7 @@ impl super::PreparedBoxplot {
             }
         }
         let groups = GroupKeys::new(dims, cols)?;
-
-        let has_fences = self.stats.iter().all(|s| s.fences.is_some());
-        let has_notches = self.stats.iter().all(|s| s.notch.is_some());
-        let has_means = self.stats.iter().all(|s| s.mean.is_some());
-        let fields = BoxColumns {
-            q1: numeric_column("q1", self.stats.iter().map(|stat| stat.q1))?,
-            median: numeric_column("median", self.stats.iter().map(|stat| stat.median))?,
-            q3: numeric_column("q3", self.stats.iter().map(|stat| stat.q3))?,
-            low: numeric_column("low", self.stats.iter().map(|stat| stat.lo_whisker))?,
-            high: numeric_column("high", self.stats.iter().map(|stat| stat.hi_whisker))?,
-            means: if has_means {
-                Some(numeric_column(
-                    "mean",
-                    self.stats.iter().map(|stat| stat.mean.unwrap()),
-                )?)
-            } else {
-                None
-            },
-            notches: if has_notches {
-                Some(Bounds::new(
-                    numeric_column(
-                        "notch_lower",
-                        self.stats.iter().map(|stat| stat.notch.unwrap().0),
-                    )?,
-                    numeric_column(
-                        "notch_upper",
-                        self.stats.iter().map(|stat| stat.notch.unwrap().1),
-                    )?,
-                ))
-            } else {
-                None
-            },
-            fences: if has_fences {
-                Some(Bounds::new(
-                    numeric_column(
-                        "lower_fence",
-                        self.stats.iter().map(|stat| stat.fences.unwrap().0),
-                    )?,
-                    numeric_column(
-                        "upper_fence",
-                        self.stats.iter().map(|stat| stat.fences.unwrap().1),
-                    )?,
-                ))
-            } else {
-                None
-            },
-        };
+        let fields = build_box_columns(&self.stats)?;
 
         let (outliers, far_outliers) = if let Some(orig_outliers) = supplied.get_outliers() {
             let build_obs = |only_far: bool| -> Result<GroupedObservations> {
