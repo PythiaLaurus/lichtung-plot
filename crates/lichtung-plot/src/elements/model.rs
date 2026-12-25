@@ -2306,6 +2306,12 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::RawPoint, None, 0),
             (R::Significance, None, 0),
         ],
+        K::Boxenplot => &[
+            (R::BoxBody, None, 0),
+            (R::Median, None, 0),
+            (R::Outlier, None, 0),
+            (R::Significance, None, 0),
+        ],
         K::Violin => &[
             (R::ViolinBody, None, 0),
             (R::Whisker, None, 0),

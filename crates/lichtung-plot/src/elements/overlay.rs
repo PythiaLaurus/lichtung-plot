@@ -894,6 +894,8 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         | PlotInput::StackedBar { .. }
         | PlotInput::Boxplot { .. }
         | PlotInput::BoxplotSummary { .. }
+        | PlotInput::Boxenplot { .. }
+        | PlotInput::BoxenplotSummary { .. }
         | PlotInput::Raincloud { .. }
         | PlotInput::Interaction { .. } => [
             AxisDomainKind::Categorical { reversed: false },

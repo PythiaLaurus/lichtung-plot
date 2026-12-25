@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     plots::{
-        BarSpacing, Baseline, BoxSummary, HistogramGeometry, HistogramKde, MarkWidth,
+        BarSpacing, Baseline, BoxSummary, HistogramGeometry, HistogramKde, LetterValues, MarkWidth,
         RaincloudGeometry,
     },
     scales::AlphaEncoding,
@@ -72,6 +72,7 @@ payloads!(
     HistogramGeometry(HistogramGeometry) => "histogram_geometry",
     RaincloudGeometry(RaincloudGeometry) => "raincloud_geometry",
     BoxSummary(BoxSummary) => "box_summary",
+    LetterValues(LetterValues) => "letter_values",
     Variables(VariableValues) => "variables",
     KeyColumns(KeyColumns) => "key_columns",
     AlphaEncoding(AlphaEncoding) => "alpha_encoding",

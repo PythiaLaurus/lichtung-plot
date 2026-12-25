@@ -390,6 +390,10 @@ pub(crate) fn projection_for_panel(
 }
 
 impl InteriorRoute {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "measures coordinate interior marks across standard and categorical-axis plot families"
+    )]
     pub(crate) fn measure(
         self,
         plot: &PlotDescription,
@@ -431,6 +435,7 @@ impl InteriorRoute {
                     OneCategoricalAxis::Bar
                     | OneCategoricalAxis::StackedBar
                     | OneCategoricalAxis::Boxplot
+                    | OneCategoricalAxis::Boxenplot
                     | OneCategoricalAxis::Violin
                     | OneCategoricalAxis::Raincloud
                     | OneCategoricalAxis::Interaction => 0,

@@ -235,7 +235,11 @@ impl SampleSources {
         if context.operation.pick_collector.is_none()
             || !chart.primary_present_spec()
             || (chart.input_ref().sample_sets().is_none()
-                && !matches!(chart.input_ref(), crate::input::PlotInput::Boxplot { .. }))
+                && !matches!(
+                    chart.input_ref(),
+                    crate::input::PlotInput::Boxplot { .. }
+                        | crate::input::PlotInput::Boxenplot { .. }
+                ))
         {
             return Ok(None);
         }

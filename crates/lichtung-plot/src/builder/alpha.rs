@@ -269,6 +269,7 @@ impl PlotDescription {
                         AlphaRoleOwnership::SingleRole(R::RawPoint)
                     }
                 },
+                K::Boxenplot => AlphaRoleOwnership::SingleRole(R::Outlier),
                 K::Violin => AlphaRoleOwnership::SingleRole(R::RawPoint),
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::StripPoint),
                 K::Stem => AlphaRoleOwnership::SingleRole(R::StemHead),
@@ -307,6 +308,7 @@ impl PlotDescription {
                 | K::Bar
                 | K::HorizontalBar
                 | K::Boxplot
+                | K::Boxenplot
                 | K::Violin => AlphaRoleOwnership::JointRoot,
                 K::Scatter
                 | K::Heatmap
@@ -336,7 +338,7 @@ impl PlotDescription {
             K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
                 AlphaRoleOwnership::SingleRole(R::Bar)
             }
-            K::Boxplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
+            K::Boxplot | K::Boxenplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
             K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
             K::Scatter
             | K::Qq
@@ -359,6 +361,10 @@ impl PlotDescription {
 
     /// Return the exact `(AlphaUnitKind, required_selector_fields)` contract for `target`
     /// matching the family's native preparation path.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches alpha binding contracts across all closed plot families"
+    )]
     pub(crate) fn alpha_binding_contract(
         &self,
         target: AlphaTarget,
@@ -414,9 +420,12 @@ impl PlotDescription {
                     AlphaUnitKind::Series,
                     collective(self.line_path_style == LinePathStyle::Hue),
                 )),
-                K::Bar | K::HorizontalBar | K::Boxplot | K::Violin | K::Raincloud => {
-                    Some((AlphaUnitKind::Aggregate, aggregate()))
-                }
+                K::Bar
+                | K::HorizontalBar
+                | K::Boxplot
+                | K::Boxenplot
+                | K::Violin
+                | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
                 | K::Heatmap
                 | K::StackedBar
@@ -441,6 +450,7 @@ impl PlotDescription {
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Boxplot
+                | K::Boxenplot
                 | K::Violin
                 | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
                 K::Scatter
@@ -501,6 +511,8 @@ impl PlotDescription {
         let original_len = if let Some(geometry) = self.raincloud_geometry_input() {
             geometry.data.point_y.len()
         } else if let Some(summary) = self.boxplot_summary_input() {
+            summary.get_outliers().map_or(0, |o| o.values().len())
+        } else if let Some(summary) = self.boxenplot_summary_input() {
             summary.get_outliers().map_or(0, |o| o.values().len())
         } else {
             self.row_count()
@@ -733,6 +745,7 @@ impl PlotDescription {
             PlotInput::StackedBar { value, .. }
             | PlotInput::StackedHorizontalBar { value, .. }
             | PlotInput::Boxplot { value, .. }
+            | PlotInput::Boxenplot { value, .. }
             | PlotInput::Violin { value, .. } => num_ok(value),
             PlotInput::Raincloud { input } => {
                 input.samples_input().is_none_or(|(_, value)| num_ok(value))
@@ -782,6 +795,8 @@ impl PlotDescription {
         let original_len = if let Some(geometry) = self.raincloud_geometry_input() {
             geometry.data.point_y.len()
         } else if let Some(summary) = self.boxplot_summary_input() {
+            summary.get_outliers().map_or(0, |o| o.values().len())
+        } else if let Some(summary) = self.boxenplot_summary_input() {
             summary.get_outliers().map_or(0, |o| o.values().len())
         } else {
             self.row_count()

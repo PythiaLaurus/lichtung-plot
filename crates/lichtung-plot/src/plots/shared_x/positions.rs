@@ -242,6 +242,7 @@ impl NativePositions {
                 resolve_bar_width_override(chart).unwrap_or(1.)
             }
             crate::plots::PlotKind::Boxplot
+            | crate::plots::PlotKind::Boxenplot
             | crate::plots::PlotKind::Violin
             | crate::plots::PlotKind::Raincloud => [ElementRole::ViolinBody, ElementRole::BoxBody]
                 .into_iter()

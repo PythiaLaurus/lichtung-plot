@@ -4008,8 +4008,67 @@ estimation strictly separated from caller-supplied values:
   `raw_overlay` without the required real domain fails with a role-specific
   error.
 
-Violin profiles
-retain the evaluated Gaussian density and bandwidth, including the unmodified
+### Boxenplot Letter Values, Depth Rules, Width Scaling And Supplied Summaries
+
+`PlotKind::Boxenplot` is an independent categorical distribution family for
+deep-quantile letter-value plots, supporting both sampled observations
+(`Plot::boxenplot(category, value)`) and caller-supplied nested summaries
+(`Plot::boxenplot_summary(LetterValues)`):
+
+- **Depth stopping rules (`KDepth`)**: With `I = trunc` (truncation toward
+  zero) and `k = max(1, k_0)`: `tukey` (`k_0 = I(log2(n)) - 3`, default),
+  `full` (`k_0 = I(log2(n)) + 1`), `count(k)` (explicit positive `k`),
+  `proportion(p)` (`k_0 = I(log2(n)) - I(log2(n * p)) + 1`, default
+  `p = 0.007`), and `trustworthy(alpha)` (`k_0 = I(log2(n / (2 * z^2))) + 1`
+  with `z = Phi^-1(1 - alpha / 2)`, default `alpha = 0.05`). Layers use paired
+  tail probabilities `2^-2 .. 2^-(k+1)` and their mirror `1 - 2^-(i+1)`; under
+  `full`, the outermost layer replaces its tail pair with `(0.0, 1.0)` (0/100
+  percentiles). Outliers are observations strictly outside the outermost layer
+  endpoints (values equal to an outer endpoint are not outliers).
+- **Width scaling (`BoxenWidthMethod`)**: `exponential` (`2^-j`, default),
+  `linear` (`(m - j) / m`), and `area` (each non-overlapping band—the innermost
+  core `[lower_0, upper_0]` and each outer layer's separate lower wing
+  `[lower_j, lower_{j-1}]` and upper wing `[upper_{j-1}, upper_j]`—uses its own
+  independent probability mass divided by its own vertical height, normalized by
+  the group's maximum positive-height density without pooling both wings or
+  clamping widths to an artificial floor). Outer layers paint only their
+  non-overlapping lower and upper wings without intruding into inner layers;
+  single-sided or core zero-height positive-mass bands are retained as
+  coincident quantiles without producing infinite widths or synthetic
+  continuous areas. Each layer's `ElementRole::BoxBody` marks carry an
+  independent `(actual_group_key, level_key)` `MemberKey::level` identity for
+  picking and local edits.
+- **Supplied `LetterValues`**: `LetterValues::from_layers(center_keys, median,
+  layer_keys, levels, lower, upper)` retains independent center (`groups`,
+  `median`), layer (`groups`, `levels` via `LetterLevel::probabilities` or
+  `LetterLevel::keyed`, `lower`, `upper`), and optional `.outliers(keys,
+  values)` domains under `DataRole::Summary` without re-running `k_depth` or
+  synthesizing missing `SourceRows`. Endpoint ordering, nesting, and median
+  containment are validated in a common compatible affine unit while preserving
+  original columns, units, and full group dimension identities across centers,
+  layers, and outliers. The flat convenience constructor
+  `LetterValues::new(category, levels, lower, upper, median)` deduplicates
+  per-group centers, retains every repeated input row in each center's source
+  membership, and rejects conflicting repeated medians or crossing probability
+  or value intervals. In recipes, independent center/layer summaries roundtrip
+  under `summary` (`LetterValues::from_layers`), whereas flat repeated-median
+  tables roundtrip under `flat` (`LetterValues::new`), preserving repeated
+  center provenance, mixed keyed/unkeyed layer identities (via nullable
+  `level_key`), exact row counts across all layer columns, and dimensionless
+  fraction / unit-`1` probability columns. Combining supplied `LetterValues`
+  with sample `k_depth` fails with `Error::Data`.
+- A decreasing unit conversion exchanges displayed sides. Each wing carries
+  its original probability mass to its new side, and `area` divides that
+  mass by the converted height. Layer selection retains its authored key.
+- Plot-level `source_rows` identify observations or separate center rows.
+  Flat tables have no separate center rows, so they reject this option.
+  Both supplied modes bind optional outlier IDs with the outlier table.
+  Each outlier refers to its own row even if an equal ID occurs in a
+  different table.
+
+### Violin profiles
+
+Violin profiles retain the evaluated Gaussian density and bandwidth, including the unmodified
 support endpoints. Closing the painted profile at zero and normalizing by the
 actual display maximum do not change scientific density values. On Cartesian
 axes, projected violin and raincloud outlines stop where the two sides

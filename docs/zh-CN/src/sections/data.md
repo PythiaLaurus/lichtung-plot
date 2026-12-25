@@ -1312,3 +1312,39 @@ supplied = boxplot(summary=summary).show_means(True).fliers("classified")
 均值点和均值线都用 `ElementRole.MEAN` 选择。按系列编辑会同时影响多个类别；
 只改其中一个箱体时，可用拾取返回的 `member_key` 选择该类别和系列。
 `outliers(..., source_rows=...)` 为离群点指定独立的行号，配方换源时与离群值一起绑定。
+
+### 深分位箱图与嵌套分位区间
+
+深分位箱图 `boxenplot` 是独立科学图族，支持样本模式（`k_depth` 可选 `"tukey"`、
+`"full"`、`"proportion"`、`"trustworthy"` 或正整数深度；`width_method` 可选
+`"exponential"`、`"linear"` 或 `"area"`；`show_fliers` 控制离群点显示）和供值
+`LetterValues` 模式：
+
+```python
+from lichtung_plot import boxenplot
+from lichtung_plot.plots import LetterLevel, LetterValues
+
+sampled = (
+    boxenplot(category=["A"] * 256, value=list(range(256)))
+    .k_depth("trustworthy", trust_alpha=0.05)
+    .width_method("area")
+)
+
+lv = LetterValues.from_layers(
+    center_keys=["A"],
+    median=[50.0],
+    layer_keys=["A", "A"],
+    levels=[LetterLevel.probabilities(0.25, 0.75), LetterLevel.probabilities(0.125, 0.875)],
+    lower=[25.0, 12.5],
+    upper=[75.0, 87.5],
+).outliers(["A"], [150.0])
+supplied = boxenplot(summary=lv).width_method("linear")
+```
+
+供值 `LetterValues` 在 `DataRole.SUMMARY` 下分别保留中心域、嵌套层域及可选独立离群
+域，不运行 `k_depth` 也不合成缺失源行号；交错分位层与平表重复中位冲突会被直接拒绝。
+
+平表中同组每层都填写同一个中位数，拾取中位线时会返回这些行。要给中心指定行号，
+请用 `from_layers` 传入单独的中心表。离群点的行号通过 `.outliers(..., source_rows=...)`
+指定，配方换源时与离群表一起绑定。`area` 按每翼的概率质量除以显示高度来计算宽度。
+例如周期转成频率时，长周期一翼的概率质量会随之移到低频一侧。

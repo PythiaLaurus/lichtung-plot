@@ -99,6 +99,8 @@ from ._native import (
     Inverse2D,
     HistogramGeometry,
     BoxSummary,
+    LetterLevel,
+    LetterValues,
     RaincloudGeometry,
     DensityProfiles,
     DisplayInterval,
@@ -4616,6 +4618,53 @@ class Boxplot(
         return self._owner.boxplot_get_summary()
 
 
+class Boxenplot(
+    _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
+    _CategoricalScale, _SignificanceStyle, _Outline,
+    _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> LetterValues:
+        """Prepare the actual scientific letter-value result without rendering."""
+        return cast(LetterValues, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def k_depth(
+        self,
+        k_depth: Literal["tukey", "full", "proportion", "trustworthy"] | int = "tukey",
+        *,
+        outlier_prop: float | None = None,
+        trust_alpha: float | None = None,
+    ) -> Boxenplot:
+        """Configure the sample letter-value depth rule."""
+        self._owner.boxenplot_k_depth(k_depth, outlier_prop=outlier_prop, trust_alpha=trust_alpha)
+        return self
+
+    def get_k_depth(self) -> Literal["tukey", "full"] | int | tuple[Literal["proportion", "trustworthy"], float]:
+        return self._owner.boxenplot_get_k_depth()
+
+    def width_method(self, method: Literal["exponential", "linear", "area"] = "exponential") -> Boxenplot:
+        """Select how nested box widths scale across depth levels."""
+        self._owner.boxenplot_width_method(method)
+        return self
+
+    def get_width_method(self) -> Literal["exponential", "linear", "area"]:
+        return self._owner.boxenplot_get_width_method()
+
+    def show_fliers(self, enabled: bool = True) -> Boxenplot:
+        """Show or hide outlier markers outside the outermost letter-value layer."""
+        self._owner.boxenplot_show_fliers(enabled)
+        return self
+
+    def get_show_fliers(self) -> bool:
+        return self._owner.boxenplot_get_show_fliers()
+
+    def get_summary(self) -> LetterValues | None:
+        """Return the caller-supplied LetterValues when constructed in supplied-summary mode."""
+        return self._owner.boxenplot_get_summary()
+
+
 class Violin(
     _SeriesPlacement, _KernelDensity, _NativeScale, _NumericX, _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoricalScale, _SignificanceStyle, _Outline, _RawOverlay,
@@ -6569,6 +6618,122 @@ def boxplot(
     if fliers is not None:
         plot.fliers(fliers)
     elif not show_fliers:
+        plot.show_fliers(False)
+    return plot
+
+
+@overload
+def boxenplot(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    value: _NumericInput | _NumericRectangle,
+    series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
+    numeric_only: Literal[False] = False,
+    native_scale: bool = False,
+    k_depth: Literal["tukey", "full", "proportion", "trustworthy"] | int = "tukey",
+    outlier_prop: float | None = None,
+    trust_alpha: float | None = None,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+@overload
+def boxenplot(
+    *, summary: LetterValues,
+    native_scale: bool = False,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+@overload
+def boxenplot(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    level: Sequence[LetterLevel | tuple[float, float]] | str,
+    lower: _NumericInput, upper: _NumericInput, median: _NumericInput,
+    native_scale: bool = False,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+@overload
+def boxenplot(
+    data: _DataSource | None = None, *, value: _NumericRectangle,
+    by_column_name: Literal[True], series: _CategoryInput | None = None,
+    numeric_only: Literal[False] = False,
+    native_scale: bool = False,
+    k_depth: Literal["tukey", "full", "proportion", "trustworthy"] | int = "tukey",
+    outlier_prop: float | None = None,
+    trust_alpha: float | None = None,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+@overload
+def boxenplot(
+    data: _DataSource, *, by_column_name: Literal[True], numeric_only: Literal[True],
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+    k_depth: Literal["tukey", "full", "proportion", "trustworthy"] | int = "tukey",
+    outlier_prop: float | None = None,
+    trust_alpha: float | None = None,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot: ...
+
+
+def boxenplot(
+    data: _DataSource | None = None, *,
+    category: object = _UNSET,
+    value: object = _UNSET,
+    series: _CategoryInput | None = None, by_column_name: bool = False,
+    numeric_only: bool = False,
+    summary: LetterValues | None = None,
+    level: object = _UNSET,
+    lower: object = _UNSET,
+    upper: object = _UNSET,
+    median: object = _UNSET,
+    native_scale: bool = False,
+    k_depth: object = _UNSET,
+    outlier_prop: float | None = None,
+    trust_alpha: float | None = None,
+    width_method: Literal["exponential", "linear", "area"] = "exponential",
+    show_fliers: bool = True,
+) -> Boxenplot:
+    has_summary_cols = any(col is not _UNSET for col in (level, lower, upper, median))
+    has_sample_depth = k_depth is not _UNSET or outlier_prop is not None or trust_alpha is not None
+    if (summary is not None or has_summary_cols) and (series is not None or by_column_name or numeric_only):
+        raise ValueError("boxenplot summaries do not accept series, by_column_name, or numeric_only; supply series in LetterValues")
+    if summary is not None:
+        if data is not None or category is not _UNSET or value is not _UNSET or has_summary_cols:
+            raise ValueError("boxenplot(summary=...) does not accept raw sample or flat summary column arguments")
+        if has_sample_depth:
+            raise ValueError("boxenplot(summary=...) does not accept sample k_depth, outlier_prop, or trust_alpha")
+        plot = Boxenplot._from_owner(_native._PlotOwner.boxenplot_summary(summary))
+    elif has_summary_cols:
+        if value is not _UNSET:
+            raise ValueError("boxenplot summary columns do not accept value")
+        if has_sample_depth:
+            raise ValueError("boxenplot summary columns do not accept sample k_depth, outlier_prop, or trust_alpha")
+        if any(col is _UNSET for col in (category, level, lower, upper, median)):
+            raise ValueError("boxenplot summary columns require category, level, lower, upper, and median")
+        plot = Boxenplot._from_owner(_native._PlotOwner.boxenplot_summary_data(
+            data, category=category, level=level, lower=lower, upper=upper, median=median,
+        ))
+    else:
+        plot = Boxenplot._from_owner(_native._PlotOwner.boxenplot(
+            data, category=category, value=value, series=series,
+            by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
+        ))
+        if has_sample_depth:
+            depth = "tukey" if k_depth is _UNSET else cast('Literal["tukey", "full", "proportion", "trustworthy"] | int', k_depth)
+            plot.k_depth(depth, outlier_prop=outlier_prop, trust_alpha=trust_alpha)
+    plot.native_scale(native_scale)
+    if width_method != "exponential":
+        plot.width_method(width_method)
+    if not show_fliers:
         plot.show_fliers(False)
     return plot
 

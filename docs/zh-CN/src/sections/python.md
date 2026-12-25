@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[31 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[32 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 

@@ -1476,3 +1476,44 @@ Select a mean point or line with `ElementRole.MEAN`. A series edit applies
 across categories. To edit one box, use its picked `member_key` to select
 that category and series. `outliers(..., source_rows=...)` assigns IDs in
 the outliers’ own row domain. Recipes rebind these IDs with the values.
+
+### Letter values and nested quantiles
+
+For deep-quantile distributions, `boxenplot` is an independent family supporting
+both sampled observations (`k_depth` in `"tukey"`, `"full"`, `"proportion"`,
+`"trustworthy"`, or an explicit positive integer; `width_method` in
+`"exponential"`, `"linear"`, or `"area"`; `show_fliers`) and caller-supplied
+`LetterValues`:
+
+```python
+from lichtung_plot import boxenplot
+from lichtung_plot.plots import LetterLevel, LetterValues
+
+sampled = (
+    boxenplot(category=["A"] * 256, value=list(range(256)))
+    .k_depth("trustworthy", trust_alpha=0.05)
+    .width_method("area")
+)
+
+lv = LetterValues.from_layers(
+    center_keys=["A"],
+    median=[50.0],
+    layer_keys=["A", "A"],
+    levels=[LetterLevel.probabilities(0.25, 0.75), LetterLevel.probabilities(0.125, 0.875)],
+    lower=[25.0, 12.5],
+    upper=[75.0, 87.5],
+).outliers(["A"], [150.0])
+supplied = boxenplot(summary=lv).width_method("linear")
+```
+
+Supplied `LetterValues` retains separate center, nested layer, and optional
+outlier domains under `DataRole.SUMMARY` without running `k_depth` or
+synthesizing missing row identities; crossing layers and conflicting repeated
+medians are rejected.
+
+For a flat table, repeat the median on every layer row of the group. Picking
+the median returns all these rows. To assign center IDs, use `from_layers`
+with separate center rows. Pass outlier IDs to `.outliers(..., source_rows=...)`;
+recipes rebind these IDs with the outlier table. The `area` method divides
+each wing’s probability mass by its displayed height. For example, converting
+periods to frequencies moves the high-period wing to the low-frequency side.

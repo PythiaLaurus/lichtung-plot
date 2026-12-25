@@ -226,6 +226,7 @@ families!(
     StackedBar,
     StackedHorizontalBar,
     Boxplot,
+    Boxenplot,
     Violin,
     Raincloud,
     Regression,

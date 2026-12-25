@@ -7,7 +7,7 @@
 
 `lichtung-plot-ndarray` plots `ndarray` views without first copying them into a
 contiguous array. Use it when your data already live in Rust arrays and you want
-to select strided, reversed or transposed views directly. All 31 plot families
+to select strided, reversed or transposed views directly. All 32 plot families
 offer `new(...)` for direct views and `from_data(view, ...)` for source-column
 bindings. The adapter re-exports the native `Plot`, `Canvas`, policies,
 `kind`, `stats`, `Error` and `Result`; the core renderer does not depend on

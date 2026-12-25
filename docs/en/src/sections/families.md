@@ -9,8 +9,7 @@ lists the available signatures, and options that do not apply to a family are
 rejected rather than silently ignored. Choose a family from the data you have
 and the comparison you want to show, not just from the shape of a mark.
 
-The table below lists all 31 families and links each one to a worked figure and
-source walkthrough in this guide:
+The table lists all 32 families with links to examples and usage notes:
 
 | Constructor | Use and required input | Figure and code walkthrough |
 | --- | --- | --- |
@@ -37,7 +36,8 @@ source walkthrough in this guide:
 | `horizontal_bar` | Horizontal samples or supplied estimates | [Estimate comparisons](#estimate-comparisons) |
 | `stacked_bar` | Vertical stacks with explicit category and series/component labels | [Composition profiles](#composition-profiles) |
 | `stacked_horizontal_bar` | Horizontal stacks with explicit category and series/component labels | [Composition profiles](#composition-profiles) |
-| `boxplot` | Grouped sample quartile summaries | [Distribution diagnostics](#distribution-diagnostics) |
+| `boxplot` | Quartiles and whiskers from samples or supplied summaries | [Distribution diagnostics](#distribution-diagnostics) |
+| `boxenplot` | Nested quantile intervals from samples or supplied letter values | [Letter values](#data) |
 | `violin` | Grouped mirrored, single-sided, or split sample-density or supplied-curve violins with real inner marks | [Distribution diagnostics](#distribution-diagnostics) |
 | `raincloud` | Grouped samples with density, summary and points, or complete supplied geometry | [Beyond the average](#distributions) |
 | `regression` | Numeric relationship with a fitted display regression line | [Calibration](#calibration) |
@@ -96,7 +96,7 @@ afterward. Configure the exact plot before erasing it or placing it in a Canvas.
 used as whole plots in `facet_series`; `facet_map` builds a composite from a
 table grouped by rows. See [facets and Canvas](#composition).
 
-The [Python interface](#python) provides the same 31 families as exact classes
+The [Python interface](#python) provides the same 32 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
 

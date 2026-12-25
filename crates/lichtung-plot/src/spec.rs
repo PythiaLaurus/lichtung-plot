@@ -6,6 +6,7 @@ use crate::NumericValues;
 
 mod bar;
 mod bar_extent;
+mod boxenplot;
 mod boxplot;
 mod categorical;
 mod estimate;
@@ -20,6 +21,8 @@ pub use bar::{
     PercentileInterval, StandardDeviation, StandardError,
 };
 pub use bar_extent::{BarAlign, Baseline, GapUnit, MarkWidth, WidthUnit};
+pub use boxenplot::{BoxenWidthMethod, KDepth, DEFAULT_OUTLIER_PROPORTION, DEFAULT_TRUST_ALPHA};
+pub(crate) use boxenplot::{BoxenplotSpec, MAX_BOXEN_DEPTH};
 pub(crate) use boxplot::BoxplotSpec;
 pub use boxplot::{BoxFliers, BoxMeanStyle, BoxNotch, BoxWhiskers, QuartileMethod};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
@@ -1328,6 +1331,7 @@ define_plot_kinds! {
     StackedBar => "Stacked vertical bar plot using one categorical series.",
     StackedHorizontalBar => "Stacked horizontal bar plot using one categorical series.",
     Boxplot => "Box-and-whisker plot.",
+    Boxenplot => "Deep-quantile letter-value plot (boxenplot).",
     Violin => "Sample or supplied violin profiles with mirrored, single-sided or split bodies.",
     Raincloud => "One-sided KDE clouds with separated summaries and complete observation strips.",
     Regression => "Regression plot (scatter + fit line).",
@@ -1367,6 +1371,7 @@ impl PlotKind {
             Self::StackedBar => "stacked_bar",
             Self::StackedHorizontalBar => "stacked_horizontal_bar",
             Self::Boxplot => "boxplot",
+            Self::Boxenplot => "boxenplot",
             Self::Violin => "violin",
             Self::Raincloud => "raincloud",
             Self::Regression => "regression",
@@ -1388,6 +1393,7 @@ impl PlotKind {
                 | Self::StackedBar
                 | Self::StackedHorizontalBar
                 | Self::Boxplot
+                | Self::Boxenplot
                 | Self::Violin
                 | Self::Raincloud
                 | Self::Waterfall

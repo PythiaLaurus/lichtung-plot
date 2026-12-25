@@ -7,7 +7,7 @@
 
 `lichtung-plot-ndarray` 可以直接绘制 `ndarray` 视图，不必先复制成连续数组。
 如果你的数据已经在 Rust 数组中，并想直接选取隔列、反向或转置的视图，就可以使用
-这个适配器。31 个图族都提供直接视图构造器 `new(...)` 和按源列绑定的
+这个适配器。32 个图族都提供直接视图构造器 `new(...)` 和按源列绑定的
 `from_data(view, ...)`。适配器原样重导出原生 `Plot`、`Canvas`、策略、
 `kind`、`stats`、`Error` 与 `Result`；核心渲染器不依赖 ndarray。
 

@@ -115,7 +115,7 @@ edits separate them without live external child aliases. Plot Clone shares nativ
 values/Theme but may copy text, ticks and layer vectors; no general constant-cost
 configuration-copy claim is made.
 
-There are 31 scientific families, the general 2D `Drawing` family, and
+There are 32 scientific families, the general 2D `Drawing` family, and
 the layout-only `Table` family. Matrix owns a native variable grid. Table,
 Matrix and Marginal are Canvas-admissible but not generic-facetable. The other families
 retain their sealed capabilities and data-dependent restrictions. A Canvas

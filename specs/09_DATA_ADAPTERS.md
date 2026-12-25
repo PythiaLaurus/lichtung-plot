@@ -144,6 +144,7 @@ from lengths or a similar upstream plotting signature.
 | StackedBar | category, value, series | Required positioned-series values and native sums. |
 | StackedHorizontalBar | category, value, series | Same stack semantics and exact native family. |
 | Boxplot | category, value-or-values, or supplied `BoxSummary` | Native samples (configurable quartile methods, IQR/theoretical-fence/percentile whiskers, `auto_range`, asymptotic/seeded-bootstrap notches, independent means, outlier classification), positioned-series expansion, explicit columns modes, and supplied `BoxSummary` (`summary`/`summary_from_data` with optional `means`, `notches`, `fences`, `outliers_from_data`). |
+| Boxenplot | category, value-or-values, or supplied `LetterValues` | Native samples (configurable `k_depth` rules `tukey`/`full`/`count`/`proportion`/`trustworthy`, `width_method` `exponential`/`linear`/`area`, `show_fliers`), positioned-series expansion, explicit columns modes, and supplied `LetterValues` (`summary`, `summary_layers` / `summary_layers_from_data`, and `outliers_from_data`). |
 | Violin | category, value-or-values, or supplied `DensityProfiles` | Sampled KDE or supplied curves; sides (`both`/`left`/`right`/`split`), inner marks, `width`/`area`/`count` normalization, orientation, `Positioned` slots, and independent auxiliary domains. |
 | Raincloud | category, value-or-values | Samples/columns; geometry binds complete flat summary/density/point columns. |
 | Regression | x, y | Existing native OLS and RegressionBand policy. |

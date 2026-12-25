@@ -340,13 +340,6 @@ native `matrix` and `marginal` densities accept `kernel` (`"gaussian"`, `"epanec
 `"triangular"`, `"uniform"`), `bandwidth` (`"scott"`, `"silverman"`, a
 positive absolute width in source units, or `Bandwidth.absolute(h)`) and a
 positive `adjust` factor. Chain `.kernel(...)`, `.bandwidth(...)`,
-
-`boxplot` supports both sampled observations and caller-supplied `BoxSummary`
-summaries without mixing sample and summary-only arguments:
-
-- Sampled: `boxplot(data=None, *, category=..., value=..., series=None, quartile_method="linear" | "plotly_linear" | "inclusive" | "exclusive", whiskers="iqr" | ("iqr", factor) | "theoretical_fences" | ("theoretical_fences", factor) | ("percentiles", lower, upper), auto_range=False, notch=None | "none" | "asymptotic" | "bootstrap", notch_resamples=1000, notch_seed=None, show_means=False, mean_style="point" | "line", show_fliers=True, fliers=None | "all" | "classified" | "none", native_scale=False)`.
-- Supplied `BoxSummary`: `boxplot(summary=BoxSummary(category, q1, median, q3, low, high, *, series=None, facet_row=None, facet_column=None).means(...).notches(lo, hi).fences(lo, hi).outliers(cat, vals, source_rows=...), *, notch=None | "none" | "supplied", show_means=False, mean_style="point" | "line", show_fliers=True, fliers=None | "all" | "classified" | "none", native_scale=False)`, or flat summary columns `boxplot(data=None, *, category=..., q1=..., median=..., q3=..., low=..., high=..., series=None, mean=None, notch_lower=None, notch_upper=None, lower_fence=None, upper_fence=None, ...)`.
-- Cross-mode arguments (such as `mean=` in sample mode, `series=`/`numeric_only=True`/`mean=` with `summary=`, estimated `notch="asymptotic" | "bootstrap"` on supplied summaries, or `show_fliers=False` combined with `fliers="all" | "classified"`) raise `ValueError`. Supplied summaries are exposed under `DataRole.SUMMARY` (`DataValueType.BOX_SUMMARY`).
 `.adjust(...)` and read the declarations with `.get_kernel()`,
 `.get_bandwidth()`, `.get_adjust()`. `DensityResult.kernel` and
 `.bandwidth` and frozen results retain the actual computation; an explicit
@@ -452,6 +445,44 @@ normalized, or interpolated, and reject sample-only options (`kernel`,
 members for `DataRole.X` and `DataRole.DENSITY`, and no `DensityField.CUMULATIVE`.
 Stacking and filling require matching original `x` coordinates across groups
 in each panel.
+
+### Box summaries and letter values
+
+`boxplot(category=..., value=...)` takes observations. Use `quartile_method`
+(`"linear"`, `"plotly_linear"`, `"inclusive"` or `"exclusive"`) and `whiskers`
+(`"iqr"`, `"theoretical_fences"`, either paired with a factor, or
+`("percentiles", low, high)`) to specify how the summary is computed.
+`auto_range=True` extends the whiskers to the sample extremes for zero IQR.
+`notch="asymptotic"` uses the IQR and group size. `notch="bootstrap"` takes
+an explicit `notch_seed` and defaults to 1,000 resamples.
+
+`boxplot(summary=BoxSummary(category, q1, median, q3, low, high, ...))`
+uses the supplied whisker endpoints. Attach `.means(...)`, `.notches(lo, hi)`,
+`.fences(lo, hi)` and `.outliers(category, values, source_rows=...)` to the
+summary as needed. Flat columns use `q1`, `median`, `q3`, `low`, `high`,
+optional `mean`, `notch_lower`/`notch_upper` and `lower_fence`/`upper_fence`.
+Use `notch="supplied"` for supplied bounds. Set `show_means=True` to draw
+`ElementRole.MEAN` as a `"point"` or `"line"` with `mean_style`. Use
+`fliers="all"`, `"classified"` or `"none"`; `show_fliers=False` conflicts
+with an explicit request to draw fliers.
+
+`boxenplot(category=..., value=..., k_depth="tukey")` estimates nested
+quantile layers. Other depths are an integer from 1 to 52, `"full"`,
+`"proportion"` with `outlier_prop` (default 0.007), and `"trustworthy"`
+with `trust_alpha` (default 0.05). `width_method` takes `"exponential"`,
+`"linear"` or `"area"`. `show_fliers=False` hides outliers.
+
+Use `boxenplot(summary=LetterValues.from_layers(center_keys, median,
+layer_keys, levels, lower, upper, ...))` for separate center and layer
+tables. Each level is a probability pair or a `LetterLevel`. For flat
+tables use `boxenplot(category=..., level=..., lower=..., upper=...,
+median=...)`; repeat each group's median on all its rows. Center IDs
+require a separate center table. Both forms support independent outliers
+via `LetterValues.outliers(category, values, source_rows=...)`.
+
+Both plot families expose the supplied input under `DataRole.SUMMARY`
+and the prepared result via `.stat_result()`. Put series and facet keys on
+the summary itself. Recipes rebind outlier IDs with their own observations.
 
 ### Empirical cumulative distributions
 

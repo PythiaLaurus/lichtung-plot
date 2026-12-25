@@ -594,6 +594,212 @@ impl<'source> PlotAdapter<'source, kind::Boxplot> {
     }
 }
 
+/// Level input accepted by [`PlotAdapter::summary_layers_from_data`]:
+/// either explicit [`crate::plots::LetterLevel`] values or a Polars column name
+/// containing 2-element probability lists (`List(Float64)` / `Array(Float64, 2)`).
+pub trait LetterLevelInput {
+    /// Resolve paired quantile levels against `layers`.
+    fn bind_levels(
+        self,
+        layers: &DataFrame,
+    ) -> std::result::Result<Vec<crate::plots::LetterLevel>, AdapterError>;
+}
+
+impl LetterLevelInput for Vec<crate::plots::LetterLevel> {
+    fn bind_levels(
+        self,
+        _layers: &DataFrame,
+    ) -> std::result::Result<Vec<crate::plots::LetterLevel>, AdapterError> {
+        Ok(self)
+    }
+}
+
+impl LetterLevelInput for &[crate::plots::LetterLevel] {
+    fn bind_levels(
+        self,
+        _layers: &DataFrame,
+    ) -> std::result::Result<Vec<crate::plots::LetterLevel>, AdapterError> {
+        Ok(self.to_vec())
+    }
+}
+
+impl LetterLevelInput for &str {
+    fn bind_levels(
+        self,
+        layers: &DataFrame,
+    ) -> std::result::Result<Vec<crate::plots::LetterLevel>, AdapterError> {
+        let col = layers.column(self).map_err(|e| {
+            AdapterError::from(crate::Error::Data(
+                format!("boxenplot summary: missing level column {self:?}: {e}").into(),
+            ))
+        })?;
+        let series = col.as_materialized_series();
+        let mut out = Vec::with_capacity(series.len());
+        match series.dtype() {
+            polars_core::prelude::DataType::List(_) => {
+                let ca = series.list().map_err(|e| {
+                    AdapterError::from(crate::Error::Data(
+                        format!("boxenplot summary: invalid list level column {self:?}: {e}")
+                            .into(),
+                    ))
+                })?;
+                for idx in 0..ca.len() {
+                    let sub = ca.get_as_series(idx).ok_or_else(|| {
+                        AdapterError::from(crate::Error::Data(
+                            format!("boxenplot summary: null level at row {idx}").into(),
+                        ))
+                    })?;
+                    let f = sub
+                        .cast(&polars_core::prelude::DataType::Float64)
+                        .map_err(|e| {
+                            AdapterError::from(crate::Error::Data(
+                                format!("boxenplot summary: non-numeric level at row {idx}: {e}")
+                                    .into(),
+                            ))
+                        })?;
+                    let fca = f.f64().map_err(|e| {
+                        AdapterError::from(crate::Error::Data(
+                            format!("boxenplot summary: non-float level at row {idx}: {e}").into(),
+                        ))
+                    })?;
+                    if fca.len() != 2 {
+                        return Err(AdapterError::from(crate::Error::Data(
+                            format!(
+                                "boxenplot summary: level at row {idx} must contain 2 probabilities, got {}",
+                                fca.len()
+                            )
+                            .into(),
+                        )));
+                    }
+                    let lo = fca.get(0).ok_or_else(|| {
+                        AdapterError::from(crate::Error::Data(
+                            format!("boxenplot summary: missing lower probability at row {idx}")
+                                .into(),
+                        ))
+                    })?;
+                    let hi = fca.get(1).ok_or_else(|| {
+                        AdapterError::from(crate::Error::Data(
+                            format!("boxenplot summary: missing upper probability at row {idx}")
+                                .into(),
+                        ))
+                    })?;
+                    out.push(crate::plots::LetterLevel::probabilities(lo, hi)?);
+                }
+            }
+            other => {
+                return Err(AdapterError::from(crate::Error::Data(
+                    format!(
+                        "boxenplot summary: level column {self:?} must be List of 2 probabilities (got {other:?}), or pass Vec<LetterLevel>"
+                    )
+                    .into(),
+                )));
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl<'source> PlotAdapter<'source, kind::Boxenplot> {
+    /// Construct a boxenplot from caller-supplied or reused [`crate::plots::LetterValues`].
+    #[must_use]
+    pub fn summary(summary: crate::plots::LetterValues) -> Self {
+        Self::bound(Plot::boxenplot_summary(summary), None, None, None)
+    }
+
+    /// Construct a boxenplot from independent center and layer Polars DataFrames.
+    #[allow(clippy::too_many_arguments)]
+    pub fn summary_layers_from_data(
+        centers: &'source DataFrame,
+        center_category: impl AxisInput,
+        median: impl NumericInput,
+        layers: &DataFrame,
+        layer_category: impl AxisInput,
+        levels: impl LetterLevelInput,
+        lower: impl NumericInput,
+        upper: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let c_capture = Capture::new(Some(centers));
+        let c_cat = c_capture.bind(center_category, 1, |input, s| {
+            input.bind_axis(s, "category")
+        })?;
+        let med = c_capture.bind(median, 1, |input, s| input.bind_numeric(s, "median"))?;
+        let center_keys = violin_group_keys(c_cat, None)?;
+
+        let l_capture = Capture::new(Some(layers));
+        let l_cat = l_capture.bind(layer_category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let lo = l_capture.bind(lower, 1, |input, s| input.bind_numeric(s, "lower"))?;
+        let hi = l_capture.bind(upper, 1, |input, s| input.bind_numeric(s, "upper"))?;
+        let layer_keys = violin_group_keys(l_cat, None)?;
+        let bound_levels = levels.bind_levels(layers)?;
+
+        let summary = crate::plots::LetterValues::from_layers(
+            center_keys,
+            med,
+            layer_keys,
+            bound_levels,
+            lo,
+            hi,
+        )?;
+        Ok(Self::bound(
+            Plot::boxenplot_summary(summary),
+            Some(centers),
+            None,
+            c_capture.reference(),
+        ))
+    }
+
+    /// Attach or replace independent outlier observations from an auxiliary DataFrame.
+    pub fn outliers_from_data(
+        mut self,
+        source: &DataFrame,
+        category: impl AxisInput,
+        value: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
+        let keys = violin_group_keys(cat, None)?;
+        let updated = self
+            .plot
+            .get_summary()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "boxenplot: outliers_from_data requires a supplied-summary boxenplot".into(),
+                )
+            })?
+            .outliers(keys, val)?;
+        self.plot = self.plot.with_summary(updated)?;
+        Ok(self)
+    }
+
+    /// Attach or replace independent outlier observations (with series) from an auxiliary DataFrame.
+    pub fn outliers_with_series_from_data(
+        mut self,
+        source: &DataFrame,
+        category: impl AxisInput,
+        series: impl CategoryInput,
+        value: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(source));
+        let cat = capture.bind(category, 1, |input, s| input.bind_axis(s, "category"))?;
+        let ser = capture.bind(series, 1, |input, s| input.bind_category(s, "series"))?;
+        let val = capture.bind(value, 1, |input, s| input.bind_numeric(s, "value"))?;
+        let keys = violin_group_keys(cat, Some(ser))?;
+        let updated = self
+            .plot
+            .get_summary()
+            .ok_or_else(|| {
+                crate::Error::Data(
+                    "boxenplot: outliers_with_series_from_data requires a supplied-summary boxenplot"
+                        .into(),
+                )
+            })?
+            .outliers(keys, val)?;
+        self.plot = self.plot.with_summary(updated)?;
+        Ok(self)
+    }
+}
+
 impl<'source> PlotAdapter<'source, kind::Violin> {
     /// Construct a violin plot from caller-supplied or reused [`crate::plots::DensityProfiles`].
     #[must_use]

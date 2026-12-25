@@ -9139,6 +9139,92 @@ class RenderWithResults:
     def results(self) -> tuple[ScientificResultEntry, ...]: ...
 
 @final
+class LetterLevel:
+    def __new__(cls, lower: float, upper: float, *, key: object = None) -> LetterLevel: ...
+    @staticmethod
+    def probabilities(lower: float, upper: float) -> LetterLevel: ...
+    @staticmethod
+    def keyed(key: object, lower: float, upper: float) -> LetterLevel: ...
+    @property
+    def key(self) -> object: ...
+    @property
+    def lower_probability(self) -> float: ...
+    @property
+    def upper_probability(self) -> float: ...
+
+@final
+class LetterValueCenters:
+    @property
+    def groups(self) -> GroupKeys: ...
+    @property
+    def median(self) -> NumericValues: ...
+    def __len__(self) -> int: ...
+
+@final
+class LetterValueLayers:
+    @property
+    def groups(self) -> GroupKeys: ...
+    @property
+    def levels(self) -> list[LetterLevel]: ...
+    @property
+    def lower(self) -> NumericValues: ...
+    @property
+    def upper(self) -> NumericValues: ...
+    def __len__(self) -> int: ...
+
+@final
+class LetterValues:
+    def __new__(
+        cls,
+        category: object,
+        level: object,
+        lower: object,
+        upper: object,
+        median: object,
+    ) -> LetterValues: ...
+    @staticmethod
+    def new(
+        category: object,
+        level: object,
+        lower: object,
+        upper: object,
+        median: object,
+    ) -> LetterValues: ...
+    @staticmethod
+    def from_layers(
+        center_keys: object,
+        median: object,
+        layer_keys: object,
+        levels: object,
+        lower: object,
+        upper: object,
+        *,
+        center_series: object = None,
+        center_facet_row: object = None,
+        center_facet_column: object = None,
+        layer_series: object = None,
+        layer_facet_row: object = None,
+        layer_facet_column: object = None,
+    ) -> LetterValues: ...
+    def outliers(
+        self,
+        category: object,
+        value: object,
+        *,
+        series: object = None,
+        facet_row: object = None,
+        facet_column: object = None,
+        source_rows: object = None,
+    ) -> LetterValues: ...
+    def get_centers(self) -> LetterValueCenters: ...
+    def get_layers(self) -> LetterValueLayers: ...
+    def get_outliers(self) -> GroupedObservations | None: ...
+    def domains(self) -> tuple[DataDomainInfo, ...]: ...
+    def members(
+        self, at: object, *, domain: DataDomainRef | None = None
+    ) -> SourceMembers | None: ...
+
+@final
 class BoxSummary:
     def __new__(
         cls,
@@ -13753,6 +13839,31 @@ class _PlotOwner:
     def boxplot_fliers(self, fliers: str) -> None: ...
     def get_boxplot_fliers(self) -> Literal["all", "classified", "none"]: ...
     def boxplot_get_summary(self) -> BoxSummary | None: ...
+    @staticmethod
+    def boxenplot(
+        data: object = None, *, category: object, value: object,
+        series: object = None, by_column_name: bool = False,
+        numeric_only: bool = False, unset: object,
+    ) -> _PlotOwner: ...
+    @staticmethod
+    def boxenplot_summary(summary: LetterValues) -> _PlotOwner: ...
+    @staticmethod
+    def boxenplot_summary_data(
+        data: object = None, *, category: object, level: object,
+        lower: object, upper: object, median: object,
+    ) -> _PlotOwner: ...
+    def boxenplot_k_depth(
+        self, k_depth: object, *, outlier_prop: float | None = None,
+        trust_alpha: float | None = None,
+    ) -> None: ...
+    def boxenplot_get_k_depth(
+        self,
+    ) -> Literal["tukey", "full"] | int | tuple[Literal["proportion", "trustworthy"], float]: ...
+    def boxenplot_width_method(self, method: str) -> None: ...
+    def boxenplot_get_width_method(self) -> Literal["exponential", "linear", "area"]: ...
+    def boxenplot_show_fliers(self, enabled: bool) -> None: ...
+    def boxenplot_get_show_fliers(self) -> bool: ...
+    def boxenplot_get_summary(self) -> LetterValues | None: ...
     @staticmethod
     def violin(
         data: object = None, *, category: object, value: object,

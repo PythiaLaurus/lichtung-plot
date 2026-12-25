@@ -13,6 +13,7 @@ use crate::{plots::PlotKind, Error};
 #[derive(Debug)]
 pub(crate) enum PreparedDistribution {
     Boxplot(crate::plots::boxplot::PreparedBoxplot),
+    Boxenplot(crate::plots::boxenplot::PreparedBoxenplot),
     Violin(crate::plots::violin::PreparedViolin),
     Supplied(crate::plots::violin::precomputed::PreparedRaincloud),
 }
@@ -21,6 +22,7 @@ impl PreparedDistribution {
     pub(crate) fn positioned_groups(&self) -> Option<&[String]> {
         match self {
             Self::Boxplot(marks) => Some(&marks.sample.group_levels),
+            Self::Boxenplot(marks) => Some(&marks.sample.group_levels),
             Self::Violin(marks) => Some(&marks.sample.group_levels),
             Self::Supplied(_) => None,
         }
@@ -33,6 +35,7 @@ impl PreparedDistribution {
     )> {
         match self {
             Self::Boxplot(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
+            Self::Boxenplot(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
             Self::Violin(marks) => Some((&marks.sample.groups, &marks.sample.group_levels)),
             Self::Supplied(_) => None,
         }
@@ -96,6 +99,25 @@ impl PreparedDistribution {
                     sample.group_levels.len(),
                 ))
             }
+            Self::Boxenplot(marks) => {
+                let sample = &marks.sample;
+                let group = sample
+                    .groups
+                    .iter()
+                    .find(|group| {
+                        group.label == category && group.group_label.as_deref() == Some(series)
+                    })
+                    .ok_or_else(|| {
+                        Error::Data(
+                            "annotation category-series pair is absent from the actual distribution"
+                                .into(),
+                        )
+                    })?;
+                Ok(crate::plots::distribution_sample::center(
+                    group,
+                    sample.group_levels.len(),
+                ))
+            }
             Self::Violin(marks) => {
                 let sample = &marks.sample;
                 let group = sample
@@ -128,6 +150,7 @@ impl PreparedDistribution {
     ) -> crate::Result<()> {
         match self {
             Self::Boxplot(marks) => marks.alpha_guide(chart, theme, guide),
+            Self::Boxenplot(marks) => marks.alpha_guide(chart, theme, guide),
             Self::Violin(marks) => marks.alpha_guide(chart, theme, guide),
             Self::Supplied(marks) => marks.alpha_guide(chart, theme, guide),
         }
@@ -196,6 +219,7 @@ impl PreparedDistribution {
     pub(crate) fn primary_mark_count(&self) -> u128 {
         match self {
             Self::Boxplot(prepared) => prepared.sample.groups.len() as u128,
+            Self::Boxenplot(prepared) => prepared.sample.groups.len() as u128,
             Self::Violin(prepared) => prepared.sample.groups.len() as u128,
             Self::Supplied(prepared) => prepared.primary_mark_count(),
         }
@@ -230,6 +254,7 @@ impl PreparedDistribution {
     ) -> Result<Vec<GuideSourceKey>, Error> {
         let (sample, boxplot) = match self {
             Self::Boxplot(prepared) => (&prepared.sample, true),
+            Self::Boxenplot(prepared) => (&prepared.sample, true),
             Self::Violin(prepared) => (&prepared.sample, false),
             Self::Supplied(_) => {
                 return crate::plots::violin::precomputed::guide_entries(
@@ -239,17 +264,17 @@ impl PreparedDistribution {
         };
         let mut entries = Vec::new();
         crate::data::source::reserve_source(&mut entries, binding.local_len())?;
-        if let Self::Boxplot(prepared) = self {
-            if !prepared.series_keys.is_empty()
-                && prepared.series_keys.len() == prepared.sample.group_levels.len()
-            {
+        if let Some((series_keys, group_levels)) = match self {
+            Self::Boxplot(prepared) => Some((&prepared.series_keys, &prepared.sample.group_levels)),
+            Self::Boxenplot(prepared) => {
+                Some((&prepared.series_keys, &prepared.sample.group_levels))
+            }
+            _ => None,
+        } {
+            if !series_keys.is_empty() && series_keys.len() == group_levels.len() {
                 let field_name = chart.hue_dimension_key().unwrap_or("series");
                 let field = crate::data::category::RawField::new(field_name)?;
-                for (key, label) in prepared
-                    .series_keys
-                    .iter()
-                    .zip(&prepared.sample.group_levels)
-                {
+                for (key, label) in series_keys.iter().zip(group_levels) {
                     let color = if colors.index_of_key(key).is_some() {
                         colors.color_key(key)?
                     } else {
@@ -363,6 +388,7 @@ impl PreparedDistribution {
     ) -> impl Iterator<Item = &'a str> {
         hues.filter(|hue| match self {
             Self::Boxplot(prepared) => prepared.sample.observes_hue(hue),
+            Self::Boxenplot(prepared) => prepared.sample.observes_hue(hue),
             Self::Violin(prepared) => prepared.sample.observes_hue(hue),
             Self::Supplied(_) => true,
         })
@@ -377,6 +403,11 @@ impl PreparedDistribution {
             PlotKind::Boxplot => {
                 let (marks, categories, hues) = crate::plots::boxplot::prepare(chart, data, facet)?;
                 Ok((Self::Boxplot(marks), categories, hues))
+            }
+            PlotKind::Boxenplot => {
+                let (marks, categories, hues) =
+                    crate::plots::boxenplot::prepare(chart, data, facet)?;
+                Ok((Self::Boxenplot(marks), categories, hues))
             }
             PlotKind::Raincloud if chart.raincloud_geometry_input().is_some() => {
                 let (marks, categories, hues) = crate::plots::violin::precomputed::prepare(chart)?;
@@ -406,6 +437,7 @@ impl PreparedDistribution {
     pub(crate) const fn range(&self) -> (f64, f64) {
         match self {
             Self::Boxplot(marks) => marks.range,
+            Self::Boxenplot(marks) => marks.range,
             Self::Violin(marks) => marks.support_range,
             Self::Supplied(marks) => marks.range,
         }

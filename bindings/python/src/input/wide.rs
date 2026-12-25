@@ -10,8 +10,8 @@ use super::array::Role;
 use super::binding::{self, Y};
 use super::columns::{self, Scalar};
 use super::families::{
-    self, BoxplotArgs, BoxplotSummaryArgs, HeatmapArgs, LineArgs, MatrixArgs, RaincloudArgs,
-    ViolinArgs, ViolinCurvesArgs,
+    self, BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs, BoxplotSummaryArgs, HeatmapArgs,
+    LineArgs, MatrixArgs, RaincloudArgs, ViolinArgs, ViolinCurvesArgs,
 };
 use super::{Config, InputRoots, Origin, Prepared};
 
@@ -128,6 +128,14 @@ wide_config!(
 wide_config!(
     boxplot_config,
     Boxplot,
+    AxisValues,
+    columns,
+    columns_from_data,
+    "value"
+);
+wide_config!(
+    boxenplot_config,
+    Boxenplot,
     AxisValues,
     columns,
     columns_from_data,
@@ -413,6 +421,13 @@ fn distribution_samples<K: kind::Series>(
 }
 
 distribution!(boxplot, BoxplotArgs, Boxplot, boxplot_config, Plot::boxplot);
+distribution!(
+    boxenplot,
+    BoxenplotArgs,
+    Boxenplot,
+    boxenplot_config,
+    Plot::boxenplot
+);
 distribution!(violin, ViolinArgs, Violin, violin_config, Plot::violin);
 
 #[expect(
@@ -537,6 +552,62 @@ pub(crate) fn boxplot_summary_data(
     }
     let config = Config {
         native: Plot::boxplot_summary(summary),
+        origin: Origin::Core,
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(families::finish(config, roots, aliases))
+}
+
+pub(crate) fn boxenplot_summary_data(
+    data: Option<&Bound<'_, PyAny>>,
+    args: BoxenplotSummaryArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Boxenplot>> {
+    let (source, mut roots) = families::context(data)?;
+    let mut aliases = Vec::new();
+    let cat = columns::profile_axis_scoped(
+        source.as_ref(),
+        args.category,
+        "category",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let lower = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.lower,
+        "lower",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let upper = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.upper,
+        "upper",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let median = columns::profile_numeric_scoped(
+        source.as_ref(),
+        args.median,
+        "median",
+        &mut roots,
+        &mut aliases,
+    )?;
+    let level_obj = if let Some(table) = data {
+        if let Ok(col_name) = args.level.extract::<String>() {
+            table.get_item(col_name)?
+        } else {
+            args.level.clone()
+        }
+    } else {
+        args.level.clone()
+    };
+    let levels = crate::values::results::py_extract_letter_levels(&level_obj)?;
+    let summary = lichtung_plot::plots::LetterValues::new(cat, levels, lower, upper, median)
+        .map_err(crate::native_error)?;
+    let config = Config {
+        native: Plot::boxenplot_summary(summary),
         origin: Origin::Core,
     };
     if let Some(source) = &source {

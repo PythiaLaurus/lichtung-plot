@@ -265,6 +265,18 @@ pub(crate) fn collect_family_results(
             push_result(results, layer.clone(), None, ScientificResult::Box(value))?;
         }
         PreparedFamily::Distribution {
+            marks: crate::plots::categorical_distribution::PreparedDistribution::Boxenplot(marks),
+            ..
+        } => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::LetterValues(value),
+            )?;
+        }
+        PreparedFamily::Distribution {
             marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
             ..
         } if registered.source.kind() == crate::plots::PlotKind::Violin => {

@@ -1749,6 +1749,7 @@ impl<'a> RoleInventory<'a> {
             PlotInput::Boxplot {
                 category, value, ..
             }
+            | PlotInput::Boxenplot { category, value }
             | PlotInput::Violin {
                 category, value, ..
             } => {
@@ -1757,6 +1758,9 @@ impl<'a> RoleInventory<'a> {
             }
             PlotInput::BoxplotSummary { summary, .. } => {
                 self.box_summary(summary);
+            }
+            PlotInput::BoxenplotSummary { summary, .. } => {
+                self.letter_values(summary);
             }
             PlotInput::ViolinCurves { profiles, category } => {
                 self.axis(Role::Category, category.values());
@@ -2223,6 +2227,81 @@ impl<'a> RoleInventory<'a> {
         );
     }
 
+    fn letter_values(&mut self, summary: &crate::plots::LetterValues) {
+        let centers = summary.get_centers();
+        let layers = summary.get_layers();
+
+        let mut center_cols = centers.groups().components().unwrap_or_default();
+        center_cols.push(DataComponentInfo::numeric(
+            vec!["get_centers".into(), "median".into()],
+            centers.median(),
+        ));
+        let mut center_domain = self
+            .domain(DomainSlot::LetterValueCenters, centers.len(), center_cols)
+            .with_source_rows(
+                self.description
+                    .and_then(crate::builder::PlotDescription::source_row_map),
+            );
+        if let Ok(keys) = centers.groups().member_keys() {
+            center_domain = center_domain.with_keys(&keys);
+        }
+
+        let mut layer_cols = layers.groups().components().unwrap_or_default();
+        layer_cols.push(DataComponentInfo::numeric(
+            vec!["get_layers".into(), "lower".into()],
+            layers.lower(),
+        ));
+        layer_cols.push(DataComponentInfo::numeric(
+            vec!["get_layers".into(), "upper".into()],
+            layers.upper(),
+        ));
+        if let Some(flat_median) = summary.flat_median() {
+            layer_cols.push(DataComponentInfo::numeric(
+                vec!["median".into()],
+                flat_median,
+            ));
+        }
+        let mut layer_domain = self.domain(DomainSlot::LetterValueLayers, layers.len(), layer_cols);
+        let layer_keys: Vec<crate::data::RawKey> = layers
+            .groups()
+            .keys()
+            .iter()
+            .zip(layers.levels().iter())
+            .map(|(gk, lv)| {
+                let mut parts = gk.keys().to_vec();
+                parts.push(lv.key().clone());
+                crate::data::RawKey::Tuple(parts)
+            })
+            .collect();
+        if let Ok(key_values) = crate::data::RawKeyValues::new("layer", layer_keys) {
+            layer_domain = layer_domain.with_keys(&key_values);
+        }
+
+        let mut domains = vec![center_domain, layer_domain];
+        if let Some(outliers) = summary.get_outliers() {
+            let mut out_cols = outliers.groups().components().unwrap_or_default();
+            out_cols.push(DataComponentInfo::numeric(
+                vec!["get_outliers".into(), "values".into()],
+                outliers.values(),
+            ));
+            let out_domain = self
+                .domain(
+                    DomainSlot::LetterValueOutliers,
+                    outliers.values().len(),
+                    out_cols,
+                )
+                .with_source_rows(outliers.source_rows());
+            domains.push(out_domain);
+        }
+        self.push(
+            Role::Summary,
+            DataPayload::LetterValues(summary.clone()),
+            None,
+            None,
+            domains,
+        );
+    }
+
     fn cells(&mut self, role: Role, cells: &crate::CellValues) {
         let len = cells.keys().len();
         let domain = self
@@ -2266,6 +2345,9 @@ impl<'a> RoleInventory<'a> {
                 length = geometry.point_y().len();
             } else if let Some(summary) = description.boxplot_summary_input() {
                 domain_slot = DomainSlot::BoxSummaryOutliers;
+                length = summary.get_outliers().map_or(0, |o| o.values().len());
+            } else if let Some(summary) = description.boxenplot_summary_input() {
+                domain_slot = DomainSlot::LetterValueOutliers;
                 length = summary.get_outliers().map_or(0, |o| o.values().len());
             } else {
                 domain_slot = DomainSlot::Observations;

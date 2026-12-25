@@ -251,6 +251,54 @@ fn install_distribution_colors_and_axes(
         } else {
             categorical.set_local_hues(domains)?;
         }
+    } else if let crate::plots::categorical_distribution::PreparedDistribution::Boxenplot(boxen) =
+        marks
+    {
+        if !boxen.series_keys.is_empty() && boxen.series_keys.len() == domains.len() {
+            let field_name = source.hue_dimension_key().unwrap_or("series");
+            let field = crate::data::category::RawField::new(field_name)?;
+            let ordered = boxen
+                .series_keys
+                .iter()
+                .zip(&domains)
+                .map(|(key, label)| {
+                    Ok(crate::data::category::CategoryKey::from_raw(
+                        field.clone(),
+                        crate::data::category::RawCategory::from_key(
+                            crate::data::category::shared_text(label)?,
+                            key.clone(),
+                        ),
+                    ))
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            categorical.set_local_keys(ordered)?;
+        } else if boxen.supplied.is_some()
+            && !boxen.category_keys.is_empty()
+            && boxen.category_keys.len() == categories.len()
+        {
+            let field_name = source
+                .boxenplot_summary_input()
+                .and_then(|s| s.get_centers().groups().columns().first())
+                .map_or("category", crate::data::AxisValues::name);
+            let field = crate::data::category::RawField::new(field_name)?;
+            let ordered = boxen
+                .category_keys
+                .iter()
+                .zip(&categories)
+                .map(|(key, label)| {
+                    Ok(crate::data::category::CategoryKey::from_raw(
+                        field.clone(),
+                        crate::data::category::RawCategory::from_key(
+                            crate::data::category::shared_text(label)?,
+                            key.clone(),
+                        ),
+                    ))
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            categorical.set_local_keys(ordered)?;
+        } else {
+            categorical.set_local_hues(domains)?;
+        }
     } else if let crate::plots::categorical_distribution::PreparedDistribution::Violin(violin) =
         marks
     {
@@ -329,6 +377,11 @@ fn install_distribution_colors_and_axes(
                 && boxplot.category_keys.len() == categories.len() =>
         {
             Some(boxplot.category_keys.as_slice())
+        }
+        crate::plots::categorical_distribution::PreparedDistribution::Boxenplot(boxen)
+            if !boxen.category_keys.is_empty() && boxen.category_keys.len() == categories.len() =>
+        {
+            Some(boxen.category_keys.as_slice())
         }
         _ => None,
     };
@@ -674,7 +727,7 @@ pub(crate) fn prepare_plot_registration(
             )?);
             Ok(PreparedFamily::Interaction(marks))
         }
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud => {
             let (marks, categories, domains) =
                 crate::plots::categorical_distribution::PreparedDistribution::new(
                     source, data, None,
@@ -967,6 +1020,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::StackedBar
             | PlotKind::StackedHorizontalBar
             | PlotKind::Boxplot
+            | PlotKind::Boxenplot
             | PlotKind::Violin
             | PlotKind::Raincloud
             | PlotKind::Interaction
@@ -1247,6 +1301,7 @@ pub(crate) fn prepare_registered(
                         | PlotKind::HorizontalBar
                         | PlotKind::StackedHorizontalBar
                         | PlotKind::Boxplot
+                        | PlotKind::Boxenplot
                         | PlotKind::Violin
                         | PlotKind::Raincloud
                 )
@@ -1295,6 +1350,7 @@ pub(crate) fn prepare_registered(
                         | PlotKind::StackedBar
                         | PlotKind::StackedHorizontalBar
                         | PlotKind::Boxplot
+                        | PlotKind::Boxenplot
                         | PlotKind::Violin
                         | PlotKind::Raincloud
                 )
@@ -1517,7 +1573,10 @@ pub(crate) fn prepare_registered(
                     )?);
                     PreparedFamily::Interaction(marks)
                 }
-                PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+                PlotKind::Boxplot
+                | PlotKind::Boxenplot
+                | PlotKind::Violin
+                | PlotKind::Raincloud => {
                     let (marks, categories, domains) =
                         crate::plots::categorical_distribution::PreparedDistribution::new(
                             source,
@@ -2060,7 +2119,7 @@ fn prepare(
                 [slots, values]
             }
         }
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+        PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud => {
             let marks = marks!(reference, PreparedFamily::Distribution { marks, .. } => marks, "categorical distribution axes require retained semantics");
             let horizontal = chart.kind() == PlotKind::Violin
                 && chart.violin_orientation() == crate::coordinates::Orientation::Horizontal;

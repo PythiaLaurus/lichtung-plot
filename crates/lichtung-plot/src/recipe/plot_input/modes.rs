@@ -589,7 +589,7 @@ pub(super) const BOXPLOT_SUMMARY_GROUPS: &[Field] = &[
     numeric("lower_fence", false),
     numeric("upper_fence", false),
 ];
-pub(super) const BOXPLOT_OUTLIERS: &[Field] = &[
+pub(super) const BOX_OUTLIERS: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
     POSITION_CF,
@@ -606,9 +606,70 @@ pub(super) const BOXPLOT_SUMMARY: &[Field] = &[
     })
     .example(Example::Group(BOXPLOT_SUMMARY_GROUPS)),
     custom("outliers", false, |ctx| {
-        super::position::schema(grammar::group(ctx, BOXPLOT_OUTLIERS))
+        super::position::schema(grammar::group(ctx, BOX_OUTLIERS))
     })
-    .example(Example::Group(BOXPLOT_OUTLIERS)),
+    .example(Example::Group(BOX_OUTLIERS)),
+];
+
+pub(super) const BOXENPLOT_SUMMARY_CENTERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("median", true),
+];
+pub(super) const BOXENPLOT_SUMMARY_LAYERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    category("level_key", false),
+    numeric("lower_probability", true),
+    numeric("upper_probability", true),
+    numeric("lower", true),
+    numeric("upper", true),
+];
+pub(super) const BOXENPLOT_SUMMARY: &[Field] = &[
+    custom("centers", true, |ctx| {
+        super::position::schema(grammar::group(ctx, BOXENPLOT_SUMMARY_CENTERS))
+    })
+    .example(Example::Group(BOXENPLOT_SUMMARY_CENTERS)),
+    custom("layers", true, |ctx| {
+        super::position::schema(grammar::group(ctx, BOXENPLOT_SUMMARY_LAYERS))
+    })
+    .example(Example::Group(BOXENPLOT_SUMMARY_LAYERS)),
+    custom("outliers", false, |ctx| {
+        super::position::schema(grammar::group(ctx, BOX_OUTLIERS))
+    })
+    .example(Example::Group(BOX_OUTLIERS)),
+];
+pub(super) const BOXENPLOT_FLAT_LAYERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("level_key", false),
+    numeric("lower_probability", true),
+    numeric("upper_probability", true),
+    numeric("lower", true),
+    numeric("upper", true),
+    numeric("median", true),
+];
+pub(super) const BOXENPLOT_FLAT: &[Field] = &[
+    custom("layers", true, |ctx| {
+        super::position::schema(grammar::group(ctx, BOXENPLOT_FLAT_LAYERS))
+    })
+    .example(Example::Group(BOXENPLOT_FLAT_LAYERS)),
+    custom("outliers", false, |ctx| {
+        super::position::schema(grammar::group(ctx, BOX_OUTLIERS))
+    })
+    .example(Example::Group(BOX_OUTLIERS)),
 ];
 
 pub(super) const VIOLIN_CURVE_SUMMARIES: &[Field] = &[
@@ -766,6 +827,10 @@ pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
 
 pub(super) const DENSITY_CURVE: &[Field] = &[numeric("x", true), numeric("density", true)];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive PlotKind recipe input mode table"
+)]
 pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     use PlotKind as K;
     match kind {
@@ -790,6 +855,21 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             Mode {
                 name: "summary",
                 fields: BOXPLOT_SUMMARY,
+                grouped: false,
+            },
+            group("wide", WIDE_DISTRIBUTION),
+            group("columns", COLUMNS),
+        ],
+        K::Boxenplot => vec![
+            group("samples", DISTRIBUTION),
+            Mode {
+                name: "summary",
+                fields: BOXENPLOT_SUMMARY,
+                grouped: false,
+            },
+            Mode {
+                name: "flat",
+                fields: BOXENPLOT_FLAT,
                 grouped: false,
             },
             group("wide", WIDE_DISTRIBUTION),

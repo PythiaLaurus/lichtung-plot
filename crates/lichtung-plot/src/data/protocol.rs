@@ -71,6 +71,9 @@ pub(crate) enum DomainSlot {
     IntervalRecords,
     BoxSummary,
     BoxSummaryOutliers,
+    LetterValueCenters,
+    LetterValueLayers,
+    LetterValueOutliers,
     Cells(DataRole),
     Alpha(DataRole),
     Variable(DataRole, usize),
@@ -1315,6 +1318,14 @@ impl DataValue {
         match self.value() {
             DataPayload::BoxSummary(summary) => Ok(summary),
             _ => Err(self.incompatible(DataValueType::BoxSummary)),
+        }
+    }
+
+    /// Read a caller-supplied [`crate::plots::LetterValues`] payload.
+    pub fn letter_values(&self) -> Result<&crate::plots::LetterValues> {
+        match self.value() {
+            DataPayload::LetterValues(summary) => Ok(summary),
+            _ => Err(self.incompatible(DataValueType::LetterValues)),
         }
     }
 
