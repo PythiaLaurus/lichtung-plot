@@ -6430,20 +6430,9 @@ owner_api! {
                 .map(|item| values::color_scales::extract_color_any(&item?))
                 .collect::<PyResult<_>>()?;
             let channel = core::scales::ColorChannel::literal(parsed);
-            return Self::update_callback(slf, move |native| match native {
-                NativePlot::Scatter(config) => Ok((
-                    CallbackSlot::PointColor,
-                    Vec::new(),
-                    NativePlot::Scatter(config.clone().map_native(|plot| plot.point_color(channel))),
-                )),
-                NativePlot::Strip(config) => Ok((
-                    CallbackSlot::PointColor,
-                    Vec::new(),
-                    NativePlot::Strip(config.clone().map_native(|plot| plot.point_color(channel))),
-                )),
-                _ => Err(PyTypeError::new_err(
-                    "point_color is only supported on Scatter or Strip",
-                )),
+            return Self::update_callback(slf, move |native| {
+                let edited = map_kinds!(native.clone(), [Scatter, Strip], plot => plot.point_color(channel))?;
+                Ok((CallbackSlot::PointColor, Vec::new(), edited))
             });
         }
         Self::prepare_input_with_callback(slf, CallbackSlot::PointColor, |native, roots| {
