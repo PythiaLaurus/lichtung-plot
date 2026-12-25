@@ -1936,6 +1936,7 @@ pub(crate) struct SharedPayload {
     pub(crate) waterfall_labels: Option<WaterfallLabels>,
     pub(crate) waterfall_display: crate::spec::WaterfallDisplayOptions,
     pub(crate) waterfall_invalid_base_column: bool,
+    pub(crate) invalid_function_option: Option<&'static str>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
     pub(crate) series_key: crate::elements::LayerKey,
     pub(crate) position: crate::plots::Positions,
@@ -2422,6 +2423,7 @@ impl PlotDescription {
                 waterfall_labels: None,
                 waterfall_display: crate::spec::WaterfallDisplayOptions::default(),
                 waterfall_invalid_base_column: false,
+                invalid_function_option: None,
                 total_format: None,
                 series_key: crate::elements::LayerKey::Auto,
                 position: crate::plots::Positions::default(),
@@ -2453,6 +2455,32 @@ impl PlotDescription {
                 local_axis_overrides: Vec::new(),
             }),
         }
+    }
+
+    pub(crate) fn line_function_input(&self) -> Option<&crate::input::LineFunctionInput> {
+        match self.payload.input.as_ref() {
+            PlotInput::LineFunction(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn line_path_function_input(&self) -> Option<&crate::input::LinePathFunctionInput> {
+        match self.payload.input.as_ref() {
+            PlotInput::LinePathFunction(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_function_curve(&self) -> bool {
+        matches!(
+            self.payload.input.as_ref(),
+            PlotInput::LineFunction(_) | PlotInput::LinePathFunction(_)
+        )
+    }
+
+    pub(crate) fn is_host_axis_function(&self) -> bool {
+        self.line_function_input()
+            .is_some_and(|input| input.domain.is_host_axis())
     }
 
     pub(crate) fn payload_mut(&mut self) -> &mut SharedPayload {

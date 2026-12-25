@@ -74,6 +74,14 @@ pub(crate) enum ScientificOverlaySlot<'src> {
     },
     /// Matched zero source rows after `source_view`/`split` filtering in this occurrence.
     Empty { slot: usize },
+    /// Univariate function overlay adopting the host's independent x-axis window.
+    DeferredHostAxis {
+        slot: usize,
+        target_panels: Vec<PanelPath>,
+        appearance: Box<ResolvedTheme>,
+        background: Option<crate::theme::CategoricalBackgrounds>,
+        channel_guides_visible: bool,
+    },
     /// Prepared once under the host operation and ready for all downstream consumers.
     Prepared(Box<PreparedScientificOverlay<'src>>),
 }
@@ -81,21 +89,23 @@ pub(crate) enum ScientificOverlaySlot<'src> {
 impl<'src> ScientificOverlaySlot<'src> {
     pub(crate) const fn slot(&self) -> usize {
         match self {
-            Self::Empty { slot } | Self::Stat { slot, .. } => *slot,
+            Self::Empty { slot }
+            | Self::Stat { slot, .. }
+            | Self::DeferredHostAxis { slot, .. } => *slot,
             Self::Prepared(ov) => ov.slot,
         }
     }
 
     pub(crate) fn prepared(&self) -> Option<&PreparedScientificOverlay<'src>> {
         match self {
-            Self::Empty { .. } | Self::Stat { .. } => None,
+            Self::Empty { .. } | Self::Stat { .. } | Self::DeferredHostAxis { .. } => None,
             Self::Prepared(ov) => Some(ov),
         }
     }
 
     pub(crate) fn prepared_mut(&mut self) -> Option<&mut PreparedScientificOverlay<'src>> {
         match self {
-            Self::Empty { .. } | Self::Stat { .. } => None,
+            Self::Empty { .. } | Self::Stat { .. } | Self::DeferredHostAxis { .. } => None,
             Self::Prepared(ov) => Some(ov),
         }
     }
@@ -979,6 +989,7 @@ fn prepare_overlay_registration<'src>(
     operation: &OperationContext,
     background: Option<crate::theme::CategoricalBackgrounds>,
     channel_guides_visible: bool,
+    host_x_domain: Option<(f64, f64)>,
 ) -> Result<PreparedScientificOverlay<'src>> {
     #[cfg(test)]
     SCIENTIFIC_OVERLAY_PREPARATIONS.with(|count| count.set(count.get() + 1));
@@ -1035,16 +1046,18 @@ fn prepare_overlay_registration<'src>(
         }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             let data = panel.data(operation)?;
-            let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
-                source,
-                data,
-                None,
-                panel
-                    .parent_orders
-                    .collectives
-                    .as_deref()
-                    .map(Vec::as_slice),
-            )?;
+            let (marks, ranges, conditions, hues) =
+                crate::plots::line::PreparedLine::new_with_host_domain(
+                    source,
+                    data,
+                    None,
+                    panel
+                        .parent_orders
+                        .collectives
+                        .as_deref()
+                        .map(Vec::as_slice),
+                    host_x_domain,
+                )?;
             panel
                 .categorical
                 .as_mut()
@@ -1086,7 +1099,7 @@ fn prepare_overlay_registration<'src>(
         }
     }
     let raw_bounds = extract_raw_bounds(source, &panel);
-    prepare_panel_axes(&mut panel, false)?;
+    prepare_panel_axes(&mut panel, false, operation)?;
     finish_panel(&mut panel, operation)?;
     // A mounted layer's native discrete legend is suppressed, but its
     // independent channel key is placed by the host.
@@ -1212,6 +1225,16 @@ pub(crate) fn prepare_panel_scientific_overlays(
         let destination = (panel.source.kind() != PlotKind::Heatmap
             && panel.source.payload.element_overrides.is_empty())
         .then_some(&panel.appearance);
+        if sci.source.is_host_axis_function() {
+            overlays.push(ScientificOverlaySlot::DeferredHostAxis {
+                slot: entry.slot,
+                target_panels,
+                appearance: Box::new(appearance),
+                background,
+                channel_guides_visible,
+            });
+            continue;
+        }
         let prepared = prepare_overlay_registration(
             entry.slot,
             &panel.scope,
@@ -1224,10 +1247,90 @@ pub(crate) fn prepare_panel_scientific_overlays(
             operation,
             background,
             channel_guides_visible,
+            None,
         )?;
         overlays.push(ScientificOverlaySlot::Prepared(Box::new(prepared)));
     }
     panel.scientific_overlays = overlays;
+    Ok(())
+}
+
+/// Resolve any overlaid univariate function layers with `CurveDomain::HostAxis`
+/// using the host panel's already-determined independent x-axis window.
+pub(crate) fn has_deferred_host_axis_overlays(panel: &PlotRegistrationBuild<'_>) -> bool {
+    panel
+        .scientific_overlays
+        .iter()
+        .any(|slot| matches!(slot, ScientificOverlaySlot::DeferredHostAxis { .. }))
+}
+
+pub(crate) fn resolve_deferred_host_axis_overlays(
+    panel: &mut PlotRegistrationBuild<'_>,
+    independent_x_window: Option<(f64, f64)>,
+    operation: &OperationContext,
+) -> Result<()> {
+    if !has_deferred_host_axis_overlays(panel) {
+        return Ok(());
+    }
+    let destination = (panel.source.kind() != PlotKind::Heatmap
+        && panel.source.payload.element_overrides.is_empty())
+    .then_some(&panel.appearance);
+    let added = panel.source.added_layers_spec();
+    let old_overlays = std::mem::take(&mut panel.scientific_overlays);
+    let mut resolved = Vec::with_capacity(old_overlays.len());
+    for slot in old_overlays {
+        match slot {
+            ScientificOverlaySlot::DeferredHostAxis {
+                slot: entry_slot,
+                target_panels,
+                appearance,
+                background,
+                channel_guides_visible,
+            } => {
+                let Some(AddedLayerContent::Scientific(sci)) = added
+                    .iter()
+                    .find(|entry| entry.slot == entry_slot)
+                    .map(|entry| &entry.content)
+                else {
+                    return Err(Error::Render(
+                        "deferred host-axis function overlay entry is missing".into(),
+                    ));
+                };
+                let target_window = match sci.x_axis.as_ref() {
+                    Some(axis @ AxisRef::Secondary { side, index }) => {
+                        let sec = panel
+                            .source
+                            .secondary_axes_spec()
+                            .iter()
+                            .enumerate()
+                            .find(|(idx, s)| s.side() == *side && *idx == *index)
+                            .map(|(_, s)| s);
+                        sec.and_then(|s| s.get_independent())
+                            .and_then(|opts| opts.window)
+                            .or_else(|| panel.secondary_auto_ranges.get(axis).copied())
+                    }
+                    _ => independent_x_window,
+                };
+                let prepared = prepare_overlay_registration(
+                    entry_slot,
+                    &panel.scope,
+                    &panel.secondary_temporal,
+                    sci,
+                    target_panels,
+                    *appearance,
+                    destination,
+                    RowSelection::Full,
+                    operation,
+                    background,
+                    channel_guides_visible,
+                    target_window,
+                )?;
+                resolved.push(ScientificOverlaySlot::Prepared(Box::new(prepared)));
+            }
+            other => resolved.push(other),
+        }
+    }
+    panel.scientific_overlays = resolved;
     Ok(())
 }
 
@@ -1846,7 +1949,10 @@ pub(crate) fn measure_scientific_layer(
         match find_overlay_slot(&host_context.registered.scientific_overlays, entry_slot) {
             Some(ScientificOverlaySlot::Prepared(ov)) => &ov.registration,
             Some(ScientificOverlaySlot::Empty { .. }) => return Ok(None),
-            Some(ScientificOverlaySlot::Stat { .. }) | None => {
+            Some(
+                ScientificOverlaySlot::Stat { .. } | ScientificOverlaySlot::DeferredHostAxis { .. },
+            )
+            | None => {
                 return Err(Error::Render(
                     format!(
                         "prepared scientific overlay registration missing for slot {entry_slot}"
@@ -2010,6 +2116,7 @@ pub(crate) fn prepare_standalone_scientific_layer<'src>(
         operation,
         None,
         false,
+        None,
     )
 }
 

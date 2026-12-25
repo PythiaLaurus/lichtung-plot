@@ -50,6 +50,8 @@ pub(crate) struct PreparedLine {
     temporal_divisors: [Option<u128>; 2],
     converters: [Option<crate::units::Converter>; 2],
     categorical_x: bool,
+    sample_result: Option<crate::stats::SampleResult>,
+    closed_loop: bool,
 }
 
 #[derive(Debug)]
@@ -68,7 +70,7 @@ struct LineGroup {
     fill_alpha: Option<ResolvedAlpha>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct LinePoint {
     // The skipped observation is not a vertex, member or interpolation operand.
     break_before: bool,
@@ -103,6 +105,34 @@ fn prepared_temporal_divisor(
 impl LineGroup {
     fn runs(&self) -> impl Iterator<Item = &[LinePoint]> {
         self.points.chunk_by(|_, next| !next.break_before)
+    }
+
+    fn stroke_runs(&self, closed_loop: bool) -> Vec<std::borrow::Cow<'_, [LinePoint]>> {
+        let runs: Vec<&[LinePoint]> = self.runs().collect();
+        if !closed_loop || runs.is_empty() {
+            return runs.into_iter().map(std::borrow::Cow::Borrowed).collect();
+        }
+        if runs.len() == 1 {
+            let run = runs[0];
+            if run.len() >= 2 {
+                let mut closed = Vec::with_capacity(run.len() + 1);
+                closed.extend_from_slice(run);
+                closed.push(run[0].clone());
+                return vec![std::borrow::Cow::Owned(closed)];
+            }
+            return vec![std::borrow::Cow::Borrowed(run)];
+        }
+        let mut out = Vec::with_capacity(runs.len() - 1);
+        for mid in &runs[1..runs.len() - 1] {
+            out.push(std::borrow::Cow::Borrowed(*mid));
+        }
+        let last = runs[runs.len() - 1];
+        let first = runs[0];
+        let mut wrapped = Vec::with_capacity(last.len() + first.len());
+        wrapped.extend_from_slice(last);
+        wrapped.extend_from_slice(first);
+        out.push(std::borrow::Cow::Owned(wrapped));
+        out
     }
 }
 
@@ -553,6 +583,10 @@ fn push_custom_runs(
 }
 
 impl PreparedLine {
+    pub(crate) fn sample_result(&self) -> Option<&crate::stats::SampleResult> {
+        self.sample_result.as_ref()
+    }
+
     pub(crate) fn group_keys(&self) -> impl Iterator<Item = &GroupKey> {
         self.groups.iter().filter_map(|group| group.key.as_ref())
     }
@@ -849,6 +883,23 @@ impl PreparedLine {
         conditions: Option<&[String]>,
         collectives: Option<&[crate::data::CollectivePair]>,
     ) -> Result<(Self, [(f64, f64); 2], Option<Vec<String>>, Vec<CategoryKey>), Error> {
+        Self::new_with_host_domain(chart, data, conditions, collectives, None)
+    }
+
+    #[expect(
+        clippy::type_complexity,
+        reason = "supports deferred host-axis window resolution for overlaid univariate function lines"
+    )]
+    pub(crate) fn new_with_host_domain(
+        chart: &crate::builder::PlotDescription,
+        data: PlotData<'_, '_>,
+        conditions: Option<&[String]>,
+        collectives: Option<&[crate::data::CollectivePair]>,
+        host_x_domain: Option<(f64, f64)>,
+    ) -> Result<(Self, [(f64, f64); 2], Option<Vec<String>>, Vec<CategoryKey>), Error> {
+        if chart.is_function_curve() {
+            return Self::prepare_function(chart, data, host_x_domain);
+        }
         let (mut prepared, ranges, conditions, hues) =
             Self::prepare_scientific(chart, data, conditions, collectives)?;
         let include_hue = chart.line_uses_hue_partition();
@@ -878,6 +929,299 @@ impl PreparedLine {
             }
         }
         Ok((prepared, ranges, conditions, hues))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        clippy::type_complexity,
+        reason = "evaluates univariate or 2D parametric function once in source quantity space and builds PreparedLine"
+    )]
+    fn prepare_function(
+        chart: &crate::builder::PlotDescription,
+        data: PlotData<'_, '_>,
+        host_x_domain: Option<(f64, f64)>,
+    ) -> Result<(Self, [(f64, f64); 2], Option<Vec<String>>, Vec<CategoryKey>), Error> {
+        let family = match chart.kind() {
+            PlotKind::Line => "line",
+            PlotKind::LinePath => "line path",
+            _ => {
+                return Err(Error::Data(
+                    "function curve preparation requires Line or LinePath".into(),
+                ))
+            }
+        };
+        let display_sides = chart.payload.axis_order.pair([0, 1]);
+        let source_units = [
+            chart.source_unit(display_sides[0]),
+            chart.source_unit(display_sides[1]),
+        ];
+        let effective_units = [
+            chart.payload.axes[display_sides[0]].effective_unit(),
+            chart.payload.axes[display_sides[1]].effective_unit(),
+        ];
+        let mut converters = [
+            match (source_units[0], effective_units[0]) {
+                (Some(from), Some(to)) if !from.same_representation(to) => {
+                    Some(from.converter_in(to, chart.axis_equivalency(display_sides[0]))?)
+                }
+                _ => None,
+            },
+            match (source_units[1], effective_units[1]) {
+                (Some(from), Some(to)) if !from.same_representation(to) => {
+                    Some(from.converter_in(to, chart.axis_equivalency(display_sides[1]))?)
+                }
+                _ => None,
+            },
+        ];
+
+        let sample = match chart.input_ref() {
+            crate::input::PlotInput::LineFunction(input) => {
+                let resolved_interval = if input.domain.is_host_axis() {
+                    let window = host_x_domain.or_else(|| {
+                        chart.payload.axes[display_sides[0]]
+                            .window
+                            .map(|w| (w.lower, w.upper))
+                    });
+                    if let Some((lo, hi)) = window {
+                        if let (Some(src), Some(eff)) = (source_units[0], effective_units[0]) {
+                            if src.same_representation(eff) {
+                                Some((lo, hi))
+                            } else {
+                                let inverse = eff
+                                    .converter_in(src, chart.axis_equivalency(display_sides[0]))?;
+                                Some(inverse.convert_interval((lo, hi))?)
+                            }
+                        } else {
+                            Some((lo, hi))
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                crate::stats::curve::sample_univariate(
+                    &input.function,
+                    &input.domain,
+                    &input.sampling,
+                    resolved_interval,
+                    source_units[0],
+                    source_units[1],
+                    None,
+                )?
+            }
+            crate::input::PlotInput::LinePathFunction(input) => {
+                crate::stats::curve::sample_parametric(
+                    &input.function,
+                    &input.domain,
+                    &input.sampling,
+                    input.domain.get_unit(),
+                    source_units[0],
+                    source_units[1],
+                    None,
+                )?
+            }
+            _ => {
+                return Err(Error::Render(
+                    "function preparation called for non-function input".into(),
+                ))
+            }
+        };
+
+        let fixed_point_alpha = chart
+            .alpha_inputs()
+            .get(AlphaTarget::Point)
+            .get_fixed()
+            .map(|alpha| ResolvedAlpha { index: None, alpha });
+        let fixed_line_alpha = chart
+            .alpha_inputs()
+            .get(AlphaTarget::Line)
+            .get_fixed()
+            .map(|alpha| ResolvedAlpha { index: None, alpha });
+
+        let total = sample.parameters().len();
+        let mut points = Vec::new();
+        crate::data::source::reserve_source(&mut points, total)?;
+        let mut break_before = false;
+        for index in 0..total {
+            crate::operation::check()?;
+            let defined = sample.defined().get(index).flatten().unwrap_or(false);
+            if !defined {
+                break_before = true;
+                continue;
+            }
+            let raw_x =
+                sample.x().get(index).flatten().ok_or_else(|| {
+                    Error::Render("defined sample point missing x coordinate".into())
+                })?;
+            let raw_y =
+                sample.y().get(index).flatten().ok_or_else(|| {
+                    Error::Render("defined sample point missing y coordinate".into())
+                })?;
+            let (display_x, source_x) = if let Some(conv) = converters[0].as_ref() {
+                let converted = conv.convert(raw_x)?;
+                if !converted.is_finite() {
+                    return Err(Error::Data(
+                        format!(
+                            "{family}: converted x value at sample index {index} is not finite"
+                        )
+                        .into(),
+                    ));
+                }
+                (converted, Some(raw_x))
+            } else {
+                (raw_x, None)
+            };
+            let (display_y, source_y) = if let Some(conv) = converters[1].as_ref() {
+                let converted = conv.convert(raw_y)?;
+                if !converted.is_finite() {
+                    return Err(Error::Data(
+                        format!(
+                            "{family}: converted y value at sample index {index} is not finite"
+                        )
+                        .into(),
+                    ));
+                }
+                (converted, Some(raw_y))
+            } else {
+                (raw_y, None)
+            };
+            points.push(LinePoint {
+                break_before,
+                x: display_x,
+                source_x,
+                exact_x: None,
+                y: display_y,
+                source_y,
+                exact_y: None,
+                interval: None,
+                hue_key: None,
+                alpha: ObservationAlpha {
+                    slot: index,
+                    source_row: index,
+                    value: fixed_point_alpha,
+                },
+            });
+            break_before = false;
+        }
+        if points.is_empty() {
+            return Err(Error::Data(
+                format!("{family}: function produced no defined points on the domain").into(),
+            ));
+        }
+
+        let mut layers = Vec::new();
+        crate::data::source::reserve_source(&mut layers, chart.point_layers().len())?;
+        let panel = data.source_facet_path();
+        for (index, layer) in chart.point_layers().iter().enumerate() {
+            let x = layer.x_values();
+            let y = layer.y_values();
+            if x.is_empty() || x.len() != y.len() {
+                return Err(Error::Data(
+                    "line point layer: x and y columns must have equal non-zero lengths".into(),
+                ));
+            }
+            let selected = layer.route.slots(panel.as_ref(), x.len())?;
+            let layer_points = crate::data::source::collect_source(selected.map(|row| {
+                Ok((
+                    row,
+                    (
+                        crate::data::strict_numeric_value(x, row, "line point layer")?,
+                        crate::data::strict_numeric_value(y, row, "line point layer")?,
+                    ),
+                ))
+            }))?;
+            if let Some(values) = layer.literal_labels() {
+                if values.len() != x.len() {
+                    return Err(Error::Data(
+                        "line point layer: labels must align one-to-one with x and y".into(),
+                    ));
+                }
+                for &(row, _) in &layer_points {
+                    if values.get(row).flatten().is_none() {
+                        return Err(Error::Data(
+                            format!(
+                                "line point layer {index}: label contains null at source row {row}"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+            }
+            if let Some(text) = layer.legend_content() {
+                text.validate_content("point layer legend label")?;
+            }
+            layers.push(PointLayer {
+                visible: crate::elements::primary_emit::resolve_aux_layer_visible(
+                    chart,
+                    &layer.identity,
+                    panel.as_ref(),
+                ),
+                points: layer_points,
+                source_index: index,
+            });
+        }
+
+        let mut ranges = [(f64::INFINITY, f64::NEG_INFINITY); 2];
+        for point in &points {
+            ranges[0] = (ranges[0].0.min(point.x), ranges[0].1.max(point.x));
+            ranges[1] = (ranges[1].0.min(point.y), ranges[1].1.max(point.y));
+        }
+        for layer in &layers {
+            for &(_, (x, y)) in &layer.points {
+                ranges[0] = (ranges[0].0.min(x), ranges[0].1.max(x));
+                ranges[1] = (ranges[1].0.min(y), ranges[1].1.max(y));
+            }
+        }
+        let mut groups = vec![LineGroup {
+            key: None,
+            identity: Some(CollectivePair {
+                group: None,
+                hue: None,
+            }),
+            points,
+            has_band: false,
+            line_alpha: fixed_line_alpha,
+            fill_alpha: None,
+        }];
+        let mut temporal_divisors = [None, None];
+        if chart.payload.axis_order == crate::builder::AxisOrder::Transposed {
+            ranges.swap(0, 1);
+            temporal_divisors.swap(0, 1);
+            converters.swap(0, 1);
+            for group in &mut groups {
+                for point in &mut group.points {
+                    std::mem::swap(&mut point.x, &mut point.y);
+                    std::mem::swap(&mut point.source_x, &mut point.source_y);
+                }
+            }
+            for layer in &mut layers {
+                for (_, (x, y)) in &mut layer.points {
+                    std::mem::swap(x, y);
+                }
+            }
+        }
+        let mark_ranges = ranges;
+        ranges[0] = data.primary_input(0).physical_range(ranges[0], "x-axis")?;
+        ranges[1] = data.primary_input(1).physical_range(ranges[1], "y-axis")?;
+        let closed_loop = sample.closed();
+        Ok((
+            Self {
+                mark_ranges,
+                groups,
+                layers,
+                primary_accent_slots: 1,
+                levels: Vec::new(),
+                temporal_divisors,
+                converters,
+                categorical_x: false,
+                sample_result: Some(sample),
+                closed_loop,
+            },
+            ranges,
+            None,
+            Vec::new(),
+        ))
     }
 
     #[expect(
@@ -1440,6 +1784,8 @@ impl PreparedLine {
                 temporal_divisors,
                 converters,
                 categorical_x,
+                sample_result: None,
+                closed_loop: false,
             },
             ranges,
             conditions,
@@ -1528,13 +1874,18 @@ fn project(
 
     let ribbons = ribbon::Projector::new(chart, layout, context, &prepared.levels)?;
     let source_rows = chart.source_row_map();
+    let is_function = chart.is_function_curve();
     let point_meta = |alpha: crate::alpha::marks::ObservationAlpha| {
-        crate::elements::drawn_store::ScatterPointMeta::row(
-            alpha.slot,
-            // A projected slot can differ from its dense local index. Only
-            // an actual record ID takes precedence over the member key.
-            source_rows.and_then(|sr| sr.get(alpha.slot)),
-        )
+        if is_function {
+            crate::elements::drawn_store::ScatterPointMeta::default()
+        } else {
+            crate::elements::drawn_store::ScatterPointMeta::row(
+                alpha.slot,
+                // A projected slot can differ from its dense local index. Only
+                // an actual record ID takes precedence over the member key.
+                source_rows.and_then(|sr| sr.get(alpha.slot)),
+            )
+        }
     };
     let in_break = |point: &LinePoint| {
         layout
@@ -1627,7 +1978,9 @@ fn project(
         if group.has_band {
             ribbons.project(group, &fill, &mut payload.marks)?;
         }
-        for run in group.runs() {
+        let stroke_runs = group.stroke_runs(prepared.closed_loop);
+        for run in &stroke_runs {
+            let run: &[LinePoint] = run.as_ref();
             let connection_pieces = if let Some(template) = chart.line_connection_spec() {
                 let mut fit_project = |x, y| Projected::primary(&layout.projection, x, y);
                 let context = format!("{} connection group {:?}", chart.kind().name(), group.key);
@@ -2036,7 +2389,7 @@ fn project(
                 push_line_marks(&mut payload.marks, points, &line)?;
             }
         }
-        if picking {
+        if picking && !is_function {
             let members = ConnectionMembers::new(
                 retained,
                 group_key.as_ref(),

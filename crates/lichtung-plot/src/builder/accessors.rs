@@ -1422,7 +1422,11 @@ impl PlotDescription {
                 .and_then(|(category, _)| category.groups(self.payload.native_scale).ok())
                 .map(DataColumn::Category),
             PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
-            PlotInput::Drawing | PlotInput::Table(_) | PlotInput::Matrix { .. } => None,
+            PlotInput::Drawing
+            | PlotInput::Table(_)
+            | PlotInput::Matrix { .. }
+            | PlotInput::LineFunction(_)
+            | PlotInput::LinePathFunction(_) => None,
         }
     }
 
@@ -1506,7 +1510,9 @@ impl PlotDescription {
             | PlotInput::Density { .. }
             | PlotInput::Ecdf { .. }
             | PlotInput::Qq { .. }
-            | PlotInput::Matrix { .. } => None,
+            | PlotInput::Matrix { .. }
+            | PlotInput::LineFunction(_)
+            | PlotInput::LinePathFunction(_) => None,
         }
     }
 
@@ -1790,6 +1796,8 @@ impl PlotDescription {
             PlotInput::BoxplotSummary { .. }
             | PlotInput::BoxenplotSummary { .. }
             | PlotInput::ViolinCurves { .. }
+            | PlotInput::LineFunction(_)
+            | PlotInput::LinePathFunction(_)
             | PlotInput::Drawing
             | PlotInput::Table(_) => Vec::new(),
         };

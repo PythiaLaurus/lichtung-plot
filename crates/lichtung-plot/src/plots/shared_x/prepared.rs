@@ -759,6 +759,7 @@ struct ReferenceAxisConfig<'a, 'src> {
 pub(crate) fn prepare_panel_axes(
     panel: &mut PlotRegistrationBuild<'_>,
     override_labels: bool,
+    resources: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
     let source = panel.source;
     let family = panel.family.as_mut().expect("prepared family");
@@ -788,6 +789,15 @@ pub(crate) fn prepare_panel_axes(
             _ => {}
         }
     }
+    if crate::orchestrator::scientific_overlay::has_deferred_host_axis_overlays(panel) {
+        let independent_x = resolve_independent_x_window(panel)?;
+        crate::orchestrator::scientific_overlay::resolve_deferred_host_axis_overlays(
+            panel,
+            independent_x,
+            resources,
+        )?;
+    }
+    let family = panel.family.as_mut().expect("prepared family");
     let config = ReferenceAxisConfig {
         explicit_training: panel.scope.facet_shrink.is_some(),
         linked: panel.policy.linked_axes.each_ref().map(Option::is_some),
@@ -815,6 +825,75 @@ pub(crate) fn prepare_panel_axes(
     }
     panel.axes = Some(axes);
     Ok(())
+}
+
+/// Extract the host panel's independent x-axis window before preparing any
+/// `CurveDomain::HostAxis` function overlay, so the function never bootstraps
+/// its own domain.
+fn resolve_independent_x_window(
+    panel: &PlotRegistrationBuild<'_>,
+) -> Result<Option<(f64, f64)>, Error> {
+    if let Some(window) = panel.source.x_axis_spec().window {
+        return Ok(Some((window.lower, window.upper)));
+    }
+    let mut bounds: Option<(f64, f64)> = None;
+    let mut include = |lo: f64, hi: f64| {
+        if lo.is_finite() && hi.is_finite() {
+            let (a, b) = (lo.min(hi), lo.max(hi));
+            bounds = Some(match bounds {
+                Some((cur_lo, cur_hi)) => (cur_lo.min(a), cur_hi.max(b)),
+                None => (a, b),
+            });
+        }
+    };
+    if let Some(coord) = panel.axes.as_ref().and_then(|a| a.coordinate()) {
+        if let Some(seed) = coord.sources()[0].base_seed {
+            let (lo, hi) = seed.pair();
+            include(lo, hi);
+        }
+    }
+    for slot in &panel.scientific_overlays {
+        if let Some(ov) = slot.prepared() {
+            if let Some(entry) = panel
+                .source
+                .added_layers_spec()
+                .iter()
+                .find(|e| e.slot == ov.slot)
+            {
+                if entry.content.domain_use() == crate::elements::DomainUse::Include
+                    && entry.content.x_axis().is_none()
+                {
+                    if let Some((lo, hi)) = ov.raw_bounds[0] {
+                        include(lo, hi);
+                    }
+                }
+            }
+        }
+    }
+    let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
+    let local_panel = panel.scope.local_panel_path();
+    for entry in panel.source.added_layers_spec() {
+        let Some(layer) = entry.as_authored() else {
+            continue;
+        };
+        if !layer.visible
+            || layer.domain_use != crate::elements::DomainUse::Include
+            || layer.x_axis.is_some()
+        {
+            continue;
+        }
+        if let Some(target) = &layer.facet_target {
+            if !target.matches_panel(facet_cell, &local_panel) {
+                continue;
+            }
+        }
+        let (mut x_bounds, mut y_bounds) = (None, None);
+        layer.data_bounds([None; 2], &mut x_bounds, &mut y_bounds)?;
+        if let Some((lo, hi)) = x_bounds {
+            include(lo, hi);
+        }
+    }
+    Ok(bounds.filter(|(lo, hi)| lo < hi))
 }
 
 /// Domain-dependent consumers see the completed group, including automatic
@@ -900,7 +979,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Drawing
     ) {
         prepare_plot_registration(panel, resources)?;
-        prepare_panel_axes(panel, false)?;
+        prepare_panel_axes(panel, false, resources)?;
         return Ok(());
     }
     let source_data = panel.data(resources)?;
@@ -908,7 +987,7 @@ pub(crate) fn prepare_single_plot_axes(
         let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, source_data)?;
         panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
         panel.family = Some(PreparedFamily::Scatter(marks));
-        prepare_panel_axes(panel, false)?;
+        prepare_panel_axes(panel, false, resources)?;
         return Ok(());
     }
     if matches!(
@@ -936,7 +1015,7 @@ pub(crate) fn prepare_single_plot_axes(
             [conditions, None],
         )?);
         panel.family = Some(PreparedFamily::Line { kind, marks });
-        prepare_panel_axes(panel, false)?;
+        prepare_panel_axes(panel, false, resources)?;
         return Ok(());
     }
     let axes = prepare(

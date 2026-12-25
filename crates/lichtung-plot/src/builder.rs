@@ -760,6 +760,25 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::line_indexed(y))
     }
 
+    /// Construct a univariate function line (`y = f(x)`) without evaluating `function`.
+    ///
+    /// Accepts a continuous interval `(start, end)`, explicit
+    /// [`crate::stats::CurveDomain::nodes`], or [`crate::stats::CurveDomain::host_axis`]
+    /// when overlaid onto a host plot with an independent x-axis window.
+    #[must_use]
+    pub fn line_function<M>(
+        domain: impl Into<crate::stats::CurveDomain>,
+        function: impl crate::stats::IntoFunction<M>,
+    ) -> Plot<crate::kind::Line> {
+        Self::new(PlotInput::LineFunction(Box::new(
+            crate::input::LineFunctionInput {
+                function: function.into_function(),
+                domain: domain.into(),
+                sampling: crate::stats::CurveSampling::default(),
+            },
+        )))
+    }
+
     /// Construct an ordered observation step plot (`pre`, `post`, or `mid`).
     #[must_use]
     pub fn step(x: impl Into<AxisValues>, y: NumericValues) -> Plot<crate::kind::Step> {
@@ -885,6 +904,25 @@ impl Plot<crate::kind::Any> {
             y: y.into(),
             group: Some(group),
         })
+    }
+
+    /// Construct a 2D parametric curve `(x(t), y(t))` without evaluating `function`.
+    ///
+    /// Connects vertices in parameter `t` order rather than sorting by `x`,
+    /// preserving fold-backs, self-intersections, explicit `None` gaps, and
+    /// optional periodic seam closure.
+    #[must_use]
+    pub fn line_path_function<M>(
+        parameter: impl Into<crate::stats::CurveDomain>,
+        function: impl crate::stats::IntoParametricFunction<M>,
+    ) -> Plot<crate::kind::LinePath> {
+        Self::new(PlotInput::LinePathFunction(Box::new(
+            crate::input::LinePathFunctionInput {
+                function: function.into_parametric_function(),
+                domain: parameter.into(),
+                sampling: crate::stats::CurveSampling::default(),
+            },
+        )))
     }
 
     /// Construct a two-dimensional stem (lollipop) plot from positions and values.

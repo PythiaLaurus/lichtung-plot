@@ -139,7 +139,7 @@ pub(crate) fn collect(
     Ok(results.into())
 }
 
-const fn family_produces_result(family: &super::registration::PreparedFamily) -> bool {
+fn family_produces_result(family: &super::registration::PreparedFamily) -> bool {
     use super::registration::PreparedFamily;
     matches!(
         family,
@@ -155,7 +155,7 @@ const fn family_produces_result(family: &super::registration::PreparedFamily) ->
             | PreparedFamily::Waterfall(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
-    )
+    ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
 }
 
 #[expect(
@@ -320,6 +320,17 @@ pub(crate) fn collect_family_results(
             let value = marks.scientific_result(registered.source, layer)?;
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
         }
+        PreparedFamily::Line { marks, .. } => {
+            if let Some(sample) = marks.sample_result() {
+                let bound = sample.bind_owner(layer)?;
+                push_result(
+                    results,
+                    layer.clone(),
+                    None,
+                    ScientificResult::Sample(bound),
+                )?;
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -471,6 +482,112 @@ macro_rules! stat_result_api {
     };
 }
 pub(crate) use stat_result_api;
+
+macro_rules! sample_result_api {
+    ($kind:ident) => {
+        impl crate::Plot<crate::kind::$kind> {
+            /// Sample the declared function curve without fonts, layout, or a scene.
+            ///
+            /// Each call performs an independent sampling pass in source quantity space.
+            pub fn sample_result(&self) -> crate::Result<crate::stats::SampleResult> {
+                self.sample_result_with_operation(&crate::operation::OperationOptions::default())
+            }
+
+            /// Sample the declared function curve with explicit per-call resource options.
+            pub fn sample_result_with_operation(
+                &self,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.sample_result_in_with_operation(&crate::layout::PanelPath::root(), options)
+            }
+
+            /// Sample the declared function curve in the selected panel.
+            pub fn sample_result_in(
+                &self,
+                panel: &crate::layout::PanelPath,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                self.sample_result_in_with_operation(
+                    panel,
+                    &crate::operation::OperationOptions::default(),
+                )
+            }
+
+            /// Sample the selected panel with explicit per-call resource and cancellation options.
+            pub fn sample_result_in_with_operation(
+                &self,
+                panel: &crate::layout::PanelPath,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::stats::SampleResult> {
+                crate::orchestrator::science::with_scope(
+                    self.description(),
+                    panel,
+                    options,
+                    |source, _data, layer| {
+                        let display_sides = source.payload.axis_order.pair([0, 1]);
+                        let x_unit = source.source_unit(display_sides[0]);
+                        let y_unit = source.source_unit(display_sides[1]);
+                        match source.input_ref() {
+                            crate::input::PlotInput::LineFunction(input) => {
+                                let resolved_interval = if input.domain.is_host_axis() {
+                                    let eff = source.payload.axes[display_sides[0]].effective_unit();
+                                    match source.payload.axes[display_sides[0]].window {
+                                        Some(w) => {
+                                            if let (Some(src), Some(eff)) = (x_unit, eff) {
+                                                if !src.same_representation(eff) {
+                                                    let inv = eff.converter_in(
+                                                        src,
+                                                        source.axis_equivalency(display_sides[0]),
+                                                    )?;
+                                                    Some(inv.convert_interval((w.lower, w.upper))?)
+                                                } else {
+                                                    Some((w.lower, w.upper))
+                                                }
+                                            } else {
+                                                Some((w.lower, w.upper))
+                                            }
+                                        }
+                                        None => None,
+                                    }
+                                } else {
+                                    None
+                                };
+                                crate::stats::curve::sample_univariate(
+                                    &input.function,
+                                    &input.domain,
+                                    &input.sampling,
+                                    resolved_interval,
+                                    x_unit,
+                                    y_unit,
+                                    Some(layer),
+                                )
+                            }
+                            crate::input::PlotInput::LinePathFunction(input) => {
+                                crate::stats::curve::sample_parametric(
+                                    &input.function,
+                                    &input.domain,
+                                    &input.sampling,
+                                    input.domain.get_unit(),
+                                    x_unit,
+                                    y_unit,
+                                    Some(layer),
+                                )
+                            }
+                            _ => Err(Error::Data(
+                                format!(
+                                    "{}: sample_result requires a function-backed curve declaration",
+                                    source.kind().name()
+                                )
+                                .into(),
+                            )),
+                        }
+                    },
+                )
+            }
+        }
+    };
+}
+sample_result_api!(Line);
+sample_result_api!(LinePath);
 
 impl crate::Plot<crate::kind::Drawing> {
     /// Compute the drawing's single unambiguous statistical result without

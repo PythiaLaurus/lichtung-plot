@@ -6368,7 +6368,7 @@ impl Canvas {
             }
             panel.scope.set_render_name(scope)?;
             crate::orchestrator::scientific_overlay::sync_overlay_render_name(panel)?;
-            crate::plots::shared_x::prepare_panel_axes(panel, has_labels(level))?;
+            crate::plots::shared_x::prepare_panel_axes(panel, has_labels(level), resources)?;
         }
         Ok(())
     }

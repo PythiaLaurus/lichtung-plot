@@ -36,6 +36,8 @@ pub enum AccessibilityStatistic {
     Profiles,
     /// Raincloud geometry.
     Raincloud,
+    /// Sampled univariate function line or 2D parametric curve.
+    Sample,
 }
 
 /// Shape of one independent member domain in a requested scientific result.
@@ -115,6 +117,7 @@ impl Tree {
                 R::LetterValues(v) => (S::LetterValues, v.domains()),
                 R::Profiles(v) => (S::Profiles, v.domains()),
                 R::Raincloud(v) => (S::Raincloud, v.domains()),
+                R::Sample(v) => (S::Sample, v.domains()),
             };
             for layer in entry.layers() {
                 let Some(slot) = layer.layer_slot() else {

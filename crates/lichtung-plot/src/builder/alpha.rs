@@ -701,6 +701,7 @@ impl PlotDescription {
                     axis_ok(x) && axis_ok(y)
                 }
             }
+            PlotInput::LineFunction(_) | PlotInput::LinePathFunction(_) => false,
             PlotInput::Step { x, y } => axis_ok(x) && num_ok(y),
             PlotInput::Trajectory { x, y, .. } | PlotInput::LinePath { x, y, .. } => {
                 axis_ok(x) && axis_ok(y)

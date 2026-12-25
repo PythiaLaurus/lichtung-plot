@@ -229,6 +229,91 @@ impl PlotDescription {
                     .into(),
             ));
         }
+        if let Some(option) = self.payload.invalid_function_option {
+            return Err(Error::Data(
+                format!(
+                    "{}: {option} applies only to function-backed curves, not supplied coordinates",
+                    kind.name()
+                )
+                .into(),
+            ));
+        }
+        if self.is_function_curve() {
+            if self.payload.source_rows.is_some() {
+                return Err(Error::Data(
+                    format!(
+                        "{}: function curves have no observation records and do not accept source_rows",
+                        kind.name()
+                    )
+                    .into(),
+                ));
+            }
+            if self.payload.hue.is_some()
+                || self.payload.group.is_some()
+                || self.payload.series.is_some()
+            {
+                return Err(Error::Data(
+                    format!(
+                        "{}: function curves do not accept row-aligned hue, group, or series columns",
+                        kind.name()
+                    )
+                    .into(),
+                ));
+            }
+            if self.has_facets() {
+                return Err(Error::Data(
+                    format!(
+                        "{}: function curves have no observation rows for faceting; use facet_series to group separate function plots",
+                        kind.name()
+                    )
+                    .into(),
+                ));
+            }
+            if self.payload.line_band.is_some() {
+                return Err(Error::Data(
+                    "line: function curves do not accept observation-aligned bands; supply sampled coordinates or overlay a ribbon".into(),
+                ));
+            }
+            if self
+                .payload
+                .line_width
+                .as_ref()
+                .is_some_and(|w| w.mapped().is_some())
+            {
+                return Err(Error::Data(
+                    "line: function curves accept fixed line_width, not observation-mapped line widths".into(),
+                ));
+            }
+            for target in [
+                crate::alpha::AlphaTarget::Point,
+                crate::alpha::AlphaTarget::Line,
+                crate::alpha::AlphaTarget::Fill,
+            ] {
+                if self.payload.alpha.get(target).values().is_some() {
+                    return Err(Error::Data(
+                        format!(
+                            "{}: function curves accept fixed alpha, not observation-mapped alpha values",
+                            kind.name()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            if let Some(input) = self.line_function_input() {
+                if input.domain.is_periodic() {
+                    return Err(Error::Data(
+                        "line: periodic closure is only supported for 2D parametric curves (line_path)".into(),
+                    ));
+                }
+            }
+            if let Some(input) = self.line_path_function_input() {
+                if input.domain.is_host_axis() {
+                    return Err(Error::Data(
+                        "line_path: parametric function curves require an explicit parameter interval or nodes, not HostAxis".into(),
+                    ));
+                }
+            }
+        }
         if self.has_raw_key_axis() {
             return Err(Error::Data(
                 "direct raw-key coordinate input requires a categorical key axis".into(),

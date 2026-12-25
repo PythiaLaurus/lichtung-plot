@@ -948,6 +948,9 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::Categorical { reversed: true },
         ],
         PlotInput::Table(_) => [AxisDomainKind::None; 2],
+        PlotInput::LineFunction(_) | PlotInput::LinePathFunction(_) => {
+            [AxisDomainKind::Numeric, AxisDomainKind::Numeric]
+        }
         PlotInput::Drawing => drawing_axis_domain_kinds(desc),
     }
 }
