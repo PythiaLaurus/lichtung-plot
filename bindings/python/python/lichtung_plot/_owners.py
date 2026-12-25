@@ -3331,7 +3331,7 @@ class Scatter(
         return self
 
 
-_StripPosition = Position | Literal["identity", "jitter", "dodge", "jitter_dodge"]
+_StripPosition: TypeAlias = Position | Literal["identity", "jitter", "dodge", "jitter_dodge"]
 
 
 def _strip_position(position: _StripPosition | None) -> Position | None:
