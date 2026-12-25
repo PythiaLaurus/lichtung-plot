@@ -866,6 +866,77 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
     }
 }
 
+fn set_vectors<K: Into<RawKey>, V: NumericInput>(
+    sets: impl IntoIterator<Item = (K, V)>,
+    role: &'static str,
+) -> BindingResult<Vec<(RawKey, NumericValues)>> {
+    sets.into_iter()
+        .map(|(key, values)| Ok((key.into(), values.bind_numeric(None, role)?)))
+        .collect()
+}
+
+fn set_fields<'source, K: Into<RawKey>, V: NumericInput>(
+    sets: impl IntoIterator<Item = (K, &'source DataFrame, V)>,
+    role: &'static str,
+) -> BindingResult<Vec<(RawKey, NumericValues)>> {
+    let mut parts = Vec::new();
+    for (key, data, values) in sets {
+        let capture = Capture::new(Some(data));
+        let values = capture.bind(values, 1, |input, source| input.bind_numeric(source, role))?;
+        parts.push((key.into(), values));
+    }
+    Ok(parts)
+}
+
+macro_rules! independent_samples {
+    ($kind:ident, $build:expr) => {
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Bind independent one-dimensional samples by their original keys.
+            pub fn sample_sets<K: Into<RawKey>, V: NumericInput>(
+                sets: impl IntoIterator<Item = (K, V)>,
+            ) -> BindingResult<Self> {
+                Self::sample_parts(set_vectors(sets, "values")?)
+            }
+
+            /// Resolve each sample vector against its own source.
+            pub fn sample_sets_from_data<'source, K: Into<RawKey>, V: NumericInput>(
+                sets: impl IntoIterator<Item = (K, &'source DataFrame, V)>,
+            ) -> BindingResult<Self> {
+                Self::sample_parts(set_fields(sets, "values")?)
+            }
+
+            fn sample_parts(parts: Vec<(RawKey, NumericValues)>) -> BindingResult<Self> {
+                let n = parts.iter().map(|(_, v)| v.len()).sum();
+                let plot = ($build)(parts)?;
+                Ok(Self::bound(plot, None, Some(n), None))
+            }
+        }
+    };
+}
+independent_samples!(Boxplot, Plot::boxplot_sample_sets);
+independent_samples!(Violin, Plot::violin_sample_sets);
+independent_samples!(Histogram, |parts| HistogramInput::sample_sets(parts)
+    .map(Plot::histogram));
+
+impl PlotAdapter<'_, kind::Histogram> {
+    /// Bind mass vectors by sample-set key.
+    pub fn sample_weights<K: Into<RawKey>, V: NumericInput>(
+        mut self,
+        sets: impl IntoIterator<Item = (K, V)>,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.sample_weights(set_vectors(sets, "weights")?)?;
+        Ok(self)
+    }
+    /// Resolve each group's mass vector against its own source.
+    pub fn sample_weights_from_data<'source, K: Into<RawKey>, V: NumericInput>(
+        mut self,
+        sets: impl IntoIterator<Item = (K, &'source DataFrame, V)>,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.sample_weights(set_fields(sets, "weights")?)?;
+        Ok(self)
+    }
+}
+
 impl PlotAdapter<'_, kind::LinePath, kind::LinePath> {
     /// Bind independent coordinate pairs in declared series order.
     pub fn series<K: Into<RawKey>, X: AxisInput, Y: AxisInput>(

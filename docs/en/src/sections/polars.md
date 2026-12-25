@@ -77,6 +77,7 @@ current row positions rather than guessing original IDs.
 | --- | --- |
 | `Line::from_data(&frame, "time", ["b", "a"])`, with equivalent Scatter and sample-distribution forms | Keep the real x or category and the selected variable order; column labels supply the native group, hue or positioned series. Direct many-y calls accept ordered borrowed Series/Column collections. |
 | `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | Pair coordinates by column for paths or by cell for points. Add `_from_data` to select columns from a table. |
+| `Histogram::sample_sets(s)` / `Boxplot::sample_sets(s)` / `Violin::sample_sets(s)` | Each `(key, values)` vector keeps its own length. Use `sample_sets_from_data` for a separate source per key. |
 | `LinePath::series(paths)` / `LinePath::series_from_data([("A", &a, "time", "value")])` | Each keyed path keeps its own coordinates and row order. |
 | `Line::indexed(&series)` or `Line::indexed_from_data(&frame, "a")` | Use zero-based row positions for one response. Selecting `["a"]` keeps the column identity as group and hue. |
 | `Line::indexed_from_data(&frame, ["a", "b"])`, with equivalent Scatter methods | Use row positions as x. `indexed_numeric_from_data` discovers supported numeric columns in schema order. |

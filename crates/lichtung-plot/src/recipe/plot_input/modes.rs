@@ -105,6 +105,10 @@ const STEM_RECORDS: &[Field] = &[
     }),
 ];
 const SAMPLES: &[Field] = &[numeric("values", true)];
+const SET_KEY: Field =
+    mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#));
+const SAMPLE_SET: &[Field] = &[SET_KEY, numeric("values", true)];
+const WEIGHTED_SET: &[Field] = &[SET_KEY, numeric("values", true), numeric("weights", false)];
 const HISTOGRAM_SAMPLES: &[Field] = &[numeric("values", true), numeric("weights", false)];
 pub(super) const EVALUATION_GRID: &[Field] = &[numeric("points", true)];
 const DENSITY: &[Field] = &[
@@ -194,7 +198,7 @@ const STACK_SERIES: &[Field] = &[
     STACK_LONG[2],
     STACK_LONG[3],
     STACK_LONG[4],
-    mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#)),
+    SET_KEY,
 ];
 const STACK_MATRIX: &[Field] = &[
     STACK_LONG[0],
@@ -255,7 +259,7 @@ const PATH_SERIES: &[Field] = &[
     LINE_PATH[5],
     LINE_PATH[6],
     LINE_PATH[7],
-    mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#)),
+    SET_KEY,
 ];
 const POINT_INTERVAL: &[Field] = &[
     category("category", true),
@@ -718,15 +722,18 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Qq => vec![group("samples", SAMPLES)],
         K::Histogram => vec![
             group("samples", HISTOGRAM_SAMPLES),
+            group("sample_sets", WEIGHTED_SET),
             geometry(HISTOGRAM_GEOMETRY),
         ],
         K::Boxplot => vec![
             group("samples", DISTRIBUTION),
+            group("sample_sets", SAMPLE_SET),
             group("wide", WIDE_DISTRIBUTION),
             group("columns", COLUMNS),
         ],
         K::Violin => vec![
             group("samples", DISTRIBUTION),
+            group("sample_sets", SAMPLE_SET),
             Mode {
                 name: "curves",
                 fields: VIOLIN_CURVES,
@@ -834,7 +841,7 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         if kind==PlotKind::Beeswarm {
             shape=grammar::with(shape,json!({"not":{"required":["color","fixed_color"],"properties":{"fixed_color":{"not":{"const":false}}}}}));
         }
-        if matches!(kind,PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series" {
+        if mode.name == "sample_sets" || matches!(kind,PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series" {
             shape = grammar::with(grammar::array(shape), json!({"minItems":1}));
         }
         grammar::object([(mode.name,shape)],&[mode.name])

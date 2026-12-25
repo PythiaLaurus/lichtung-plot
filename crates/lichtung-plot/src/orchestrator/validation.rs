@@ -706,6 +706,9 @@ impl PlotDescription {
         reason = "one exhaustive pre-backend validator covers every typed chart channel"
     )]
     pub(crate) fn validate_channel_configuration(&self, kind: PlotKind) -> Result<(), Error> {
+        if self.input_ref().required_group().is_some() && self.payload.group.is_some() {
+            return Err(Error::Data("the input already defines its groups".into()));
+        }
         let kde_overlay = self.histogram_kde_overlay_spec();
         if kde_overlay.is_some() && kind != PlotKind::Histogram {
             return Err(Error::Data(

@@ -1475,9 +1475,15 @@ fn measure_violin_marks(
     };
 
     let proj = &layout.projection;
+    let sources = crate::input::samples::SampleSources::for_picking(context)?;
     let mut payload = DistributionPayload::new(layout.projection.panel_box());
 
     for profile in &prepared.profiles {
+        if prepared.supplied.is_none() {
+            if let Some(obs) = &profile.observations {
+                payload.aggregate(chart, sources.as_ref(), obs)?;
+            }
+        }
         let proj = proj.for_mark_slot(profile.x_index);
         let slot = compute_slot_geometry(
             chart,
@@ -1774,6 +1780,12 @@ fn measure_violin_marks(
                             &summary_line,
                             crate::elements::primary_emit::PrimaryMarkTag::role(
                                 ElementRole::Whisker,
+                            )
+                            .with_row(
+                                obs.alpha.slot,
+                                chart
+                                    .source_row_map()
+                                    .and_then(|rows| rows.get(obs.alpha.slot)),
                             )
                             .with_group(gk.clone()),
                         )?;

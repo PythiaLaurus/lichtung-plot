@@ -288,6 +288,9 @@ if TYPE_CHECKING:
         _NativeNumericColumn | _Array | _Series | _native.NumericValues | _native.AxisValues
     )
     _NumericColumnInput: TypeAlias = _DirectNumericColumn | _SingleColumn
+    _SampleSets: TypeAlias = Iterable[
+        tuple[RawKey, _DirectNumericColumn] | tuple[RawKey, _DataSource, _NumericColumnInput]
+    ]
     _NumericInput: TypeAlias = _NumericColumnInput | _NativeTemporalColumn | _TemporalValues
     _NumericRectangle: TypeAlias = (
         _NativeNumericRectangle | _Array | _Table | ColumnsSelector
@@ -3388,6 +3391,11 @@ class Histogram(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def sample_weights(self, weights: _SampleSets) -> Histogram:
+        """Bind separate mass vectors by original sample-set key."""
+        self._owner.histogram_set_weights(weights)
+        return self
+
     def position(self, position: _BinPosition | None) -> Histogram:
         """Arrange completed bin heights. None restores overlapping bars."""
         self._owner.position(_distribution_position(position, bins=True))
@@ -5227,6 +5235,22 @@ def histogram(
 
 @overload
 def histogram(
+    *, sample_sets: _SampleSets,
+    position: _BinPosition | None = None,
+    element: Literal["bars", "step", "frequency_polygon"] = "bars",
+    cumulative: bool | Literal["off", "forward", "reverse"] = False,
+    hue: _CategoryInput | None = None,
+    bin_scope: Literal["group", "panel", "plot"] = "panel",
+    normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
+    weights: _SampleSets | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
+) -> Histogram: ...
+
+
+@overload
+def histogram(
     data: _DataSource | None = None, *,
     bin_lower: _NumericInput, bin_upper: _NumericInput, bin_height: _NumericInput,
     decade_widths: _NumericInput = ...,
@@ -5246,6 +5270,7 @@ def histogram(
 def histogram(
     data: _DataSource | None = None, *,
     geometry: HistogramGeometry | None = None,
+    sample_sets: _SampleSets | None = None,
     samples: _NumericInput = cast("_NumericInput", _UNSET),
     bin_lower: _NumericInput = cast("_NumericInput", _UNSET),
     bin_upper: _NumericInput = cast("_NumericInput", _UNSET),
@@ -5270,23 +5295,36 @@ def histogram(
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
-    weights: _NumericInput | None = None,
+    weights: _NumericInput | _SampleSets | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
     adjust: float = 1.0,
 ) -> Histogram:
-    plot = Histogram._from_owner(_native._PlotOwner.histogram(
-        data, geometry=geometry, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
-        bin_height=bin_height, decade_widths=decade_widths, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
-        rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
-        rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
-        value_label=value_label, density_label=density_label, unset=_UNSET,
-    ))
+    if sample_sets is not None:
+        if (data is not None or geometry is not None or group is not None
+                or kde_data is not None or rug_data is not None
+                or value_dimension is not None or height_dimension is not None
+                or any(arg is not _UNSET for arg in (
+                    samples, bin_lower, bin_upper, bin_height, decade_widths, bin_stat,
+                    kde_x, kde_y, rug_x, rug_baseline, rug_top, value_label, density_label,
+                ))):
+            raise TypeError("sample_sets supplies its own samples and group keys")
+        plot = Histogram._from_owner(
+            _native._PlotOwner.histogram_sample_sets(sample_sets, weights)
+        )
+    else:
+        plot = Histogram._from_owner(_native._PlotOwner.histogram(
+            data, geometry=geometry, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
+            bin_height=bin_height, decade_widths=decade_widths, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
+            rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
+            rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
+            value_label=value_label, density_label=density_label, unset=_UNSET,
+        ))
+        if weights is not None:
+            plot.weights(cast("_NumericInput", weights))
     if hue is not None:
         plot.hue(hue)
     if group is not None:
         plot.group(group)
-    if weights is not None:
-        plot.weights(weights)
     plot.bin_scope(bin_scope).normalization(normalization)
     if kde_overlay is not None:
         plot.kde_overlay(kde_overlay)
@@ -6165,14 +6203,31 @@ def boxplot(
 ) -> Boxplot: ...
 
 
+@overload
+def boxplot(
+    *, sample_sets: _SampleSets,
+    series: _CategoryInput | None = None,
+    native_scale: bool = False,
+) -> Boxplot: ...
+
+
 def boxplot(
     data: _DataSource | None = None, *,
+    sample_sets: _SampleSets | None = None,
     category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
     numeric_only: bool = False,
     native_scale: bool = False,
 ) -> Boxplot:
+    if sample_sets is not None:
+        if (data is not None or category is not _UNSET or value is not _UNSET
+                or by_column_name or numeric_only):
+            raise TypeError("sample_sets supplies both categories and observations")
+        plot = Boxplot._from_owner(_native._PlotOwner.boxplot_sample_sets(sample_sets))
+        if series is not None:
+            plot.series(series)
+        return plot.native_scale(native_scale)
     return Boxplot._from_owner(_native._PlotOwner.boxplot(
         data, category=category, value=value, series=series,
         by_column_name=by_column_name, numeric_only=numeric_only, unset=_UNSET,
@@ -6253,8 +6308,24 @@ def violin(
 ) -> Violin: ...
 
 
+@overload
+def violin(
+    *, sample_sets: _SampleSets,
+    series: _CategoryInput | None = None,
+    kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
+    adjust: float = 1.0,
+    native_scale: bool = False,
+    side: Literal["both", "left", "right", "split"] = "both",
+    inner: Literal["auto", "box", "quartiles", "points", "stick", "none"] = "auto",
+    normalization: Literal["width", "area", "count"] = "width",
+    orientation: Literal["vertical", "horizontal"] = "vertical",
+    gap: float = 0.0,
+) -> Violin: ...
+
+
 def violin(
     data: _DataSource | None = None, *,
+    sample_sets: _SampleSets | None = None,
     category: _PositionColumn = cast("_PositionColumn", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
@@ -6271,7 +6342,16 @@ def violin(
     orientation: Literal["vertical", "horizontal"] = "vertical",
     gap: float = 0.0,
 ) -> Violin:
-    if curves is not None:
+    if sample_sets is not None:
+        if (data is not None or category is not _UNSET or value is not _UNSET
+                or by_column_name or numeric_only or curves is not None
+                or coordinate is not _UNSET or density is not _UNSET):
+            raise TypeError("sample_sets supplies both categories and observations")
+        plot = Violin._from_owner(_native._PlotOwner.violin_sample_sets(sample_sets))
+        if series is not None:
+            plot.series(series)
+        plot.kernel(kernel).bandwidth(bandwidth).adjust(adjust)
+    elif curves is not None:
         plot = Violin._from_owner(_native._PlotOwner.violin_curves(curves))
     elif coordinate is not _UNSET or density is not _UNSET:
         if coordinate is _UNSET or density is _UNSET or category is _UNSET:

@@ -1031,6 +1031,26 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Compute one boxplot per original key from independent sample vectors.
+    pub fn boxplot_sample_sets<K: Into<crate::data::RawKey>>(
+        samples: impl IntoIterator<Item = (K, NumericValues)>,
+    ) -> crate::Result<Plot<crate::kind::Boxplot>> {
+        Ok(Self::new(PlotInput::distribution_sets(
+            samples,
+            crate::plots::PlotKind::Boxplot,
+        )?))
+    }
+
+    /// Compute one violin per original key from independent sample vectors.
+    pub fn violin_sample_sets<K: Into<crate::data::RawKey>>(
+        samples: impl IntoIterator<Item = (K, NumericValues)>,
+    ) -> crate::Result<Plot<crate::kind::Violin>> {
+        Ok(Self::new(PlotInput::distribution_sets(
+            samples,
+            crate::plots::PlotKind::Violin,
+        )?))
+    }
+
     /// Construct a box-and-whisker plot.
     #[must_use]
     pub fn boxplot(
@@ -1038,6 +1058,7 @@ impl Plot<crate::kind::Any> {
         value: NumericValues,
     ) -> Plot<crate::kind::Boxplot> {
         Self::new(PlotInput::Boxplot {
+            sets: None,
             category: crate::input::Positions::new(category),
             value,
         })
@@ -1050,6 +1071,7 @@ impl Plot<crate::kind::Any> {
         value: NumericValues,
     ) -> Plot<crate::kind::Violin> {
         Self::new(PlotInput::Violin {
+            sets: None,
             category: crate::input::Positions::new(category),
             value,
         })

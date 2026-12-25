@@ -1062,6 +1062,14 @@ instrument. You can replace either pair with a longer record in a recipe.
 To read a single x vector, find the matching `reference.group_key` in
 `p.data_roles(role=DataRole.X)` and pass the reference to `p.data`.
 
+To compare the distributions, pass `s = [("A", ya), ("B", yb)]` to
+`histogram(sample_sets=s)`, `boxplot(sample_sets=s)` or `violin(sample_sets=s)`.
+The histogram uses shared bin edges within each panel. For weighted counts,
+supply `weights=[("B", wb), ("A", wa)]`. The keys match each weight vector
+to its samples even when the order changes. Each weight vector must match
+the length of its own sample. In Rust use `Plot::histogram(HistogramInput::sample_sets(s)?)`,
+`Plot::boxplot_sample_sets(s)?` or `Plot::violin_sample_sets(s)?`.
+
 Suppose you recorded `x=[3, 1, 2, 4, 5]` and `y=[30, 10, None, 40, 50]`.
 With `line(x=x, y=y, gaps="break")` the missing response falls at x = 2
 after sorting. The first point stands alone, and the line runs from 3

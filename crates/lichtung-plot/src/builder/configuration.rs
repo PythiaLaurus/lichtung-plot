@@ -3056,6 +3056,23 @@ impl Plot<crate::kind::Raincloud> {
     }
 }
 
+impl Plot<crate::kind::Histogram> {
+    /// Set each sample set's mass vector, matching original keys regardless of order.
+    pub fn sample_weights<K: Into<crate::data::RawKey>>(
+        mut self,
+        weights: impl IntoIterator<Item = (K, crate::NumericValues)>,
+    ) -> crate::Result<Self> {
+        let PlotInput::Histogram { input } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        else {
+            unreachable!("histogram")
+        };
+        input.bind_sample_weights(weights)?;
+        self.description.renew_role(DataRole::Weights);
+        Ok(self)
+    }
+}
+
 impl<K: crate::kind::DistributionSamples> Plot<K> {
     /// Choose the population whose mass normalizes probability statistics.
     #[must_use]

@@ -799,6 +799,7 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     aux_captures: HashMap<(LayerSlot, InstanceId), ChildCapture>,
     pick_owner_cache: HashMap<PrimaryPickOwnerKey, u32>,
     cell_sources: Option<crate::input::series::CoordinateSources>,
+    sample_sources: Option<crate::input::samples::SampleSources>,
     domain_clip: Option<crate::render::vector::FrozenPath>,
     paint_batch_depth: usize,
     /// Active primary root clip/composite wrappers for `PrimaryRoot`-level `opacity`/`blend`/`clip`.
@@ -857,6 +858,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             aux_captures: HashMap::new(),
             pick_owner_cache: HashMap::new(),
             cell_sources: None,
+            sample_sources: None,
             domain_clip: None,
             paint_batch_depth: 0,
             root_composite_open: false,
@@ -1515,30 +1517,51 @@ impl<'a> PrimaryOverrideBackend<'a> {
         Some(owner_id)
     }
 
-    fn attach_cell_sources(&mut self, tag: &mut PrimaryMarkTag) -> Result<()> {
+    fn attach_observation_sources(&mut self, tag: &mut PrimaryMarkTag) -> Result<()> {
         let Some(slot) = tag.row_slot else {
             return Ok(());
         };
-        if tag.role != ElementRole::Point
-            || tag.auxiliary_layer.is_some()
-            || tag.source_members.is_some()
-            || self.source.input_ref().paired_shape().is_none()
+        if tag.auxiliary_layer.is_some() || tag.source_members.is_some() {
+            return Ok(());
+        }
+        let inputs = |this: &Self| -> Result<_> {
+            let panel = tag.panel_override.as_ref().unwrap_or(&this.ctx.panel_path);
+            let (_, declaration, _) =
+                this.ctx
+                    .references(this.source, tag, panel, this.line_domain.clone());
+            let owner = declaration
+                .ok_or_else(|| crate::Error::Render("missing observation owner".into()))?;
+            Ok(this.source.primary_layer_data(&owner.declaration()))
+        };
+        if matches!(
+            tag.role,
+            ElementRole::RawPoint | ElementRole::Outlier | ElementRole::Whisker | ElementRole::Rug
+        ) && self.source.input_ref().sample_sets().is_some()
         {
+            use crate::data::DataRole;
+            let sources = if let Some(sources) = &self.sample_sources {
+                sources
+            } else {
+                let originals = inputs(self)?;
+                self.sample_sources
+                    .insert(crate::input::samples::SampleSources::new(
+                        &originals,
+                        &[DataRole::Value, DataRole::Samples, DataRole::Weights],
+                    )?)
+            };
+            tag.source_members = Some(sources.shared([slot])?);
+            return Ok(());
+        }
+        if tag.role != ElementRole::Point || self.source.input_ref().paired_shape().is_none() {
             return Ok(());
         }
         let sources = if let Some(sources) = &self.cell_sources {
             sources
         } else {
-            let panel = tag.panel_override.as_ref().unwrap_or(&self.ctx.panel_path);
-            let (_, declaration, _) =
-                self.ctx
-                    .references(self.source, tag, panel, self.line_domain.clone());
-            let owner = declaration
-                .ok_or_else(|| crate::Error::Render("missing paired coordinates owner".into()))?;
-            let inputs = self.source.primary_layer_data(&owner.declaration());
+            let originals = inputs(self)?;
             self.cell_sources
                 .insert(crate::input::series::CoordinateSources::rectangular(
-                    &inputs,
+                    &originals,
                 )?)
         };
         tag.source_members = sources
@@ -1555,7 +1578,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         let Some(mut tag) = self.tag_stack.last().cloned() else {
             return Ok(None);
         };
-        self.attach_cell_sources(&mut tag)?;
+        self.attach_observation_sources(&mut tag)?;
         Ok(self.resolve_pick_owner_for_tag(&tag, geom_kind))
     }
 
@@ -3141,7 +3164,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                                     .map(|(x, y)| DataPosition::new(x, y));
                             }
                         }
-                        self.attach_cell_sources(&mut t)?;
+                        self.attach_observation_sources(&mut t)?;
                         if let Some(id) = self.resolve_pick_owner_for_tag(&t, GeometryKind::Point) {
                             owners.push(id);
                         } else {

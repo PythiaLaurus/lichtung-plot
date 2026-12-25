@@ -1536,6 +1536,12 @@ impl PlotDescription {
                 .into_iter()
                 .chain(input.weights())
                 .map(DataColumn::Numeric)
+                .chain(
+                    self.payload
+                        .input
+                        .required_group()
+                        .map(DataColumn::Category),
+                )
                 .collect(),
             PlotInput::Density {
                 values, weights, ..
@@ -1668,7 +1674,12 @@ impl PlotDescription {
                 DataColumn::Numeric(value),
                 DataColumn::Category(series),
             ],
-            PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
+            PlotInput::Boxplot {
+                category, value, ..
+            }
+            | PlotInput::Violin {
+                category, value, ..
+            } => {
                 vec![Self::position_column(category)?, DataColumn::Numeric(value)]
             }
             PlotInput::Beeswarm {
@@ -2725,6 +2736,15 @@ impl PlotDescription {
                 ],
                 label: None,
             })
+        })
+    }
+
+    pub(crate) fn distribution_aggregate_key(&self, slot: usize) -> Option<crate::data::GroupKey> {
+        let (positions, _) = self.input_ref().positions()?;
+        let category = positions.values().position_key(slot)?;
+        Some(match self.legend_group_values() {
+            Some(series) => crate::data::GroupKey::tuple([category, series.key_at(slot)?]),
+            None => crate::data::GroupKey::single(category),
         })
     }
 

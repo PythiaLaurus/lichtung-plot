@@ -71,6 +71,8 @@ impl<'a> BinProjector<'a> {
 
     fn bin_record(&self, index: usize, geometry: ProjectedBinGeometry) -> ProjectedBin {
         ProjectedBin {
+            index,
+            members: None,
             geometry,
             bounds: self.prepared.member_bounds(index),
             rows: self

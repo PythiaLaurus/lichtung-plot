@@ -382,6 +382,8 @@ impl Series {
                 (range, bins, source_curve, rugs)
             }
         } else {
+            let pick_sets = source.input_ref().sample_sets().is_some()
+                && data.source_resources().pick_collector.is_some();
             let pick_ids = source
                 .source_row_map()
                 .filter(|_| data.source_resources().pick_collector.is_some());
@@ -422,7 +424,7 @@ impl Series {
                     cumulative,
                     closure: source.payload.histogram_bin_closure,
                 },
-                data.source_resources().captures_results() || pick_ids.is_some(),
+                data.source_resources().captures_results() || pick_ids.is_some() || pick_sets,
                 population,
             )?;
             if let Some(membership) = &mut prepared.contributions {
@@ -447,7 +449,7 @@ impl Series {
                 prepared.local_total.clone(),
                 prepared.denominator_total.clone(),
             ));
-            if data.source_resources().captures_results() {
+            if data.source_resources().captures_results() || pick_sets {
                 contributions = prepared.contributions;
             }
             let range = (prepared.edges[0], prepared.edges[prepared.edges.len() - 1]);
@@ -810,6 +812,7 @@ pub(crate) struct HistogramPayload {
 }
 #[derive(Debug)]
 struct ProjectedSeries {
+    curve_members: Option<std::sync::Arc<crate::data::SourceMembers>>,
     group: Option<crate::data::GroupKey>,
     bins: Vec<ProjectedBin>,
     curve: Option<Vec<Point2D>>,
@@ -832,6 +835,8 @@ enum ProjectedBinGeometry {
 
 #[derive(Debug)]
 struct ProjectedBin {
+    index: usize,
+    members: Option<std::sync::Arc<crate::data::SourceMembers>>,
     geometry: ProjectedBinGeometry,
     bounds: (f64, f64),
     rows: Option<std::sync::Arc<crate::data::SourceRows>>,
@@ -880,6 +885,7 @@ impl HistogramPayload {
                         .with_member(member)
                         .with_group(series.group.clone());
                     tag.member_rows.clone_from(&bin.rows);
+                    tag.source_members.clone_from(&bin.members);
                     with_mark_tag(backend, &tag, |b| match &bin.geometry {
                         ProjectedBinGeometry::Bar { polygon, fill } => {
                             b.draw_polygon(polygon, fill)
@@ -888,12 +894,10 @@ impl HistogramPayload {
                     })?;
                 }
                 if let Some(curve) = &series.curve {
-                    with_mark_tag(
-                        backend,
-                        &PrimaryMarkTag::role(ElementRole::DensityCurve)
-                            .with_group(series.group.clone()),
-                        |b| b.draw_line(curve, &series.curve_style),
-                    )?;
+                    let mut tag = PrimaryMarkTag::role(ElementRole::DensityCurve)
+                        .with_group(series.group.clone());
+                    tag.source_members.clone_from(&series.curve_members);
+                    with_mark_tag(backend, &tag, |b| b.draw_line(curve, &series.curve_style))?;
                 }
                 for rug in &series.rugs {
                     let tag = PrimaryMarkTag::role(ElementRole::Rug)
@@ -998,6 +1002,7 @@ fn project_series(
         Point2D::new(x, y)
     };
     Ok(ProjectedSeries {
+        curve_members: None,
         group: crate::data::group_key::CollectiveKeys::new(source, &prepared.identity)?.key(),
         bins: element::project_bins(
             prepared,
@@ -1048,15 +1053,26 @@ fn project(
         context.registered,
     )))?;
     let colors = prepared.colors(binding, theme, context.data()?.source_resources())?;
+    let sources = crate::input::samples::SampleSources::for_picking(context)?;
     let series = crate::data::source::collect_source(order.into_iter().map(|(_, index)| {
         let item = &prepared.series[index];
-        project_series(
+        let mut projected = project_series(
             item,
             colors.color(&item.identity)?,
             layout,
             theme,
             context.registered.source,
-        )
+        )?;
+        if let (Some(sources), Some(parts)) = (&sources, &item.contributions) {
+            for bin in &mut projected.bins {
+                bin.members = Some(sources.shared(parts.members[bin.index].iter().copied())?);
+            }
+            if item.kde_internal && projected.curve.is_some() {
+                projected.curve_members =
+                    Some(sources.shared(item.composite_slots.iter().copied())?);
+            }
+        }
+        Ok(projected)
     }))?;
     let payload = HistogramPayload {
         series,

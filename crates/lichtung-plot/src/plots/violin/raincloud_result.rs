@@ -44,7 +44,7 @@ impl super::PreparedViolin {
             observations().map(|observation| Ok(observation.alpha.slot)),
         )?;
         let category_dimension = category.name();
-        let value_name = input.info().name().unwrap_or("value");
+        let value_name = input.values.name();
         let mut strip = numeric_column(
             "normalized_strip",
             observations().map(|observation| {

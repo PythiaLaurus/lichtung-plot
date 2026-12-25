@@ -880,7 +880,7 @@ impl super::PreparedViolin {
         )?;
         let groups = keys_for_slots(chart, &nodes)?;
         let coordinate = numeric_column(
-            input.info().name().unwrap_or("value"),
+            input.values.name(),
             self.profiles.iter().flat_map(|p| p.grid.iter().copied()),
         )?;
         let density = numeric_column(

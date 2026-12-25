@@ -80,6 +80,15 @@ Choose a coordinate by its original key, for example
 `ref = next(i.reference for i in p.data_roles(role=DataRole.X) if i.reference.group_key == GroupKey.single("B"))`,
 then `p.data(ref)`. Import `DataRole` and `GroupKey` from `lichtung_plot.data`.
 
+For samples of different lengths, use `s = [("A", [1., 2.]), ("B", [3., 4., 5.])]`
+with `histogram(sample_sets=s)`, `boxplot(sample_sets=s)` or `violin(sample_sets=s)`.
+An entry such as `("A", table_a, "voltage")` reads one column from its own table.
+Histogram weights match the original keys: `histogram(sample_sets=s,
+weights=[("B", [1., 0., 2.]), ("A", [3., 1.])])`. Use `.sample_weights(w)`
+to replace all mass vectors or `.weights(None)` to remove them. Select
+`DataRole.SAMPLES` for a histogram and `DataRole.VALUE` for a box or violin,
+using `reference.group_key` as above.
+
 `line_path(x=..., y=...)` connects a single path in input order, retaining
 repeated x coordinates. For independent paths supply the actual `group=`
 variable. Ordinary `line` keeps its increasing-x and unique-x-per-series

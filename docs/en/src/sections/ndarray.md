@@ -55,6 +55,7 @@ one another, while `.labels(...)` replaces the complete label policy.
 | `Scatter::from_data(table.view(), 0, 2)` | Rows are observations; `usize` selectors index logical columns. One call may mix selectors and direct views. |
 | `Line::from_data(table.view(), 0, [2, 1])` | One real x column and ordered many-y columns; keep irregular x coordinates instead of substituting row positions. Direct many-y input may be a 2D view. |
 | `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | Pair coordinates by column for paths or by cell for points. Add `_from_data` to select columns from a table. |
+| `Histogram::sample_sets(s)` / `Boxplot::sample_sets(s)` / `Violin::sample_sets(s)` | Each `(key, values)` vector keeps its own length. Use `sample_sets_from_data` for a separate source per key. |
 | `LinePath::series(paths)` / `LinePath::series_from_data([("A", a.view(), 0, 1)])` | Each keyed path keeps its own coordinates and row order. |
 | `Line::indexed(v.view())` with a vector, or `Line::indexed_from_data(a.view(), 1)` | Pair each sample with its row position. Selecting `[1]` keeps the column identity as group and hue. |
 | `Line::indexed(view2)` and equivalent Scatter methods | Use zero-based row positions as x; source-bound forms select indices or `..`. |

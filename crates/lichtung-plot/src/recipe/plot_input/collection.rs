@@ -128,10 +128,12 @@ pub(super) fn read(mut group: Group<'_, '_>, kind: PlotKind, mode: &str) -> Resu
         };
         Ok(match kind {
             PlotKind::Boxplot => PlotInput::Boxplot {
+                sets: None,
                 category: crate::input::Positions::new(category),
                 value,
             },
             PlotKind::Violin => PlotInput::Violin {
+                sets: None,
                 category: crate::input::Positions::new(category),
                 value,
             },
@@ -315,9 +317,12 @@ pub(super) fn capture(
             x,
             y: AxisValues::Numeric(y),
         } if actual_wide(y) => capture_xy(x, y, context, path).map(Some),
-        PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value }
-            if actual_wide(value) =>
-        {
+        PlotInput::Boxplot {
+            category, value, ..
+        }
+        | PlotInput::Violin {
+            category, value, ..
+        } if actual_wide(value) => {
             capture_distribution(category, value, "value", context, path).map(Some)
         }
         PlotInput::Raincloud { input } => {

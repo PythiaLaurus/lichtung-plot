@@ -561,6 +561,104 @@ pub(crate) fn line_path_columns(
     coordinate_pair(data, args, Plot::line_path_columns)
 }
 
+type SampleVectors = Vec<(core::data::RawKey, core::NumericValues)>;
+
+// Keep each table alive for the duration of one call, including iteration
+// over its weights. Equal but distinct tables remain separate bindings.
+#[derive(Default)]
+struct SampleBindings<'py> {
+    tables: std::collections::HashMap<usize, (Source<'py>, InputRoots)>,
+    aliases: Vec<(String, String)>,
+}
+
+impl<'py> SampleBindings<'py> {
+    fn vectors(&mut self, sets: &Bound<'py, PyAny>, role: &'static str) -> PyResult<SampleVectors> {
+        use std::collections::hash_map::Entry;
+        let mut parts = Vec::new();
+        for row in sets.try_iter()? {
+            let items = super::entries(&row?, role)?;
+            let (key, table, values) = match items.as_slice() {
+                [key, v] => (key, None, v),
+                [key, table, v] if !table.is_none() => (key, Some(table), v),
+                _ => {
+                    return Err(PyTypeError::new_err(format!(
+                        "{role} expects (key, values) or (key, table, column)"
+                    )))
+                }
+            };
+            let key = crate::values::data::capture_key(key)?;
+            let mut standalone = InputRoots::default();
+            let (source, roots) = if let Some(table) = table {
+                let entry = self.tables.entry(table.as_ptr() as usize);
+                let (source, roots) = match entry {
+                    Entry::Occupied(item) => item.into_mut(),
+                    Entry::Vacant(item) => {
+                        let (source, roots) = context(Some(table))?;
+                        item.insert((source.expect("non-null table"), roots))
+                    }
+                };
+                (Some(&*source), roots)
+            } else {
+                (None, &mut standalone)
+            };
+            let values = Scalar::prepare(
+                source,
+                values,
+                super::array::Role::Numeric,
+                role,
+                roots,
+                &mut self.aliases,
+            )?
+            .numeric(role)?;
+            parts.push((key, values));
+        }
+        Ok(parts)
+    }
+    fn finish<K: kind::Marker>(
+        self,
+        config: Config<K>,
+        roots: InputRoots,
+    ) -> PyResult<Prepared<K>> {
+        for (table, _) in self.tables.values() {
+            table.verify()?;
+        }
+        Ok(finish(config, roots, self.aliases))
+    }
+}
+
+pub(crate) fn sample_sets<'py, K: kind::Marker>(
+    sets: &Bound<'py, PyAny>,
+    weights: Option<&Bound<'py, PyAny>>,
+    build: impl FnOnce(SampleVectors, Option<SampleVectors>) -> core::Result<Plot<K>>,
+) -> PyResult<Prepared<K>> {
+    let mut inputs = SampleBindings::default();
+    let parts = inputs.vectors(sets, "values")?;
+    let weights = weights.map(|w| inputs.vectors(w, "weights")).transpose()?;
+    let native = build(parts, weights).map_err(crate::native_error)?;
+    inputs.finish(
+        Config {
+            native,
+            origin: Origin::Core,
+        },
+        InputRoots::default(),
+    )
+}
+
+pub(crate) fn set_weights(
+    config: &Config<kind::Histogram>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Histogram>> {
+    let staged = roots.stage(values.py())?;
+    let mut inputs = SampleBindings::default();
+    let mut next = config.clone();
+    next.native = next
+        .native
+        .sample_weights(inputs.vectors(values, "weights")?)
+        .map_err(crate::native_error)?;
+    inputs.finish(next, staged)
+}
+
 fn independent_paths(args: LinePathArgs<'_, '_>) -> PyResult<Prepared<kind::LinePath>> {
     let mut aliases = Vec::new();
     let mut parts = Vec::new();

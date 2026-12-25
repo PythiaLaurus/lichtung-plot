@@ -1149,6 +1149,34 @@ Recipe mode
 records, each with its own alignment domain. Each replacement pair can
 change length independently.
 
+`HistogramInput::sample_sets`, `Plot::boxplot_sample_sets` and
+`Plot::violin_sample_sets` take an ordered sequence of `(key, values)`
+entries. Supply at least one entry. Each vector must be numeric and
+nonempty, and each raw key must be unique. Lengths may differ.
+Both adapters offer `sample_sets` and `sample_sets_from_data` on the
+corresponding family. Python takes
+`sample_sets=` with `(key, values)` or `(key, table, column)` entries.
+Each sample set defines a histogram group or a box or violin category.
+Use the original key to select each `Samples` (histogram) or `Value`
+(box or violin) reference. Its observation domain is local to that key.
+Additional observation channels and explicit IDs follow set order and
+then local row order. Preserve original units on readback; measured sets
+use affine conversions into the first vector's unit for joint analysis.
+
+In sample-based box and violin plots, the aggregate member key is the
+category or, with a series channel, the observed `(category, series)`
+pair in that order. A series group selector still selects that series
+across categories. Observation marks keep their original sample address.
+
+Histogram mass vectors use `sample_weights` on the input, plot or adapter,
+`sample_weights_from_data` on an adapter, or `weights=` in Python. Match
+by original key, requiring one aligned vector per set. Do not broadcast or
+silently assign unit weights to a missing group. Each `Weights` reference
+shares its set's domain. The active bin scope determines which sets train
+edges together. The default trains once per panel. A recipe's `sample_sets`
+array stores `level`, `values` and optional histogram `weights` for each
+set. Resolve and validate each entry independently on replacement.
+
 `columns`/`columns_from_data` on Boxplot/Violin/Raincloud explicitly choose column
 categories with cell samples. `indexed_numeric_from_data`,
 `numeric_columns_from_data` and Matrix `numeric_from_data` explicitly discover

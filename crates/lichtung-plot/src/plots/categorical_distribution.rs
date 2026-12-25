@@ -389,6 +389,8 @@ pub(crate) enum Mark {
 
 #[derive(Debug)]
 pub(crate) struct DistributionPayload {
+    member: Option<crate::elements::MemberKey>,
+    aggregate: Option<std::sync::Arc<crate::data::SourceMembers>>,
     clip: crate::layout::PixelRect,
     pub(crate) marks: Vec<Mark>,
     mark_tags: Vec<Option<crate::elements::primary_emit::PrimaryMarkTag>>,
@@ -402,9 +404,45 @@ impl DistributionPayload {
             clip,
             marks: Vec::new(),
             mark_tags: Vec::new(),
+            member: None,
+            aggregate: None,
             scatter_metas: Vec::new(),
             domain_expansions: [None; 2],
         }
+    }
+
+    /// A series can occur in several categories. Its color and group selector
+    /// stay shared, but each aggregate owns exactly one observed pair.
+    pub(crate) fn aggregate(
+        &mut self,
+        chart: &crate::builder::PlotDescription,
+        sources: Option<&crate::input::samples::SampleSources>,
+        observations: &[crate::plots::distribution_sample::DistributionObservation],
+    ) -> crate::Result<()> {
+        let first = observations
+            .first()
+            .ok_or_else(|| Error::Render("missing distribution observation".into()))?;
+        let key = chart
+            .distribution_aggregate_key(first.alpha.slot)
+            .ok_or_else(|| Error::Render("missing distribution category or series".into()))?;
+        self.member = Some(crate::elements::MemberKey::aggregate(key)?);
+        self.aggregate = sources
+            .map(|s| s.shared(observations.iter().map(|o| o.alpha.slot)))
+            .transpose()?;
+        Ok(())
+    }
+
+    fn attach_group(
+        &self,
+        mut tag: crate::elements::primary_emit::PrimaryMarkTag,
+    ) -> crate::elements::primary_emit::PrimaryMarkTag {
+        if tag.row_slot.is_none() && tag.member_key.is_none() {
+            tag.member_key.clone_from(&self.member);
+        }
+        if tag.row_slot.is_none() && tag.source_members.is_none() {
+            tag.source_members.clone_from(&self.aggregate);
+        }
+        tag
     }
 
     pub(crate) fn polygon_tagged(
@@ -415,7 +453,7 @@ impl DistributionPayload {
     ) -> Result<(), Error> {
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Polygon(points, style));
-        self.mark_tags.push(Some(tag));
+        self.mark_tags.push(Some(self.attach_group(tag)));
         self.scatter_metas.push(None);
         Ok(())
     }
@@ -429,7 +467,7 @@ impl DistributionPayload {
         let points = crate::data::source::collect_source(points.iter().copied().map(Ok))?;
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Line(points, style.clone()));
-        self.mark_tags.push(Some(tag));
+        self.mark_tags.push(Some(self.attach_group(tag)));
         self.scatter_metas.push(None);
         Ok(())
     }
@@ -452,9 +490,7 @@ impl DistributionPayload {
         let mut metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> = Vec::new();
         for (point, alpha) in points.into_iter().zip(alphas) {
             let row = alpha.slot;
-            let rid = source_rows
-                .and_then(|sr| sr.get(alpha.slot))
-                .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row));
+            let rid = source_rows.and_then(|sr| sr.get(alpha.slot));
             let m = crate::elements::drawn_store::ScatterPointMeta::row(row, rid)
                 .with_group(base_tag.group_key.clone())
                 .with_member(base_tag.member_key.clone());

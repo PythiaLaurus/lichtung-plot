@@ -37143,6 +37143,45 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "sample_sets": {
+                          "allOf": [
+                            {
+                              "minItems": 1
+                            }
+                          ],
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "binding": {
+                                "$ref": "#/$defs/String"
+                              },
+                              "level": {
+                                "$ref": "#/$defs/RawKey"
+                              },
+                              "values": {
+                                "$ref": "#/$defs/VectorReference"
+                              },
+                              "weights": {
+                                "$ref": "#/$defs/VectorReference"
+                              }
+                            },
+                            "required": [
+                              "level",
+                              "values"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "sample_sets"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
                         "geometry": {
                           "additionalProperties": false,
                           "properties": {
@@ -64606,6 +64645,42 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "sample_sets": {
+                          "allOf": [
+                            {
+                              "minItems": 1
+                            }
+                          ],
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "binding": {
+                                "$ref": "#/$defs/String"
+                              },
+                              "level": {
+                                "$ref": "#/$defs/RawKey"
+                              },
+                              "values": {
+                                "$ref": "#/$defs/VectorReference"
+                              }
+                            },
+                            "required": [
+                              "level",
+                              "values"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "sample_sets"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
                         "wide": {
                           "additionalProperties": false,
                           "allOf": [
@@ -65969,6 +66044,42 @@
                       },
                       "required": [
                         "samples"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "sample_sets": {
+                          "allOf": [
+                            {
+                              "minItems": 1
+                            }
+                          ],
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "binding": {
+                                "$ref": "#/$defs/String"
+                              },
+                              "level": {
+                                "$ref": "#/$defs/RawKey"
+                              },
+                              "values": {
+                                "$ref": "#/$defs/VectorReference"
+                              }
+                            },
+                            "required": [
+                              "level",
+                              "values"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "sample_sets"
                       ],
                       "type": "object"
                     },

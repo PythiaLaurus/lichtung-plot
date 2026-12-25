@@ -74,36 +74,11 @@ pub(crate) fn join_coordinates<'a>(
     }
     let name = first.name();
     Ok(match first {
-        AxisValues::Numeric(target) => {
-            let mut values = Vec::new();
-            for (key, axis) in parts {
-                let n = axis.get_numeric().expect("validated numeric series");
-                let converted;
-                let actual = match (target.get_unit(), n.get_unit()) {
-                    (None, None) => n,
-                    (Some(to), Some(from)) if to.same_representation(from) => n,
-                    (Some(to), Some(from)) if from.converter_to(to)?.is_affine() => {
-                        converted = n.converted(to.clone())?;
-                        &converted
-                    }
-                    _ => {
-                        let msg = format!("series {key:?}: {role} coordinates must agree on measured units and use affine conversions");
-                        return Err(Error::Data(msg.into()));
-                    }
-                };
-                reserve_source(&mut values, actual.len())?;
-                for value in actual.iter() {
-                    crate::operation::check()?;
-                    values.push(value);
-                }
-            }
-            let joined = NumericValues::nullable(name, values);
-            match target.get_unit() {
-                Some(unit) => joined.unit(unit.clone())?,
-                None => joined,
-            }
-            .into()
-        }
+        AxisValues::Numeric(_) => join_numeric(
+            parts.map(|(key, v)| (key, v.get_numeric().expect("validated numeric series"))),
+            role,
+        )?
+        .into(),
         AxisValues::Date(_) => crate::data::DateValues::nullable(
             name,
             parts.flat_map(|(_, x)| x.get_date().expect("validated dates").iter()),
@@ -127,6 +102,40 @@ pub(crate) fn join_coordinates<'a>(
         .into(),
         _ => unreachable!("validated quantitative coordinate"),
     })
+}
+
+pub(super) fn join_numeric<'a>(
+    parts: impl Iterator<Item = (&'a RawKey, &'a NumericValues)> + Clone,
+    role: &str,
+) -> Result<NumericValues> {
+    let (_, target) = parts.clone().next().expect("nonempty series");
+    let name = target.name();
+    let mut values = Vec::new();
+    for (key, n) in parts {
+        let converted;
+        let actual = match (target.get_unit(), n.get_unit()) {
+            (None, None) => n,
+            (Some(to), Some(from)) if to.same_representation(from) => n,
+            (Some(to), Some(from)) if from.converter_to(to)?.is_affine() => {
+                converted = n.converted(to.clone())?;
+                &converted
+            }
+            _ => {
+                let msg = format!("series {key:?}: {role} coordinates must agree on measured units and use affine conversions");
+                return Err(Error::Data(msg.into()));
+            }
+        };
+        reserve_source(&mut values, actual.len())?;
+        for value in actual.iter() {
+            crate::operation::check()?;
+            values.push(value);
+        }
+    }
+    let joined = NumericValues::nullable(name, values);
+    match target.get_unit() {
+        Some(unit) => joined.unit(unit.clone()),
+        None => Ok(joined),
+    }
 }
 
 /// The observation renderer addresses one contiguous row space. Resolve each

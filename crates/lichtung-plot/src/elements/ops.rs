@@ -1177,7 +1177,37 @@ pub(crate) fn validate_member_key_payload(
             }
         }
         V::Aggregate(gk) => {
-            if !group_keys.is_empty() && !group_keys.contains(gk) {
+            let subject = match target {
+                ResolvedTarget::PrimaryChild { .. } => Some(desc),
+                ResolvedTarget::ScientificChild { vec_index, .. } => desc.payload.added_layers
+                    [*vec_index]
+                    .as_scientific()
+                    .map(|s| &s.source),
+                _ => None,
+            };
+            let known = if let Some(source) = subject.filter(|s| {
+                matches!(
+                    s.input_ref(),
+                    PlotInput::Boxplot { .. } | PlotInput::Violin { .. }
+                )
+            }) {
+                let mut found = false;
+                for slot in 0..row_count {
+                    crate::operation::check()?;
+                    if source.distribution_aggregate_key(slot).as_ref() == Some(gk)
+                        && mk.group_key().is_none_or(|group| {
+                            primary_row_group_key(source, slot).as_ref() == Some(group)
+                        })
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                found
+            } else {
+                group_keys.is_empty() || group_keys.contains(gk)
+            };
+            if !known {
                 return Err(unknown_key_error(format!(
                     "aggregate member key {gk:?} is not present in bound groups"
                 )));

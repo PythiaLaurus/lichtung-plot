@@ -7,8 +7,8 @@ use crate::{
     builder::PlotDescription,
     data::{
         AxisValues, Bounds, DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload,
-        DataRole, DataValue, GroupDimension, GroupDimensionRef, GroupKeys, GroupedObservations,
-        MemberAddress, RawKey, SourceMembers, SourceRows,
+        DataRole, GroupDimension, GroupDimensionRef, GroupKeys, GroupedObservations, MemberAddress,
+        RawKey, SourceMembers, SourceRows,
     },
     elements::ElementRef,
     stats::results::ResultDomains,
@@ -56,11 +56,32 @@ pub(crate) fn keys_for_slots(chart: &PlotDescription, slots: &[usize]) -> Result
     GroupKeys::new(dimensions, columns)
 }
 
-pub(crate) fn sample_value(chart: &PlotDescription, owner: &ElementRef) -> Result<DataValue> {
-    crate::data::select_value(
-        &chart.primary_layer_data(&owner.declaration()),
-        DataRole::Value.into(),
-    )
+pub(crate) struct SampleValues {
+    pub(crate) values: NumericValues,
+    sources: crate::input::samples::SampleSources,
+}
+
+pub(crate) fn sample_value(chart: &PlotDescription, owner: &ElementRef) -> Result<SampleValues> {
+    let inputs = chart.primary_layer_data(&owner.declaration());
+    let values = match chart.input_ref() {
+        crate::input::PlotInput::Boxplot {
+            value,
+            sets: Some(_),
+            ..
+        }
+        | crate::input::PlotInput::Violin {
+            value,
+            sets: Some(_),
+            ..
+        } => value.clone(),
+        _ => crate::data::select_value(&inputs, DataRole::Value.into())?
+            .numeric()?
+            .clone(),
+    };
+    Ok(SampleValues {
+        values,
+        sources: crate::input::samples::SampleSources::new(&inputs, &[DataRole::Value])?,
+    })
 }
 
 pub(crate) fn group_slots(sample: &DistributionSample) -> Result<Vec<usize>> {
@@ -76,23 +97,24 @@ pub(crate) fn group_slots(sample: &DistributionSample) -> Result<Vec<usize>> {
 
 pub(crate) fn group_members(
     sample: &DistributionSample,
-    values: &DataValue,
+    values: &SampleValues,
 ) -> Result<Vec<Option<SourceMembers>>> {
     crate::data::source::collect_source(sample.groups.iter().map(|group| {
-        Ok(Some(SourceMembers::from_slots(
-            &[values],
-            group
-                .observations
-                .iter()
-                .map(|observation| observation.alpha.slot),
-        )?))
+        Ok(Some(
+            values.sources.members(
+                group
+                    .observations
+                    .iter()
+                    .map(|observation| observation.alpha.slot),
+            )?,
+        ))
     }))
 }
 
 pub(crate) fn observations<'a>(
     chart: &PlotDescription,
     owner: &ElementRef,
-    input: &DataValue,
+    input: &SampleValues,
     unit: Option<&crate::units::Unit>,
     observations: impl Iterator<Item = &'a DistributionObservation>,
 ) -> Result<GroupedObservations> {
@@ -103,7 +125,7 @@ pub(crate) fn observations<'a>(
             .map(|observation| Ok(observation.alpha.slot)),
     )?;
     let groups = keys_for_slots(chart, &slots)?;
-    let mut values = input.numeric()?.select(&slots)?;
+    let mut values = input.values.select(&slots)?;
     if let Some(unit) = unit {
         values = values.measured_result(
             observations.iter().map(|observation| observation.value),
@@ -113,7 +135,7 @@ pub(crate) fn observations<'a>(
     let members = crate::data::source::collect_source(
         slots
             .iter()
-            .map(|&slot| Ok(Some(SourceMembers::from_slots(&[input], [slot])?))),
+            .map(|&slot| Ok(Some(input.sources.members([slot])?))),
     )?;
     let source_rows = chart
         .source_row_map()

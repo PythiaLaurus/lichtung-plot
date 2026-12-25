@@ -928,6 +928,13 @@ Rust 用 `Plot::line_path_series([("A", xa, ya), ("B", xb, yb)])`。
 可以只加长其中一台的记录。要读回一列 x，在 `p.data_roles(role=DataRole.X)`
 中按 `reference.group_key` 找到相应引用，传给 `p.data`。
 
+要比较两台仪器的分布，把 `s = [("A", ya), ("B", yb)]` 传给
+`histogram(sample_sets=s)`、`boxplot(sample_sets=s)` 或 `violin(sample_sets=s)`。
+直方图默认在同一面板内共用箱边界。若需要加权计数，可再传
+`weights=[("B", wb), ("A", wa)]`。权重按原键匹配，次序可以不同，
+每组权重须与本组样本等长。Rust 对应 `Plot::histogram(HistogramInput::sample_sets(s)?)`、
+`Plot::boxplot_sample_sets(s)?` 和 `Plot::violin_sample_sets(s)?`。
+
 假设观测为 `x=[3, 1, 2, 4, 5]`、`y=[30, 10, None, 40, 50]`。
 `line(x=x, y=y, gaps="break")` 排序后在 x = 2 断开，首点独立，
 折线从 3 经 4 连到 5。选 `gaps="connect"` 则将首点连到 x = 3。

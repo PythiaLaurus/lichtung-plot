@@ -2,6 +2,7 @@
 
 pub(crate) mod paired;
 mod position;
+pub(crate) mod samples;
 pub(crate) mod series;
 pub(crate) use position::PositionLookup;
 pub(crate) use position::Positions;
@@ -78,6 +79,7 @@ enum HistogramSource {
     Samples {
         values: NumericValues,
         weights: Option<NumericValues>,
+        sets: Option<(samples::Sets, std::sync::Arc<CategoryValues>)>,
     },
     Geometry(std::sync::Arc<HistogramGeometry>),
 }
@@ -90,6 +92,7 @@ impl HistogramInput {
             source: HistogramSource::Samples {
                 values,
                 weights: None,
+                sets: None,
             },
         }
     }
@@ -125,32 +128,35 @@ impl HistogramInput {
         column: NumericValues,
         rows: Option<&crate::data::SourceRows>,
     ) -> crate::Result<()> {
-        let HistogramSource::Samples { values, weights } = &mut self.source else {
+        let HistogramSource::Samples {
+            values,
+            weights,
+            sets,
+        } = &mut self.source
+        else {
             return Err(crate::Error::Data(
                 "histogram: mass weights require samples; supplied geometry has its own heights"
                     .into(),
             ));
         };
-        if column
-            .get_unit()
-            .is_some_and(|u| u.is_log_position() || u.may_be_temperature_point())
-        {
+        if sets.is_some() {
             return Err(crate::Error::Data(
-                "histogram: weights must have additive units".into(),
+                "histogram: use sample_weights to bind weights by sample set".into(),
             ));
         }
-        crate::stats::FitWeights::Numeric(column.clone()).validate_rows(
-            crate::stats::WeightKind::Case,
-            values.len(),
-            rows,
-        )?;
+        samples::validate_weights(&column, values.len(), rows)?;
         *weights = Some(column);
         Ok(())
     }
 
     pub(crate) fn clear_weights(&mut self) {
-        if let HistogramSource::Samples { weights, .. } = &mut self.source {
+        if let HistogramSource::Samples { weights, sets, .. } = &mut self.source {
             *weights = None;
+            if let Some((parts, _)) = sets {
+                for set in std::sync::Arc::make_mut(parts) {
+                    set.weights = None;
+                }
+            }
         }
     }
 
@@ -634,10 +640,12 @@ pub(crate) enum PlotInput {
     Boxplot {
         category: Positions,
         value: NumericValues,
+        sets: Option<samples::Sets>,
     },
     Violin {
         category: Positions,
         value: NumericValues,
+        sets: Option<samples::Sets>,
     },
     ViolinCurves {
         profiles: crate::plots::DensityProfiles,
@@ -923,10 +931,11 @@ impl PlotInput {
         }
     }
 
-    pub(crate) const fn required_group(&self) -> Option<&CategoryValues> {
+    pub(crate) fn required_group(&self) -> Option<&CategoryValues> {
         match self {
             Self::Trajectory { group, .. } | Self::Interaction { group, .. } => Some(group),
             Self::LinePath { group, .. } => group.as_ref(),
+            Self::Histogram { input } => input.independent().map(|(_, group)| group.as_ref()),
             _ => None,
         }
     }

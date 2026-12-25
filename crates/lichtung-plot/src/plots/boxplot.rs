@@ -455,9 +455,11 @@ pub(crate) fn measure_marks(
         None,
     ) || context.operation.pick_collector.is_some();
 
+    let sources = crate::input::samples::SampleSources::for_picking(context)?;
     let mut payload = DistributionPayload::new(layout.projection.panel_box());
     for (i, stat) in stats.iter().enumerate() {
         let group = &sample.groups[i];
+        payload.aggregate(chart, sources.as_ref(), &group.observations)?;
         let color = colors.color(group.hue_label.as_deref().unwrap_or(&group.label))?;
         let fill = crate::alpha::marks::fill_style(
             group.fill_alpha,
@@ -515,7 +517,6 @@ pub(crate) fn measure_marks(
         }
 
         let gk = chart.resolve_mark_group_key(group.hue_label.as_deref(), None, Some(&group.label));
-        let agg_member = crate::elements::MemberKey::aggregate(gk.clone().expect("group key"))?;
         // Box.
         let pts = crate::data::source::collect_source(
             [
@@ -533,8 +534,7 @@ pub(crate) fn measure_marks(
             crate::elements::primary_emit::PrimaryMarkTag::role(
                 crate::elements::ElementRole::BoxBody,
             )
-            .with_group(gk.clone())
-            .with_member(agg_member.clone()),
+            .with_group(gk.clone()),
         )?;
 
         // Median line.
@@ -547,8 +547,7 @@ pub(crate) fn measure_marks(
             crate::elements::primary_emit::PrimaryMarkTag::role(
                 crate::elements::ElementRole::Median,
             )
-            .with_group(gk.clone())
-            .with_member(agg_member.clone()),
+            .with_group(gk.clone()),
         )?;
 
         // Whiskers (Upper and Lower scientific sides).
@@ -559,8 +558,7 @@ pub(crate) fn measure_marks(
                 crate::elements::ElementRole::Whisker,
             )
             .with_side(crate::elements::ElementSide::Upper)
-            .with_group(gk.clone())
-            .with_member(agg_member.clone()),
+            .with_group(gk.clone()),
         )?;
         payload.line_tagged(
             &[Point2D::new(xc, y_q1), Point2D::new(xc, y_lo)],
@@ -569,8 +567,7 @@ pub(crate) fn measure_marks(
                 crate::elements::ElementRole::Whisker,
             )
             .with_side(crate::elements::ElementSide::Lower)
-            .with_group(gk.clone())
-            .with_member(agg_member.clone()),
+            .with_group(gk.clone()),
         )?;
         let cap = box_w_px * 0.3;
         payload.line_tagged(
@@ -580,8 +577,7 @@ pub(crate) fn measure_marks(
                 crate::elements::ElementRole::WhiskerCap,
             )
             .with_side(crate::elements::ElementSide::Upper)
-            .with_group(gk.clone())
-            .with_member(agg_member.clone()),
+            .with_group(gk.clone()),
         )?;
         payload.line_tagged(
             &[Point2D::new(xc - cap, y_lo), Point2D::new(xc + cap, y_lo)],
@@ -590,8 +586,7 @@ pub(crate) fn measure_marks(
                 crate::elements::ElementRole::WhiskerCap,
             )
             .with_side(crate::elements::ElementSide::Lower)
-            .with_group(gk.clone())
-            .with_member(agg_member),
+            .with_group(gk.clone()),
         )?;
 
         if overlay == RawOverlay::Hidden {

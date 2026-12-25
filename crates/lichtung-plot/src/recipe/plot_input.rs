@@ -312,10 +312,12 @@ pub(crate) fn read(
                 let value = value.numeric(resolver)?;
                 Ok(match kind {
                     PlotKind::Boxplot => PlotInput::Boxplot {
+                        sets: None,
                         category: crate::input::Positions::new(category),
                         value,
                     },
                     PlotKind::Violin => PlotInput::Violin {
+                        sets: None,
                         category: crate::input::Positions::new(category),
                         value,
                     },
@@ -467,6 +469,47 @@ pub(crate) fn read(
                     weights,
                     sampling_units,
                 })
+            }))
+        }
+        (PlotKind::Histogram | PlotKind::Boxplot | PlotKind::Violin, "sample_sets") => {
+            let mut rows = Vec::new();
+            for (i, entry) in crate::recipe::codec::array_items(item)?.enumerate() {
+                let p = format!("{prefix}[{i}]");
+                let mut group = Group::new(entry, &allowed, &p, &p, fallback, requirements)?
+                    .input_axes(kind, axes);
+                let key = field::<crate::data::RawKey>(group.fields, "level", None)?;
+                let values = group.required("values", Numeric)?;
+                let weight = group.optional("weights", Numeric)?;
+                crate::data::source::push_source(&mut rows, (key, values, weight))?;
+            }
+            if rows.is_empty() {
+                return Err(invalid("sample_sets requires at least one group"));
+            }
+            Ok(Box::new(move |resolver| {
+                let mut weights = Vec::new();
+                let parts = crate::data::source::collect_source(rows.into_iter().map(
+                    |(key, values, w)| {
+                        resolver.with_nested_layer(|r| {
+                            let values = values.numeric(r)?;
+                            if let Some(w) = w {
+                                crate::data::source::push_source(
+                                    &mut weights,
+                                    (key.clone(), w.numeric(r)?),
+                                )?;
+                            }
+                            Ok((key, values))
+                        })
+                    },
+                ))?;
+                if kind == PlotKind::Histogram {
+                    let mut input = HistogramInput::sample_sets(parts)?;
+                    if !weights.is_empty() {
+                        input = input.sample_weights(weights)?;
+                    }
+                    Ok(PlotInput::Histogram { input })
+                } else {
+                    PlotInput::distribution_sets(parts, kind)
+                }
             }))
         }
         (PlotKind::LinePath, "series") => {
@@ -1447,6 +1490,29 @@ fn read_raincloud_components(
     reason = "exhaustively extract the native input variants without a second input model"
 )]
 pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> Result<Value> {
+    if let Some(sets) = input.sample_sets() {
+        let mut entries = toml_edit::Array::new();
+        for (i, set) in sets.iter().enumerate() {
+            crate::recipe::capture::check_portable_key(&set.key)?;
+            let mut row = InlineTable::new();
+            let prefix = format!("{path}.input.sample_sets[{i}]");
+            row.insert("level", set.key.encode());
+            row.insert(
+                "values",
+                context.numeric(&set.values, "values", &format!("{prefix}.values"))?,
+            );
+            if let Some(w) = &set.weights {
+                row.insert(
+                    "weights",
+                    context.numeric(w, "weights", &format!("{prefix}.weights"))?,
+                );
+            }
+            entries.push(row);
+        }
+        let mut outer = InlineTable::new();
+        outer.insert("sample_sets", entries.into());
+        return Ok(outer.into());
+    }
     if let Some(value) = collection::capture(input, context, path)? {
         return Ok(value);
     }
@@ -1548,7 +1614,12 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 Ok(group_record("edges", fields))
             }
         }
-        PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
+        PlotInput::Boxplot {
+            category, value, ..
+        }
+        | PlotInput::Violin {
+            category, value, ..
+        } => {
             put_position!("samples", category);
             put!("samples", "value", value, numeric);
             Ok(group_record("samples", fields))

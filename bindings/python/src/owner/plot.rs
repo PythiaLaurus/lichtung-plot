@@ -1715,6 +1715,8 @@ owner_api! {
 
         fn interval_selection(rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): IntervalArms =>
             input::panel::interval_selection(config, roots, rule, value, by_series, drawn);
+        fn histogram_set_weights(values: &Bound<'_, PyAny>): Histogram =>
+            input::set_weights(config,roots,values);
         fn distribution_weights(values: &Bound<'_, PyAny>): DistributionSamples =>
             input::panel::distribution_weights(config,roots,values);
         fn sample_weights(values: &Bound<'_, PyAny>, kind: &str): SampleWeights =>
@@ -3710,6 +3712,36 @@ owner_api! {
             category, left, right, endpoints, group,
         })?;
         Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Dumbbell), default_theme))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (sets, weights=None))]
+    fn histogram_sample_sets<'py>(
+        sets: &Bound<'py, PyAny>, weights: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Self> {
+        let theme = PyTheme::capture_default(sets.py())?;
+        let prepared = input::sample_sets(sets, weights, |parts, weights| {
+            let mut input = core::plots::HistogramInput::sample_sets(parts)?;
+            if let Some(weights) = weights {
+                input = input.sample_weights(weights)?;
+            }
+            Ok(core::Plot::histogram(input))
+        })?;
+        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Histogram), theme))
+    }
+
+    #[staticmethod]
+    fn boxplot_sample_sets(sets: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let theme = PyTheme::capture_default(sets.py())?;
+        let prepared = input::sample_sets(sets, None, |parts, _| core::Plot::boxplot_sample_sets(parts))?;
+        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Boxplot), theme))
+    }
+
+    #[staticmethod]
+    fn violin_sample_sets(sets: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let theme = PyTheme::capture_default(sets.py())?;
+        let prepared = input::sample_sets(sets, None, |parts, _| core::Plot::violin_sample_sets(parts))?;
+        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Violin), theme))
     }
 
     #[staticmethod]

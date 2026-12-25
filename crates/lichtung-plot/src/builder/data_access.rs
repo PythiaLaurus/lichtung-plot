@@ -889,8 +889,8 @@ impl<'a> RoleInventory<'a> {
             .and_then(|plot| plot.original_measurement_unit(values))
             .or_else(|| {
                 match role {
-                    Role::X | Role::X0 | Role::X1 => self.authored_sources[0],
-                    Role::Y | Role::Y0 | Role::Y1 | Role::Lower | Role::Upper => {
+                    Role::X | Role::X0 | Role::X1 | Role::Samples => self.authored_sources[0],
+                    Role::Y | Role::Y0 | Role::Y1 | Role::Lower | Role::Upper | Role::Value => {
                         self.authored_sources[1]
                     }
                     _ => None,
@@ -1006,18 +1006,57 @@ impl<'a> RoleInventory<'a> {
         }
     }
 
-    fn independent_paths(&mut self, parts: &[crate::input::series::PathSeries]) {
-        let plot = self.description.expect("independent paths");
+    fn independent_group(
+        &self,
+        key: &'a data::RawKey,
+        offset: usize,
+        len: usize,
+    ) -> RoleInventory<'a> {
+        let plot = self.description.expect("independent input");
         let [x_side, y_side] = plot.payload.axis_order.pair([0, 1]);
+        let mut group = RoleInventory::new(plot, self.owner);
+        group.independent = Some(key);
+        group.length = len;
+        group.authored_sources = [plot.input_unit(x_side), plot.input_unit(y_side)];
+        group.explicit_rows = plot
+            .source_row_map()
+            .and_then(|rows| rows.window(offset, len));
+        group
+    }
+
+    fn sample_inputs(
+        &mut self,
+        role: Role,
+        values: &NumericValues,
+        weights: Option<&NumericValues>,
+    ) {
+        let parts = self
+            .description
+            .and_then(|plot| plot.input_ref().sample_sets())
+            .filter(|_| !self.for_panel);
+        if let Some(parts) = parts {
+            let mut offset = 0;
+            for set in parts {
+                let mut group = self.independent_group(&set.key, offset, set.values.len());
+                group.numeric(role, &set.values);
+                if let Some(w) = &set.weights {
+                    group.numeric(Role::Weights, w);
+                }
+                self.values.extend(group.values);
+                offset += set.values.len();
+            }
+        } else {
+            self.numeric(role, values);
+            if let Some(w) = weights {
+                self.numeric(Role::Weights, w);
+            }
+        }
+    }
+
+    fn independent_paths(&mut self, parts: &'a [crate::input::series::PathSeries]) {
         let mut offset = 0;
         for (key, x, y) in parts {
-            let mut group = RoleInventory::new(plot, self.owner);
-            group.independent = Some(key);
-            group.length = x.len();
-            group.authored_sources = [plot.input_unit(x_side), plot.input_unit(y_side)];
-            group.explicit_rows = plot
-                .source_row_map()
-                .and_then(|rows| rows.window(offset, x.len()));
+            let mut group = self.independent_group(key, offset, x.len());
             group.axis(Role::X, x);
             group.axis(Role::Y, y);
             self.values.extend(group.values);
@@ -1299,9 +1338,9 @@ impl<'a> RoleInventory<'a> {
             }
             PlotInput::Histogram { input } => {
                 if let Some(values) = input.samples_input() {
-                    self.numeric(Role::Samples, values);
-                    if let Some(w) = input.weights() {
-                        self.numeric(Role::Weights, w);
+                    self.sample_inputs(Role::Samples, values, input.weights());
+                    if let Some(g) = plot.input_ref().required_group() {
+                        self.category(Role::Group, g);
                     }
                     if let HistogramComposite::KdeAndRug(kde) =
                         plot.payload.histogram_composite.as_ref()
@@ -1472,9 +1511,14 @@ impl<'a> RoleInventory<'a> {
                 self.numeric(Role::Value, value);
                 self.category(Role::Series, series);
             }
-            PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
+            PlotInput::Boxplot {
+                category, value, ..
+            }
+            | PlotInput::Violin {
+                category, value, ..
+            } => {
                 self.axis(Role::Category, category.values());
-                self.numeric(Role::Value, value);
+                self.sample_inputs(Role::Value, value, None);
             }
             PlotInput::ViolinCurves { profiles, category } => {
                 self.axis(Role::Category, category.values());
