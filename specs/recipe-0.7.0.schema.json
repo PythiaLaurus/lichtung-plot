@@ -18081,6 +18081,34 @@
         }
       ]
     },
+    "GroupDimension": {
+      "enum": [
+        "facet_row",
+        "facet_column",
+        "group",
+        "hue",
+        "series"
+      ]
+    },
+    "GroupDimensionRef": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "role": {
+              "$ref": "#/$defs/GroupDimension"
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/RawKey"
+        }
+      ]
+    },
     "GroupStyle": {
       "oneOf": [
         {
@@ -67967,6 +67995,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -67978,6 +68024,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -68005,6 +68054,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -68058,6 +68110,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -68069,6 +68139,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -68096,6 +68169,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "high": {
                                   "$ref": "#/$defs/VectorReference"
@@ -69589,6 +69665,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -69600,6 +69694,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -69627,6 +69724,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "median": {
                                   "$ref": "#/$defs/VectorReference"
@@ -69677,6 +69777,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -69688,6 +69806,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -69715,6 +69836,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "level_key": {
                                   "$ref": "#/$defs/VectorReference"
@@ -69780,6 +69904,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -69791,6 +69933,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -69818,6 +69963,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -69988,6 +70136,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -69999,6 +70165,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -70026,6 +70195,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71510,6 +71682,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71521,6 +71711,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71551,6 +71744,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71598,6 +71794,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71609,6 +71823,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71642,6 +71859,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71690,6 +71910,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71701,6 +71939,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71728,6 +71969,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "high": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71782,6 +72026,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71793,6 +72055,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71820,6 +72085,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "mean": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71870,6 +72138,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71881,6 +72167,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71908,6 +72197,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -71961,6 +72253,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -71972,6 +72282,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -71999,6 +72312,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -72052,6 +72368,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -72063,6 +72397,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -72090,6 +72427,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "probability": {
                                   "$ref": "#/$defs/VectorReference"
@@ -72144,6 +72484,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -72155,6 +72513,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -72182,6 +72543,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "high": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73675,6 +74039,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73686,6 +74068,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73716,6 +74101,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73763,6 +74151,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73774,6 +74180,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73807,6 +74216,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73855,6 +74267,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73866,6 +74296,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73893,6 +74326,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "high": {
                                   "$ref": "#/$defs/VectorReference"
@@ -73947,6 +74383,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -73958,6 +74412,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -73985,6 +74442,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "mean": {
                                   "$ref": "#/$defs/VectorReference"
@@ -74035,6 +74495,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -74046,6 +74524,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -74073,6 +74554,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -74126,6 +74610,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -74137,6 +74639,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -74164,6 +74669,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "series": {
                                   "$ref": "#/$defs/VectorReference"
@@ -74217,6 +74725,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -74228,6 +74754,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -74255,6 +74784,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "probability": {
                                   "$ref": "#/$defs/VectorReference"
@@ -74309,6 +74841,24 @@
                                       "category_type"
                                     ]
                                   }
+                                },
+                                {
+                                  "if": {
+                                    "required": [
+                                      "group_columns"
+                                    ]
+                                  },
+                                  "then": {
+                                    "propertyNames": {
+                                      "not": {
+                                        "enum": [
+                                          "series",
+                                          "facet_row",
+                                          "facet_column"
+                                        ]
+                                      }
+                                    }
+                                  }
                                 }
                               ],
                               "properties": {
@@ -74320,6 +74870,9 @@
                                 },
                                 "category_cf_time": {
                                   "$ref": "#/$defs/CfTimeReference"
+                                },
+                                "category_dimension": {
+                                  "$ref": "#/$defs/GroupDimensionRef"
                                 },
                                 "category_duration_unit": {
                                   "enum": [
@@ -74347,6 +74900,9 @@
                                 },
                                 "facet_row": {
                                   "$ref": "#/$defs/VectorReference"
+                                },
+                                "group_columns": {
+                                  "$ref": "#/$defs/ProfileGroupColumns"
                                 },
                                 "high": {
                                   "$ref": "#/$defs/VectorReference"
@@ -106088,6 +106644,93 @@
         "outline",
         "embedded"
       ]
+    },
+    "ProfileGroupColumns": {
+      "allOf": [
+        {
+          "minItems": 1
+        }
+      ],
+      "items": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "category_cf_time"
+              ]
+            },
+            "then": {
+              "properties": {
+                "category_type": {
+                  "const": "instant"
+                }
+              },
+              "required": [
+                "category_type"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "category_duration_unit"
+              ]
+            },
+            "then": {
+              "properties": {
+                "category_type": {
+                  "const": "duration"
+                }
+              },
+              "required": [
+                "category_type"
+              ]
+            }
+          }
+        ],
+        "properties": {
+          "binding": {
+            "$ref": "#/$defs/String"
+          },
+          "category": {
+            "$ref": "#/$defs/VectorReference"
+          },
+          "category_cf_time": {
+            "$ref": "#/$defs/CfTimeReference"
+          },
+          "category_duration_unit": {
+            "enum": [
+              "ns",
+              "us",
+              "ms",
+              "s",
+              "min",
+              "h",
+              "d",
+              "w"
+            ]
+          },
+          "category_type": {
+            "enum": [
+              "category",
+              "numeric",
+              "date",
+              "instant",
+              "duration"
+            ]
+          },
+          "dimension": {
+            "$ref": "#/$defs/GroupDimensionRef"
+          }
+        },
+        "required": [
+          "dimension",
+          "category"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "ProseStyle": {
       "additionalProperties": false,

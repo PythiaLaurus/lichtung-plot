@@ -28,6 +28,8 @@ use super::{
 mod cf_time;
 mod collection;
 pub(crate) mod position;
+mod profile_keys;
+use profile_keys::{capture_profile_keys, ProfileKeyRefs};
 mod stackplot;
 use position::Position;
 pub(super) mod modes;
@@ -2526,73 +2528,6 @@ fn capture_axis(
     capture_axis_at(axis, name, type_field, &field_path, fields, context)
 }
 
-struct ProfileKeyRefs {
-    category: position::Position,
-    series: Option<BindingRequirement>,
-    facet_row: Option<BindingRequirement>,
-    facet_column: Option<BindingRequirement>,
-}
-
-impl ProfileKeyRefs {
-    fn read(group: &mut Group<'_, '_>) -> Result<Self> {
-        let category = position::Position::read(group, false)?;
-        let series = group.optional("series", BindingValueType::Category)?;
-        let facet_row = group.optional("facet_row", BindingValueType::Category)?;
-        let facet_column = group.optional("facet_column", BindingValueType::Category)?;
-        Ok(Self {
-            category,
-            series,
-            facet_row,
-            facet_column,
-        })
-    }
-
-    fn resolve(&self, resolver: &mut Resolver<'_>) -> Result<(AxisValues, crate::data::GroupKeys)> {
-        let cat = self.category.resolve(resolver)?;
-        let ser = self
-            .series
-            .as_ref()
-            .map(|r| r.category(resolver))
-            .transpose()?;
-        let fr = self
-            .facet_row
-            .as_ref()
-            .map(|r| r.category(resolver))
-            .transpose()?;
-        let fc = self
-            .facet_column
-            .as_ref()
-            .map(|r| r.category(resolver))
-            .transpose()?;
-        let keys = build_profile_group_keys(cat.clone(), ser, fr, fc)?;
-        Ok((cat, keys))
-    }
-}
-
-fn build_profile_group_keys(
-    category: AxisValues,
-    series: Option<crate::CategoryValues>,
-    facet_row: Option<crate::CategoryValues>,
-    facet_column: Option<crate::CategoryValues>,
-) -> Result<crate::data::GroupKeys> {
-    let cat_dim = crate::data::GroupDimensionRef::Named(crate::data::RawKey::from(category.name()));
-    let mut dims = vec![cat_dim];
-    let mut cols = vec![category];
-    if let Some(s) = series {
-        dims.push(crate::data::GroupDimension::Series.into());
-        cols.push(AxisValues::Category(s));
-    }
-    if let Some(r) = facet_row {
-        dims.push(crate::data::GroupDimension::FacetRow.into());
-        cols.push(AxisValues::Category(r));
-    }
-    if let Some(c) = facet_column {
-        dims.push(crate::data::GroupDimension::FacetColumn.into());
-        cols.push(AxisValues::Category(c));
-    }
-    crate::data::GroupKeys::new(dims, cols)
-}
-
 /// Observations and outliers have their own keys, values and optional original row IDs.
 struct ObservationRefs {
     keys: ProfileKeyRefs,
@@ -2635,7 +2570,7 @@ impl ObservationRefs {
         crate::NumericValues,
         Option<crate::data::SourceRows>,
     )> {
-        let (_, keys) = self.keys.resolve(resolver)?;
+        let keys = self.keys.resolve(resolver)?;
         let values = self.values.numeric(resolver)?;
         let ids = self
             .ids
@@ -2717,7 +2652,7 @@ fn read_summary_columns(
     }
 
     Ok(move |resolver: &mut Resolver<'_>| {
-        let (_, keys) = summary_keys.resolve(resolver)?;
+        let keys = summary_keys.resolve(resolver)?;
         let mut summary = crate::plots::BoxSummary::from_groups(
             keys,
             q1.numeric(resolver)?,
@@ -3019,9 +2954,9 @@ fn read_boxenplot_summary(
     let outliers_spec = ObservationRefs::read("outliers", fields, path, fallback, requirements)?;
 
     Ok(Box::new(move |resolver| {
-        let (_, c_keys) = center_keys.resolve(resolver)?;
+        let c_keys = center_keys.resolve(resolver)?;
         let med_col = median.numeric(resolver)?;
-        let (_, l_keys) = layer_keys.resolve(resolver)?;
+        let l_keys = layer_keys.resolve(resolver)?;
         let lp_col = lower_prob.numeric(resolver)?;
         let up_col = upper_prob.numeric(resolver)?;
         let lower_col = lower.numeric(resolver)?;
@@ -3266,7 +3201,7 @@ fn read_density_profiles(
     })?;
 
     Ok(Box::new(move |resolver| {
-        let (_, keys) = curve_keys.resolve(resolver)?;
+        let keys = curve_keys.resolve(resolver)?;
         let coord = coordinate.numeric(resolver)?;
         let dens = density.numeric(resolver)?;
         let mut profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
@@ -3282,22 +3217,22 @@ fn read_density_profiles(
             };
         }
         if let Some((k, cnt)) = &counts_spec {
-            let (_, ck) = k.resolve(resolver)?;
+            let ck = k.resolve(resolver)?;
             let counts = resolver
                 .integer(&cnt.reference)
                 .map_err(|e| cnt.context(e))?;
             profiles = profiles.counts(ck, counts)?;
         }
         if let Some((k, mean)) = &means_spec {
-            let (_, mk) = k.resolve(resolver)?;
+            let mk = k.resolve(resolver)?;
             profiles = profiles.means(mk, mean.numeric(resolver)?)?;
         }
         if let Some((k, (lo, hi))) = &extrema_spec {
-            let (_, ek) = k.resolve(resolver)?;
+            let ek = k.resolve(resolver)?;
             profiles = profiles.extrema(ek, lo.numeric(resolver)?, hi.numeric(resolver)?)?;
         }
         if let Some((k, (prob, val))) = &quantiles_spec {
-            let (_, qk) = k.resolve(resolver)?;
+            let qk = k.resolve(resolver)?;
             profiles = profiles.quantiles(qk, prob.numeric(resolver)?, val.numeric(resolver)?)?;
         }
 
@@ -3307,58 +3242,6 @@ fn read_density_profiles(
             Ok(PlotInput::violin_curves(profiles))
         }
     }))
-}
-
-fn capture_profile_keys(
-    keys: &crate::data::GroupKeys,
-    prefix: &str,
-    fields: &mut InlineTable,
-    context: &mut Capture,
-) -> Result<()> {
-    use crate::data::{GroupDimension, GroupDimensionRef};
-    let pos = crate::input::Positions::new(keys.columns()[0].clone());
-    position::capture(&pos, prefix, fields, context)?;
-    for (dim, col) in keys.dimensions().iter().zip(keys.columns()).skip(1) {
-        let field_name = match dim {
-            GroupDimensionRef::Role(GroupDimension::Series) => "series",
-            GroupDimensionRef::Role(GroupDimension::FacetRow) => "facet_row",
-            GroupDimensionRef::Role(GroupDimension::FacetColumn) => "facet_column",
-            other => {
-                return Err(crate::Error::Data(
-                    format!(
-                        "violin curves recipe: unsupported extra group dimension {other:?}; expected Series, FacetRow, or FacetColumn"
-                    )
-                    .into(),
-                ));
-            }
-        };
-        if fields.contains_key(field_name) {
-            return Err(crate::Error::Data(
-                format!("violin curves recipe: duplicate group dimension role {field_name:?}")
-                    .into(),
-            ));
-        }
-        if let Some(cat) = col.as_category() {
-            fields.insert(
-                field_name,
-                context.category(cat, field_name, &format!("{prefix}.{field_name}"))?,
-            );
-        } else if let AxisValues::Keys(rk) = col {
-            let cat = rk.to_categories()?;
-            fields.insert(
-                field_name,
-                context.category(&cat, field_name, &format!("{prefix}.{field_name}"))?,
-            );
-        } else {
-            return Err(crate::Error::Data(
-                format!(
-                    "violin curves recipe: group dimension {field_name:?} requires categorical or raw-key values"
-                )
-                .into(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn capture_density_profiles(
