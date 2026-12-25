@@ -577,53 +577,27 @@ pub(crate) fn read(
             let mut group = group!()?;
             let category = Position::read(&mut group, false)?;
             let estimate = group.required("estimate", Numeric)?;
-            let unit: Option<String> = field(group.fields, "unit", Some(None))?;
-            let entries_item = group
+            let iv_item = group
                 .fields
-                .get("entries")
-                .ok_or_else(|| invalid(format!("{prefix}.entries: required array")))?;
-            let mut entries = Vec::new();
-            for (i, entry) in crate::recipe::codec::array_items(entries_item)?.enumerate() {
-                let ep = format!("{prefix}.entries[{i}]");
-                let mut entry_group = Group::new(
-                    entry,
-                    &["level", "lower", "upper", "source"],
-                    &ep,
-                    &domain,
-                    fallback,
-                    requirements,
-                )?
-                .input_axes(PlotKind::PointInterval, axes);
-                let level: f64 = field(entry_group.fields, "level", None)?;
-                let lower = entry_group.required("lower", Numeric)?;
-                let upper = entry_group.required("upper", Numeric)?;
-                entries.push((level, lower, upper));
-            }
-            if entries.is_empty() {
-                return Err(invalid(format!(
-                    "{prefix}.entries: must contain at least one level"
-                )));
-            }
+                .get("intervals")
+                .ok_or_else(|| invalid(format!("{prefix}.intervals: required table")))?
+                .clone();
+            let group_binding = group.binding().map(str::to_owned);
+            drop(group);
+            let intervals = crate::recipe::interval_bands::parse(
+                &iv_item,
+                &format!("{prefix}.intervals"),
+                &domain,
+                group_binding.as_deref(),
+                requirements,
+            )?;
             Ok(Box::new(move |resolver| {
-                let mut levels = Vec::with_capacity(entries.len());
-                let mut lowers = Vec::with_capacity(entries.len());
-                let mut uppers = Vec::with_capacity(entries.len());
-                for (lv, lo, hi) in entries {
-                    levels.push(lv);
-                    lowers.push(lo.numeric(resolver)?);
-                    uppers.push(hi.numeric(resolver)?);
-                }
-                let mut bands = crate::data::IntervalBands::from_level_columns(
-                    crate::NumericValues::new("levels", levels),
-                    &lowers,
-                    &uppers,
-                )?;
-                if let Some(expr) = unit {
-                    bands = bands.unit(expr)?;
-                }
+                let cat = category.bind(resolver)?;
+                let est = estimate.numeric(resolver)?;
+                let bands = intervals.resolve(resolver, &[("category", cat.values().clone())])?;
                 Ok(PlotInput::PointInterval {
-                    category: category.bind(resolver)?,
-                    estimate: estimate.numeric(resolver)?,
+                    category: cat,
+                    estimate: est,
                     bounds: crate::input::SuppliedIntervals::Levels(bands),
                 })
             }))
@@ -1664,25 +1638,15 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             crate::input::SuppliedIntervals::Levels(bands) => {
                 put_position!("interval_levels", category);
                 put!("interval_levels", "estimate", estimate, numeric);
-                if let Some(unit) = bands.get_unit() {
-                    fields.insert("unit", unit.expression().into());
-                }
-                let mut entries = toml_edit::Array::new();
-                for (i, (level, lo, hi)) in bands.level_numeric_columns()?.into_iter().enumerate() {
-                    let ep = format!("{path}.input.interval_levels.entries[{i}]");
-                    let mut row = InlineTable::new();
-                    row.insert("level", level.into());
-                    row.insert(
-                        "lower",
-                        context.numeric(&lo, "lower", &format!("{ep}.lower"))?,
-                    );
-                    row.insert(
-                        "upper",
-                        context.numeric(&hi, "upper", &format!("{ep}.upper"))?,
-                    );
-                    entries.push(row);
-                }
-                fields.insert("entries", entries.into());
+                fields.insert(
+                    "intervals",
+                    crate::recipe::interval_bands::capture(
+                        bands,
+                        &["category"],
+                        &format!("{path}.input.interval_levels.intervals"),
+                        context,
+                    )?,
+                );
                 Ok(group_record("interval_levels", fields))
             }
         },

@@ -3769,14 +3769,33 @@ class Line(
         self._owner.line_band(lower, upper)
         return self
 
+    @overload
+    def band_levels(
+        self,
+        bands: _native.IntervalBands,
+        /,
+        *,
+        unit: Unit | str | None = None,
+    ) -> Line: ...
+
+    @overload
+    def band_levels(
+        self,
+        *,
+        levels: _NumericColumnInput,
+        lower: _NumericRectangle | _native.NdArray[Any] | Sequence[_NumericColumnInput],
+        upper: _NumericRectangle | _native.NdArray[Any] | Sequence[_NumericColumnInput],
+        unit: Unit | str | None = None,
+    ) -> Line: ...
+
     def band_levels(
         self,
         bands: _native.IntervalBands | None = None,
         *,
-        levels: object = None,
-        lower: object = None,
-        upper: object = None,
-        unit: object = None,
+        levels: _NumericColumnInput | None = None,
+        lower: _NumericRectangle | _native.NdArray[Any] | Sequence[_NumericColumnInput] | None = None,
+        upper: _NumericRectangle | _native.NdArray[Any] | Sequence[_NumericColumnInput] | None = None,
+        unit: Unit | str | None = None,
     ) -> Line:
         self._owner.line_band_levels(
             bands, levels=levels, lower=lower, upper=upper, unit=unit,
@@ -5461,16 +5480,6 @@ def point_interval(
         )
     return PointInterval._from_owner(_native._PlotOwner.point_interval(
         data, category=category, estimate=estimate, lower=lower, upper=upper,
-    )).native_scale(native_scale)
-
-
-def point_interval_levels(
-    data: _DataSource | None = None, *, category: _PositionColumn,
-    estimate: _NumericInput, intervals: _native.IntervalBands,
-    native_scale: bool = False,
-) -> PointInterval:
-    return PointInterval._from_owner(_native._PlotOwner.point_interval_levels(
-        data, category=category, estimate=estimate, intervals=intervals,
     )).native_scale(native_scale)
 
 

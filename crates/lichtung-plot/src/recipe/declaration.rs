@@ -363,6 +363,29 @@ impl BindingRequirement {
             .map_err(|error| self.context(error))
     }
 
+    pub(crate) fn read_item(
+        item: &Item,
+        role: String,
+        domain: &str,
+        fallback: Option<&str>,
+        value_type: BindingValueType,
+        requirements: &mut Vec<Self>,
+    ) -> Result<Self> {
+        let reference =
+            DataReference::read(item, fallback).map_err(|error| error.with_prefix(&role))?;
+        let requirement = Self {
+            role,
+            reference,
+            value_type,
+            temporal_type: None,
+            cf_reference: None,
+            shape: vec![domain.to_owned()],
+            upstream: Vec::new(),
+        };
+        requirements.push(requirement.clone());
+        Ok(requirement)
+    }
+
     pub(crate) fn numeric(&self, resolver: &mut Resolver<'_>) -> Result<crate::NumericValues> {
         resolver
             .numeric(&self.reference)

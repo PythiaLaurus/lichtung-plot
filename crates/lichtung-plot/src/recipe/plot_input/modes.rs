@@ -254,24 +254,13 @@ const POINT_INTERVAL: &[Field] = &[
     numeric("lower", true),
     numeric("upper", true),
 ];
-const POINT_INTERVAL_LEVEL_ENTRY: &[Field] = &[
-    grammar::mandatory::<f64>("level"),
-    numeric("lower", true),
-    numeric("upper", true),
-];
 const POINT_INTERVAL_LEVELS: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
     POSITION_CF,
     POSITION_DURATION,
     numeric("estimate", true),
-    grammar::optional::<String>("unit"),
-    grammar::custom("entries", true, |ctx| {
-        grammar::with(
-            grammar::array(grammar::group(ctx, POINT_INTERVAL_LEVEL_ENTRY)),
-            json!({"minItems": 1}),
-        )
-    }),
+    grammar::custom("intervals", true, crate::recipe::interval_bands::schema),
 ];
 const COEFFICIENT_ESTIMATES: &[Field] = &[category("term", true), numeric("estimate", true)];
 const COEFFICIENT_INTERVALS: &[Field] = &[

@@ -374,11 +374,13 @@ with level and observation diagnostics. Non-nested supplied bounds are preserved
 clamping and drawn widest-level underneath, narrowest-level on top. `Plot<kind::Line>::band_levels`
 sorts points in predictor order and splits each level into contiguous runs so sorting,
 missing level cells, and axis/break clipping never bridge across gaps; `band_levels` rejects
-conflicting with a single `band(Bounds)` on the same line. `Plot::point_interval_levels`
+conflicting with a single `band(Bounds)` on the same line. `Plot::point_interval_levels` (and Python `point_interval(..., intervals=...)`)
 renders supplied multi-level intervals alongside the single-bound `Plot::point_interval`,
 emits one center `SummaryField` domain plus one `IntervalField` domain without duplicating
 centers, scales stroke weight across levels, and tags each level mark with `MemberKey::level`
 (qualified with `GroupKey` on grouped `Line`) for independent editing, picking, and freezing.
+Recipes preserve supplied `IntervalBands` in their original `matrix`, `wide`, or keyed `long`
+form with bindable levels and key-joined rebinding rather than flattening to synthetic columns.
 
 Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x

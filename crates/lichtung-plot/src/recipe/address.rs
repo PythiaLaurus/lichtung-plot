@@ -134,6 +134,25 @@ impl Address {
                     }
                 }
             }
+            if let Part::Index(_) = part {
+                if index + 1 == self.0.len() {
+                    let target = match cursor {
+                        Cursor::Item(current) if current.is_array() => part
+                            .get_value_mut(
+                                current
+                                    .as_value_mut()
+                                    .ok_or_else(|| invalid("invalid role address"))?,
+                            )
+                            .ok_or_else(|| invalid("invalid role address"))?,
+                        Cursor::Value(current) => part
+                            .get_value_mut(current)
+                            .ok_or_else(|| invalid("invalid role address"))?,
+                        Cursor::Item(_) => return Err(invalid("invalid role address")),
+                    };
+                    *target = value;
+                    return Ok(());
+                }
+            }
             cursor = match cursor {
                 Cursor::Item(current) if matches!(part, Part::Index(_)) && current.is_array() => {
                     let v = current

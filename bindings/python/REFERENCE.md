@@ -685,6 +685,32 @@ p.interval_selection(None)
   `domain="drawn"` to exclude the omitted bounds, or `indices=[]` to hide
   every arm.
 
+### Supplied multi-level intervals (`IntervalBands`)
+
+Use `IntervalBands(levels, lower, upper, *, unit=None)` to supply
+pre-computed multi-level bounds (`levels` of length `[k]` in `(0, 1]`,
+`lower` and `upper` nullable `[k, n]` matrices). Attach them to a line via
+`Line.band_levels(bands, *, unit=None)` or wide/matrix form
+`Line.band_levels(levels=..., lower=..., upper=..., unit=None)` (mutually
+exclusive), or pass `intervals=bands` to `point_interval(...)` (mutually
+exclusive with `lower`/`upper`):
+
+```python
+from lichtung_plot import IntervalBands, line, point_interval
+
+bands = IntervalBands(
+    [0.5, 0.95],
+    [[1.0, None, 3.0], [0.0, 2.0, 1.0]],
+    [[3.0, None, 5.0], [4.0, 5.0, 5.0]],
+)
+p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
+p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
+```
+
+`plot.data(DataRole.INTERVALS)` exposes two independent domains (`[k]`
+levels and `[k, n]` bounds / wide columns / long-table records) without
+fabricating observation `source_rows`.
+
 ### Read R² for a constant response
 
 `FitDiagnostics.r_squared` is `float | None`. Equal responses have zero

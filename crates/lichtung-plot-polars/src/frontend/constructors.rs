@@ -525,7 +525,7 @@ impl PlotAdapter<'_, kind::Line> {
 
     /// Join a keyed long-form Polars `table` onto this line's observation keys into [`crate::data::IntervalBands`].
     ///
-    /// `key_cols` must match `[x_col]` (ungrouped) or `[x_col, group_col]` (grouped).
+    /// `key_cols` must match `[x_col]` (ungrouped) or `[x_col, group/hue/facet...]` matching the line's roles.
     /// Missing `(level, key)` entries remain absent (`None`); duplicate `(level, key)` rows
     /// or keys absent from the line are rejected.
     pub fn band_levels_long(
@@ -537,13 +537,11 @@ impl PlotAdapter<'_, kind::Line> {
         upper_col: &str,
     ) -> std::result::Result<Self, AdapterError> {
         use crate::data::DataRole;
-        let x_val = self.plot.data(DataRole::X).map_err(AdapterError::from)?;
-        let n = match x_val.value() {
-            crate::data::DataPayload::Axis(ax) => ax.len(),
-            crate::data::DataPayload::Numeric(v) => v.len(),
-            _ => 0,
-        };
-        let mut key_values = vec![x_val];
+        let mut center_keys = vec![self
+            .plot
+            .data(DataRole::X)
+            .and_then(|v| v.axis())
+            .map_err(AdapterError::from)?];
         for role in [
             DataRole::Group,
             DataRole::Hue,
@@ -552,40 +550,16 @@ impl PlotAdapter<'_, kind::Line> {
             DataRole::FacetWrap,
         ] {
             if let Ok(val) = self.plot.data(role) {
-                key_values.push(val);
-            }
-        }
-        let expected_keys = key_values.len();
-        if key_cols.len() != expected_keys {
-            return Err(binding(
-                "band_levels_long",
-                format!(
-                    "expected {expected_keys} key column(s) matching line roles, got {}",
-                    key_cols.len()
-                ),
-            ));
-        }
-        let mut center_index: HashMap<Vec<String>, usize> = HashMap::new();
-        for i in 0..n {
-            let mut key = Vec::with_capacity(expected_keys);
-            for kv in &key_values {
-                key.push(data_value_key_at(kv, i)?);
-            }
-            if center_index.insert(key.clone(), i).is_some() {
-                return Err(binding(
-                    "band_levels_long",
-                    format!("duplicate center key {key:?} in primary line"),
-                ));
+                center_keys.push(val.axis().map_err(AdapterError::from)?);
             }
         }
         let bands = long_table_to_interval_bands(
             table,
+            &center_keys,
             key_cols,
             level_col,
             lower_col,
             upper_col,
-            &center_index,
-            n,
         )?;
         self.plot = self.plot.band_levels(bands)?;
         Ok(self)
@@ -713,24 +687,13 @@ impl<'source> PlotAdapter<'source, kind::PointInterval> {
         let len = category.slots();
         let estimate = capture.bind(estimate, 1, |i, s| i.bind_numeric(s, "estimate"))?;
         length("estimate", estimate.name(), len, estimate.slots())?;
-        let mut center_index: HashMap<Vec<String>, usize> = HashMap::new();
-        for i in 0..len {
-            let key = vec![axis_key_at(&category, i)?];
-            if center_index.insert(key.clone(), i).is_some() {
-                return Err(binding(
-                    "levels_long_from_data",
-                    format!("duplicate category key {key:?}"),
-                ));
-            }
-        }
         let bands = long_table_to_interval_bands(
             intervals_table,
+            std::slice::from_ref(&category),
             &[category_col],
             level_col,
             lower_col,
             upper_col,
-            &center_index,
-            len,
         )?;
         Ok(Self::bound(
             Plot::point_interval_levels(category, estimate, bands),
@@ -741,152 +704,28 @@ impl<'source> PlotAdapter<'source, kind::PointInterval> {
     }
 }
 
-fn axis_key_at(axis: &AxisValues, index: usize) -> std::result::Result<String, AdapterError> {
-    match axis {
-        AxisValues::Numeric(v) => v
-            .get(index)
-            .flatten()
-            .map(|x| format!("f:{}", if x == 0.0 { 0.0_f64 } else { x }.to_bits()))
-            .ok_or_else(|| binding("interval_bands_long", format!("null key at row {index}"))),
-        AxisValues::Category(v) => v
-            .get(index)
-            .flatten()
-            .map(|s| format!("s:{s}"))
-            .ok_or_else(|| binding("interval_bands_long", format!("null key at row {index}"))),
-        AxisValues::Keys(v) => v
-            .get(index)
-            .flatten()
-            .map(|k| format!("k:{k:?}"))
-            .ok_or_else(|| binding("interval_bands_long", format!("null key at row {index}"))),
-        AxisValues::Date(v) => v
-            .get(index)
-            .flatten()
-            .map(|d| format!("d:{d:?}"))
-            .ok_or_else(|| binding("interval_bands_long", format!("null key at row {index}"))),
-        AxisValues::Instant(v) => v
-            .get(index)
-            .flatten()
-            .map(|t| format!("t:{t:?}"))
-            .ok_or_else(|| binding("interval_bands_long", format!("null key at row {index}"))),
-        AxisValues::Duration(v) => v
-            .get(index)
-            .flatten()
-            .map(|d| format!("u:{d:?}"))
-            .ok_or_else(|| binding("interval_bands_long", format!("null key at row {index}"))),
-        _ => Err(binding(
-            "interval_bands_long",
-            "unsupported axis value type for long-table interval join",
-        )),
-    }
-}
-
-fn data_value_key_at(
-    val: &crate::data::DataValue,
-    index: usize,
-) -> std::result::Result<String, AdapterError> {
-    match val.value() {
-        crate::data::DataPayload::Axis(ax) => axis_key_at(ax, index),
-        crate::data::DataPayload::Numeric(v) => v
-            .get(index)
-            .flatten()
-            .map(|x| format!("f:{}", if x == 0.0 { 0.0_f64 } else { x }.to_bits()))
-            .ok_or_else(|| binding("interval_bands_long", format!("null key at row {index}"))),
-        crate::data::DataPayload::Category(v) => v
-            .get(index)
-            .flatten()
-            .map(|s| format!("s:{s}"))
-            .ok_or_else(|| binding("interval_bands_long", format!("null key at row {index}"))),
-        crate::data::DataPayload::RawKeys(v) => v
-            .get(index)
-            .flatten()
-            .map(|k| format!("k:{k:?}"))
-            .ok_or_else(|| binding("interval_bands_long", format!("null key at row {index}"))),
-        _ => Err(binding(
-            "interval_bands_long",
-            "unsupported key payload type for long-table interval join",
-        )),
-    }
-}
-
 fn long_table_to_interval_bands(
     table: &DataFrame,
+    center_keys: &[AxisValues],
     key_cols: &[&str],
     level_col: &str,
     lower_col: &str,
     upper_col: &str,
-    center_index: &HashMap<Vec<String>, usize>,
-    n: usize,
 ) -> std::result::Result<crate::data::IntervalBands, AdapterError> {
     let capture = Capture::new(Some(table));
     let level_vals = capture.bind(level_col, 1, |i, s| i.bind_numeric(s, "level"))?;
     let lower_vals = capture.bind(lower_col, 1, |i, s| i.bind_numeric(s, "lower"))?;
     let upper_vals = capture.bind(upper_col, 1, |i, s| i.bind_numeric(s, "upper"))?;
-    let m = level_vals.len();
     let mut bound_keys = Vec::with_capacity(key_cols.len());
     for &kc in key_cols {
         bound_keys.push(capture.bind(kc, 1, |i, s| i.bind_axis(s, "key"))?);
     }
-    let mut first_level_rows: Vec<usize> = Vec::new();
-    let mut level_pos: HashMap<u64, usize> = HashMap::new();
-    for r in 0..m {
-        let Some(p) = level_vals.get(r).flatten() else {
-            return Err(binding(
-                "interval_bands_long",
-                format!("null level at long-table row {r}"),
-            ));
-        };
-        if !p.is_finite() || p <= 0.0 || p > 1.0 {
-            return Err(binding(
-                "interval_bands_long",
-                format!("invalid probability level {p} at long-table row {r}"),
-            ));
-        }
-        let bits = p.to_bits();
-        if let std::collections::hash_map::Entry::Vacant(e) = level_pos.entry(bits) {
-            e.insert(first_level_rows.len());
-            first_level_rows.push(r);
-        }
-    }
-    let k = first_level_rows.len();
-    if k == 0 {
-        return Err(binding(
-            "interval_bands_long",
-            "long-form interval table is empty",
-        ));
-    }
-    let levels = level_vals.select(&first_level_rows)?;
-    let mut lo_flat: Vec<Option<f64>> = vec![None; k * n];
-    let mut hi_flat: Vec<Option<f64>> = vec![None; k * n];
-    let mut row_map_flat: Vec<Option<usize>> = vec![None; k * n];
-    let mut seen_cells: HashSet<(usize, usize)> = HashSet::new();
-    for r in 0..m {
-        let p = level_vals.get(r).flatten().expect("validated level");
-        let li = level_pos[&p.to_bits()];
-        let mut row_key = Vec::with_capacity(bound_keys.len());
-        for ax in &bound_keys {
-            row_key.push(axis_key_at(ax, r)?);
-        }
-        let Some(&obs) = center_index.get(&row_key) else {
-            return Err(binding(
-                "interval_bands_long",
-                format!("unknown center key at long-table row {r}"),
-            ));
-        };
-        if !seen_cells.insert((li, obs)) {
-            return Err(binding(
-                "interval_bands_long",
-                format!("duplicate (level={p}, key) entry at long-table row {r}"),
-            ));
-        }
-        lo_flat[li * n + obs] = lower_vals.get(r).flatten();
-        hi_flat[li * n + obs] = upper_vals.get(r).flatten();
-        row_map_flat[li * n + obs] = Some(r);
-    }
-    let lower = crate::data::NdArray::nullable([k, n], lo_flat)?;
-    let upper = crate::data::NdArray::nullable([k, n], hi_flat)?;
-    let row_map = crate::data::NdArray::nullable([k, n], row_map_flat)?;
-    Ok(crate::data::IntervalBands::from_long_table(
-        levels, lower, upper, bound_keys, level_vals, lower_vals, upper_vals, row_map,
+    Ok(crate::data::IntervalBands::join_long_table(
+        center_keys,
+        bound_keys,
+        level_vals,
+        lower_vals,
+        upper_vals,
     )?)
 }
 

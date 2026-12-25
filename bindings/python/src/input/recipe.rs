@@ -165,6 +165,26 @@ fn native_value_object<'a>(value: &Bound<'_, PyAny>) -> PyResult<Option<BindingO
     if let Ok(captured) = value.extract::<PyRef<'_, PyAxisValues>>() {
         return axis_binding_object(value.py(), captured.native.clone()).map(Some);
     }
+    if let Ok(arr) = value.extract::<PyRef<'_, crate::values::data::PyNdArray>>() {
+        if let lichtung_plot::data::ArrayValues::F64D2(nd) = &arr.native {
+            let [rows, cols] = nd.shape();
+            let mut fields = Vec::with_capacity(cols);
+            for c in 0..cols {
+                let mut col_vals = Vec::with_capacity(rows);
+                for r in 0..rows {
+                    col_vals.push(nd.get([r, c]).flatten().copied());
+                }
+                let name = format!("Column {}", c + 1);
+                fields.push(BindingField::new(
+                    None,
+                    name.clone(),
+                    true,
+                    BindingObject::numeric(lichtung_plot::NumericValues::nullable(name, col_vals)),
+                ));
+            }
+            return Ok(Some(BindingObject::table(rows, fields)));
+        }
+    }
     Ok(None)
 }
 

@@ -43617,48 +43617,164 @@
                                 "duration"
                               ]
                             },
-                            "entries": {
-                              "allOf": [
-                                {
-                                  "minItems": 1
-                                }
-                              ],
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "binding": {
-                                    "$ref": "#/$defs/String"
-                                  },
-                                  "level": {
-                                    "$ref": "#/$defs/f64"
-                                  },
-                                  "lower": {
-                                    "$ref": "#/$defs/VectorReference"
-                                  },
-                                  "upper": {
-                                    "$ref": "#/$defs/VectorReference"
-                                  }
-                                },
-                                "required": [
-                                  "level",
-                                  "lower",
-                                  "upper"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
                             "estimate": {
                               "$ref": "#/$defs/VectorReference"
                             },
-                            "unit": {
-                              "$ref": "#/$defs/String"
+                            "intervals": {
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": {
+                                      "const": "matrix"
+                                    },
+                                    "levels": {
+                                      "$ref": "#/$defs/DataReference"
+                                    },
+                                    "lower": {
+                                      "$ref": "#/$defs/DataReference"
+                                    },
+                                    "source": {
+                                      "type": "string"
+                                    },
+                                    "unit": {
+                                      "type": "string"
+                                    },
+                                    "upper": {
+                                      "$ref": "#/$defs/DataReference"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "levels",
+                                    "lower",
+                                    "upper"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": {
+                                      "const": "wide"
+                                    },
+                                    "levels": {
+                                      "$ref": "#/$defs/DataReference"
+                                    },
+                                    "lower": {
+                                      "items": {
+                                        "$ref": "#/$defs/DataReference"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array"
+                                    },
+                                    "source": {
+                                      "type": "string"
+                                    },
+                                    "unit": {
+                                      "type": "string"
+                                    },
+                                    "upper": {
+                                      "items": {
+                                        "$ref": "#/$defs/DataReference"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "levels",
+                                    "lower",
+                                    "upper"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "keys": {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "role": {
+                                            "type": "string"
+                                          },
+                                          "source": {
+                                            "type": "string"
+                                          },
+                                          "value": {
+                                            "$ref": "#/$defs/DataReference"
+                                          },
+                                          "value_cf_time": {
+                                            "type": "object"
+                                          },
+                                          "value_duration_unit": {
+                                            "enum": [
+                                              "ns",
+                                              "us",
+                                              "ms",
+                                              "s",
+                                              "min",
+                                              "h",
+                                              "d",
+                                              "w"
+                                            ]
+                                          },
+                                          "value_type": {
+                                            "enum": [
+                                              "numeric",
+                                              "category",
+                                              "date",
+                                              "instant",
+                                              "duration"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "role",
+                                          "value"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "minItems": 1,
+                                      "type": "array"
+                                    },
+                                    "kind": {
+                                      "const": "long"
+                                    },
+                                    "level": {
+                                      "$ref": "#/$defs/DataReference"
+                                    },
+                                    "lower": {
+                                      "$ref": "#/$defs/DataReference"
+                                    },
+                                    "source": {
+                                      "type": "string"
+                                    },
+                                    "unit": {
+                                      "type": "string"
+                                    },
+                                    "upper": {
+                                      "$ref": "#/$defs/DataReference"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "keys",
+                                    "level",
+                                    "lower",
+                                    "upper"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
                             }
                           },
                           "required": [
                             "category",
                             "estimate",
-                            "entries"
+                            "intervals"
                           ],
                           "type": "object"
                         }
@@ -76838,47 +76954,154 @@
           "type": "object"
         },
         "band_levels": {
-          "additionalProperties": false,
-          "properties": {
-            "entries": {
-              "allOf": [
-                {
-                  "minItems": 1
-                }
-              ],
-              "items": {
-                "additionalProperties": false,
-                "properties": {
-                  "binding": {
-                    "$ref": "#/$defs/String"
-                  },
-                  "level": {
-                    "$ref": "#/$defs/f64"
-                  },
-                  "lower": {
-                    "$ref": "#/$defs/DataReference"
-                  },
-                  "upper": {
-                    "$ref": "#/$defs/DataReference"
-                  }
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "matrix"
                 },
-                "required": [
-                  "level",
-                  "lower",
-                  "upper"
-                ],
-                "type": "object"
+                "levels": {
+                  "$ref": "#/$defs/DataReference"
+                },
+                "lower": {
+                  "$ref": "#/$defs/DataReference"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "upper": {
+                  "$ref": "#/$defs/DataReference"
+                }
               },
-              "type": "array"
+              "required": [
+                "kind",
+                "levels",
+                "lower",
+                "upper"
+              ],
+              "type": "object"
             },
-            "unit": {
-              "type": "string"
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "wide"
+                },
+                "levels": {
+                  "$ref": "#/$defs/DataReference"
+                },
+                "lower": {
+                  "items": {
+                    "$ref": "#/$defs/DataReference"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "upper": {
+                  "items": {
+                    "$ref": "#/$defs/DataReference"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "kind",
+                "levels",
+                "lower",
+                "upper"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "keys": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "role": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "$ref": "#/$defs/DataReference"
+                      },
+                      "value_cf_time": {
+                        "type": "object"
+                      },
+                      "value_duration_unit": {
+                        "enum": [
+                          "ns",
+                          "us",
+                          "ms",
+                          "s",
+                          "min",
+                          "h",
+                          "d",
+                          "w"
+                        ]
+                      },
+                      "value_type": {
+                        "enum": [
+                          "numeric",
+                          "category",
+                          "date",
+                          "instant",
+                          "duration"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "value"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "long"
+                },
+                "level": {
+                  "$ref": "#/$defs/DataReference"
+                },
+                "lower": {
+                  "$ref": "#/$defs/DataReference"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "upper": {
+                  "$ref": "#/$defs/DataReference"
+                }
+              },
+              "required": [
+                "kind",
+                "keys",
+                "level",
+                "lower",
+                "upper"
+              ],
+              "type": "object"
             }
-          },
-          "required": [
-            "entries"
-          ],
-          "type": "object"
+          ]
         },
         "bar_align": {
           "enum": [

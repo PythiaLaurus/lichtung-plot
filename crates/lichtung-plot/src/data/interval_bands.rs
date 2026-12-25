@@ -4,9 +4,71 @@ use std::collections::HashSet;
 
 use super::arrays::NdArray;
 use super::binding::VectorSource;
-use super::{AxisValues, RawKey};
+use super::{AxisValues, Date, Duration, RawKey, Timestamp};
 use crate::units::{Equivalency, IntoUnit, Unit};
 use crate::{Error, NumericValues, Result};
+
+/// Exact typed join key for long-form interval table alignment.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum LongJoinKey {
+    Numeric(u64),
+    Category(String),
+    Raw(RawKey),
+    Date(Date),
+    Instant(Timestamp),
+    Duration(Duration),
+}
+
+impl LongJoinKey {
+    fn from_axis(axis: &AxisValues, index: usize, side: &str) -> Result<Self> {
+        match axis {
+            AxisValues::Numeric(v) => v
+                .get(index)
+                .flatten()
+                .map(|x| {
+                    let norm = if x == 0.0 { 0.0_f64 } else { x };
+                    Self::Numeric(norm.to_bits())
+                })
+                .ok_or_else(|| {
+                    Error::Data(format!("interval_bands: null {side} key at row {index}").into())
+                }),
+            AxisValues::Category(v) => v
+                .get(index)
+                .flatten()
+                .map(|s| Self::Category(s.to_owned()))
+                .ok_or_else(|| {
+                    Error::Data(format!("interval_bands: null {side} key at row {index}").into())
+                }),
+            AxisValues::Keys(v) => {
+                v.get(index)
+                    .flatten()
+                    .cloned()
+                    .map(Self::Raw)
+                    .ok_or_else(|| {
+                        Error::Data(
+                            format!("interval_bands: null {side} key at row {index}").into(),
+                        )
+                    })
+            }
+            AxisValues::Date(v) => v.get(index).flatten().map(Self::Date).ok_or_else(|| {
+                Error::Data(format!("interval_bands: null {side} key at row {index}").into())
+            }),
+            AxisValues::Instant(v) => v
+                .get(index)
+                .flatten()
+                .cloned()
+                .map(Self::Instant)
+                .ok_or_else(|| {
+                    Error::Data(format!("interval_bands: null {side} key at row {index}").into())
+                }),
+            AxisValues::Duration(v) => {
+                v.get(index).flatten().map(Self::Duration).ok_or_else(|| {
+                    Error::Data(format!("interval_bands: null {side} key at row {index}").into())
+                })
+            }
+        }
+    }
+}
 
 /// Captured source provenance of [`IntervalBands`], preserving original
 /// matrix, wide-column, or keyed long-table identity without duplicating values.
@@ -298,36 +360,50 @@ impl IntervalBands {
         Ok(bands)
     }
 
-    /// Construct validated multi-level interval bounds joined from a keyed
-    /// long-form table while retaining the original table columns and per-cell
-    /// source row indices (`None` for missing `(level, observation)` entries).
-    #[doc(hidden)]
+    /// Construct validated multi-level interval bounds by joining a keyed
+    /// long-form table onto `center_keys` inside core, retaining original
+    /// long-table columns, original units, and exact source-row positions
+    /// (`None` for missing `(level, observation)` entries).
     #[expect(
-        clippy::too_many_arguments,
-        reason = "captures original long-table columns alongside the validated [k, n] matrices and source-row map"
+        clippy::too_many_lines,
+        reason = "single complete validation and key-join pass building validated [k, n] matrices and exact row map"
     )]
-    pub fn from_long_table(
-        levels: NumericValues,
-        lower: NdArray<f64, 2>,
-        upper: NdArray<f64, 2>,
+    pub fn join_long_table(
+        center_keys: &[AxisValues],
         key_columns: Vec<AxisValues>,
         level_column: NumericValues,
         lower_column: NumericValues,
         upper_column: NumericValues,
-        row_map: NdArray<usize, 2>,
     ) -> Result<Self> {
-        let mut bands = Self::new(levels, lower, upper)?;
-        let expected_shape = bands.lower.shape();
-        if row_map.shape() != expected_shape {
+        use std::collections::HashMap;
+
+        if center_keys.is_empty() {
+            return Err(Error::Data(
+                "interval_bands: long-table join requires at least one center key column".into(),
+            ));
+        }
+        if key_columns.len() != center_keys.len() {
             return Err(Error::Data(
                 format!(
-                    "interval_bands: long-table row map shape {:?} does not match bounds shape {expected_shape:?}",
-                    row_map.shape()
+                    "interval_bands: expected {} long-table key column(s) matching center keys, got {}",
+                    center_keys.len(),
+                    key_columns.len()
                 )
                 .into(),
             ));
         }
+        let n = center_keys[0].len();
+        if n == 0 || center_keys.iter().any(|k| k.len() != n) {
+            return Err(Error::Data(
+                "interval_bands: center key columns must have equal non-zero lengths".into(),
+            ));
+        }
         let m = level_column.len();
+        if m == 0 {
+            return Err(Error::Data(
+                "interval_bands: long-form interval table is empty".into(),
+            ));
+        }
         if lower_column.len() != m
             || upper_column.len() != m
             || key_columns.iter().any(|k| k.len() != m)
@@ -337,41 +413,19 @@ impl IntervalBands {
                     .into(),
             ));
         }
-        for li in 0..expected_shape[0] {
-            for obs in 0..expected_shape[1] {
-                let present = bands.bounds_at(li, obs).flatten().is_some();
-                let mapped = row_map.get([li, obs]).flatten().copied();
-                if present {
-                    let Some(row) = mapped else {
-                        return Err(Error::Data(
-                            format!(
-                                "interval_bands: present bound at ({li}, {obs}) has no long-table source row"
-                            )
-                            .into(),
-                        ));
-                    };
-                    if row >= m {
-                        return Err(Error::Data(
-                            format!(
-                                "interval_bands: long-table source row {row} out of bounds for table length {m}"
-                            )
-                            .into(),
-                        ));
-                    }
-                } else if let Some(row) = mapped {
-                    if row >= m {
-                        return Err(Error::Data(
-                            format!(
-                                "interval_bands: long-table source row {row} out of bounds for table length {m}"
-                            )
-                            .into(),
-                        ));
-                    }
-                }
+        if let Some(unit) = level_column.get_unit() {
+            if unit.dimension().iter().next().is_some() {
+                return Err(Error::Data(
+                    format!(
+                        "interval_bands: long-table level column must be dimensionless probabilities, got unit {:?}",
+                        unit.expression()
+                    )
+                    .into(),
+                ));
             }
         }
-        if let Some(u) = lower_column.get_unit().or_else(|| upper_column.get_unit()) {
-            if let (Some(lu), Some(hu)) = (lower_column.get_unit(), upper_column.get_unit()) {
+        let common_unit = match (lower_column.get_unit(), upper_column.get_unit()) {
+            (Some(lu), Some(hu)) => {
                 if !lu.same_representation(hu) {
                     return Err(Error::Data(
                         format!(
@@ -382,9 +436,110 @@ impl IntervalBands {
                         .into(),
                     ));
                 }
+                Some(lu.clone())
             }
-            bands.unit = Some(u.clone());
+            (Some(u), None) | (None, Some(u)) => {
+                return Err(Error::Data(
+                    format!(
+                        "interval_bands: mixed unitless and unit-bearing ({:?}) long-table lower/upper columns are not allowed",
+                        u.expression()
+                    )
+                    .into(),
+                ));
+            }
+            (None, None) => None,
+        };
+
+        let mut center_index: HashMap<Vec<LongJoinKey>, usize> = HashMap::new();
+        center_index
+            .try_reserve(n)
+            .map_err(|e| Error::Data(format!("interval_bands center index: {e}").into()))?;
+        for i in 0..n {
+            crate::operation::check()?;
+            let mut key = Vec::with_capacity(center_keys.len());
+            for ck in center_keys {
+                key.push(LongJoinKey::from_axis(ck, i, "center")?);
+            }
+            if center_index.insert(key, i).is_some() {
+                return Err(Error::Data(
+                    format!("interval_bands: duplicate center key at observation {i}").into(),
+                ));
+            }
         }
+
+        let mut first_level_rows: Vec<usize> = Vec::new();
+        let mut level_pos: HashMap<u64, usize> = HashMap::new();
+        for r in 0..m {
+            crate::operation::check()?;
+            let Some(p) = level_column.get(r).flatten() else {
+                return Err(Error::Data(
+                    format!("interval_bands: null level at long-table row {r}").into(),
+                ));
+            };
+            if !p.is_finite() || p <= 0.0 || p > 1.0 {
+                return Err(Error::Data(
+                    format!("interval_bands: invalid probability level {p} at long-table row {r}")
+                        .into(),
+                ));
+            }
+            let bits = p.to_bits();
+            if let std::collections::hash_map::Entry::Vacant(e) = level_pos.entry(bits) {
+                e.insert(first_level_rows.len());
+                super::source::reserve_source(&mut first_level_rows, 1)?;
+                first_level_rows.push(r);
+            }
+        }
+        let k = first_level_rows.len();
+        let levels = level_column.select(&first_level_rows)?;
+
+        let total = k
+            .checked_mul(n)
+            .ok_or_else(|| Error::Data("interval_bands: matrix size overflow".into()))?;
+        let mut lo_flat: Vec<Option<f64>> = Vec::new();
+        let mut hi_flat: Vec<Option<f64>> = Vec::new();
+        let mut row_map_flat: Vec<Option<usize>> = Vec::new();
+        super::source::reserve_source(&mut lo_flat, total)?;
+        super::source::reserve_source(&mut hi_flat, total)?;
+        super::source::reserve_source(&mut row_map_flat, total)?;
+        lo_flat.resize(total, None);
+        hi_flat.resize(total, None);
+        row_map_flat.resize(total, None);
+
+        let mut seen_cells: HashSet<(usize, usize)> = HashSet::new();
+        seen_cells
+            .try_reserve(m)
+            .map_err(|e| Error::Data(format!("interval_bands cell set: {e}").into()))?;
+        for r in 0..m {
+            crate::operation::check()?;
+            let p = level_column.get(r).flatten().expect("validated level");
+            let li = level_pos[&p.to_bits()];
+            let mut row_key = Vec::with_capacity(key_columns.len());
+            for ax in &key_columns {
+                row_key.push(LongJoinKey::from_axis(ax, r, "long-table")?);
+            }
+            let Some(&obs) = center_index.get(&row_key) else {
+                return Err(Error::Data(
+                    format!("interval_bands: unknown center key at long-table row {r}").into(),
+                ));
+            };
+            if !seen_cells.insert((li, obs)) {
+                return Err(Error::Data(
+                    format!(
+                        "interval_bands: duplicate (level={p}, key) entry at long-table row {r}"
+                    )
+                    .into(),
+                ));
+            }
+            lo_flat[li * n + obs] = lower_column.get(r).flatten();
+            hi_flat[li * n + obs] = upper_column.get(r).flatten();
+            row_map_flat[li * n + obs] = Some(r);
+        }
+
+        let lower = NdArray::nullable([k, n], lo_flat)?;
+        let upper = NdArray::nullable([k, n], hi_flat)?;
+        let row_map = NdArray::nullable([k, n], row_map_flat)?;
+        let mut bands = Self::new(levels, lower, upper)?;
+        bands.unit = common_unit;
         bands.provenance = IntervalBandsProvenance::Long(Box::new(LongTableProvenance {
             key_columns,
             level_column,
@@ -482,18 +637,18 @@ impl IntervalBands {
         self.lower.has_nulls()
     }
 
-    /// Reconstruct per-level nullable [`NumericValues`] columns (preserving
-    /// original column provenance when available) for recipe capture.
-    pub(crate) fn level_numeric_columns(&self) -> Result<Vec<(f64, NumericValues, NumericValues)>> {
-        let levels = self.level_values()?;
+    /// Reconstruct per-level nullable [`NumericValues`] columns for wide-column
+    /// provenance, retaining original column names, field keys, and sources.
+    pub(crate) fn wide_numeric_columns(
+        &self,
+    ) -> Result<Option<Vec<(NumericValues, NumericValues)>>> {
+        let IntervalBandsProvenance::Wide(cols) = &self.provenance else {
+            return Ok(None);
+        };
         let n = self.len();
         let mut out = Vec::new();
-        super::source::reserve_source(&mut out, levels.len())?;
-        let wide_cols = match &self.provenance {
-            IntervalBandsProvenance::Wide(cols) => Some(cols.as_slice()),
-            IntervalBandsProvenance::Matrix | IntervalBandsProvenance::Long(_) => None,
-        };
-        for (li, &p) in levels.iter().enumerate() {
+        super::source::reserve_source(&mut out, cols.len())?;
+        for (li, c) in cols.iter().enumerate() {
             let mut lo_vals = Vec::new();
             let mut hi_vals = Vec::new();
             super::source::reserve_source(&mut lo_vals, n)?;
@@ -502,32 +657,23 @@ impl IntervalBands {
                 lo_vals.push(self.lower.get([li, obs]).flatten().copied());
                 hi_vals.push(self.upper.get([li, obs]).flatten().copied());
             }
-            let (lo_name, lo_src, hi_name, hi_src) = wide_cols.and_then(|s| s.get(li)).map_or_else(
-                || ("lower".to_owned(), None, "upper".to_owned(), None),
-                |c| {
-                    (
-                        c.lower_name.clone(),
-                        Some(c.lower_source.clone()),
-                        c.upper_name.clone(),
-                        Some(c.upper_source.clone()),
-                    )
-                },
-            );
-            let mut lo = NumericValues::nullable(lo_name, lo_vals);
-            let mut hi = NumericValues::nullable(hi_name, hi_vals);
-            if let Some(src) = lo_src {
-                lo = lo.with_vector_source(src);
+            let mut lo = NumericValues::nullable(c.lower_name.clone(), lo_vals)
+                .with_vector_source(c.lower_source.clone());
+            let mut hi = NumericValues::nullable(c.upper_name.clone(), hi_vals)
+                .with_vector_source(c.upper_source.clone());
+            if let Some(fk) = &c.lower_field {
+                lo = lo.with_field_key(fk.clone(), c.lower_name.clone());
             }
-            if let Some(src) = hi_src {
-                hi = hi.with_vector_source(src);
+            if let Some(fk) = &c.upper_field {
+                hi = hi.with_field_key(fk.clone(), c.upper_name.clone());
             }
             if let Some(unit) = &self.unit {
                 lo = lo.unit(unit.clone())?;
                 hi = hi.unit(unit.clone())?;
             }
-            out.push((p, lo, hi));
+            out.push((lo, hi));
         }
-        Ok(out)
+        Ok(Some(out))
     }
 
     /// Select a subset/reordering of observations by slot indices.

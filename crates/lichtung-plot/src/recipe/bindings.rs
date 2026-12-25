@@ -900,6 +900,37 @@ impl BindingInput for Vec<NumericValues> {
     }
 }
 
+fn native_f64_matrix(array: &crate::data::NdArray<f64, 2>) -> BindingObject<'_> {
+    let [rows, cols] = array.shape();
+    let mut fields = Vec::with_capacity(cols);
+    for c in 0..cols {
+        let mut col_vals = Vec::with_capacity(rows);
+        for r in 0..rows {
+            col_vals.push(array.get([r, c]).flatten().copied());
+        }
+        let name = format!("Column {}", c + 1);
+        fields.push(BindingField::new(
+            None,
+            name.clone(),
+            true,
+            BindingObject::numeric(NumericValues::nullable(name, col_vals)),
+        ));
+    }
+    BindingObject::table(rows, fields)
+}
+
+impl BindingInput for &crate::data::NdArray<f64, 2> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(native_f64_matrix(self))
+    }
+}
+
+impl BindingInput for crate::data::NdArray<f64, 2> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(native_f64_matrix(self))
+    }
+}
+
 impl<'a> BindingObject<'a> {
     /// Retain a native estimate status declaration as a binding input.
     #[doc(hidden)]

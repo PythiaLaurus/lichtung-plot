@@ -697,6 +697,29 @@ impl Capture {
         observed_values(value, values)
     }
 
+    /// Capture an independent two-dimensional `[rows, cols]` numeric matrix
+    /// (such as [`crate::data::IntervalBands`] lower/upper endpoint matrices)
+    /// under its actual 2D source without flattening into synthetic columns.
+    pub(crate) fn numeric_matrix_2d(
+        &mut self,
+        array: &crate::data::NdArray<f64, 2>,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        let [rows, cols] = array.shape();
+        let mut columns = Vec::with_capacity(cols);
+        for c in 0..cols {
+            let mut col_vals = Vec::with_capacity(rows);
+            for r in 0..rows {
+                col_vals.push(array.get([r, c]).flatten().copied());
+            }
+            columns.push(Snapshot::whole(SnapshotValues::Numeric(
+                NumericValues::nullable(format!("Column {}", c + 1), col_vals),
+            )));
+        }
+        self.reference(array.get_source(), columns, role, role, field, false)
+    }
+
     fn generated_category(
         &self,
         projection: &VectorSource,

@@ -18,6 +18,7 @@ pub(crate) mod figure;
 mod frame;
 mod graph;
 pub(crate) mod guide;
+pub(crate) mod interval_bands;
 pub(crate) mod keys;
 mod measurements;
 mod occurrences;

@@ -438,14 +438,14 @@ For precomputed multi-level intervals (without re-estimating centers), construct
 in `(0, 1]` and `[k, n]` nullable endpoint matrices (`None` marks a missing
 level at an observation, never bridged across gaps). Attach them to a line via
 `line(x=..., y=...).band_levels(bands)` (or `band_levels(levels=..., lower=..., upper=...)`)
-or pass them to `point_interval(category=..., estimate=..., intervals=bands)` /
-`point_interval_levels(...)`. Wider levels draw underneath narrower levels,
+or pass them to `point_interval(category=..., estimate=..., intervals=bands)`.
+Wider levels draw underneath narrower levels,
 non-nested bounds are preserved verbatim, `DataRole.INTERVALS` reads back the
 native `IntervalBands`, and `MemberKey.level(...)` addresses individual levels
 for editing and picking:
 
 ```python
-from lichtung_plot import IntervalBands, line, point_interval_levels
+from lichtung_plot import IntervalBands, line, point_interval
 
 bands = IntervalBands(
     [0.5, 0.95],
@@ -453,7 +453,7 @@ bands = IntervalBands(
     [[2.5, 3.6, 4.8], [3.0, 4.2, 5.5]],
 )
 p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
-p_est = point_interval_levels(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
+p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
 ```
 
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
