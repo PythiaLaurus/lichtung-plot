@@ -2657,8 +2657,7 @@ fn read_boxplot_summary(
             let (keys, values, ids) = outliers.resolve(resolver)?;
             summary = summary.outliers_with_source_rows(keys, values, ids)?;
         }
-        let category = crate::input::Positions::new(summary.groups().columns()[0].clone());
-        Ok(PlotInput::BoxplotSummary { summary, category })
+        Ok(PlotInput::boxplot_summary(summary))
     }))
 }
 
@@ -2932,9 +2931,7 @@ fn read_boxenplot_summary(
             let (keys, values, ids) = outliers.resolve(resolver)?;
             summary = summary.outliers_with_source_rows(keys, values, ids)?;
         }
-        let category =
-            crate::input::Positions::new(summary.get_centers().groups().columns()[0].clone());
-        Ok(PlotInput::BoxenplotSummary { summary, category })
+        Ok(PlotInput::boxenplot_summary(summary))
     }))
 }
 
@@ -3003,9 +3000,7 @@ fn read_boxenplot_flat(
             let (keys, values, ids) = outliers.resolve(resolver)?;
             summary = summary.outliers_with_source_rows(keys, values, ids)?;
         }
-        let category =
-            crate::input::Positions::new(summary.get_centers().groups().columns()[0].clone());
-        Ok(PlotInput::BoxenplotSummary { summary, category })
+        Ok(PlotInput::boxenplot_summary(summary))
     }))
 }
 
@@ -3203,7 +3198,7 @@ fn read_violin_curves(
     };
 
     Ok(Box::new(move |resolver| {
-        let (cat, keys) = curve_keys.resolve(resolver)?;
+        let (_, keys) = curve_keys.resolve(resolver)?;
         let coord = coordinate.numeric(resolver)?;
         let dens = density.numeric(resolver)?;
         let mut profiles = crate::plots::DensityProfiles::new(keys, coord, dens)?;
@@ -3251,8 +3246,7 @@ fn read_violin_curves(
             profiles = profiles.quantiles(qk, prob.numeric(resolver)?, val.numeric(resolver)?)?;
         }
 
-        let category = crate::input::Positions::new(cat);
-        Ok(PlotInput::ViolinCurves { profiles, category })
+        Ok(PlotInput::violin_curves(profiles))
     }))
 }
 

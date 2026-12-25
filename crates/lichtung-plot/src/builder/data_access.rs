@@ -1762,7 +1762,9 @@ impl<'a> RoleInventory<'a> {
             PlotInput::BoxenplotSummary { summary, .. } => {
                 self.letter_values(summary);
             }
-            PlotInput::ViolinCurves { profiles, category } => {
+            PlotInput::ViolinCurves {
+                profiles, category, ..
+            } => {
                 self.axis(Role::Category, category.values());
                 self.numeric(Role::Value, profiles.coordinate());
             }

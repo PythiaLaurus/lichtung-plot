@@ -2810,6 +2810,9 @@ impl PlotDescription {
     }
 
     pub(crate) fn distribution_aggregate_key(&self, slot: usize) -> Option<crate::data::GroupKey> {
+        if let Some(summary) = self.boxplot_summary_input() {
+            return summary.groups().keys().get(slot).cloned();
+        }
         if let Some(summary) = self.boxenplot_summary_input() {
             return summary.get_centers().groups().keys().get(slot).cloned();
         }
@@ -3138,28 +3141,8 @@ impl PlotDescription {
     }
 
     pub(crate) fn legend_group_values(&self) -> Option<&crate::CategoryValues> {
-        if let Some(summary) = self.boxplot_summary_input() {
-            let idx =
-                crate::plots::violin::curves::series_dim_index(summary.groups().dimensions())?;
-            return summary
-                .groups()
-                .columns()
-                .get(idx)
-                .and_then(|c| c.as_category());
-        }
-        if let Some(summary) = self.boxenplot_summary_input() {
-            let groups = summary.get_centers().groups();
-            let idx = crate::plots::violin::curves::series_dim_index(groups.dimensions())?;
-            return groups.columns().get(idx).and_then(|c| c.as_category());
-        }
-        if let Some(profiles) = self.violin_curves_input() {
-            let idx =
-                crate::plots::violin::curves::series_dim_index(profiles.groups().dimensions())?;
-            return profiles
-                .groups()
-                .columns()
-                .get(idx)
-                .and_then(|c| c.as_category());
+        if let Some(series) = self.input_ref().supplied_series() {
+            return series.groups(false).ok();
         }
         if self.kind.uses_unified_series() {
             self.series_values()
@@ -3172,28 +3155,8 @@ impl PlotDescription {
         if let Some(input) = self.raincloud_geometry_input() {
             return input.data.hue.as_ref();
         }
-        if let Some(summary) = self.boxplot_summary_input() {
-            let idx =
-                crate::plots::violin::curves::series_dim_index(summary.groups().dimensions())?;
-            return summary
-                .groups()
-                .columns()
-                .get(idx)
-                .and_then(|c| c.as_category());
-        }
-        if let Some(summary) = self.boxenplot_summary_input() {
-            let groups = summary.get_centers().groups();
-            let idx = crate::plots::violin::curves::series_dim_index(groups.dimensions())?;
-            return groups.columns().get(idx).and_then(|c| c.as_category());
-        }
-        if let Some(profiles) = self.violin_curves_input() {
-            let idx =
-                crate::plots::violin::curves::series_dim_index(profiles.groups().dimensions())?;
-            return profiles
-                .groups()
-                .columns()
-                .get(idx)
-                .and_then(|c| c.as_category());
+        if let Some(series) = self.input_ref().supplied_series() {
+            return series.groups(false).ok();
         }
         if self.kind.uses_unified_series() {
             self.series_values()
@@ -3300,27 +3263,9 @@ impl PlotDescription {
                     .and_then(|input| input.data.hue_dimension.as_deref())
             })
             .or_else(|| {
-                self.boxplot_summary_input().and_then(|summary| {
-                    let idx = crate::plots::violin::curves::series_dim_index(
-                        summary.groups().dimensions(),
-                    )?;
-                    summary.groups().columns().get(idx).map(AxisValues::name)
-                })
-            })
-            .or_else(|| {
-                self.boxenplot_summary_input().and_then(|summary| {
-                    let groups = summary.get_centers().groups();
-                    let idx = crate::plots::violin::curves::series_dim_index(groups.dimensions())?;
-                    groups.columns().get(idx).map(AxisValues::name)
-                })
-            })
-            .or_else(|| {
-                self.violin_curves_input().and_then(|profiles| {
-                    let idx = crate::plots::violin::curves::series_dim_index(
-                        profiles.groups().dimensions(),
-                    )?;
-                    profiles.groups().columns().get(idx).map(AxisValues::name)
-                })
+                self.input_ref()
+                    .supplied_series()
+                    .map(|p| p.values().name())
             })
     }
 

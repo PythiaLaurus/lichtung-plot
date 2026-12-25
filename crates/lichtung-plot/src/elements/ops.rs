@@ -1023,7 +1023,7 @@ fn primary_group_columns(
         let (hue, group) = desc.line_group_columns();
         return (hue, group, None);
     }
-    if desc.boxplot_summary_input().is_some() || desc.boxenplot_summary_input().is_some() {
+    if desc.input_ref().supplied_series().is_some() {
         return (None, None, desc.legend_group_values());
     }
     let series = desc

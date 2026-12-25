@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::alpha::{marks::ObservationAlpha, AlphaTarget, AlphaUnitKind};
 use crate::builder::PlotDescription;
-use crate::data::{GroupDimension, GroupDimensionRef, GroupKey, PlotData, RawKey};
+use crate::data::{GroupKey, PlotData, RawKey};
 use crate::plots::boxenplot::letter_values::{common_unit_converter, LetterValues};
 use crate::plots::boxenplot::stats::{assign_layer_widths, BoxenLayer};
 use crate::plots::boxenplot::{BoxenGroupStats, PreparedBoxenplot};
@@ -12,7 +12,6 @@ use crate::plots::categorical_distribution::result::check_compatible_group_dimen
 use crate::plots::distribution_sample::{
     DistributionGroup, DistributionObservation, DistributionSample,
 };
-use crate::plots::violin::curves::series_dim_index;
 use crate::{Error, Result};
 
 #[expect(
@@ -86,88 +85,24 @@ pub(crate) fn prepare_summary(
     };
 
     let group_keys = centers.groups();
-    let dims = group_keys.dimensions();
-    let cols = group_keys.columns();
-    let series_idx = series_dim_index(dims);
     let n = group_keys.len();
-
-    // Validate explicit facet dimensions on LetterValues against active plot-level facet bindings,
-    // and reject multiple facet levels when no matching plot-level facet split exists.
-    let facet_spec = chart.facet_spec();
-    for (dim_role, plot_field) in [
-        (
-            GroupDimension::FacetRow,
-            facet_spec.and_then(|f| f.row_values()),
-        ),
-        (
-            GroupDimension::FacetColumn,
-            facet_spec.and_then(|f| f.column_values().or_else(|| f.wrap_values())),
-        ),
-    ] {
-        let target_dim = GroupDimensionRef::Role(dim_role);
-        if let Some(dim_idx) = dims.iter().position(|d| *d == target_dim) {
-            if let Some(field) = plot_field {
-                if field.len() != n {
-                    return Err(Error::Data(
-                        format!(
-                            "boxenplot summary: plot {dim_role:?} length ({}) differs from LetterValues centers ({n})",
-                            field.len()
-                        )
-                        .into(),
-                    ));
-                }
-                for row in 0..n {
-                    if row % 1024 == 0 {
-                        crate::operation::checkpoint()?;
-                    }
-                    if cols[dim_idx].position_key(row) != field.key_at(row) {
-                        return Err(Error::Data(
-                            format!(
-                                "boxenplot summary: {dim_role:?} key mismatch at center row {row} between LetterValues and plot facet"
-                            )
-                            .into(),
-                        ));
-                    }
-                }
-            } else {
-                let mut distinct = HashSet::new();
-                for row in 0..n {
-                    if row % 1024 == 0 {
-                        crate::operation::checkpoint()?;
-                    }
-                    if let Some(k) = cols[dim_idx].position_key(row) {
-                        distinct.insert(k);
-                        if distinct.len() > 1 {
-                            return Err(Error::Data(
-                                format!(
-                                    "boxenplot summary: carries multiple {dim_role:?} levels without a matching plot facet"
-                                )
-                                .into(),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Global ordered series keys so faceted panels keep consistent series colors and slots.
-    let mut full_series_keys: Vec<RawKey> = Vec::new();
-    let mut full_series_labels: Vec<String> = Vec::new();
-    let mut full_series_index: HashMap<RawKey, usize> = HashMap::new();
-    if let Some(idx) = series_idx {
-        for row in 0..n {
-            let sk = cols[idx].position_key(row).ok_or_else(|| {
-                Error::Data(format!("boxenplot summary: missing series key at row {row}").into())
-            })?;
-            if !full_series_index.contains_key(&sk) {
-                let s_idx = full_series_keys.len();
-                full_series_index.insert(sk.clone(), s_idx);
-                full_series_labels.push(crate::labels::format_raw_key_display(&sk));
-                full_series_keys.push(sk);
-            }
-        }
-    }
+    crate::plots::categorical_distribution::result::validate_summary_facets(
+        chart,
+        group_keys,
+        "boxenplot",
+    )?;
+    let (category, _) = chart.input_ref().positions().expect("box positions");
+    let cat_col = category.groups(false)?;
+    let series_values = chart
+        .input_ref()
+        .supplied_series()
+        .map(|p| p.groups(false))
+        .transpose()?;
+    let full_series_keys = series_values
+        .map(crate::CategoryValues::level_keys)
+        .transpose()?
+        .unwrap_or_default();
+    let full_series_labels = series_values.map_or_else(Vec::new, |v| v.levels().to_vec());
 
     let use_selection = !data.is_full_plot();
     let row_count = if use_selection { data.height() } else { n };
@@ -199,7 +134,7 @@ pub(crate) fn prepare_summary(
 
     for &row in &selected_center_rows {
         let key = group_keys.keys()[row].clone();
-        let cat_key = cols[0].position_key(row).ok_or_else(|| {
+        let cat_key = cat_col.key_at(row).ok_or_else(|| {
             Error::Data(format!("boxenplot summary: missing category key at row {row}").into())
         })?;
         let x_index = if let Some(&idx) = category_index.get(&cat_key) {
@@ -207,16 +142,19 @@ pub(crate) fn prepare_summary(
         } else {
             let idx = category_keys.len();
             category_index.insert(cat_key.clone(), idx);
-            category_labels.push(crate::labels::format_raw_key_display(&cat_key));
+            category_labels.push(
+                cat_col
+                    .get(row)
+                    .flatten()
+                    .expect("validated category")
+                    .to_owned(),
+            );
             category_keys.push(cat_key.clone());
             idx
         };
-        let (group_index, series_label) = if let Some(idx) = series_idx {
-            let sk = cols[idx].position_key(row).ok_or_else(|| {
-                Error::Data(format!("boxenplot summary: missing series key at row {row}").into())
-            })?;
-            let s_idx = *full_series_index.get(&sk).expect("indexed series key");
-            (s_idx, Some(full_series_labels[s_idx].clone()))
+        let (group_index, series_label) = if let Some(series) = series_values {
+            let index = series.level_index(row).expect("validated series");
+            (index, Some(full_series_labels[index].clone()))
         } else {
             (0, None)
         };
@@ -443,8 +381,7 @@ pub(crate) fn prepare_summary(
     }
 
     // Resolve aggregate line/fill alpha when configured.
-    if let Some(cat_col) = cols[0].as_category() {
-        let series_values = chart.legend_group_values();
+    {
         let mut fields = Vec::new();
         crate::data::source::reserve_source(&mut fields, 2)?;
         fields.push(cat_col.original_field());
