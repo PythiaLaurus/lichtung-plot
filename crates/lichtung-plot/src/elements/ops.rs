@@ -1119,6 +1119,7 @@ pub(crate) fn validate_primary_member_key(
     row_count: usize,
     group_keys: &[GroupKey],
     mk: &crate::elements::MemberKey,
+    panel: &[crate::layout::PanelStep],
 ) -> Result<()> {
     let dummy = ResolvedTarget::PrimaryChild {
         role,
@@ -1126,15 +1127,16 @@ pub(crate) fn validate_primary_member_key(
         instance: desc.identity.clone(),
         order: 0,
     };
-    validate_member_key_payload(desc, &dummy, row_count, group_keys, mk)
+    validate_member_key_payload(desc, &dummy, row_count, group_keys, mk, panel)
 }
 
-pub(crate) fn validate_member_key_payload(
+fn validate_member_key_payload(
     desc: &PlotDescription,
     target: &ResolvedTarget,
     row_count: usize,
     group_keys: &[GroupKey],
     mk: &crate::elements::MemberKey,
+    panel: &[crate::layout::PanelStep],
 ) -> Result<()> {
     use crate::elements::MemberKeyValue as V;
     let src_desc_for_member = || match target {
@@ -1335,6 +1337,11 @@ pub(crate) fn validate_member_key_payload(
                         "qualify the boxenplot layer level with the actual group key",
                     ));
                 };
+                let facets = src.facet_spec();
+                let selected = match (facets, panel.first()) {
+                    (Some(_), Some(crate::layout::PanelStep::Facet(cell))) => Some(cell),
+                    _ => None,
+                };
                 match src.payload.input.as_ref() {
                     PlotInput::BoxenplotSummary { summary, .. } => {
                         let layers = summary.get_layers();
@@ -1344,32 +1351,61 @@ pub(crate) fn validate_member_key_payload(
                             .iter()
                             .zip(layers.levels().iter())
                             .any(|(layer_gk, level)| layer_gk == gk && level.key() == lv);
-                        if !found {
+                        let in_panel = selected.is_none_or(|cell| {
+                            summary
+                                .get_centers()
+                                .groups()
+                                .keys()
+                                .iter()
+                                .position(|k| k == gk)
+                                .and_then(|slot| facets?.original_cell_at(slot))
+                                .as_ref()
+                                == Some(cell)
+                        });
+                        if !found || !in_panel {
                             return Err(unknown_key_error(format!(
                                 "boxenplot layer ({gk:?}, {lv:?}) is not present in supplied LetterValues"
                             )));
                         }
                     }
-                    PlotInput::Boxenplot { category, .. } => {
-                        let cat_values = category.values();
-                        let series = src.legend_group_values();
-                        let found = (0..cat_values.len()).any(|row| {
-                            let Some(cat_key) = cat_values.position_key(row) else {
-                                return false;
-                            };
-                            let actual = if let Some(series) = series {
-                                let Some(s_key) = series.key_at(row) else {
-                                    return false;
-                                };
-                                GroupKey::tuple(vec![cat_key, s_key])
-                            } else {
-                                GroupKey::single(cat_key)
-                            };
-                            &actual == gk
-                        });
-                        if !found {
+                    PlotInput::Boxenplot { value, .. } => {
+                        let mut panel_counts = HashMap::new();
+                        for row in 0..value.len() {
+                            if row % 1024 == 0 {
+                                crate::operation::checkpoint()?;
+                            }
+                            if !value.get(row).flatten().is_some_and(f64::is_finite) {
+                                continue;
+                            }
+                            if src.distribution_aggregate_key(row).as_ref() != Some(gk) {
+                                continue;
+                            }
+                            let cell = facets.and_then(|f| f.original_cell_at(row));
+                            if (facets.is_some() && cell.is_none())
+                                || selected.is_some_and(|key| Some(key) != cell.as_ref())
+                            {
+                                continue;
+                            }
+                            *panel_counts.entry(cell).or_insert(0_usize) += 1;
+                        }
+                        if panel_counts.is_empty() {
                             return Err(unknown_key_error(format!(
                                 "unknown boxenplot group key {gk:?} on target declaration"
+                            )));
+                        }
+                        let k_depth = src.boxenplot_spec().effective_k_depth();
+                        let mut level_found = false;
+                        for &panel_n in panel_counts.values() {
+                            if crate::plots::boxenplot::stats::sample_has_level_key(
+                                panel_n, k_depth, lv,
+                            )? {
+                                level_found = true;
+                                break;
+                            }
+                        }
+                        if !level_found {
+                            return Err(unknown_key_error(format!(
+                                "boxenplot layer ({gk:?}, {lv:?}) is not present in sampled groups"
                             )));
                         }
                     }
@@ -3528,7 +3564,12 @@ pub(crate) fn validate_selection(
                     .into(),
                 ));
             }
-            validate_member_key_payload(desc, target, row_count, &group_keys, mk)?;
+            let relative = reference
+                .panel()
+                .steps()
+                .strip_prefix(reference.declaring_panel().steps())
+                .ok_or_else(|| stale_ref_error(reference))?;
+            validate_member_key_payload(desc, target, row_count, &group_keys, mk, relative)?;
         }
     }
     Ok(())

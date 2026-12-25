@@ -8674,6 +8674,7 @@ impl PortableOverrideEntry {
                             row_count,
                             &group_keys,
                             mk,
+                            sel.panel.as_ref().map_or(&[], PanelPath::steps),
                         )?;
                     }
                 }

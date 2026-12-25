@@ -4060,6 +4060,9 @@ deep-quantile letter-value plots, supporting both sampled observations
 - A decreasing unit conversion exchanges displayed sides. Each wing carries
   its original probability mass to its new side, and `area` divides that
   mass by the converted height. Layer selection retains its authored key.
+- Resolve an edited layer against the actual group depth in the selected
+  facet, including on recipe replay. A declaration spanning panels can match
+  any one panel; never pool observations across panels to infer depth.
 - Plot-level `source_rows` identify observations or separate center rows.
   Flat tables have no separate center rows, so they reject this option.
   Both supplied modes bind optional outlier IDs with the outlier table.

@@ -25,6 +25,11 @@ pub(crate) fn prepare_summary(
     data: PlotData<'_, '_>,
 ) -> Result<(PreparedBoxenplot, Vec<String>, Vec<String>)> {
     let spec = chart.boxenplot_spec();
+    if chart.series_values().is_some() {
+        return Err(Error::Data(
+            "boxenplot summary: supply series as part of the LetterValues group keys".into(),
+        ));
+    }
     if spec.has_sample_estimation_options() {
         return Err(Error::Data(
             "boxenplot summary: supplied LetterValues cannot be combined with sample k_depth"
@@ -86,38 +91,56 @@ pub(crate) fn prepare_summary(
     let series_idx = series_dim_index(dims);
     let n = group_keys.len();
 
-    // Validate that any explicit facet dimensions already carried by LetterValues agree with
-    // the chart's facet specification instead of silently mismatching.
-    if let Some(facet) = chart.facet_spec() {
-        for (dim, field) in [
-            (
-                GroupDimensionRef::Role(GroupDimension::FacetRow),
-                facet.row_values(),
-            ),
-            (
-                GroupDimensionRef::Role(GroupDimension::FacetColumn),
-                facet.column_values().or_else(|| facet.wrap_values()),
-            ),
-        ] {
-            if let Some(field) = field {
-                if let Some(d_idx) = dims.iter().position(|d| d == &dim) {
-                    if field.len() != n {
+    // Validate explicit facet dimensions on LetterValues against active plot-level facet bindings,
+    // and reject multiple facet levels when no matching plot-level facet split exists.
+    let facet_spec = chart.facet_spec();
+    for (dim_role, plot_field) in [
+        (
+            GroupDimension::FacetRow,
+            facet_spec.and_then(|f| f.row_values()),
+        ),
+        (
+            GroupDimension::FacetColumn,
+            facet_spec.and_then(|f| f.column_values().or_else(|| f.wrap_values())),
+        ),
+    ] {
+        let target_dim = GroupDimensionRef::Role(dim_role);
+        if let Some(dim_idx) = dims.iter().position(|d| *d == target_dim) {
+            if let Some(field) = plot_field {
+                if field.len() != n {
+                    return Err(Error::Data(
+                        format!(
+                            "boxenplot summary: plot {dim_role:?} length ({}) differs from LetterValues centers ({n})",
+                            field.len()
+                        )
+                        .into(),
+                    ));
+                }
+                for row in 0..n {
+                    if row % 1024 == 0 {
+                        crate::operation::checkpoint()?;
+                    }
+                    if cols[dim_idx].position_key(row) != field.key_at(row) {
                         return Err(Error::Data(
                             format!(
-                                "boxenplot summary: facet dimension {dim:?} length ({}) differs from LetterValues centers ({n})",
-                                field.len()
+                                "boxenplot summary: {dim_role:?} key mismatch at center row {row} between LetterValues and plot facet"
                             )
                             .into(),
                         ));
                     }
-                    for row in 0..n {
-                        if row % 1024 == 0 {
-                            crate::operation::checkpoint()?;
-                        }
-                        if cols[d_idx].position_key(row) != field.key_at(row) {
+                }
+            } else {
+                let mut distinct = HashSet::new();
+                for row in 0..n {
+                    if row % 1024 == 0 {
+                        crate::operation::checkpoint()?;
+                    }
+                    if let Some(k) = cols[dim_idx].position_key(row) {
+                        distinct.insert(k);
+                        if distinct.len() > 1 {
                             return Err(Error::Data(
                                 format!(
-                                    "boxenplot summary: explicit facet value conflicts with LetterValues {dim:?} at center row {row}"
+                                    "boxenplot summary: carries multiple {dim_role:?} levels without a matching plot facet"
                                 )
                                 .into(),
                             ));
@@ -146,7 +169,7 @@ pub(crate) fn prepare_summary(
         }
     }
 
-    let use_selection = !data.is_full_plot() && data.height() > 0;
+    let use_selection = !data.is_full_plot();
     let row_count = if use_selection { data.height() } else { n };
 
     let mut selected_center_rows: Vec<usize> = Vec::new();
