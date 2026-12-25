@@ -9123,6 +9123,21 @@ class BoxSummary:
         high: object,
         *,
         series: object | None = None,
+        facet_row: object | None = None,
+        facet_column: object | None = None,
+    ) -> BoxSummary: ...
+    @staticmethod
+    def new(
+        category: object,
+        q1: object,
+        median: object,
+        q3: object,
+        low: object,
+        high: object,
+        *,
+        series: object | None = None,
+        facet_row: object | None = None,
+        facet_column: object | None = None,
     ) -> BoxSummary: ...
     @property
     def groups(self) -> GroupKeys: ...
@@ -9140,21 +9155,18 @@ class BoxSummary:
     def low(self) -> NumericValues: ...
     @property
     def high(self) -> NumericValues: ...
-    @staticmethod
-    def new(
-        category: object,
-        q1: object,
-        median: object,
-        q3: object,
-        low: object,
-        high: object,
-        *,
-        series: object | None = None,
-    ) -> BoxSummary: ...
     def means(self, means: object) -> BoxSummary: ...
     def notches(self, lower: object, upper: object) -> BoxSummary: ...
     def fences(self, lower: object, upper: object) -> BoxSummary: ...
-    def outliers(self, category: object, values: object, *, series: object | None = None) -> BoxSummary: ...
+    def outliers(
+        self,
+        category: object,
+        values: object,
+        *,
+        series: object | None = None,
+        facet_row: object | None = None,
+        facet_column: object | None = None,
+    ) -> BoxSummary: ...
     def get_means(self) -> NumericValues | None: ...
     def get_notches(self) -> Bounds | None: ...
     def get_fences(self) -> Bounds | None: ...

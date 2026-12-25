@@ -4477,7 +4477,7 @@ class Boxplot(
         self,
         method: Literal["linear", "plotly_linear", "inclusive", "exclusive"] = "linear",
     ) -> Boxplot:
-        """Select the sample quartile estimation algorithm (DF16 §27ce)."""
+        """Select the sample quartile estimation algorithm."""
         self._owner.boxplot_quartile_method(method)
         return self
 
@@ -6279,10 +6279,14 @@ def boxplot(
     if summary is not None:
         if data is not None or category is not _UNSET or value is not _UNSET or has_summary_cols:
             raise ValueError("boxplot(summary=...) does not accept raw sample or flat summary column arguments")
+        if quartile_method != "linear" or whiskers != "iqr" or auto_range:
+            raise ValueError("boxplot(summary=...) does not accept sample quartile_method, whiskers, or auto_range")
         plot = Boxplot._from_owner(_native._PlotOwner.boxplot_summary(summary))
     elif has_summary_cols:
         if value is not _UNSET or by_column_name or numeric_only:
             raise ValueError("boxplot summary columns do not accept value, by_column_name, or numeric_only")
+        if quartile_method != "linear" or whiskers != "iqr" or auto_range:
+            raise ValueError("boxplot summary columns do not accept sample quartile_method, whiskers, or auto_range")
         if any(col is _UNSET for col in (category, q1, median, q3, low, high)):
             raise ValueError("boxplot summary columns require category, q1, median, q3, low, and high")
         plot = Boxplot._from_owner(_native._PlotOwner.boxplot_summary_data(

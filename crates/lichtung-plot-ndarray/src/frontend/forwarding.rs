@@ -2343,28 +2343,28 @@ stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Violin, crate::plots::DensityProfiles);
 
 impl PlotAdapter<'_, kind::Boxplot> {
-    /// Select the sample quartile estimation algorithm (DF16 §27ce).
+    /// Select the sample quartile estimation algorithm.
     #[must_use]
     pub fn quartile_method(mut self, method: crate::plots::QuartileMethod) -> Self {
         self.plot = self.plot.quartile_method(method);
         self
     }
-    /// Inspect the declared sample quartile estimation algorithm.
+    /// Inspect the effective sample quartile estimation algorithm.
     #[must_use]
     pub fn get_quartile_method(&self) -> crate::plots::QuartileMethod {
         self.plot.get_quartile_method()
     }
-    /// Configure the whisker extent policy for sampled boxplots (DF16 §27g, §27ce).
+    /// Configure the whisker extent policy for sampled boxplots.
     pub fn whiskers(mut self, whiskers: crate::plots::BoxWhiskers) -> crate::Result<Self> {
         self.plot = self.plot.whiskers(whiskers)?;
         Ok(self)
     }
-    /// Inspect the declared whisker extent policy.
+    /// Inspect the effective whisker extent policy.
     #[must_use]
     pub fn get_whiskers(&self) -> crate::plots::BoxWhiskers {
         self.plot.get_whiskers()
     }
-    /// Extend observed IQR whiskers across the full data range when `IQR == 0` (DF16 §27g).
+    /// Extend observed IQR whiskers across the full data range when `IQR == 0`.
     #[must_use]
     pub fn auto_range(mut self, enabled: bool) -> Self {
         self.plot = self.plot.auto_range(enabled);
@@ -2375,7 +2375,7 @@ impl PlotAdapter<'_, kind::Boxplot> {
     pub fn get_auto_range(&self) -> bool {
         self.plot.get_auto_range()
     }
-    /// Configure the median confidence-interval notch policy (DF16 §27g).
+    /// Configure the median confidence-interval notch policy.
     pub fn notch(mut self, notch: crate::plots::BoxNotch) -> crate::Result<Self> {
         self.plot = self.plot.notch(notch)?;
         Ok(self)
@@ -2385,7 +2385,7 @@ impl PlotAdapter<'_, kind::Boxplot> {
     pub fn get_notch(&self) -> crate::plots::BoxNotch {
         self.plot.get_notch()
     }
-    /// Toggle the independent group mean mark (DF16 §27g).
+    /// Toggle the independent group mean mark.
     #[must_use]
     pub fn show_means(mut self, enabled: bool) -> Self {
         self.plot = self.plot.show_means(enabled);
@@ -2418,7 +2418,7 @@ impl PlotAdapter<'_, kind::Boxplot> {
     pub fn get_show_fliers(&self) -> bool {
         self.plot.get_show_fliers()
     }
-    /// Configure outlier display and severity classification (DF16 §27g, §27ce).
+    /// Configure outlier display and severity classification.
     #[must_use]
     pub fn fliers(mut self, fliers: crate::plots::BoxFliers) -> Self {
         self.plot = self.plot.fliers(fliers);

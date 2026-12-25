@@ -2268,6 +2268,7 @@ pub(in crate::values) fn payload_object(
     use crate::values::{
         bar::{PyBarSpacing, PyBaseline, PyMarkWidth},
         histogram::{PyHistogramKde, PyRaincloudGeometry},
+        results::PyBoxSummary,
         PyAlphaEncoding, PyHistogramGeometry,
     };
     macro_rules! wrap {
@@ -2311,6 +2312,7 @@ pub(in crate::values) fn payload_object(
         DataPayload::EvaluationGrid(native) => wrap!(PyEvaluationGrid, native),
         DataPayload::HistogramKde(native) => wrap!(PyHistogramKde, native),
         DataPayload::RaincloudGeometry(native) => wrap!(PyRaincloudGeometry, native),
+        DataPayload::BoxSummary(native) => wrap!(PyBoxSummary, native),
         DataPayload::Variables(native) => wrap!(PyVariableValues, native),
         DataPayload::KeyColumns(native) => wrap!(PyKeyColumns, native),
         DataPayload::AlphaEncoding(native) => {
