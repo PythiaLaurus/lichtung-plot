@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [37 families](#families), add labels and export it. The same plot can serve
+the [40 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -488,6 +488,23 @@ in its own domain. A recipe stores the original category dimension in
 `category_dimension`. The ordered `group_columns` form preserves extra
 dimensions and their column types. For example, `dimension="hue"` names
 a variable, and `dimension={role="hue"}` selects the grouping role.
+
+`area(data=None, *, x=..., value=..., baseline=None, interpolate="linear", orientation="vertical", hue=None, group=None)`,
+`ribbon(data=None, *, x=..., lower=..., upper=..., where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`,
+and `fill_between(data=None, *, x=..., first=..., second=..., condition=None, where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+share one native filled-region engine across numeric, temporal, and categorical
+`x` axes. `area` fills between `value` and a constant or per-row `baseline`
+(default constant `0.0`; nonlinear value axes require an explicit in-domain
+baseline) and emits `ElementRole.AREA`. `ribbon` draws an ordered envelope
+(`lower <= upper` in original source units, no center line, `ElementRole.BAND`)
+with optional adjacent-endpoint boolean mask `where`. `fill_between` fills
+between two potentially crossing curves (`ElementRole.AREA`), defaulting to
+all spans or accepting mutually exclusive `condition="above"`/`"below"` or
+`where=...` mask. Linear crossings and `step_mid` midpoints evaluate in
+original source units before display conversion or axis projection; `step_mid`
+rejects categorical `x`, nonfinite `±inf` is rejected, missing values break
+runs, and `.get_baseline()`, `.get_where()`, `.get_condition()`,
+`.get_interpolate()`, and `.get_orientation()` provide configuration readback.
 
 `summary_line(data, x=..., value=...)` summarizes repeated observations per
 actual `(group, hue, x)` cell using the same engine as `Stat.summary`, without

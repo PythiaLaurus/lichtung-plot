@@ -33,6 +33,15 @@ const fn category(name: &'static str, needed: bool) -> Field {
     .example(Example::Column("categorical values"))
 }
 
+const fn boolean(name: &'static str, needed: bool) -> Field {
+    custom(
+        name,
+        needed,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::Column("boolean mask"))
+}
+
 const fn collection(name: &'static str) -> Field {
     custom(
         name,
@@ -346,6 +355,43 @@ const STAIRS_EDGES: &[Field] = &[
     }),
 ];
 const STAIRS_INDEXED: &[Field] = &[numeric("values", true)];
+const AREA_RECORDS: &[Field] = &[
+    scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
+    numeric("value", true),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const RIBBON_RECORDS: &[Field] = &[
+    scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
+    numeric("lower", true),
+    numeric("upper", true),
+    boolean("where", false),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
+const FILL_BETWEEN_RECORDS: &[Field] = &[
+    scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
+    numeric("first", true),
+    numeric("second", true),
+    boolean("where", false),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 const LINE_PATH: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
@@ -1044,6 +1090,9 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("series", STACK_SERIES),
             group("matrix", STACK_MATRIX),
         ],
+        K::Area => vec![group("records", AREA_RECORDS)],
+        K::Ribbon => vec![group("records", RIBBON_RECORDS)],
+        K::FillBetween => vec![group("records", FILL_BETWEEN_RECORDS)],
         K::LinePath => vec![
             group("xy", LINE_PATH),
             group("series", PATH_SERIES),

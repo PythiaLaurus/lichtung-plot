@@ -1032,7 +1032,13 @@ impl PlotDescription {
             {
                 continue;
             }
-            let stack = matches!(self.input_ref(), PlotInput::Stackplot(_));
+            let stack = matches!(
+                self.input_ref(),
+                PlotInput::Stackplot(_)
+                    | PlotInput::Area { .. }
+                    | PlotInput::Ribbon { .. }
+                    | PlotInput::FillBetween { .. }
+            );
             let shares = self.stack_share_side() == Some(side);
             let derived = self.distribution_height_side() == Some(side);
             let (source, reference) =
@@ -1589,6 +1595,9 @@ impl PlotInput {
             }
             // The prepared producer maps its finished fields.
             Self::Stackplot(_)
+            | Self::Area { .. }
+            | Self::Ribbon { .. }
+            | Self::FillBetween { .. }
             | Self::Drawing
             | Self::LineFunction(_)
             | Self::LinePathFunction(_)

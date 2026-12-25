@@ -9,14 +9,12 @@
 
 use std::cmp::Reverse;
 
-use num_bigint::BigInt;
-
 use crate::builder::PlotDescription;
 use crate::coordinates::scale::{clip_polygon_axis, split_polygon_by_breaks};
 use crate::elements::ElementRole;
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::layout::Layout;
-use crate::numeric::binary::BinarySum;
+use crate::numeric::binary::{ensure_finite_polygon, has_nonzero_area};
 use crate::plots::categorical_distribution::{DistributionPayload, PreparedDistribution};
 use crate::plots::violin::PreparedViolin;
 use crate::render::backend::Point2D;
@@ -39,35 +37,6 @@ pub(crate) fn y_slot_range(category_count: usize, spec: &RidgelineSpec) -> (f64,
     // Small headroom (5% of peak height) ensures outline strokes at the top crest are not clipped.
     let top = (top_baseline + spec.peak_height() * 1.05).max(n);
     (0.0, top)
-}
-
-fn ensure_finite_polygon(points: &[[f64; 2]]) -> crate::Result<()> {
-    for &[x, y] in points {
-        if !x.is_finite() || !y.is_finite() {
-            return Err(crate::Error::Data(
-                "ridgeline polygon clip produced non-finite coordinates".into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Exact non-zero area check in physical coordinates using `BinarySum::add_product`,
-/// avoiding catastrophic cancellation or overflow under large origin shifts.
-fn has_positive_area(points: &[[f64; 2]]) -> crate::Result<bool> {
-    ensure_finite_polygon(points)?;
-    if points.len() < 3 {
-        return Ok(false);
-    }
-    let mut twice_area = BinarySum::new();
-    let mut a = points[points.len() - 1];
-    for &b in points {
-        crate::operation::check()?;
-        twice_area.add_product(a[0], b[1]);
-        twice_area.add_product(-b[0], a[1]);
-        a = b;
-    }
-    Ok(twice_area.finish() != BigInt::ZERO)
 }
 
 /// Measure and project ridgeline polygons using the shared `PreparedViolin` profiles.
@@ -197,7 +166,7 @@ pub(crate) fn measure_marks(
         }
 
         for piece in split_polygon_by_breaks(face, proj.x_breaks(), proj.y_breaks())? {
-            if !has_positive_area(&piece)? {
+            if !has_nonzero_area(&piece)? {
                 continue;
             }
             let mut pts = Vec::new();

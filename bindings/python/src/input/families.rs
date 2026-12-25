@@ -90,6 +90,29 @@ arguments!(StemArgs {
     position: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
 });
+arguments!(AreaArgs {
+    x: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
+});
+#[derive(Clone, Copy)]
+pub(crate) struct RibbonArgs<'a, 'py> {
+    pub(crate) x: &'a Bound<'py, PyAny>,
+    pub(crate) lower: &'a Bound<'py, PyAny>,
+    pub(crate) upper: &'a Bound<'py, PyAny>,
+    pub(crate) where_: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
+#[derive(Clone)]
+pub(crate) struct FillBetweenArgs<'a, 'py> {
+    pub(crate) x: &'a Bound<'py, PyAny>,
+    pub(crate) first: &'a Bound<'py, PyAny>,
+    pub(crate) second: &'a Bound<'py, PyAny>,
+    pub(crate) condition: Option<core::plots::FillCondition>,
+    pub(crate) where_: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(StripArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
@@ -419,6 +442,165 @@ record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(
 record!(density_curve, DensityCurveArgs, Density, curve, (x: numeric, density: numeric), (), Plot::density_curve(x, density), (hue => initial_hue, group => initial_group));
 record!(ecdf, EcdfArgs, Ecdf, new, (samples: numeric), (), Plot::ecdf(samples), (hue => initial_hue, group => initial_group));
 record!(rugplot, RugplotArgs, Rugplot, new, (value: axis), (), Plot::rugplot(value), (hue => initial_hue, group => initial_group));
+record!(area, AreaArgs, Area, new, (x: axis, value: numeric), (), Plot::area(x, value), (hue => initial_hue, group => initial_group));
+
+fn bind_where_mask(
+    roots: &mut InputRoots,
+    value: &Bound<'_, PyAny>,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::BooleanValues> {
+    if let Ok(native) = value.extract::<PyRef<'_, crate::values::data::PyBooleanValues>>() {
+        return Ok(native.native.clone());
+    }
+    super::channels::Booleans::prepare_for(roots, value, true, "where", "where", aliases)?.native()
+}
+
+pub(crate) fn ribbon(
+    data: Option<&Bound<'_, PyAny>>,
+    args: RibbonArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Ribbon>> {
+    required(&[("x", args.x), ("lower", args.lower), ("upper", args.upper)])?;
+    let native = native_call(data, &[args.x, args.lower, args.upper])?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &[args.x, args.lower, args.upper])?;
+    let mut aliases = Vec::new();
+    let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+    let lower = bind_role!(
+        source.as_ref(),
+        args.lower,
+        &mut roots,
+        &mut aliases,
+        lower,
+        numeric
+    )?;
+    let upper = bind_role!(
+        source.as_ref(),
+        args.upper,
+        &mut roots,
+        &mut aliases,
+        upper,
+        numeric
+    )?;
+    let mut config = if native {
+        Config {
+            native: Plot::ribbon(x, lower, upper),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::Ribbon::new(x, lower, upper).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::Ribbon::new(x, lower, upper).map_err(super::nd_error)?)
+    };
+    if let Some(mask_arg) = args.where_ {
+        let mask = bind_where_mask(&mut roots, mask_arg, &mut aliases)?;
+        config.native = config.native.where_true(mask);
+    }
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+pub(crate) fn fill_between(
+    data: Option<&Bound<'_, PyAny>>,
+    args: FillBetweenArgs<'_, '_>,
+) -> PyResult<Prepared<kind::FillBetween>> {
+    if args.condition.is_some() && args.where_.is_some() {
+        return Err(crate::data_error(
+            "fill_between: choose either condition or where, not both",
+        ));
+    }
+    required(&[
+        ("x", args.x),
+        ("first", args.first),
+        ("second", args.second),
+    ])?;
+    let native = native_call(data, &[args.x, args.first, args.second])?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &[args.x, args.first, args.second])?;
+    let mut aliases = Vec::new();
+    let x = bind_role!(source.as_ref(), args.x, &mut roots, &mut aliases, x, axis)?;
+    let first = bind_role!(
+        source.as_ref(),
+        args.first,
+        &mut roots,
+        &mut aliases,
+        first,
+        numeric
+    )?;
+    let second = bind_role!(
+        source.as_ref(),
+        args.second,
+        &mut roots,
+        &mut aliases,
+        second,
+        numeric
+    )?;
+    let mut config = if native {
+        Config {
+            native: Plot::fill_between(x, first, second),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::FillBetween::new(x, first, second).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::FillBetween::new(x, first, second).map_err(super::nd_error)?)
+    };
+    if let Some(cond) = args.condition {
+        config.native = config.native.condition(cond);
+    } else if let Some(mask_arg) = args.where_ {
+        let mask = bind_where_mask(&mut roots, mask_arg, &mut aliases)?;
+        config.native = config.native.where_true(mask);
+    }
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
+pub(crate) fn ribbon_where(
+    config: &Config<kind::Ribbon>,
+    roots: &InputRoots,
+    mask: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Ribbon>> {
+    let mut staged = roots.stage(mask.py())?;
+    let mut aliases = Vec::new();
+    let values = bind_where_mask(&mut staged, mask, &mut aliases)?;
+    let mut next = config.clone();
+    next.native = next.native.where_true(values);
+    Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn fill_between_where(
+    config: &Config<kind::FillBetween>,
+    roots: &InputRoots,
+    mask: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::FillBetween>> {
+    let mut staged = roots.stage(mask.py())?;
+    let mut aliases = Vec::new();
+    let values = bind_where_mask(&mut staged, mask, &mut aliases)?;
+    let mut next = config.clone();
+    next.native = next.native.where_true(values);
+    Ok(finish(next, staged, aliases))
+}
 
 fn bind_event_set_times(
     table: Option<&Source<'_>>,

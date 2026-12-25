@@ -1459,6 +1459,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::StackedHorizontalBar
                 | crate::plots::PlotKind::Stairs
                 | crate::plots::PlotKind::Stem
+                | crate::plots::PlotKind::Area
         ) {
             return;
         }
@@ -1513,6 +1514,36 @@ impl<'a> RoleInventory<'a> {
             PlotInput::Step { x, y } => {
                 self.axis(Role::X, x);
                 self.numeric(Role::Y, y);
+            }
+            PlotInput::Area { x, value } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::Value, value);
+            }
+            PlotInput::Ribbon {
+                x,
+                lower,
+                upper,
+                mask,
+            } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::Lower, lower);
+                self.numeric(Role::Upper, upper);
+                if let Some(mask) = mask {
+                    self.boolean(Role::Where, mask);
+                }
+            }
+            PlotInput::FillBetween {
+                x,
+                first,
+                second,
+                condition,
+            } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::First, first);
+                self.numeric(Role::Second, second);
+                if let Some(crate::plots::FillCondition::Mask(mask)) = condition {
+                    self.boolean(Role::Where, mask);
+                }
             }
             PlotInput::SummaryLine {
                 x,

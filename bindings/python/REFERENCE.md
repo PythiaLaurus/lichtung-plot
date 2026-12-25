@@ -507,6 +507,26 @@ deduplication or jitter. Pass either flat `time` (single lane without adding a
 synthetic `DataRole.LANE`, or multi-lane with `lane=...`) or ragged keyed
 `event_sets` (`{key: times}` or `(key, times)` / `(key, table, col)`),
 preserving empty lanes, original keys, and per-lane `DataRole.TIME` domains.
+
+### Filled regions (`area`, `ribbon`, `fill_between`)
+
+- `area(data=None, *, x, value, baseline=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+  fills between `value` and a constant (default `0.0`) or observation-aligned
+  `baseline` column (`ElementRole.AREA`). Missing (`None`/`NaN`) responses break
+  runs; infinite values fail. `interpolate` accepts `"linear"`, `"step_pre"`,
+  `"step_post"`, or `"step_mid"` (`"step_mid"` requires a numeric or temporal
+  predictor axis).
+- `ribbon(data=None, *, x, lower, upper, where=None, orientation="vertical", interpolate="linear", hue=None, group=None)`
+  draws an ordered band (`lower <= upper` in original source units;
+  `ElementRole.BAND`) without requiring a center curve. Optional `where` binds
+  an observation-aligned boolean mask (`DataRole.WHERE`) that selects adjacent
+  spans only where both endpoints are `True` without extrapolating crossings.
+- `fill_between(data=None, *, x, first, second, condition=None, where=None, orientation="vertical", interpolate="linear", hue=None, group=None)`
+  fills between two potentially crossing curves (`ElementRole.AREA`). By default
+  all valid intervals are filled; pass either `condition="above" | "below"`
+  (splitting linear spans at exact original-unit curve intersections before
+  projection, or respecting step boundaries under `step_*`) or `where=mask`
+  (mutually exclusive).
 `orientation` defaults to `"horizontal"` (time on X, lanes on Y) and also
 supports `"vertical"`. Fixed `length` (`None`/`"theme"` or a fraction in
 `[0, 1]`) is a style-only extent; `line_offsets` (`DataRole.LINE_OFFSETS`) and

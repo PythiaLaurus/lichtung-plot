@@ -8,7 +8,7 @@
 列出可用签名；不适用于某个图族的选项会被拒绝，而不会悄悄忽略。选图族时，先看手里
 的数据和要表达的比较，而不只看图元外形。
 
-下表列出全部 37 个图族及相应的示例和用法：
+下表列出全部 40 个图族及相应的示例和用法：
 
 | 构造函数 | 用途与必需输入 | 图形及源码讲解 |
 | --- | --- | --- |
@@ -22,6 +22,9 @@
 | `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |
+| `area` | 序列与常量或逐行真实基线之间的填面区域（`linear`、`step_pre`、`step_post`、`step_mid`） | [Python](#python) |
+| `ribbon` | 有序填面区间带（`lower <= upper`，无中心线），支持可选布尔 `where` 掩码与方向 | [Python](#python) |
+| `fill_between` | 两条可交叉曲线之间的填面区域，支持全填、`above`、`below` 或 `where` 掩码 | [Python](#python) |
 | `step` | 有序观测阶跃系列（`pre`、`post` 或 `mid`） | [时间响应](#time-response) |
 | `stairs` | `n + 1` 单调边界上的分段常量阶梯，可选基线与填充 | [时间响应](#time-response) |
 | `summary_line` | 重复观测的分组汇总折线，支持单级与多级样本区间 | [Python](#python) |
@@ -107,7 +110,7 @@ plot = lp.waterfall(
 整图加入 `facet_series` 时，会保留各自的内部区域；`facet_map` 可按分组行构造
 复合图。参见[分面与 Canvas](#composition)。
 
-[Python 接口](#python)同样以精确类提供这 37 个图族及各自的选项。可按科学问题浏览
+[Python 接口](#python)同样以精确类提供这 40 个图族及各自的选项。可按科学问题浏览
 [图库](#gallery)，找到完整图形和源码。
 
 <a id="stackplot"></a>

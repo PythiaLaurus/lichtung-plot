@@ -451,6 +451,10 @@ pub(crate) fn mark_preference(
                 .len() as u128,
             0.,
         ),
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => (
+            standard!("Fills", F::Fills { marks, .. } => marks).primary_mark_count(),
+            0.,
+        ),
         PlotKind::Qq => {
             let marks = standard!("Qq", F::Qq(marks) => marks);
             (

@@ -3955,6 +3955,76 @@ without introducing a second renderer or duplicating statistical kernels:
   overlays, Canvas composition, and recipe capture/rebind (`samples`, `bins`,
   `bin_edges`, `quantiles` input modes).
 
+### Area, Ribbon, and FillBetween (`Plot::area`, `Plot::ribbon`, `Plot::fill_between`)
+
+`Plot::area(x, value)`, `Plot::ribbon(x, lower, upper)`, and
+`Plot::fill_between(x, first, second)` are three distinct exact plot families
+backed by one shared single native filled-region preparation and geometry
+engine. Each family accepts numeric, exact temporal (`DateValues`, `TimeValues`,
+`DurationValues`), or categorical/raw-key predictor `x` and numeric response
+columns (no synthetic center or hidden wrapper around another family), groups
+by observed `(group, hue)` pairs in first-observed order, sorts each group by
+original predictor order, and rejects duplicate `x` within the same group and
+panel.
+
+- **Data Roles, Element Roles & Options.**
+  - `Area`: `DataRole::X`, `DataRole::Value`, optional per-observation
+    `DataRole::Baseline` (`Baseline::constant(0.0)` default, `Baseline::constant(c)`,
+    or `Baseline::values(col)`), `FillInterpolate::{Linear, StepPre, StepPost, StepMid}`
+    (default `Linear`), `Orientation::{Vertical, Horizontal}` (default `Vertical`),
+    emits `ElementRole::Area` (`FillRole::DensityArea`). Nonlinear response axes
+    (such as `Log10`) reject the implicit `0.0` baseline and require an explicit
+    in-domain baseline.
+  - `Ribbon`: `DataRole::X`, `DataRole::Lower`, `DataRole::Upper`, optional
+    aligned boolean `DataRole::Where` via `.where_true(mask)`, `FillInterpolate`
+    (default `Linear`), `Orientation` (default `Vertical`), emits
+    `ElementRole::Band` (`FillRole::LineBand`). Requires `lower <= upper` at
+    every present observation in original source units; `lower > upper` is an
+    `Error::Data` citing the offending source row.
+  - `FillBetween`: `DataRole::X`, `DataRole::First`, `DataRole::Second`,
+    optional `FillCondition::{Above, Below, Mask(BooleanValues)}` (default
+    unconditioned full fill; `DataRole::Where` is exposed only for `Mask`;
+    Python `condition=` and `where=` are mutually exclusive), `FillInterpolate`
+    (default `Linear`), `Orientation` (default `Vertical`), emits
+    `ElementRole::Area` (`FillRole::DensityArea`).
+- **Crossings, Step Boundaries, Masks, Missing Values & Empty Results.**
+  - Nonfinite `±inf` coordinates or baselines fail with `Error::Data` naming
+    the source row. Missing (`None` or `NaN`) response or baseline entries break
+    contiguous runs without interpolating across gaps; isolated singletons
+    retain axis training without emitting polygons.
+  - `FillInterpolate::Linear` computes exact curve crossings `(x*, y*)` in
+    original source coordinates (`BigInt` binary64 arithmetic for numeric axes
+    and exact `i128` clocks for temporal axes) before display unit conversion or
+    axis projection, splitting every sign-changing linear span into simple
+    non-self-intersecting polygons (and selecting the exact sub-span for
+    `FillCondition::Above`/`Below`).
+  - `StepPre`, `StepPost`, and `StepMid` switch strictly at the horizontal step
+    boundary (`x0`, `x1`, or exact source midpoint) without fabricating diagonal
+    crossings. `StepMid` requires an interpolable numeric or temporal predictor
+    axis and is rejected on categorical predictors.
+  - Boolean masks (`Ribbon::where_true`, `FillCondition::Mask`) fill an adjacent
+    pair `(a, b)` if and only if both endpoints evaluate to `Some(true)` (`false`
+    and `None` do not fill, and no zero crossing is extrapolated).
+  - Completely empty or all-missing inputs fail with `Error::Data`, whereas
+    valid observations that yield zero filled spans (such as an all-false mask,
+    alternating `[true, false, true]` mask, unsatisfied `Above`/`Below`, or
+    isolated singletons) train axes normally and render zero faces cleanly.
+- **Clipping, Styling, Picking, Composition & Recipes.** Physical windows and
+  simultaneous X/Y open axis breaks clip polygons in display-data space
+  (re-subdividing curved edges on nonlinear scales or nonlinear unit maps).
+  Post-clip polygons are retained only when their exact signed twice-area
+  (`BinarySum`) is nonzero, so spans touching a window or break boundary only
+  along a line or at a point emit no degenerate fill, pickable member, or
+  synthetic boundary edge (while preserving real shapes under large
+  translations and extreme magnitudes). Each emitted face carries its real
+  `GroupKey`, `MemberKey::segment(start, end)`, and `SourceMembers`;
+  `source_rows` is populated only when explicit or inherited row IDs are bound
+  and remains `None` otherwise. All three families support `edit_element`
+  styling (fill color/paint, fill alpha, outline, visibility), facets
+  (including non-contiguous panel rows), overlays, `Canvas` layout, freezing,
+  all output devices, and Full/Style recipe capture and source rebinding
+  (including rebinding `baseline` columns and `where` masks).
+
 ### Density results and group selection
 
 Density results retain each actual group's evaluation grid, values, bandwidth,

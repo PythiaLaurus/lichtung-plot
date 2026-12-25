@@ -158,7 +158,10 @@ pub(crate) fn active_primary_children_in(
         PlotKind::Rugplot => out.push((R::Rug, None, 0)),
         PlotKind::Eventplot => out.push((R::Event, None, 0)),
         PlotKind::Dotplot => out.push((R::Point, None, 0)),
-        PlotKind::Stackplot => out.push((R::Area, None, 0)),
+        PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween => {
+            out.push((R::Area, None, 0));
+        }
+        PlotKind::Ribbon => out.push((R::Band, None, 0)),
         PlotKind::Qq => {
             out.push((R::Point, None, 0));
             if p.qq_line != QqLine::Hidden {
@@ -945,7 +948,8 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
     use ElementRole as R;
     use MemberKind as M;
     match (kind, role) {
-        (PlotKind::Stackplot, R::Area) => vec![M::Segment],
+        (PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween, R::Area)
+        | (PlotKind::Ribbon, R::Band) => vec![M::Segment],
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (PlotKind::Dotplot, R::Point) => vec![M::Repeat, M::Level, M::Index, M::Bin],
@@ -1074,7 +1078,12 @@ fn primary_group_columns(
 ) {
     if matches!(
         desc.kind(),
-        PlotKind::Line | PlotKind::Step | PlotKind::LinePath
+        PlotKind::Line
+            | PlotKind::Step
+            | PlotKind::LinePath
+            | PlotKind::Area
+            | PlotKind::Ribbon
+            | PlotKind::FillBetween
     ) {
         let (hue, group) = desc.line_group_columns();
         return (hue, group, None);
@@ -5082,6 +5091,25 @@ fn build_closed_primary_child(
             l.upper = Some(band.upper().clone());
             l.hue.clone_from(&p.hue);
             l.group = p.group.clone().or_else(|| p.series.clone());
+            Ok((Element::ribbon_template(), l))
+        }
+        (
+            PlotInput::Ribbon {
+                x,
+                lower,
+                upper,
+                mask: None,
+            },
+            ElementRole::Band,
+        ) if p.fill_orientation == crate::coordinates::Orientation::Vertical
+            && p.fill_interpolate == crate::plots::FillInterpolate::Linear =>
+        {
+            let mut l = observation_layer();
+            l.x = Some(x.clone());
+            l.lower = Some(lower.clone());
+            l.upper = Some(upper.clone());
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
             Ok((Element::ribbon_template(), l))
         }
         (PlotInput::Trajectory { x, y, group }, ElementRole::Line | ElementRole::Point) => {

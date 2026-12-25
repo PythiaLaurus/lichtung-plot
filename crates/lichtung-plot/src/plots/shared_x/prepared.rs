@@ -358,7 +358,7 @@ fn prepare_summary_line(
     Ok(PreparedFamily::SummaryLine(marks))
 }
 
-fn prepare_category_pair(
+pub(crate) fn prepare_category_pair(
     build: &PlotRegistrationBuild<'_>,
     ranges: [Option<(f64, f64)>; 2],
     [x_categories, y_categories]: [Option<PreparedCategorySource>; 2],
@@ -691,6 +691,28 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
             Ok(PreparedFamily::Stem(marks))
         }
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+            let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
+                source,
+                data,
+                None,
+                panel
+                    .parent_orders
+                    .collectives
+                    .as_deref()
+                    .map(Vec::as_slice),
+            )?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cats)?);
+            Ok(PreparedFamily::Fills {
+                kind: source.kind(),
+                marks: Box::new(marks),
+            })
+        }
         PlotKind::Strip => {
             let (marks, ranges, cats, hues) =
                 crate::plots::scatter::PreparedScatter::new_strip(source, data, None)?;
@@ -983,6 +1005,9 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Eventplot
             | PlotKind::Dotplot
             | PlotKind::Stackplot
+            | PlotKind::Area
+            | PlotKind::Ribbon
+            | PlotKind::FillBetween
             | PlotKind::Stairs
             | PlotKind::SummaryLine
             | PlotKind::Qq
@@ -1412,6 +1437,28 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Stem(marks)
+                }
+                PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+                    let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
+                        source,
+                        data,
+                        facet.conditions,
+                        panel
+                            .parent_orders
+                            .collectives
+                            .as_deref()
+                            .map(Vec::as_slice),
+                    )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cats)?);
+                    PreparedFamily::Fills {
+                        kind: source.kind(),
+                        marks: Box::new(marks),
+                    }
                 }
                 PlotKind::Strip => {
                     let (marks, ranges, cats, hues) =
@@ -2084,7 +2131,13 @@ fn prepare(
             marks!(reference, PreparedFamily::Marginal(marks) => marks, "marginal axes require retained semantics");
             prepared_axes.as_ref().expect("prepared Marginal axes").ranges()
         }
-        PlotKind::Stem | PlotKind::Rugplot | PlotKind::Strip | PlotKind::Eventplot | PlotKind::Dotplot => {
+        PlotKind::Stem
+        | PlotKind::Rugplot
+        | PlotKind::Strip
+        | PlotKind::Eventplot | PlotKind::Dotplot
+        | PlotKind::Area
+        | PlotKind::Ribbon
+        | PlotKind::FillBetween => {
             match chart.kind() {
                 PlotKind::Stem => {
                     marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
@@ -2100,6 +2153,9 @@ fn prepare(
                 }
                 PlotKind::Dotplot => {
                     marks!(family, PreparedFamily::Dotplot(marks) => marks, "Dotplot axes require prepared semantics");
+                }
+                PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+                    marks!(family, PreparedFamily::Fills { marks, .. } => marks, "Fills axes require prepared semantics");
                 }
                 _ => unreachable!(),
             }
@@ -2403,6 +2459,9 @@ fn prepare(
                 | PlotKind::Dotplot
                 | PlotKind::Stem
                 | PlotKind::Stackplot
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::Scatter
                 | PlotKind::Strip
                 | PlotKind::Line

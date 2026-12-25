@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -197,6 +197,9 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Dotplot => crate::plots::dotplot::measure_marks(context, request, layout),
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
+        }
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+            crate::plots::fills::measure_marks(plot, context, request, layout)
         }
         PlotKind::Stairs => crate::plots::stairs::measure_marks(context, request, layout),
         PlotKind::Qq => crate::plots::qq::measure_marks(plot, context, request, layout),
@@ -349,6 +352,9 @@ impl PlotDescription {
                 crate::plots::scatter::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Stackplot => None,
+            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => Some(
+                crate::plots::fills::intrinsic_body_minimum(self, registered, theme)?,
+            ),
             PlotKind::Qq => Some(crate::plots::qq::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
@@ -727,6 +733,7 @@ pub(crate) enum MarkPayload {
     Dotplot(crate::plots::dotplot::DotplotPayload),
     Ticks(crate::plots::ticks::TickPayload),
     Stackplot(crate::plots::stackplot::StackPayload),
+    Fills(crate::plots::fills::FillPayload),
     Stairs(crate::plots::stairs::StairsPayload),
     Qq(crate::plots::qq::QqPayload),
     Regression(crate::plots::regression::RegressionPayload),
@@ -793,6 +800,7 @@ impl SelectedMarkPlan {
             MarkPayload::Dotplot(payload) => payload.draw(backend),
             MarkPayload::Ticks(payload) => payload.draw(backend),
             MarkPayload::Stackplot(payload) => payload.draw(backend),
+            MarkPayload::Fills(payload) => payload.draw(backend),
             MarkPayload::Stairs(payload) => payload.draw(backend),
             MarkPayload::SummaryLine(payload) => payload.draw(backend),
             MarkPayload::Qq(payload) => payload.draw(backend),

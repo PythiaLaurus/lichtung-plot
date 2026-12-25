@@ -192,7 +192,7 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
-            F::Stackplot(_) | F::Line { .. } | F::Matrix(_) => {
+            F::Stackplot(_) | F::Fills { .. } | F::Line { .. } | F::Matrix(_) => {
                 for value in local_values() {
                     include(value)?;
                 }
@@ -304,6 +304,18 @@ pub(crate) fn guide_sources(
         PlotKind::Stackplot => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Stackplot(m) => Some(m),
+                _ => None,
+            })?;
+            marks.guides(
+                chart,
+                categorical.expect("prepared color binding"),
+                theme,
+                operation,
+            )
+        }
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Fills { marks, .. } => Some(marks),
                 _ => None,
             })?;
             marks.guides(
@@ -1153,6 +1165,9 @@ pub(crate) fn alpha_sources(
         }
         PlotKind::Dotplot => standard!(F::Dotplot(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+            standard!(F::Fills { marks, .. } => marks);
+        }
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),
         PlotKind::Dumbbell => standard!(F::Dumbbell(marks) => marks),
         PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {

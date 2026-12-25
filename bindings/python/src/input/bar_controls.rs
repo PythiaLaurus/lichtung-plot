@@ -213,6 +213,9 @@ fn capture_baseline(
     if let Ok(baseline) = value.extract::<PyRef<'_, crate::values::bar::PyBaseline>>() {
         return Ok(baseline.native.clone());
     }
+    if let Ok(quantity) = value.cast::<crate::values::units::PyQuantity>() {
+        return Ok(core::plots::Baseline::quantity(&quantity.get().0));
+    }
     if let Some(source) = source {
         if selector_like(value)? {
             if let Some(selected) = source.resolve(value)? {

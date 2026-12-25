@@ -290,8 +290,11 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
-                | K::Table
-                | K::Ridgeline => AlphaRoleOwnership::None,
+                | K::Area
+                | K::Ribbon
+                | K::FillBetween
+                | K::Ridgeline
+                | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Line => match self.kind {
                 K::Histogram | K::Density => AlphaRoleOwnership::SingleRole(R::DensityCurve),
@@ -329,8 +332,11 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
-                | K::Table
-                | K::Ridgeline => AlphaRoleOwnership::None,
+                | K::Area
+                | K::Ribbon
+                | K::FillBetween
+                | K::Ridgeline
+                | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Fill => self.fill_role_ownership(),
         }
@@ -344,8 +350,10 @@ impl PlotDescription {
             K::Density | K::Marginal | K::Matrix | K::Ridgeline => {
                 AlphaRoleOwnership::SingleRole(R::DensityFill)
             }
-            K::Line | K::SummaryLine | K::Regression => AlphaRoleOwnership::SingleRole(R::Band),
-            K::Stairs => AlphaRoleOwnership::SingleRole(R::Area),
+            K::Line | K::SummaryLine | K::Regression | K::Ribbon => {
+                AlphaRoleOwnership::SingleRole(R::Band)
+            }
+            K::Stairs | K::Area | K::FillBetween => AlphaRoleOwnership::SingleRole(R::Area),
             K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
             K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
                 AlphaRoleOwnership::SingleRole(R::Bar)
@@ -459,15 +467,23 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
+                | K::Area
+                | K::Ribbon
+                | K::FillBetween
                 | K::Table => None,
             },
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
                 K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
                 K::Heatmap | K::Waterfall => Some((AlphaUnitKind::Observation, Vec::new())),
-                K::Density | K::Line | K::SummaryLine | K::Marginal | K::Matrix => {
-                    Some((AlphaUnitKind::Series, collective(true)))
-                }
+                K::Density
+                | K::Area
+                | K::Ribbon
+                | K::FillBetween
+                | K::Line
+                | K::SummaryLine
+                | K::Marginal
+                | K::Matrix => Some((AlphaUnitKind::Series, collective(true))),
                 K::Bar
                 | K::HorizontalBar
                 | K::StackedBar
@@ -689,6 +705,10 @@ impl PlotDescription {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive per-family validity check for alpha observation rows"
+    )]
     fn alpha_row_values_valid(&self, row: usize, target: AlphaTarget) -> bool {
         use crate::data::AxisValues;
         use crate::input::PlotInput;
@@ -733,13 +753,21 @@ impl PlotDescription {
             PlotInput::Strip {
                 category, value, ..
             } => axis_ok(category.values()) && num_ok(value),
-            PlotInput::SummaryLine { x, value, .. } => axis_ok(x) && num_ok(value),
+            PlotInput::SummaryLine { x, value, .. } | PlotInput::Area { x, value } => {
+                axis_ok(x) && num_ok(value)
+            }
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
             PlotInput::Rugplot { values, .. } => axis_ok(values),
             PlotInput::Eventplot { times, .. } => axis_ok(times),
             PlotInput::Dotplot(input) => dotplot_row_present(input, row),
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
+            PlotInput::Ribbon {
+                x, lower, upper, ..
+            } => axis_ok(x) && num_ok(lower) && num_ok(upper),
+            PlotInput::FillBetween {
+                x, first, second, ..
+            } => axis_ok(x) && num_ok(first) && num_ok(second),
             PlotInput::Interaction {
                 condition,
                 estimate,

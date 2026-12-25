@@ -103,6 +103,9 @@ impl CategoricalBinding {
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Area
+                | PlotKind::Ribbon
+                | PlotKind::FillBetween
                 | PlotKind::LinePath
                 | PlotKind::Stem
                 | PlotKind::Scatter
@@ -126,7 +129,29 @@ impl CategoricalBinding {
         if !supported {
             return None;
         }
-        let local = match source.kind() {
+        let selection = source
+            .categorical_color_scale_spec()
+            .filter(|_| !source.colors_by_sign())
+            .cloned()
+            .map_or(
+                CategoricalColorSource::Theme,
+                CategoricalColorSource::Explicit,
+            );
+        Some(Self {
+            local: Self::local_domain(source),
+            parent: None,
+            field: source.categorical_field(),
+            source: source.color_category_values().cloned(),
+            selection,
+            shared: None,
+            shared_auxiliary_cue: false,
+            shared_order: None,
+            resolved: None,
+        })
+    }
+
+    fn local_domain(source: &PlotDescription) -> CategoricalDomainSource {
+        match source.kind() {
             PlotKind::Bar
             | PlotKind::HorizontalBar
             | PlotKind::StackedBar
@@ -172,26 +197,7 @@ impl CategoricalBinding {
                 }
             }
             _ => CategoricalDomainSource::Observed,
-        };
-        let selection = source
-            .categorical_color_scale_spec()
-            .filter(|_| !source.colors_by_sign())
-            .cloned()
-            .map_or(
-                CategoricalColorSource::Theme,
-                CategoricalColorSource::Explicit,
-            );
-        Some(Self {
-            local,
-            parent: None,
-            field: source.categorical_field(),
-            source: source.color_category_values().cloned(),
-            selection,
-            shared: None,
-            shared_auxiliary_cue: false,
-            shared_order: None,
-            resolved: None,
-        })
+        }
     }
 
     pub(crate) fn install_shared(

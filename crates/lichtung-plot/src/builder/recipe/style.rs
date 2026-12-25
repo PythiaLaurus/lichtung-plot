@@ -73,6 +73,7 @@ const FIELDS: &[&str] = &[
     "stairs_orientation",
     "stairs_fill",
     "stairs_close_chord",
+    "interpolate",
     "rug_side",
     "rug_length",
     "rug_baseline",
@@ -194,6 +195,23 @@ fn capture_paths(description: &PlotDescription, fields: &mut InlineTable) {
         &payload.stairs_close_chord,
         &false,
     );
+    if matches!(
+        description.kind(),
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+    ) {
+        authored(
+            fields,
+            "interpolate",
+            &payload.fill_interpolate,
+            &crate::plots::FillInterpolate::default(),
+        );
+        authored(
+            fields,
+            "orientation",
+            &payload.fill_orientation,
+            &crate::coordinates::Orientation::Vertical,
+        );
+    }
     if description.kind() == PlotKind::Rugplot {
         authored(
             fields,
@@ -259,6 +277,11 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
     )?;
     let stairs_fill = field(fields, "stairs_fill", Some(false))?;
     let stairs_close_chord = field(fields, "stairs_close_chord", Some(false))?;
+    let fill_interpolate = field(
+        fields,
+        "interpolate",
+        Some(crate::plots::FillInterpolate::default()),
+    )?;
     let rug_side = field(
         fields,
         "rug_side",
@@ -285,10 +308,20 @@ fn read_paths(fields: &dyn TableLike) -> Result<StyleEdit> {
         description.line_path_style = line_path_style;
         description.line_connection = connection.map(Box::new);
         description.step_where = step_where;
+        let kind = description.kind();
         let payload = description.payload_mut();
         payload.stairs_orientation = stairs_orientation;
         payload.stairs_fill = stairs_fill;
         payload.stairs_close_chord = stairs_close_chord;
+        if matches!(
+            kind,
+            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+        ) {
+            payload.fill_interpolate = fill_interpolate;
+            if let Some(orient) = event_orientation {
+                payload.fill_orientation = orient;
+            }
+        }
         if let PlotInput::Rugplot { side, .. } = Arc::make_mut(&mut payload.input) {
             crate::plots::rugplot::validate_rug_length(rug_length.as_ref())?;
             rug_baseline.validate()?;
@@ -1235,6 +1268,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "stairs_orientation",
             "stairs_fill",
             "stairs_close_chord",
+            "interpolate",
             "rug_side",
             "rug_length",
             "rug_baseline",

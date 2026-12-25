@@ -4912,6 +4912,182 @@ impl Plot<crate::kind::Stackplot> {
     }
 }
 
+impl Plot<crate::kind::Area> {
+    /// Set a constant scalar or per-observation baseline on the value axis (default constant `0.0`).
+    #[must_use]
+    pub fn baseline(mut self, baseline: impl Into<Option<crate::plots::Baseline>>) -> Self {
+        self.description.payload_mut().bar_baseline = baseline.into();
+        self.description.capture_area_baseline_pending();
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Read the authored baseline declaration without preparing the plot.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&crate::plots::Baseline> {
+        self.description.bar_baseline_spec()
+    }
+
+    /// Restore the default constant zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.description.payload_mut().bar_baseline = None;
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Choose how adjacent observations are joined along the predictor axis (default `Linear`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: crate::plots::FillInterpolate) -> Self {
+        self.description.payload_mut().fill_interpolate = interpolate;
+        self
+    }
+
+    /// Read the authored interpolation rule without preparing the plot.
+    #[must_use]
+    pub fn get_interpolate(&self) -> crate::plots::FillInterpolate {
+        self.description.fill_interpolate_spec()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().fill_orientation = orientation;
+        self.description.capture_area_baseline_pending();
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.fill_orientation_spec()
+    }
+}
+
+impl Plot<crate::kind::Ribbon> {
+    /// Bind an observation-aligned boolean mask selecting active adjacent spans (no zero-crossing extrapolation).
+    #[must_use]
+    pub fn where_true(mut self, mask: impl Into<Option<BooleanValues>>) -> Self {
+        if let PlotInput::Ribbon { mask: current, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = mask.into();
+        }
+        self.description.renew_role(DataRole::Where);
+        self
+    }
+
+    /// Borrow the authored boolean mask, if set.
+    #[must_use]
+    pub fn get_where(&self) -> Option<&BooleanValues> {
+        match self.description.input_ref() {
+            PlotInput::Ribbon { mask, .. } => mask.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Clear any boolean mask, filling all valid adjacent spans.
+    #[must_use]
+    pub fn clear_where(self) -> Self {
+        self.where_true(None)
+    }
+
+    /// Choose how adjacent observations are joined along the predictor axis (default `Linear`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: crate::plots::FillInterpolate) -> Self {
+        self.description.payload_mut().fill_interpolate = interpolate;
+        self
+    }
+
+    /// Read the authored interpolation rule without preparing the plot.
+    #[must_use]
+    pub fn get_interpolate(&self) -> crate::plots::FillInterpolate {
+        self.description.fill_interpolate_spec()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().fill_orientation = orientation;
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.fill_orientation_spec()
+    }
+}
+
+impl Plot<crate::kind::FillBetween> {
+    /// Select a fill condition (`Above`, `Below`, or `Mask`), or `None` to fill all valid regions.
+    #[must_use]
+    pub fn condition(mut self, condition: impl Into<Option<crate::plots::FillCondition>>) -> Self {
+        if let PlotInput::FillBetween {
+            condition: current, ..
+        } = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = condition.into();
+        }
+        self.description.renew_role(DataRole::Where);
+        self
+    }
+
+    /// Borrow the authored fill condition, if any (`None` means fill everywhere both curves are valid).
+    #[must_use]
+    pub fn get_condition(&self) -> Option<&crate::plots::FillCondition> {
+        match self.description.input_ref() {
+            PlotInput::FillBetween { condition, .. } => condition.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Clear any fill condition, returning to filling all valid regions between `first` and `second`.
+    #[must_use]
+    pub fn clear_condition(self) -> Self {
+        self.condition(None)
+    }
+
+    /// Bind an observation-aligned boolean mask (`FillCondition::Mask`), or `None` to clear.
+    #[must_use]
+    pub fn where_true(self, mask: impl Into<Option<BooleanValues>>) -> Self {
+        self.condition(mask.into().map(crate::plots::FillCondition::Mask))
+    }
+
+    /// Borrow the bound boolean mask when `FillCondition::Mask` is active.
+    #[must_use]
+    pub fn get_where(&self) -> Option<&BooleanValues> {
+        self.get_condition()
+            .and_then(crate::plots::FillCondition::mask)
+    }
+
+    /// Choose how adjacent observations are joined along the predictor axis (default `Linear`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: crate::plots::FillInterpolate) -> Self {
+        self.description.payload_mut().fill_interpolate = interpolate;
+        self
+    }
+
+    /// Read the authored interpolation rule without preparing the plot.
+    #[must_use]
+    pub fn get_interpolate(&self) -> crate::plots::FillInterpolate {
+        self.description.fill_interpolate_spec()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: crate::coordinates::Orientation) -> Self {
+        self.description.payload_mut().fill_orientation = orientation;
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> crate::coordinates::Orientation {
+        self.description.fill_orientation_spec()
+    }
+}
+
 impl Plot<crate::kind::Violin> {
     /// Select whether violins are painted mirrored, on one center-spined half, or split across series.
     #[must_use]

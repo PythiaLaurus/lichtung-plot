@@ -424,6 +424,61 @@ pub(crate) fn read(
         (PlotKind::Stackplot, _) => {
             stackplot::read(item, mode, &allowed, &prefix, fallback, requirements, axes)
         }
+        (PlotKind::Area, "records") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let value = group.required("value", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Area {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    value: value.numeric(resolver)?,
+                })
+            }))
+        }
+        (PlotKind::Ribbon, "records") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let lower = group.required("lower", Numeric)?;
+            let upper = group.required("upper", Numeric)?;
+            let mask = group.optional("where", BindingValueType::Boolean)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Ribbon {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    lower: lower.numeric(resolver)?,
+                    upper: upper.numeric(resolver)?,
+                    mask: mask.as_ref().map(|r| r.boolean(resolver)).transpose()?,
+                })
+            }))
+        }
+        (PlotKind::FillBetween, "records") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let first = group.required("first", Numeric)?;
+            let second = group.required("second", Numeric)?;
+            let mask = group.optional("where", BindingValueType::Boolean)?;
+            Ok(Box::new(move |resolver| {
+                let condition = mask
+                    .as_ref()
+                    .map(|r| r.boolean(resolver))
+                    .transpose()?
+                    .map(crate::plots::FillCondition::Mask);
+                Ok(PlotInput::FillBetween {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    first: first.numeric(resolver)?,
+                    second: second.numeric(resolver)?,
+                    condition,
+                })
+            }))
+        }
         (PlotKind::Step, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
@@ -2025,6 +2080,42 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 context,
             )?;
             put!("records", "value", value, numeric);
+            Ok(group_record("records", fields))
+        }
+        PlotInput::Area { x, value } => {
+            let field_path = format!("{path}.input.records.x");
+            capture_axis_at(x, "x", "x_type", &field_path, &mut fields, context)?;
+            put!("records", "value", value, numeric);
+            Ok(group_record("records", fields))
+        }
+        PlotInput::Ribbon {
+            x,
+            lower,
+            upper,
+            mask,
+        } => {
+            let field_path = format!("{path}.input.records.x");
+            capture_axis_at(x, "x", "x_type", &field_path, &mut fields, context)?;
+            put!("records", "lower", lower, numeric);
+            put!("records", "upper", upper, numeric);
+            if let Some(mask) = mask {
+                put!("records", "where", mask, boolean);
+            }
+            Ok(group_record("records", fields))
+        }
+        PlotInput::FillBetween {
+            x,
+            first,
+            second,
+            condition,
+        } => {
+            let field_path = format!("{path}.input.records.x");
+            capture_axis_at(x, "x", "x_type", &field_path, &mut fields, context)?;
+            put!("records", "first", first, numeric);
+            put!("records", "second", second, numeric);
+            if let Some(crate::plots::FillCondition::Mask(mask)) = condition {
+                put!("records", "where", mask, boolean);
+            }
             Ok(group_record("records", fields))
         }
         PlotInput::Strip {

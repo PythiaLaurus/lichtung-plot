@@ -1455,6 +1455,8 @@ impl SharedPayload {
         self.stairs_orientation = src.stairs_orientation;
         self.stairs_fill = src.stairs_fill;
         self.stairs_close_chord = src.stairs_close_chord;
+        self.fill_orientation = src.fill_orientation;
+        self.fill_interpolate = src.fill_interpolate;
     }
 
     fn inherit_distribution_settings(&mut self, src: &Self) {
@@ -1847,6 +1849,8 @@ pub(crate) struct SharedPayload {
     pub(crate) stairs_orientation: crate::coordinates::Orientation,
     pub(crate) stairs_fill: bool,
     pub(crate) stairs_close_chord: bool,
+    pub(crate) fill_orientation: crate::coordinates::Orientation,
+    pub(crate) fill_interpolate: crate::plots::FillInterpolate,
     pub(crate) stem_head: crate::plots::StemHead,
     pub(crate) rug_length: Option<crate::theme::RelativeSpacing>,
     pub(crate) rug_baseline: crate::plots::RugBaseline,
@@ -2345,6 +2349,8 @@ impl PlotDescription {
                 stairs_orientation: crate::coordinates::Orientation::Vertical,
                 stairs_fill: false,
                 stairs_close_chord: false,
+                fill_orientation: crate::coordinates::Orientation::Vertical,
+                fill_interpolate: crate::plots::FillInterpolate::default(),
                 stem_head: crate::plots::StemHead::default(),
                 rug_length: None,
                 rug_baseline: crate::plots::RugBaseline::default(),
@@ -3653,6 +3659,9 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
         | PlotKind::Stackplot
+        | PlotKind::Area
+        | PlotKind::Ribbon
+        | PlotKind::FillBetween
         | PlotKind::StackedHorizontalBar
         | PlotKind::Waterfall
         | PlotKind::Ridgeline

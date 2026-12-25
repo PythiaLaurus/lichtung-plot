@@ -3,6 +3,36 @@
 use crate::{Error, Result};
 use num_bigint::{BigInt, BigUint, Sign};
 
+pub(crate) fn ensure_finite_polygon(points: &[[f64; 2]]) -> crate::Result<()> {
+    for &[x, y] in points {
+        crate::operation::check()?;
+        if !x.is_finite() || !y.is_finite() {
+            return Err(crate::Error::Data(
+                "clipped polygon has non-finite coordinates".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A clipped face touching the window at a point or line has no area.
+/// Sum signed products exactly to preserve thin faces far from the origin.
+pub(crate) fn has_nonzero_area(points: &[[f64; 2]]) -> crate::Result<bool> {
+    ensure_finite_polygon(points)?;
+    if points.len() < 3 {
+        return Ok(false);
+    }
+    let mut twice_area = BinarySum::new();
+    let mut a = points[points.len() - 1];
+    for &b in points {
+        crate::operation::check()?;
+        twice_area.add_product(a[0], b[1]);
+        twice_area.add_product(-b[0], a[1]);
+        a = b;
+    }
+    Ok(twice_area.finish() != BigInt::ZERO)
+}
+
 /// Integer units of the least positive binary64 subnormal, with no float arithmetic.
 pub(crate) fn units(value: f64) -> Result<BigInt> {
     if !value.is_finite() {
@@ -51,6 +81,16 @@ impl SegmentParameter {
     pub(crate) fn interpolate(&self, first: &BigInt, delta: &BigInt) -> Result<f64> {
         let numerator = first * &self.denominator + delta * &self.numerator;
         signed_ratio(numerator, self.denominator.magnitude() << 1074_usize)
+    }
+
+    pub(crate) fn interpolate_scaled(
+        &self,
+        first: &BigInt,
+        delta: &BigInt,
+        divisor: &BigUint,
+    ) -> Result<f64> {
+        let numerator = first * &self.denominator + delta * &self.numerator;
+        signed_ratio(numerator, self.denominator.magnitude() * divisor)
     }
 }
 

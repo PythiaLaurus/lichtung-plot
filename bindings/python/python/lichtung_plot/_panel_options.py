@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ._owners import Plot
     from .data import PanelData
 
-_Kind = Literal["numeric", "category", "axis", "id"]
+_Kind = Literal["numeric", "category", "axis", "boolean", "id"]
 _Callback = Callable[["PanelData"], "Plot"]
 _Fields = tuple[tuple[str, str, object], ...]
 
@@ -36,6 +36,18 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     },
     "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
     "stackplot": {"x": "axis", "value": "numeric", "series": "category"},
+    "area": {
+        "x": "axis", "value": "numeric", "baseline": "numeric",
+        "hue": "category", "group": "category",
+    },
+    "ribbon": {
+        "x": "axis", "lower": "numeric", "upper": "numeric", "where": "boolean",
+        "hue": "category", "group": "category",
+    },
+    "fill_between": {
+        "x": "axis", "first": "numeric", "second": "numeric", "where": "boolean",
+        "hue": "category", "group": "category",
+    },
     "line_path": {
         "x": "axis", "y": "axis", "group": "category", "hue": "category",
     },
@@ -92,6 +104,8 @@ def _read_field(panel: "PanelData", kind: _Kind, alias: str) -> object:
         return panel.numeric(alias)
     if kind == "category":
         return panel.category(alias)
+    if kind == "boolean":
+        return panel.boolean(alias)
     if kind == "id":
         return panel.id(alias)
     return panel.data[alias]

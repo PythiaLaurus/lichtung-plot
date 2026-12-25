@@ -525,3 +525,30 @@ supplied bins and nonlinear axis conversions have no single such width.
 The perpendicular stack uses physical page space. It has no source unit;
 a measured overlay host retains its own axis. Supplied `quantile_probabilities` must remain
 dimensionless probabilities in `(0, 1)` (units such as `%` are rejected).
+
+## Area, Ribbon, and FillBetween source-quantity evaluation and display units
+
+`Plot::area`, `Plot::ribbon`, and `Plot::fill_between` keep their logical
+predictor (`x`) and paired response columns (`value`/`baseline`, `lower`/`upper`,
+or `first`/`second`) in their original source units throughout scientific
+preparation. Paired response columns with distinct compatible units (for
+example, `m` and `cm`) convert to their common source unit before checking
+`Ribbon`'s `lower <= upper` ordering, sorting by original `x`, computing exact
+linear curve crossings `(x*, y*)`, or evaluating `FillInterpolate::StepMid`
+midpoints. Only after source-space geometry is constructed do vertices convert
+to the effective display target units (respecting `Orientation::Horizontal`
+when resolving physical `X` vs `Y` display axes). Consequently, decreasing or
+nonlinear unit conversions (such as wavelength `nm` to frequency `THz` under
+`Equivalency::spectral()`) preserve source ordering, original-quantity crossing
+coordinates, and curved display edges through adaptive subdivision.
+
+For `Area`, a bare numeric scalar `Baseline` obeys the bare-coordinate capture
+rule on the active value axis (physical `Y` when vertical, physical `X` when
+horizontal): it captures the fixed display target in force at the edit,
+otherwise the unique established source reference, or binds at the first
+unambiguous unit declaration (including after an orientation change). An
+explicit `Quantity` scalar baseline keeps its own unit, and a bound baseline
+column keeps its column unit without double conversion. Captured scalar
+references are preserved across target edits, target clears, orientation
+changes, and recipe round trips without rewriting the authored scalar value,
+and recipes reject contradictory scalar-unit baseline declarations.

@@ -1085,6 +1085,25 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Stem(marks));
         }
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+            let data = panel.data(operation)?;
+            let (marks, ranges, cats, hues) =
+                crate::plots::fills::prepare(source, data, None, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(crate::plots::shared_x::prepared::prepare_category_pair(
+                &panel,
+                ranges.map(Some),
+                cats,
+            )?);
+            panel.family = Some(PreparedFamily::Fills {
+                kind: source.kind(),
+                marks: Box::new(marks),
+            });
+        }
         PlotKind::Strip => {
             let data = panel.data(operation)?;
             let (marks, ranges, cats, hues) =

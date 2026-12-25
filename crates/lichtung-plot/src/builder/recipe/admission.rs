@@ -341,8 +341,19 @@ const DOTPLOT_FIELDS: &[&str] = &[
     "stack_ratio",
 ];
 
+const SUMMARY_LINE_FIELDS: &[&str] = &[
+    "summary_statistic",
+    "summary_interval",
+    "summary_omit_null",
+    "summary_output_unit",
+];
+
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
+    let filled_region = matches!(
+        kind,
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+    );
     let bars = matches!(
         kind,
         PlotKind::Bar
@@ -356,7 +367,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["bar_spacing", "bar_width", "bar_align", "bar_point_layers"][..],
         ),
         (
-            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem),
+            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem | PlotKind::Area),
             &["baseline"],
         ),
         (kind == PlotKind::Histogram, HISTOGRAM_FIELDS),
@@ -378,15 +389,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             kind == PlotKind::Line,
             &["band", "point_layers", "line_width_label"],
         ),
-        (
-            kind == PlotKind::SummaryLine,
-            &[
-                "summary_statistic",
-                "summary_interval",
-                "summary_omit_null",
-                "summary_output_unit",
-            ],
-        ),
+        (kind == PlotKind::SummaryLine, SUMMARY_LINE_FIELDS),
         (
             crate::kind::Capability::ObservationPoints.admits(kind),
             &["labels_at", "point_size_label"],
@@ -395,12 +398,15 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Stem, &["stem_head"]),
         (
-            matches!(
-                kind,
-                PlotKind::Stem | PlotKind::Strip | PlotKind::Eventplot | PlotKind::Dotplot
-            ),
+            filled_region
+                || matches!(
+                    kind,
+                    PlotKind::Stem | PlotKind::Strip | PlotKind::Eventplot | PlotKind::Dotplot
+                ),
             &["orientation"],
         ),
+        (filled_region, &["interpolate"]),
+        (kind == PlotKind::FillBetween, &["condition"]),
         (
             kind == PlotKind::Rugplot,
             &["rug_side", "rug_length", "rug_baseline"],

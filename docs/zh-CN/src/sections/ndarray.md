@@ -7,7 +7,7 @@
 
 `lichtung-plot-ndarray` 可以直接绘制 `ndarray` 视图，不必先复制成连续数组。
 如果你的数据已经在 Rust 数组中，并想直接选取隔列、反向或转置的视图，就可以使用
-这个适配器。37 个图族都提供直接视图构造器 `new(...)` 和按源列绑定的
+这个适配器。40 个图族都提供直接视图构造器 `new(...)` 和按源列绑定的
 `from_data(view, ...)`。适配器原样重导出原生 `Plot`、`Canvas`、策略、
 `kind`、`stats`、`Error` 与 `Result`；核心渲染器不依赖 ndarray。
 
@@ -53,6 +53,7 @@
 | 一维 `Line::indexed(v.view())` 或 `Line::indexed_from_data(a.view(), 1)` | 每个值配原行位置。若改选 `[1]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed(view2)` 及 Scatter 对应方法 | 显式使用从零开始的行位置作 x；源绑定形式可选择索引或 `..`。 |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | 绑定 `n + 1` 条单调边界与 `n` 个高度（或显式生成 `0..=n` 边）；`from_data`／`indexed_from_data` 保留源表以支持 `.baseline(...)`。 |
+| `Area::new(x, v)` / `Ribbon::new(x, lo, hi)` / `FillBetween::new(x, a, b)` | 直接或通过 `from_data` 绑定同源填面图族，转发 `.baseline(...)`、`.where_true(...)`、`.condition(...)`、`.interpolate(...)` 与 `.orientation(...)`（含 `get_*`／`clear_*` 读写）。 |
 | `Rugplot::new(values.view())` / `Rugplot::from_data(view, 0usize)` | 每个原始观测对应一条边缘短线，支持数值、时间与分类轴及 `.side(...)`、`.length(...)`、`.baseline(...)` 读写。 |
 | `Eventplot::new(times.view())` / `Eventplot::from_data(view, 0usize)?.lane(1usize)?` / `Eventplot::sets(sets)?.line_offsets(o.view())?.line_lengths(l.view())?` | 绑定平表或异长原键事件轨（保留空轨与原键），支持独立逐轨中心 `line_offsets`、全长 `line_lengths`、`orientation` 与样式 `length`。 |
 | `Dotplot::new(values.view())` / `Dotplot::bins(c.view(), n.view())` / `Dotplot::bin_edges(e.view(), n.view())` / `Dotplot::quantile_dots(p.view(), q.view())` | 绑定样本点图（`dotdensity`/`histodot`、`bin_scope`、`.quantiles(k)?`）、给定精确整数计数箱或给定等概率分位点，支持 `stack`/`weave`/`swarm`、`stack_direction`、`dot_size`、`stack_ratio` 与 `orientation`。 |

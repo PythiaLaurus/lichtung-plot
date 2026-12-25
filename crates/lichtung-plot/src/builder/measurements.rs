@@ -171,6 +171,23 @@ impl PlotInput {
         use PlotInput as P;
         match self {
             P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
+            P::Area { x, value } | P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
+            P::Ribbon {
+                x,
+                lower: first,
+                upper: second,
+                ..
+            }
+            | P::FillBetween {
+                x, first, second, ..
+            } => [
+                x.as_numeric(),
+                Some(if first.get_unit().is_some() {
+                    first
+                } else {
+                    second
+                }),
+            ],
             P::Scatter { x, y, .. }
             | P::Line { x, y }
             | P::LinePath { x, y, .. }
@@ -211,7 +228,6 @@ impl PlotInput {
                 }
             }
             P::Dotplot(input) => [Some(input.measurement()), None],
-            P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],
             P::Density { values, .. }
@@ -317,6 +333,17 @@ impl PlotDescription {
             };
             return self.payload.axis_order.pair(pair)[side];
         }
+        if matches!(
+            self.input_ref(),
+            PlotInput::Area { .. } | PlotInput::Ribbon { .. } | PlotInput::FillBetween { .. }
+        ) {
+            let [pred, resp] = self.input_ref().measurements();
+            let pair = match self.payload.fill_orientation {
+                crate::coordinates::Orientation::Vertical => [pred, resp],
+                crate::coordinates::Orientation::Horizontal => [resp, pred],
+            };
+            return self.payload.axis_order.pair(pair)[side];
+        }
         if let Some((values, logical)) = self.native_positions() {
             if self.payload.axis_order.pair([0, 1])[logical] == side {
                 return values.as_numeric();
@@ -411,6 +438,39 @@ impl PlotDescription {
             )
     }
 
+    pub(crate) fn area_value_side(&self) -> Option<usize> {
+        if self.kind() != crate::plots::PlotKind::Area {
+            return None;
+        }
+        let logical = match self.fill_orientation_spec() {
+            crate::coordinates::Orientation::Vertical => 1,
+            crate::coordinates::Orientation::Horizontal => 0,
+        };
+        Some(self.payload.axis_order.pair([0, 1])[logical])
+    }
+
+    pub(crate) fn area_configuration_unit(&self) -> Option<&Unit> {
+        self.area_value_side()
+            .and_then(|side| self.configuration_unit(side))
+    }
+
+    pub(crate) fn capture_area_baseline_in(&mut self, side: usize, reference: &Unit) {
+        if self.area_value_side() == Some(side) {
+            if let Some(baseline) = &mut self.payload_mut().bar_baseline {
+                baseline.capture_unit(reference);
+            }
+        }
+    }
+
+    pub(crate) fn capture_area_baseline_pending(&mut self) {
+        let Some(side) = self.area_value_side() else {
+            return;
+        };
+        if let Some(reference) = self.configuration_unit(side).cloned() {
+            self.capture_area_baseline_in(side, &reference);
+        }
+    }
+
     pub(super) fn configuration_unit(&self, side: usize) -> Option<&Unit> {
         self.target_unit(side)
             .and_then(UnitTarget::fixed_unit)
@@ -433,6 +493,7 @@ impl PlotDescription {
             .or_else(|| self.distribution_axis_unit(side).ok().flatten())
             .or_else(|| self.source_unit(side).cloned());
         if let Some(unit) = reference {
+            self.capture_area_baseline_in(side, &unit);
             self.payload_mut().axes[side].capture_pending(&unit);
         }
     }
@@ -459,6 +520,9 @@ impl PlotDescription {
         let before = self.configuration_unit(side).cloned();
         if self.distribution_height_side() == Some(1 - side) {
             self.capture_axis_config(1 - side);
+        }
+        if let Some(unit) = &before {
+            self.capture_area_baseline_in(side, unit);
         }
         let spec = &mut self.payload_mut().axes[side];
         if let Some(unit) = before {

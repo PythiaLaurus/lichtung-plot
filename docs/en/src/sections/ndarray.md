@@ -7,7 +7,7 @@
 
 `lichtung-plot-ndarray` plots `ndarray` views without first copying them into a
 contiguous array. Use it when your data already live in Rust arrays and you want
-to select strided, reversed or transposed views directly. All 37 plot families
+to select strided, reversed or transposed views directly. All 40 plot families
 offer `new(...)` for direct views and `from_data(view, ...)` for source-column
 bindings. The adapter re-exports the native `Plot`, `Canvas`, policies,
 `kind`, `stats`, `Error` and `Result`; the core renderer does not depend on
@@ -61,6 +61,7 @@ one another, while `.labels(...)` replaces the complete label policy.
 | `Line::indexed(v.view())` with a vector, or `Line::indexed_from_data(a.view(), 1)` | Pair each sample with its row position. Selecting `[1]` keeps the column identity as group and hue. |
 | `Line::indexed(view2)` and equivalent Scatter methods | Use zero-based row positions as x; source-bound forms select indices or `..`. |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | Bind `n + 1` monotonic edges and `n` heights (or explicit `0..=n` indexed edges); `from_data` / `indexed_from_data` retain a source table for `.baseline(...)`. |
+| `Area::new(x, v)` / `Ribbon::new(x, lo, hi)` / `FillBetween::new(x, a, b)` | Bind sibling filled-region families directly or via `from_data`, forwarding `.baseline(...)`, `.where_true(...)`, `.condition(...)`, `.interpolate(...)`, and `.orientation(...)` (with `get_*`/`clear_*` readback). |
 | `Rugplot::new(values.view())` / `Rugplot::from_data(view, 0usize)` | Bind one observation per marginal tick (`side`, `length`, `baseline` with readback); supports numeric, temporal, and categorical axes. |
 | `Eventplot::new(times.view())` / `Eventplot::from_data(view, 0usize)?.lane(1usize)?` / `Eventplot::sets(sets)?.line_offsets(o.view())?.line_lengths(l.view())?` | Bind flat single- or multi-lane event times or ragged keyed sets (preserving empty lanes and original keys), with independent per-lane `line_offsets`/`line_lengths`, `orientation`, and style `length`. |
 | `Dotplot::new(values.view())` / `Dotplot::bins(c.view(), n.view())` / `Dotplot::bin_edges(e.view(), n.view())` / `Dotplot::quantile_dots(p.view(), q.view())` | Bind sample dotplots (`dotdensity`/`histodot`, `bin_scope`, `.quantiles(k)?`), supplied integer-count bins, or supplied equal-probability quantile dots with `stack`/`weave`/`swarm`, `stack_direction`, `dot_size`, `stack_ratio`, and `orientation`. |

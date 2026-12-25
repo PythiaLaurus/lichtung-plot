@@ -406,6 +406,14 @@ impl InteriorRoute {
                 };
                 !has_categories[usize::from(orient == crate::coordinates::Orientation::Vertical)]
             }
+            Self::StandardCoordinate(
+                StandardCoordinate::Area
+                | StandardCoordinate::Ribbon
+                | StandardCoordinate::FillBetween,
+            ) => {
+                let orient = plot.fill_orientation_spec();
+                !has_categories[usize::from(orient == crate::coordinates::Orientation::Vertical)]
+            }
             Self::StandardCoordinate(StandardCoordinate::Rugplot) => {
                 !has_categories[1 - crate::plots::rugplot::value_axis_index(plot.rug_side_spec())]
             }

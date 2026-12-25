@@ -356,11 +356,11 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Area, Ribbon, FillBetween, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Area, Ribbon, FillBetween, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip], $config => $body)
@@ -378,7 +378,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Qq, PointInterval,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -404,7 +404,7 @@ macro_rules! prepare_capability {
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
+        prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall], $config => $body)
     };
@@ -1562,6 +1562,11 @@ owner_api! {
             position: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
             hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
         ) => Stem, StemArgs { position, value, hue, group };
+        #[pyo3(signature = (data=None, *, x, value, hue=None, group=None))]
+        fn area(
+            x: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+            hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+        ) => Area, AreaArgs { x, value, hue, group };
         #[pyo3(signature = (data=None, *, value, hue=None, group=None))]
         fn rugplot(
             value: &Bound<'_, PyAny>,
@@ -8704,7 +8709,7 @@ owner_api! {
     fn baseline(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let (baseline, roots) = input::bar_controls::from_roots_baseline(roots, slf.py(), value)?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem, Area],
                 plot => plot.baseline(baseline))?;
             Ok(PreparedPlot { native, roots })
         })
@@ -8713,7 +8718,7 @@ owner_api! {
     fn clear_baseline(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let roots = roots.stage(slf.py())?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem, Area],
                 plot => plot.clear_baseline())?;
             Ok(PreparedPlot { native, roots })
         })
@@ -8728,9 +8733,166 @@ owner_api! {
             NativePlot::StackedHorizontalBar(config) => config.native.get_baseline().cloned(),
             NativePlot::Stairs(config) => config.native.get_baseline().cloned(),
             NativePlot::Stem(config) => config.native.get_baseline().cloned(),
+            NativePlot::Area(config) => config.native.get_baseline().cloned(),
             _ => return Err(PyTypeError::new_err("this family has no baseline")),
         };
         Ok(baseline.map(|native| crate::values::bar::PyBaseline { native }))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, x, lower, upper, r#where=None, hue=None, group=None))]
+    fn ribbon(
+        data: Option<&Bound<'_, PyAny>>,
+        x: &Bound<'_, PyAny>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        r#where: Option<&Bound<'_, PyAny>>,
+        hue: Option<&Bound<'_, PyAny>>,
+        group: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(x.py())?;
+        let prepared = input::ribbon(
+            data,
+            input::RibbonArgs {
+                x,
+                lower,
+                upper,
+                where_: r#where,
+                hue,
+                group,
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::Ribbon),
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, x, first, second, condition=None, r#where=None, hue=None, group=None))]
+    #[allow(clippy::too_many_arguments, reason = "complete FillBetween roles and options")]
+    fn fill_between(
+        data: Option<&Bound<'_, PyAny>>,
+        x: &Bound<'_, PyAny>,
+        first: &Bound<'_, PyAny>,
+        second: &Bound<'_, PyAny>,
+        condition: Option<&str>,
+        r#where: Option<&Bound<'_, PyAny>>,
+        hue: Option<&Bound<'_, PyAny>>,
+        group: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(x.py())?;
+        let condition = condition.map(policy::fill_condition).transpose()?;
+        let prepared = input::fill_between(
+            data,
+            input::FillBetweenArgs {
+                x,
+                first,
+                second,
+                condition,
+                where_: r#where,
+                hue,
+                group,
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::FillBetween),
+            default_theme,
+        ))
+    }
+
+    fn fill_interpolate(slf: &Bound<'_, Self>, interpolate: &str) -> PyResult<()> {
+        let interpolate = policy::fill_interpolate(interpolate)?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Area, Ribbon, FillBetween], plot => plot.interpolate(interpolate))
+        })
+    }
+
+    fn get_fill_interpolate(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = match native.as_ref() {
+            NativePlot::Area(config) => config.native.get_interpolate(),
+            NativePlot::Ribbon(config) => config.native.get_interpolate(),
+            NativePlot::FillBetween(config) => config.native.get_interpolate(),
+            _ => return Err(PyTypeError::new_err("interpolate requires Area, Ribbon, or FillBetween")),
+        };
+        Ok(value.name())
+    }
+
+    fn fill_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let orientation = policy::orientation(orientation)?;
+        Self::update(slf, |native| {
+            map_kinds!(native, [Area, Ribbon, FillBetween], plot => plot.orientation(orientation))
+        })
+    }
+
+    fn get_fill_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let value = match native.as_ref() {
+            NativePlot::Area(config) => config.native.get_orientation(),
+            NativePlot::Ribbon(config) => config.native.get_orientation(),
+            NativePlot::FillBetween(config) => config.native.get_orientation(),
+            _ => return Err(PyTypeError::new_err("orientation requires Area, Ribbon, or FillBetween")),
+        };
+        Ok(value.name())
+    }
+
+    fn fill_where(slf: &Bound<'_, Self>, mask: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let Some(mask) = mask else {
+            return Self::update(slf, |native| {
+                match native {
+                    NativePlot::Ribbon(mut config) => {
+                        config.native = config.native.clear_where();
+                        Ok(NativePlot::Ribbon(config))
+                    }
+                    NativePlot::FillBetween(mut config) => {
+                        config.native = config.native.clear_condition();
+                        Ok(NativePlot::FillBetween(config))
+                    }
+                    _ => Err(PyTypeError::new_err("where requires Ribbon or FillBetween")),
+                }
+            });
+        };
+        Self::prepare_input(slf, |native, roots| match native {
+            NativePlot::Ribbon(config) => {
+                let prepared = input::ribbon_where(config, roots, mask)?;
+                Ok(PreparedPlot::new(prepared, NativePlot::Ribbon))
+            }
+            NativePlot::FillBetween(config) => {
+                let prepared = input::fill_between_where(config, roots, mask)?;
+                Ok(PreparedPlot::new(prepared, NativePlot::FillBetween))
+            }
+            _ => Err(PyTypeError::new_err("where requires Ribbon or FillBetween")),
+        })
+    }
+
+    fn get_fill_where(&self) -> PyResult<Option<crate::values::data::PyBooleanValues>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let mask = match native.as_ref() {
+            NativePlot::Ribbon(config) => config.native.get_where().cloned(),
+            NativePlot::FillBetween(config) => config.native.get_where().cloned(),
+            _ => return Err(PyTypeError::new_err("where requires Ribbon or FillBetween")),
+        };
+        Ok(mask.map(|native| crate::values::data::PyBooleanValues { native }))
+    }
+
+    fn fill_condition(slf: &Bound<'_, Self>, condition: Option<&str>) -> PyResult<()> {
+        let condition = condition.map(policy::fill_condition).transpose()?;
+        Self::update(slf, |native| {
+            let NativePlot::FillBetween(mut config) = native else {
+                return Err(PyTypeError::new_err("condition requires FillBetween"));
+            };
+            config.native = config.native.condition(condition);
+            Ok(NativePlot::FillBetween(config))
+        })
+    }
+
+    fn get_fill_condition(&self) -> PyResult<Option<&'static str>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::FillBetween(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("condition requires FillBetween"));
+        };
+        Ok(config.native.get_condition().map(core::plots::FillCondition::name))
     }
 
     #[staticmethod]
