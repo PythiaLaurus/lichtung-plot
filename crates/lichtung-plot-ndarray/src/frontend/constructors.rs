@@ -64,6 +64,9 @@ records!(Ecdf,new,from_data,samples_input,(samples:NumericInput=>bind_numeric),(
 records!(Rugplot,new,from_data,rugplot_input,(value:AxisInput=>bind_axis),(),Plot::rugplot(value));
 records!(Eventplot,new,from_data,eventplot_input,(time:AxisInput=>bind_axis),(),Plot::eventplot(time));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
+records!(Area,new,from_data,area_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::area(x,value));
+records!(Ribbon,new,from_data,ribbon_input,(x:AxisInput=>bind_axis,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::ribbon(x,lower,upper));
+records!(FillBetween,new,from_data,fill_between_input,(x:AxisInput=>bind_axis,first:NumericInput=>bind_numeric,second:NumericInput=>bind_numeric),(),Plot::fill_between(x,first,second));
 records!(Qq,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Plot::qq(value));
 records!(PointInterval,new,from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::point_interval(category,estimate,Bounds::new(lower,upper)));
 records!(Step,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:NumericInput=>bind_numeric),(),Plot::step(x,y));

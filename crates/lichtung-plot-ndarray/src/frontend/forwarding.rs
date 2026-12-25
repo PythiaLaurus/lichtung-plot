@@ -1558,6 +1558,197 @@ impl PlotAdapter<'_, kind::Stem> {
     }
 }
 
+impl PlotAdapter<'_, kind::Area> {
+    /// Bind or declare the signed value-axis baseline (default constant `0.0`).
+    pub fn baseline(
+        mut self,
+        baseline: impl crate::binding::BaselineInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let baseline = crate::binding::BaselineInput::bind_baseline(
+            baseline,
+            self.source.as_deref(),
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "baseline",
+        )?;
+        self.plot = self.plot.baseline(baseline);
+        Ok(self)
+    }
+
+    /// Restore the default constant zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+
+    /// Read the authored baseline declaration.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&Baseline> {
+        self.plot.get_baseline()
+    }
+
+    /// Select how adjacent observations are joined (`Linear`, `StepPre`, `StepPost`, or `StepMid`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: lichtung_plot::plots::FillInterpolate) -> Self {
+        self.plot = self.plot.interpolate(interpolate);
+        self
+    }
+
+    /// Read the authored interpolation rule.
+    #[must_use]
+    pub fn get_interpolate(&self) -> lichtung_plot::plots::FillInterpolate {
+        self.plot.get_interpolate()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
+impl PlotAdapter<'_, kind::Ribbon> {
+    /// Bind an observation-aligned boolean mask selecting active adjacent spans.
+    pub fn where_true(
+        mut self,
+        mask: impl crate::binding::BooleanInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        if mask.cell_shape().is_some() || mask.selected_columns().is_some() {
+            return Err(crate::error::binding(
+                "where",
+                "expected one Boolean variable, not a cell grid",
+            ));
+        }
+        let capture = self.capture();
+        let values = capture.bind(mask, 1, |input, source| input.bind_boolean(source, "where"))?;
+        self.aligned("where", values.name(), values.len())?;
+        self.plot = self.plot.where_true(values);
+        Ok(self)
+    }
+
+    /// Clear any boolean mask, filling all valid adjacent spans.
+    #[must_use]
+    pub fn clear_where(mut self) -> Self {
+        self.plot = self.plot.clear_where();
+        self
+    }
+
+    /// Borrow the authored boolean mask, if set.
+    #[must_use]
+    pub fn get_where(&self) -> Option<&crate::BooleanValues> {
+        self.plot.get_where()
+    }
+
+    /// Select how adjacent observations are joined (`Linear`, `StepPre`, `StepPost`, or `StepMid`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: lichtung_plot::plots::FillInterpolate) -> Self {
+        self.plot = self.plot.interpolate(interpolate);
+        self
+    }
+
+    /// Read the authored interpolation rule.
+    #[must_use]
+    pub fn get_interpolate(&self) -> lichtung_plot::plots::FillInterpolate {
+        self.plot.get_interpolate()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
+impl PlotAdapter<'_, kind::FillBetween> {
+    /// Select a fill condition (`Above`, `Below`, or `Mask`), or `None` to fill all valid regions.
+    #[must_use]
+    pub fn condition(
+        mut self,
+        condition: impl Into<Option<lichtung_plot::plots::FillCondition>>,
+    ) -> Self {
+        self.plot = self.plot.condition(condition);
+        self
+    }
+
+    /// Clear any fill condition, returning to filling all valid regions between `first` and `second`.
+    #[must_use]
+    pub fn clear_condition(mut self) -> Self {
+        self.plot = self.plot.clear_condition();
+        self
+    }
+
+    /// Borrow the authored fill condition, if any.
+    #[must_use]
+    pub fn get_condition(&self) -> Option<&lichtung_plot::plots::FillCondition> {
+        self.plot.get_condition()
+    }
+
+    /// Bind an observation-aligned boolean mask (`FillCondition::Mask`) from the source or directly.
+    pub fn where_true(
+        mut self,
+        mask: impl crate::binding::BooleanInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        if mask.cell_shape().is_some() || mask.selected_columns().is_some() {
+            return Err(crate::error::binding(
+                "where",
+                "expected one Boolean variable, not a cell grid",
+            ));
+        }
+        let capture = self.capture();
+        let values = capture.bind(mask, 1, |input, source| input.bind_boolean(source, "where"))?;
+        self.aligned("where", values.name(), values.len())?;
+        self.plot = self.plot.where_true(values);
+        Ok(self)
+    }
+
+    /// Borrow the bound boolean mask when `FillCondition::Mask` is active.
+    #[must_use]
+    pub fn get_where(&self) -> Option<&crate::BooleanValues> {
+        self.plot.get_where()
+    }
+
+    /// Select how adjacent observations are joined (`Linear`, `StepPre`, `StepPost`, or `StepMid`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: lichtung_plot::plots::FillInterpolate) -> Self {
+        self.plot = self.plot.interpolate(interpolate);
+        self
+    }
+
+    /// Read the authored interpolation rule.
+    #[must_use]
+    pub fn get_interpolate(&self) -> lichtung_plot::plots::FillInterpolate {
+        self.plot.get_interpolate()
+    }
+
+    /// Select vertical (default) or horizontal display orientation without altering data roles.
+    #[must_use]
+    pub fn orientation(mut self, orientation: lichtung_plot::coordinates::Orientation) -> Self {
+        self.plot = self.plot.orientation(orientation);
+        self
+    }
+
+    /// Read the authored display orientation.
+    #[must_use]
+    pub fn get_orientation(&self) -> lichtung_plot::coordinates::Orientation {
+        self.plot.get_orientation()
+    }
+}
+
 impl PlotAdapter<'_, kind::Rugplot> {
     /// Select which panel edge hosts the rug ticks (`Bottom` by default).
     #[must_use]
