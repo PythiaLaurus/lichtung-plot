@@ -210,6 +210,7 @@ class MemberKind(_Enum):
     PATH = "path"
     STAGE = "stage"
     LEVEL = "level"
+    REPEAT = "repeat"
 
 
 class ElementEditField(_Enum):

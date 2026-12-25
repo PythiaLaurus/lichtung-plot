@@ -68,13 +68,13 @@ macro_rules! try_map_kinds {
 // Use the same sealed families for primary axis reads and edits.
 macro_rules! numeric_kinds {
     (NumericX, $consumer:ident, $native:expr, $($args:tt)*) => {
-        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs,
+        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs,
             Trajectory, LinePath, Stem, Coefficient, Forest, Dumbbell, HorizontalBar,
             StackedHorizontalBar, Regression, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing,
             Bar, StackedBar, Boxplot, Boxenplot, Violin, Raincloud], $($args)*)
     };
     (NumericY, $consumer:ident, $native:expr, $($args:tt)*) => {
-        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, Line, SummaryLine, Step, Stairs, Trajectory,
+        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Qq, Line, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Bar, StackedBar, Boxplot, Boxenplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Drawing, HorizontalBar, StackedHorizontalBar,
             PointInterval, Dumbbell, Beeswarm], $($args)*)
@@ -99,7 +99,7 @@ macro_rules! read_generation {
 
 macro_rules! facet_kinds {
     ($consumer:ident, $native:expr, $($args:tt)*) => {
-        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step,
+        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step,
             Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $($args)*)
@@ -186,12 +186,12 @@ macro_rules! map_capability {
         map_kinds!($native, [Matrix, MappedMatrix], $plot => $body)
     };
     (PointOutline, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Scatter, Strip, Density, Qq, PointInterval, Line, SummaryLine, Step, Trajectory,
+        map_kinds!($native, [Scatter, Strip, Density, Dotplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory,
             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Boxplot, Boxenplot, Violin,
             Raincloud, Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm, Drawing], $plot => $body)
     };
     (CategoricalScale, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Scatter, Strip, Line, SummaryLine, Step, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Bar,
+        map_kinds!($native, [Scatter, Strip, Line, SummaryLine, Step, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Bar,
             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Interaction,
             Violin, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Drawing], $plot => $body)
     };
@@ -205,7 +205,7 @@ macro_rules! map_capability {
         map_kinds!($native, [Bar, HorizontalBar], $plot => $body)
     };
     (PointAlpha, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Scatter, Strip, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        map_kinds!($native, [Scatter, Strip, Dotplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Boxenplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm, Drawing], $plot => $body)
     };
@@ -248,13 +248,13 @@ macro_rules! try_map_capability {
             Boxplot, Boxenplot, Violin, Raincloud], $plot => $body)
     };
     (Guides, $native:expr, $plot:ident => $body:expr) => {
-        try_map_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs,
+        try_map_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs,
             Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar,
             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin,
             Regression, Raincloud, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing], $plot => $body)
     };
     (TextAnnotation, $native:expr, $plot:ident => $body:expr) => {
-        try_map_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs,
+        try_map_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Stairs,
             Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,Boxenplot,
             Violin, Raincloud, Regression, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing], $plot => $body)

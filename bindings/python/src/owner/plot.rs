@@ -356,11 +356,11 @@ macro_rules! prepare_capability {
         }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip], $config => $body)
@@ -372,13 +372,13 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Histogram, Density, Ecdf], $config => $body)
     };
     (SampleWeights, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Bar, HorizontalBar, SummaryLine], $config => $body)
+        prepare_kinds!($native, [Bar, HorizontalBar, SummaryLine, Dotplot], $config => $body)
     };
     (Series, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Stackplot, Qq, PointInterval,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Stackplot, Qq, PointInterval,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -394,7 +394,7 @@ macro_rules! prepare_capability {
             Boxplot, Boxenplot, Violin, Raincloud], $config => $body)
     };
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
+        prepare_kinds!($native, [Scatter, Strip, Dotplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Boxenplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
@@ -3610,6 +3610,7 @@ owner_api! {
         let scope = match native.as_ref() {
             NativePlot::Density(config) => config.native.get_grid_scope(),
             NativePlot::Histogram(config) => config.native.get_bin_scope(),
+            NativePlot::Dotplot(config) => config.native.get_bin_scope(),
             _ => return Err(PyTypeError::new_err("scope requires a sample distribution")),
         };
         values::distribution::get_scope(py,scope)
@@ -3643,6 +3644,15 @@ owner_api! {
                 NativePlot::Histogram(mut config) => {
                     config.native = config.native.bin_scope(policy);
                     Ok(NativePlot::Histogram(config))
+                }
+                NativePlot::Dotplot(mut config) => {
+                    if config.native.get_quantiles().is_some() {
+                        return Err(crate::data_error(
+                            "dotplot: bin_scope is mutually exclusive with quantiles(k)",
+                        ));
+                    }
+                    config.native = config.native.bin_scope(policy);
+                    Ok(NativePlot::Dotplot(config))
                 }
                 _ => Err(PyTypeError::new_err("scope requires a sample distribution")),
             }
@@ -3798,6 +3808,44 @@ owner_api! {
         )?;
         Ok(Self::from_prepared(
             PreparedPlot::new(prepared, NativePlot::Eventplot),
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, hue=None, group=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Python dotplot constructor exposes mutually exclusive sample, supplied-bin, and supplied-quantile modes"
+    )]
+    fn dotplot(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        value: Option<&Bound<'_, PyAny>>,
+        centers: Option<&Bound<'_, PyAny>>,
+        edges: Option<&Bound<'_, PyAny>>,
+        counts: Option<&Bound<'_, PyAny>>,
+        quantile_values: Option<&Bound<'_, PyAny>>,
+        quantile_probabilities: Option<&Bound<'_, PyAny>>,
+        hue: Option<&Bound<'_, PyAny>>,
+        group: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let prepared = input::dotplot(
+            data,
+            input::DotplotArgs {
+                value,
+                centers,
+                edges,
+                counts,
+                quantile_values,
+                quantile_probabilities,
+                hue,
+                group,
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::Dotplot),
             default_theme,
         ))
     }
@@ -4779,7 +4827,8 @@ owner_api! {
             NativePlot::Bar(config) => config.native.get_weights(),
             NativePlot::HorizontalBar(config) => config.native.get_weights(),
             NativePlot::SummaryLine(config) => config.native.get_weights(),
-            _ => return Err(PyTypeError::new_err("sample weights require an ordinary bar or summary_line plot")),
+            NativePlot::Dotplot(config) => config.native.get_weights(),
+            _ => return Err(PyTypeError::new_err("sample weights require an ordinary bar, summary_line, or dotplot plot")),
         };
         match weights{
             None=>Ok(None),
@@ -5443,7 +5492,7 @@ owner_api! {
             None => Vec::new(),
         };
         Self::update_callback(slf, |native| {
-            let edited = map_kinds!(native.clone(), [Scatter, Strip, Histogram, Density, Bar, HorizontalBar, Violin], plot => plot.position(declaration))?;
+            let edited = map_kinds!(native.clone(), [Scatter, Strip, Histogram, Density, Dotplot, Bar, HorizontalBar, Violin], plot => plot.position(declaration))?;
             Ok((CallbackSlot::Position, roots, edited))
         })
     }
@@ -5455,6 +5504,7 @@ owner_api! {
             NativePlot::Strip(config) => config.native.get_position(),
             NativePlot::Histogram(config) => config.native.get_position(),
             NativePlot::Density(config) => config.native.get_position(),
+            NativePlot::Dotplot(config) => config.native.get_position(),
             NativePlot::Bar(config) => config.native.get_position(),
             NativePlot::HorizontalBar(config) => config.native.get_position(),
             NativePlot::Violin(config) => config.native.get_position(),
@@ -8719,6 +8769,240 @@ owner_api! {
             .native
             .get_length()
             .map(core::layout::RelativeSpacing::as_f64))
+    }
+
+    #[pyo3(signature = (method="dotdensity", *, bin_width=None, bin_edges=None, bin_closure=None))]
+    fn dotplot_binning(
+        slf: &Bound<'_, Self>,
+        method: &str,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] bin_width: Option<f64>,
+        bin_edges: Option<&Bound<'_, PyAny>>,
+        bin_closure: Option<&str>,
+    ) -> PyResult<()> {
+        let spec = match method {
+            "dotdensity" => {
+                if bin_edges.is_some() {
+                    return Err(crate::data_error(
+                        "dotplot: bin_edges applies only to binning='histodot', not 'dotdensity'",
+                    ));
+                }
+                if bin_closure.is_some() {
+                    return Err(crate::data_error(
+                        "dotplot: bin_closure applies only to binning='histodot', not 'dotdensity'",
+                    ));
+                }
+                match bin_width {
+                    Some(w) => core::plots::DotplotBinning::dotdensity_width(w)
+                        .map_err(crate::native_error)?,
+                    None => core::plots::DotplotBinning::dotdensity(),
+                }
+            }
+            "histodot" => {
+                if bin_width.is_some() && bin_edges.is_some() {
+                    return Err(crate::data_error(
+                        "dotplot: histodot accepts either bin_width or bin_edges, not both",
+                    ));
+                }
+                let mut spec = if let Some(w) = bin_width {
+                    core::plots::DotplotBinning::histodot_width(w)
+                        .map_err(crate::native_error)?
+                } else if let Some(edges) = bin_edges {
+                    let edge_vals = input::histogram_edge_values(edges)?;
+                    core::plots::DotplotBinning::histodot_edges(edge_vals)
+                        .map_err(crate::native_error)?
+                } else {
+                    core::plots::DotplotBinning::histodot(core::stats::HistogramBins::Auto)
+                };
+                if let Some(c) = bin_closure {
+                    let closure = values::bins::closure(c)?;
+                    spec = spec.closure(closure).map_err(crate::native_error)?;
+                }
+                spec
+            }
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "dotplot binning must be 'dotdensity' or 'histodot', got {other:?}"
+                )));
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Dotplot(mut config) = native else {
+                return Err(PyTypeError::new_err("binning requires a Dotplot"));
+            };
+            if config.native.get_quantiles().is_some() {
+                return Err(crate::data_error(
+                    "dotplot: binning is mutually exclusive with quantiles(k)",
+                ));
+            }
+            config.native = config.native.binning(spec);
+            Ok(NativePlot::Dotplot(config))
+        })
+    }
+
+    fn get_dotplot_binning<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Dotplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("binning requires a Dotplot"));
+        };
+        let dict = pyo3::types::PyDict::new(py);
+        match config.native.get_binning() {
+            core::plots::DotplotBinning::DotDensity { bin_width } => {
+                dict.set_item("method", "dotdensity")?;
+                dict.set_item("bin_width", *bin_width)?;
+                dict.set_item("bin_edges", py.None())?;
+                dict.set_item("bin_closure", py.None())?;
+            }
+            core::plots::DotplotBinning::Histodot { bins, closure } => {
+                dict.set_item("method", "histodot")?;
+                dict.set_item("bin_width", config.native.get_binning().bin_width())?;
+                if let core::stats::HistogramBins::Edges(edges) = bins {
+                    dict.set_item("bin_edges", pyo3::types::PyTuple::new(py, edges.as_slice().iter())?)?;
+                } else {
+                    dict.set_item("bin_edges", py.None())?;
+                }
+                dict.set_item("bin_closure", values::bins::get_closure(*closure))?;
+            }
+            _ => {
+                return Err(PyTypeError::new_err("unsupported dotplot binning mode"));
+            }
+        }
+        Ok(dict)
+    }
+
+    fn dotplot_quantiles(slf: &Bound<'_, Self>, count: usize) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Dotplot(mut config) = native else {
+                return Err(PyTypeError::new_err("quantiles requires a Dotplot"));
+            };
+            config.native = config.native.quantiles(count).map_err(crate::native_error)?;
+            Ok(NativePlot::Dotplot(config))
+        })
+    }
+
+    fn get_dotplot_quantiles(&self) -> PyResult<Option<usize>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Dotplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("quantiles requires a Dotplot"));
+        };
+        Ok(config.native.get_quantiles())
+    }
+
+    fn dotplot_layout(slf: &Bound<'_, Self>, layout: &str) -> PyResult<()> {
+        let parsed = core::plots::QuantileDotLayout::from_name(layout).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "dotplot layout must be 'stack', 'weave', or 'swarm', got {layout:?}"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Dotplot(mut config) = native else {
+                return Err(PyTypeError::new_err("layout requires a Dotplot"));
+            };
+            config.native = config.native.layout(parsed);
+            Ok(NativePlot::Dotplot(config))
+        })
+    }
+
+    fn get_dotplot_layout(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Dotplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("layout requires a Dotplot"));
+        };
+        Ok(config.native.get_layout().as_str())
+    }
+
+    fn dotplot_stack_direction(slf: &Bound<'_, Self>, direction: &str) -> PyResult<()> {
+        let parsed = core::plots::StackDirection::from_name(direction).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "dotplot stack_direction must be 'up', 'down', 'center', or 'center_whole', got {direction:?}"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Dotplot(mut config) = native else {
+                return Err(PyTypeError::new_err("stack_direction requires a Dotplot"));
+            };
+            config.native = config.native.stack_direction(parsed);
+            Ok(NativePlot::Dotplot(config))
+        })
+    }
+
+    fn get_dotplot_stack_direction(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Dotplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("stack_direction requires a Dotplot"));
+        };
+        Ok(config.native.get_stack_direction().as_str())
+    }
+
+    fn dotplot_dot_size(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] size: f64,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Dotplot(mut config) = native else {
+                return Err(PyTypeError::new_err("dot_size requires a Dotplot"));
+            };
+            config.native = config.native.dot_size(size).map_err(crate::native_error)?;
+            Ok(NativePlot::Dotplot(config))
+        })
+    }
+
+    fn get_dotplot_dot_size(&self) -> PyResult<f64> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Dotplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("dot_size requires a Dotplot"));
+        };
+        Ok(config.native.get_dot_size())
+    }
+
+    fn dotplot_stack_ratio(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] ratio: f64,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Dotplot(mut config) = native else {
+                return Err(PyTypeError::new_err("stack_ratio requires a Dotplot"));
+            };
+            config.native = config.native.stack_ratio(ratio).map_err(crate::native_error)?;
+            Ok(NativePlot::Dotplot(config))
+        })
+    }
+
+    fn get_dotplot_stack_ratio(&self) -> PyResult<f64> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Dotplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("stack_ratio requires a Dotplot"));
+        };
+        Ok(config.native.get_stack_ratio())
+    }
+
+    fn dotplot_orientation(slf: &Bound<'_, Self>, orientation: &str) -> PyResult<()> {
+        let orientation = match orientation {
+            "horizontal" => core::coordinates::Orientation::Horizontal,
+            "vertical" => core::coordinates::Orientation::Vertical,
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "dotplot orientation must be 'horizontal' or 'vertical', got {orientation:?}"
+                )));
+            }
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Dotplot(mut config) = native else {
+                return Err(PyTypeError::new_err("orientation requires a Dotplot"));
+            };
+            config.native = config.native.orientation(orientation);
+            Ok(NativePlot::Dotplot(config))
+        })
+    }
+
+    fn get_dotplot_orientation(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Dotplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("orientation requires a Dotplot"));
+        };
+        Ok(match config.native.get_orientation() {
+            core::coordinates::Orientation::Horizontal => "horizontal",
+            core::coordinates::Orientation::Vertical => "vertical",
+        })
     }
 
     fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {

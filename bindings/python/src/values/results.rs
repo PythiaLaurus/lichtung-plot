@@ -1,7 +1,10 @@
 //! Typed owning scientific results; all field values are the actual native payloads.
 
 use lichtung_plot::{
-    plots::{DensityResult, EcdfResult, HistogramResult, ProbabilityPlotResult},
+    plots::{
+        DensityResult, DotplotResult, EcdfResult, HistogramResult, ProbabilityPlotResult,
+        QuantileDotResult,
+    },
     stats::{
         BinField, CountPointsField, DensityField, EcdfField, Fit, FitCoefficients, FitDiagnostics,
         FitField, FitGroupResult, FitObservationRows, FitParameters, FitPredictionRows,
@@ -102,6 +105,18 @@ record!(
     "HistogramResult",
     "lichtung_plot.plots",
     HistogramResult
+);
+record!(
+    PyDotplotResult,
+    "DotplotResult",
+    "lichtung_plot.plots",
+    DotplotResult
+);
+record!(
+    PyQuantileDotResult,
+    "QuantileDotResult",
+    "lichtung_plot.plots",
+    QuantileDotResult
 );
 
 record!(
@@ -964,6 +979,20 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
             },
         )?
         .into_any()),
+        ScientificResult::Dotplot(native) => Ok(Py::new(
+            py,
+            PyDotplotResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::QuantileDots(native) => Ok(Py::new(
+            py,
+            PyQuantileDotResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
         ScientificResult::Density(native) => Ok(Py::new(
             py,
             PyDensityResult {
@@ -1322,6 +1351,137 @@ impl PyHistogramResult {
                 PyNumericValues { native: y.clone() },
             )
         })
+    }
+
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+#[pymethods]
+impl PyDotplotResult {
+    #[getter]
+    fn centers(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.centers().clone(),
+        }
+    }
+
+    #[getter]
+    fn lower(&self) -> Option<PyNumericValues> {
+        self.native
+            .lower()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+
+    #[getter]
+    fn upper(&self) -> Option<PyNumericValues> {
+        self.native
+            .upper()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+
+    #[getter]
+    fn counts(&self) -> PyIntegerValues {
+        PyIntegerValues {
+            native: self.native.counts().clone(),
+        }
+    }
+
+    #[getter]
+    fn bin_width(&self) -> Option<f64> {
+        self.native.bin_width()
+    }
+
+    #[getter]
+    fn bin_closure(&self) -> Option<&'static str> {
+        self.native.bin_closure().map(|closure| match closure {
+            lichtung_plot::stats::BinClosure::Left => "left",
+            lichtung_plot::stats::BinClosure::Right => "right",
+        })
+    }
+
+    #[getter]
+    fn group(&self) -> Option<PyGroupKey> {
+        self.native
+            .group()
+            .cloned()
+            .map(|native| PyGroupKey { native })
+    }
+
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+#[pymethods]
+impl PyQuantileDotResult {
+    #[getter]
+    fn probabilities(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.probabilities().clone(),
+        }
+    }
+
+    #[getter]
+    fn values(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.values().clone(),
+        }
+    }
+
+    #[getter]
+    fn probability_mass(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.probability_mass().clone(),
+        }
+    }
+
+    #[getter]
+    fn sample_count(&self) -> Option<usize> {
+        self.native.sample_count()
+    }
+
+    #[getter]
+    fn group(&self) -> Option<PyGroupKey> {
+        self.native
+            .group()
+            .cloned()
+            .map(|native| PyGroupKey { native })
     }
 
     fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
@@ -1884,6 +2044,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyGroupedObservations>()?;
     module.add_class::<PyStatFieldInfo>()?;
     module.add_class::<PyHistogramResult>()?;
+    module.add_class::<PyDotplotResult>()?;
+    module.add_class::<PyQuantileDotResult>()?;
     module.add_class::<PyDensityResult>()?;
     module.add_class::<PyEcdfResult>()?;
     module.add_class::<PyStackplotResult>()?;

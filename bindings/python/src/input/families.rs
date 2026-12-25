@@ -108,6 +108,17 @@ pub(crate) struct EventplotArgs<'a, 'py> {
     pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
     pub(crate) group: Option<&'a Bound<'py, PyAny>>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct DotplotArgs<'a, 'py> {
+    pub(crate) value: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) centers: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) edges: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) counts: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) quantile_values: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) quantile_probabilities: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) group: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -588,6 +599,136 @@ pub(crate) fn eventplot_line_lengths(
         .line_lengths(lengths)
         .map_err(crate::native_error)?;
     Ok(finish(next, staged, aliases))
+}
+
+fn dotplot_config(
+    data: Option<&Bound<'_, PyAny>>,
+    source: Option<&Source<'_>>,
+    args: DotplotArgs<'_, '_>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Config<kind::Dotplot>> {
+    let DotplotArgs {
+        value,
+        centers,
+        edges,
+        counts,
+        quantile_values,
+        quantile_probabilities,
+        ..
+    } = args;
+    if let Some(val_arg) = value {
+        if counts.is_some() {
+            return Err(crate::data_error(
+                "dotplot: counts applies only to supplied centers or edges; use weights=... with weight_kind='frequency' for sample observations",
+            ));
+        }
+        let native = native_call(data, &[val_arg])?;
+        let polars = columns::polars_route(source, &[val_arg])?;
+        let bound = bind_role!(source, val_arg, roots, aliases, value, numeric)?;
+        return Ok(if native {
+            Config {
+                native: Plot::dotplot(bound),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::Dotplot::new(bound).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::Dotplot::new(bound).map_err(super::nd_error)?)
+        });
+    }
+    if let Some(centers_arg) = centers {
+        let counts_arg = counts
+            .ok_or_else(|| PyTypeError::new_err("dotplot: centers=... requires counts=..."))?;
+        let centers_bound = bind_role!(source, centers_arg, roots, aliases, centers, numeric)?;
+        let counts_bound =
+            super::panel::capture_id(source, counts_arg, "counts", "counts", roots, aliases)?;
+        return Ok(Config {
+            native: Plot::dotplot_bins(centers_bound, counts_bound),
+            origin: Origin::Core,
+        });
+    }
+    if let Some(edges_arg) = edges {
+        let counts_arg =
+            counts.ok_or_else(|| PyTypeError::new_err("dotplot: edges=... requires counts=..."))?;
+        if source.is_some() {
+            return Err(crate::data_error(
+                "dotplot: supplied edges (length b + 1) and counts (length b) cannot be selected from one tabular data source; pass direct sequences or arrays",
+            ));
+        }
+        let edges_bound = bind_role!(None, edges_arg, roots, aliases, edges, numeric)?;
+        let counts_bound =
+            super::panel::capture_id(None, counts_arg, "counts", "counts", roots, aliases)?;
+        return Ok(Config {
+            native: Plot::dotplot_bin_edges(edges_bound, counts_bound),
+            origin: Origin::Core,
+        });
+    }
+    if counts.is_some() {
+        return Err(crate::data_error(
+            "dotplot: counts cannot be combined with quantile_values/quantile_probabilities",
+        ));
+    }
+    let probs_arg = quantile_probabilities.ok_or_else(|| {
+        PyTypeError::new_err("dotplot: quantile_values=... requires quantile_probabilities=...")
+    })?;
+    let values_arg = quantile_values.ok_or_else(|| {
+        PyTypeError::new_err("dotplot: quantile_probabilities=... requires quantile_values=...")
+    })?;
+    let probs_bound = bind_role!(
+        source,
+        probs_arg,
+        roots,
+        aliases,
+        quantile_probabilities,
+        numeric
+    )?;
+    let values_bound = bind_role!(source, values_arg, roots, aliases, quantile_values, numeric)?;
+    let plot = Plot::dotplot_quantiles(probs_bound, values_bound).map_err(crate::native_error)?;
+    Ok(Config {
+        native: plot,
+        origin: Origin::Core,
+    })
+}
+
+pub(crate) fn dotplot(
+    data: Option<&Bound<'_, PyAny>>,
+    args: DotplotArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Dotplot>> {
+    let has_value = args.value.is_some();
+    let has_centers = args.centers.is_some();
+    let has_edges = args.edges.is_some();
+    let has_quantiles = args.quantile_values.is_some() || args.quantile_probabilities.is_some();
+    let mode_count = usize::from(has_value)
+        + usize::from(has_centers)
+        + usize::from(has_edges)
+        + usize::from(has_quantiles);
+    if mode_count > 1 {
+        return Err(crate::data_error(
+            "dotplot: value, centers+counts, edges+counts, and quantile_values+quantile_probabilities are mutually exclusive",
+        ));
+    }
+    if mode_count == 0 {
+        return Err(PyTypeError::new_err(
+            "dotplot requires value=..., (centers=..., counts=...), (edges=..., counts=...), or (quantile_values=..., quantile_probabilities=...)",
+        ));
+    }
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let config = dotplot_config(data, source.as_ref(), args, &mut roots, &mut aliases)?;
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
 }
 record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
 record!(strip, StripArgs, Strip, new, (category: axis, value: numeric), (), Plot::strip(category, value), (hue => initial_hue, group => initial_group));

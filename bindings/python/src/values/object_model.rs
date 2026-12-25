@@ -11,7 +11,7 @@ use lichtung_plot::{
         ElementProperties, ElementQuery, ElementRef, ElementRole, ElementSelection, ElementSide,
         ElementSnapshot, FrameId, GeometryKind, Hit, LayerAnchor, LayerKey, LayerOrder, LayerSlot,
         MemberKey, MemberKeyValue, MemberKind, Overlay, PickFrame, PickedElement, PickedPart,
-        ViewTarget,
+        RepeatBase, ViewTarget,
     },
     scales::ColorChannel,
     style::{
@@ -661,6 +661,32 @@ impl PyMemberKey {
         })
     }
 
+    #[staticmethod]
+    fn repeat(base: &Bound<'_, PyAny>, ordinal: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if ordinal.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "MemberKey.repeat ordinal must be a nonnegative integer, not bool",
+            ));
+        }
+        let ordinal: usize = ordinal.extract()?;
+        let repeat_base = if let Ok(member) = base.extract::<PyRef<'_, Self>>() {
+            RepeatBase::Member(Box::new(member.native.clone()))
+        } else if base.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "MemberKey.repeat base must be a row ID integer or MemberKey, not bool",
+            ));
+        } else if let Ok(id) = base.extract::<usize>() {
+            RepeatBase::RowId(id)
+        } else {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "MemberKey.repeat base must be a nonnegative row ID integer or MemberKey",
+            ));
+        };
+        Ok(Self {
+            native: MemberKey::repeat(repeat_base, ordinal).map_err(native_error)?,
+        })
+    }
+
     fn group(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
             native: self.native.clone().group(extract_group_key(key)?),
@@ -699,6 +725,21 @@ impl PyMemberKey {
             }
             MemberKeyValue::Path(k) | MemberKeyValue::Stage(k) | MemberKeyValue::Level(k) => {
                 key_object(py, k)
+            }
+            MemberKeyValue::Repeat(base, ordinal) => {
+                let first = match base {
+                    RepeatBase::RowId(id) => id.into_pyobject(py)?.into_any().unbind(),
+                    RepeatBase::Member(member) => Py::new(
+                        py,
+                        Self {
+                            native: (**member).clone(),
+                        },
+                    )?
+                    .into_any(),
+                    _ => py.None(),
+                };
+                let second = ordinal.into_pyobject(py)?.into_any().unbind();
+                Ok(PyTuple::new(py, [first, second])?.into_any().unbind())
             }
             _ => Ok(py.None()),
         }
