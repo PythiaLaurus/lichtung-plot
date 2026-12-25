@@ -29,6 +29,7 @@ mod category;
 /// Native element declarations and local data-binding constructors.
 pub mod elements;
 mod error;
+mod error_arms;
 mod frontend;
 mod input;
 mod labels;
@@ -47,11 +48,11 @@ pub use error::AdapterError;
 #[doc(hidden)]
 pub use frontend::PanelIdInput;
 pub use frontend::{
-    Bar, Beeswarm, Boxenplot, Boxplot, Coefficient, Density, Dumbbell, Ecdf, Eventplot, Forest,
-    Heatmap, Histogram, HorizontalBar, Interaction, Line, LinePath, MappedMarginal, MappedMatrix,
-    Marginal, Matrix, MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression,
-    Ridgeline, Rugplot, Scatter, StackedBar, StackedHorizontalBar, Stackplot, Stairs, Stem, Step,
-    Strip, SummaryLine, Table, Trajectory, Violin, Waterfall,
+    Bar, Beeswarm, Boxenplot, Boxplot, Coefficient, Density, Dumbbell, Ecdf, Errorbar, Eventplot,
+    Forest, Heatmap, Histogram, HorizontalBar, Interaction, Line, LinePath, MappedMarginal,
+    MappedMatrix, Marginal, Matrix, MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq,
+    Raincloud, Regression, Ridgeline, Rugplot, Scatter, StackedBar, StackedHorizontalBar,
+    Stackplot, Stairs, Stem, Step, Strip, SummaryLine, Table, Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;
 pub use lichtung_plot::{

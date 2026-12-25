@@ -1248,3 +1248,130 @@ impl PlotAdapter<'_, kind::Stackplot, kind::Stackplot> {
         Ok(Self::bound(plot, None, Some(size), None))
     }
 }
+
+impl<'source> PlotAdapter<'source, kind::Errorbar> {
+    /// Construct a two-dimensional errorbar plot with reusable horizontal, vertical, or dual-axis
+    /// error arms.
+    pub fn new(
+        x: impl AxisInput,
+        y: impl AxisInput,
+        arms: impl crate::binding::ErrorArmsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(None, x, y, arms)
+    }
+
+    /// Construct a two-dimensional errorbar plot bound to `source`.
+    pub fn from_data(
+        source: impl ArraySource + 'source,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        arms: impl crate::binding::ErrorArmsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(context(source)?, x, y, arms)
+    }
+
+    /// Construct a horizontal-arm errorbar plot.
+    pub fn horizontal(
+        x: impl AxisInput,
+        y: impl AxisInput,
+        x_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            None,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::horizontal(x_error),
+        )
+    }
+
+    /// Construct a horizontal-arm errorbar plot bound to `source`.
+    pub fn horizontal_from_data(
+        source: impl ArraySource + 'source,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        x_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            context(source)?,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::horizontal(x_error),
+        )
+    }
+
+    /// Construct a vertical-arm errorbar plot.
+    pub fn vertical(
+        x: impl AxisInput,
+        y: impl AxisInput,
+        y_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(None, x, y, crate::binding::ErrorArmsSpec::vertical(y_error))
+    }
+
+    /// Construct a vertical-arm errorbar plot bound to `source`.
+    pub fn vertical_from_data(
+        source: impl ArraySource + 'source,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        y_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            context(source)?,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::vertical(y_error),
+        )
+    }
+
+    /// Construct a dual-axis errorbar plot.
+    pub fn both(
+        x: impl AxisInput,
+        y: impl AxisInput,
+        x_error: impl crate::binding::RangeErrorsInput,
+        y_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            None,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::both(x_error, y_error),
+        )
+    }
+
+    /// Construct a dual-axis errorbar plot bound to `source`.
+    pub fn both_from_data(
+        source: impl ArraySource + 'source,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        x_error: impl crate::binding::RangeErrorsInput,
+        y_error: impl crate::binding::RangeErrorsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::errorbar_input(
+            context(source)?,
+            x,
+            y,
+            crate::binding::ErrorArmsSpec::both(x_error, y_error),
+        )
+    }
+
+    fn errorbar_input(
+        source: Context<'source>,
+        x: impl AxisInput,
+        y: impl AxisInput,
+        arms: impl crate::binding::ErrorArmsInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let x = capture.bind(x, 1, |i, s| i.bind_axis(s, "x"))?;
+        let len = x.slots();
+        let y = capture.bind(y, 1, |i, s| i.bind_axis(s, "y"))?;
+        length("y", y.name(), len, y.slots())?;
+        let reference = capture.reference();
+        let arms = arms.bind_error_arms(source.as_deref(), reference.as_ref(), len)?;
+        Ok(Self::bound(
+            Plot::errorbar(x, y, arms),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+}

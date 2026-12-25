@@ -166,6 +166,7 @@ families!(
     Stackplot,
     Qq,
     PointInterval,
+    Errorbar,
     Line,
     Step,
     Stairs,
