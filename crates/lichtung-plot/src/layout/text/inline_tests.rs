@@ -339,64 +339,20 @@ fn math_uses_its_own_family_and_missing_fraction_rules_are_fatal() -> Result<()>
 }
 
 #[test]
-#[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre reference faces"]
-fn installed_math_reference_positions() -> Result<()> {
-    let env = PreparedFontEnvironment::discover_system()?;
-    for (name, face, upem, script, nested, axis, thickness, gap, x_id) in [
-        ("Cambria Math", 1, 2048, 73, 60, 585, 133, 133, 1876),
-        ("DejaVu Math TeX Gyre", 0, 1000, 80, 65, 275, 64, 96, 476),
-    ] {
-        let select = |text: &Text| selected(text, env.clone(), name);
-        let plan = select(&Text::math("x_{1_2}"))?;
-        let object = &plan.lines[0].objects[0];
-        let find = |s: &str| {
-            &object
-                .runs
-                .iter()
-                .find(|r| r.source.display == s)
-                .unwrap()
-                .run
-        };
-        assert_eq!(find("𝑥").glyphs[0].glyph_id, x_id);
-        assert_eq!(find("𝑥").face.face_index, face);
-        for (s, pct) in [("1", script), ("2", nested)] {
-            assert_eq!(
-                find(s).style.as_ref().unwrap().size,
-                ExactRational::new(pct, 100)?
-            );
-        }
-        if name == "Cambria Math" {
-            // Independent HarfBuzz reference at 20px/2048: hmtx 1090,
-            // top-right kern 50, italic correction 62, bottom-right kern -20.
-            let pair = select(&Text::math("x_1^2"))?;
-            let runs = &pair.lines[0].objects[0].runs;
-            assert_eq!(
-                runs[1].run.glyphs[0].glyph_origin_x_quanta,
-                (1090 - 20) * 10
-            );
-            assert_eq!(
-                runs[2].run.glyphs[0].glyph_origin_x_quanta,
-                (1090 + 62 + 50) * 10
-            );
-        }
-        let plan = select(&Text::math(r"\frac{a}{b}"))?;
-        let frac = &plan.lines[0].objects[0];
-        let rule = frac.rules[0].bounds;
-        let units = |n: i64| n * 20 * 1024 / upem;
-        assert!((rule.top + rule.bottom - 2 * units(axis)).abs() <= 2);
-        assert!((rule.top - rule.bottom - units(thickness)).abs() <= 1);
-        let ink = |s: &str| {
-            frac.runs
-                .iter()
-                .find(|r| r.source.display == s)
-                .unwrap()
-                .run
-                .ink_quanta
-                .unwrap()
-        };
-        assert!(ink("𝑎").bottom >= rule.top + units(gap));
-        assert!(ink("𝑏").top <= rule.bottom - units(gap));
-    }
+fn fraction_uses_separate_clearances_above_and_below_the_axis() -> Result<()> {
+    let plan = selected(
+        &Text::math(r"\frac{1}{2}"),
+        stretch::controlled(1200, 100, 6),
+        "Math",
+    )?;
+    let fraction = &plan.lines[0].objects[0];
+    let rule = fraction.rules[0].bounds;
+    // At 20 px/em the axis is 5 px high and the rule is 1 px thick.
+    assert_eq!((rule.bottom, rule.top), (9 * 512, 11 * 512));
+    let num = fraction.runs[0].run.ink_quanta.unwrap();
+    let den = fraction.runs[1].run.ink_quanta.unwrap();
+    assert_eq!(num.bottom - rule.top, 2 * 1024);
+    assert_eq!(rule.bottom - den.top, 3 * 1024);
     Ok(())
 }
 

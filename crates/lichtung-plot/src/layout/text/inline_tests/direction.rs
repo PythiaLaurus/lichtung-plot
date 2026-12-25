@@ -15,13 +15,14 @@ fn fixture() -> PreparedFontEnvironment {
     math[70..72].copy_from_slice(&50u16.to_be_bytes()); // SpaceAfterScript
     math.extend(
         [
-            8u16, 0, 0, 22, // GlyphInfo
+            8i16, 64, 0, 22, // GlyphInfo
             8, 1, 100, 0, 1, 1, 1, // italic correction for gid 1
             12, 1, 18, 24, 30, 36, 1, 1, 1, // four corner tables for gid 1
-            0, 100, 0, 0, 60, 0, 0, 20, 0, 0, 10, 0,
+            0, 100, 0, 0, 60, 0, 0, 20, 0, 0, 10, 0, 12, 2, 400, 0, -100, 0, 1, 2, 1,
+            2, // accent anchors of gids 1 and 2
         ]
         .into_iter()
-        .flat_map(u16::to_be_bytes),
+        .flat_map(i16::to_be_bytes),
     );
     // Unequal hmtx advances and distinct glyphs for corresponding mirrors.
     // Only gid 1 has a vertical MATH construction. The native rtlm maps
@@ -42,6 +43,7 @@ fn fixture() -> PreparedFontEnvironment {
         ('=', 5),
         ('-', 1),
         ('𝑥', 1),
+        ('\u{302}', 2),
         ('𝑦', 2),
         ('s', 1),
         ('i', 2),
@@ -93,6 +95,17 @@ fn glyphs(line: &TextLinePlan) -> Vec<&PlannedGlyph> {
 
 fn ids(line: &TextLinePlan) -> Vec<u16> {
     glyphs(line).iter().map(|g| g.glyph_id).collect()
+}
+
+#[test]
+fn short_accent_aligns_both_signed_attachment_points() -> Result<()> {
+    let plan = measure(&Text::math(r"\hat x"))?;
+    let runs = &plan.lines[0].objects[0].runs;
+    let base = runs[0].run.glyphs[0].glyph_origin_x_quanta;
+    let accent = runs[1].run.glyphs[0].glyph_origin_x_quanta;
+    // (400 - (-100)) / 1000 em at 20 px, independent of advance widths.
+    assert_eq!(accent - base, 10 * 1024);
+    Ok(())
 }
 
 #[test]
