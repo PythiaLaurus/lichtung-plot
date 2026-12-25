@@ -991,6 +991,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Stem
             | PlotKind::Strip
             | PlotKind::PointInterval
+            | PlotKind::Errorbar
             | PlotKind::Coefficient
             | PlotKind::Forest
             | PlotKind::Bar

@@ -313,7 +313,7 @@ choice!(crate::stats::BinMeasure {Data=>"data", Transformed=>"transformed"});
 choice!(crate::plots::KdeOverlay {MatchArea=>"match_area", ExpectedBinMass=>"expected_bin_mass"});
 choice!(crate::plots::HistogramElement {Bars=>"bars", Step=>"step", FrequencyPolygon=>"frequency_polygon"});
 choice!(crate::plots::ErrorbarCenter {Point=>"point", Line=>"line", LinePoints=>"line_points", None=>"none"});
-choice!(crate::plots::ErrorbarArmOrder {BelowCenter=>"below", AboveCenter=>"above"});
+choice!(crate::plots::ErrorbarArmOrder {BelowCenter=>"below_center", AboveCenter=>"above_center"});
 choice!(crate::plots::GapPolicy {FamilyDefault=>"family_default", Break=>"break", Connect=>"connect"});
 choice!(crate::plots::StepWhere {Pre=>"pre", Post=>"post", Mid=>"mid"});
 

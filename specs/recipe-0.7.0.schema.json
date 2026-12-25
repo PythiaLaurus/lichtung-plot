@@ -13453,8 +13453,8 @@
     },
     "ErrorbarArmOrder": {
       "enum": [
-        "below",
-        "above"
+        "below_center",
+        "above_center"
       ]
     },
     "ErrorbarCenter": {

@@ -107,12 +107,12 @@ pub enum ErrorbarArmOrder {
 }
 
 impl ErrorbarArmOrder {
-    /// Canonical lowercase spelling.
+    /// Canonical lowercase spelling (`"below_center"` or `"above_center"`).
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::BelowCenter => "below",
-            Self::AboveCenter => "above",
+            Self::BelowCenter => "below_center",
+            Self::AboveCenter => "above_center",
         }
     }
 

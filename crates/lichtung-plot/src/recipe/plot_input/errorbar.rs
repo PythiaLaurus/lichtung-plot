@@ -127,8 +127,7 @@ pub(crate) const ERRORBAR_RECORDS: &[Field] = &[
         schema::choices(DURATION_UNITS)
     }),
     schema::custom("x_error", false, range_errors_schema),
-    schema::custom("y_error", false, range_errors_schema)
-        .example(Example::Literal("{ minus = 1.0, plus = 3.0 }")),
+    schema::custom("y_error", false, range_errors_schema),
 ];
 
 enum OperandRequest {

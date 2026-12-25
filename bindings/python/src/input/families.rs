@@ -738,6 +738,7 @@ fn capture_errorbar_boolean(
 
 #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "validates mutually exclusive symmetric/offsets/endpoints and optional limit flags for one errorbar axis"
 )]
 fn build_errorbar_range(
