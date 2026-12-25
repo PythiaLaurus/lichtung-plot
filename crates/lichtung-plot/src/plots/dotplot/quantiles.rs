@@ -3,7 +3,8 @@
 use crate::{
     data::source::{collect_source, push_source, reserve_source, sort_source_by},
     input::dotplot::{
-        validate_equal_probability_midpoint_group, QuantileDotLayout, StackDirection,
+        exact_equal_probability_midpoint, validate_equal_probability_midpoint_group,
+        QuantileDotLayout, StackDirection,
     },
     plots::beeswarm::packing::{self, PackInput},
     stats::{FitWeights, OrderedSample},
@@ -41,11 +42,7 @@ pub(crate) fn compute_sample_quantiles(
     reserve_source(&mut out, k)?;
     for i in 0..k {
         crate::operation::check()?;
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "i < k <= MAX_QUANTILE_DOTS is exact in f64"
-        )]
-        let probability = (i as f64 + 0.5) / k_f64;
+        let probability = exact_equal_probability_midpoint(i, k);
         let value = sample.equal_probability_quantile(i, k)?;
         if !value.is_finite() {
             return Err(Error::Data(

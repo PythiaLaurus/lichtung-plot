@@ -206,7 +206,8 @@ fn assign_histodot_scope(
     Ok(())
 }
 
-/// Resolve positive dot-density bin width: explicit width or `span / 30` within the scope.
+/// Resolve positive dot-density bin width: explicit width or exact `(max - min) / 30`
+/// within the scope, without overflowing intermediate `max - min` spans.
 pub(crate) fn resolve_dotdensity_width(values: &[f64], requested: Option<f64>) -> Result<f64> {
     if let Some(width) = requested {
         if !width.is_finite() || width <= 0.0 {
@@ -217,14 +218,17 @@ pub(crate) fn resolve_dotdensity_width(values: &[f64], requested: Option<f64>) -
         return Ok(width);
     }
     let (minimum, maximum) = crate::data::min_max(values.iter().copied(), "dotplot")?;
-    let span = maximum - minimum;
-    if !span.is_finite() || span <= 0.0 {
+    if minimum.total_cmp(&maximum).is_ge() {
         return Err(Error::Data(
             "dotplot: automatic dotdensity bin_width (span / 30) requires nonzero span; supply a positive bin_width"
                 .into(),
         ));
     }
-    let width = span / 30.0;
+    let mut span = crate::numeric::binary::BinarySum::new();
+    span.add_value(maximum);
+    span.add_value(-minimum);
+    let denom = num_bigint::BigUint::from(30_u32) << 1074_usize;
+    let width = crate::numeric::binary::signed_ratio(span.finish(), denom)?;
     if !width.is_finite() || width <= 0.0 {
         return Err(Error::Data(
             "dotplot: automatic dotdensity bin_width underflowed; supply a positive bin_width"
@@ -234,8 +238,31 @@ pub(crate) fn resolve_dotdensity_width(values: &[f64], requested: Option<f64>) -
     Ok(width)
 }
 
+/// Exact comparison `x >= bin_start + width` for finite `x >= bin_start` and `width > 0`.
+///
+/// IEEE-754 monotonic rounding decides `diff != width` in `O(1)` without heap allocation;
+/// exact boundary ties fall back to the stack-allocated `BinarySum` accumulator.
+fn dotdensity_starts_new_bin(x: f64, bin_start: f64, width: f64) -> bool {
+    debug_assert!(x.is_finite() && bin_start.is_finite() && width.is_finite() && width > 0.0);
+    if x.total_cmp(&bin_start).is_le() {
+        return false;
+    }
+    let diff = x - bin_start;
+    if !diff.is_finite() || diff > width {
+        return true;
+    }
+    if diff < width {
+        return false;
+    }
+    let mut sum = crate::numeric::binary::BinarySum::new();
+    sum.add_value(x);
+    sum.add_value(-bin_start);
+    sum.add_value(-width);
+    sum.cmp_zero().is_ge()
+}
+
 /// Wilkinson dot-density scan (matching ggplot2 `StatBindot`):
-/// sort ascending by `(value, original_slot)`; start a new bin when `x >= bin_start + width`;
+/// sort ascending by `(value, original_slot)`; start a new bin when exact `x >= bin_start + width`;
 /// each bin's center is the midpoint of its minimum and maximum observations.
 pub(crate) fn bin_dotdensity_slots(
     slots: &[usize],
@@ -256,17 +283,11 @@ pub(crate) fn bin_dotdensity_slots(
     while run_start_idx < ordered.len() {
         crate::operation::check()?;
         let bin_start = all_values[ordered[run_start_idx]];
-        let threshold = bin_start + width;
         let mut run_end_idx = run_start_idx + 1;
         while run_end_idx < ordered.len() {
             crate::operation::check()?;
             let x = all_values[ordered[run_end_idx]];
-            let starts_new = if threshold.is_finite() {
-                x >= threshold
-            } else {
-                x - bin_start >= width
-            };
-            if starts_new {
+            if dotdensity_starts_new_bin(x, bin_start, width) {
                 break;
             }
             run_end_idx += 1;

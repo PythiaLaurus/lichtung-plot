@@ -757,7 +757,27 @@ pub(crate) fn validate_supplied_quantiles_basic(
     Ok(())
 }
 
-/// Verify that a group's supplied probabilities form the exact equal-probability
+/// Correctly rounded IEEE-754 binary64 equal-probability midpoint `(2 * rank + 1) / (2 * count)`.
+///
+/// For `count <= MAX_QUANTILE_DOTS = 1_000_000`, both `2 * rank + 1` and `2 * count` are
+/// exact in binary64, so a single IEEE-754 division yields the uniquely rounded midpoint.
+#[inline]
+pub(crate) fn exact_equal_probability_midpoint(rank: usize, count: usize) -> f64 {
+    debug_assert!(count > 0 && count <= MAX_QUANTILE_DOTS && rank < count);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "2 * rank + 1 and 2 * count are at most 2_000_000 << 2^53, exact in f64"
+    )]
+    let num = (2 * rank + 1) as f64;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "2 * count <= 2_000_000 << 2^53, exact in f64"
+    )]
+    let den = (2 * count) as f64;
+    num / den
+}
+
+/// Verify that a group's supplied probabilities form the exact bit-identical equal-probability
 /// midpoint set `{(i + 0.5) / k | i = 0..k}` and that values are non-decreasing in `p`.
 pub(crate) fn validate_equal_probability_midpoint_group(
     probs: &[f64],
@@ -775,12 +795,6 @@ pub(crate) fn validate_equal_probability_midpoint_group(
     }
     let mut order: Vec<usize> = crate::data::source::collect_source((0..k).map(Ok))?;
     crate::data::source::sort_source_by(&mut order, |&a, &b| probs[a].total_cmp(&probs[b]))?;
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "k <= MAX_QUANTILE_DOTS = 1_000_000 is exact in f64"
-    )]
-    let k_f64 = k as f64;
-    let tol = (16.0 * f64::EPSILON).min(0.25 / k_f64);
     let mut prev_p: Option<f64> = None;
     let mut prev_v: Option<f64> = None;
     for (rank, &idx) in order.iter().enumerate() {
@@ -794,21 +808,17 @@ pub(crate) fn validate_equal_probability_midpoint_group(
             ));
         }
         if let Some(pp) = prev_p {
-            if p.to_bits() == pp.to_bits() || (p - pp).abs() <= tol {
+            if p.to_bits() == pp.to_bits() {
                 return Err(Error::Data(
                     format!("{context}: duplicate quantile probability {p}").into(),
                 ));
             }
         }
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "rank < k <= 1_000_000 is exact in f64"
-        )]
-        let expected = (rank as f64 + 0.5) / k_f64;
-        if (p - expected).abs() > tol {
+        let expected = exact_equal_probability_midpoint(rank, k);
+        if p.to_bits() != expected.to_bits() {
             return Err(Error::Data(
                 format!(
-                    "{context}: quantile_probabilities must be the exact equal-probability midpoint set ((i + 0.5) / {k}); expected {expected} at rank {rank}, got {p} (for arbitrary quantiles use a point plot)"
+                    "{context}: quantile_probabilities must be the exact equal-probability midpoint set ((i + 0.5) / {k}); expected {expected:?} at rank {rank}, got {p:?} (for arbitrary quantiles use a point plot)"
                 )
                 .into(),
             ));

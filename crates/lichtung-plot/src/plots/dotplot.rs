@@ -535,6 +535,9 @@ impl PreparedDotplot {
                             let freq =
                                 binning::row_frequency(weights.as_ref(), parent_slot, row_id)?;
                             binning::add_dot_budget(&mut total_dots, freq)?;
+                            // Zero-frequency rows participated in bin assignment, so retain
+                            // them in the bin's scientific source_slots while drawing 0 dots.
+                            push_source(&mut source_slots, parent_slot)?;
                             if freq == 0 {
                                 continue;
                             }
@@ -543,7 +546,6 @@ impl PreparedDotplot {
                             let display_value = convert_value(converter.as_ref(), original_value)?;
                             let alpha =
                                 ObservationAlpha::resolve(data, &alpha_prepared, local_row)?;
-                            push_source(&mut source_slots, parent_slot)?;
                             for ordinal in 0..freq {
                                 crate::operation::check()?;
                                 let member_key = if is_freq {
@@ -570,7 +572,8 @@ impl PreparedDotplot {
                                 )?;
                             }
                         }
-                        if !dots.is_empty()
+                        source_slots.sort_unstable();
+                        if !source_slots.is_empty()
                             || matches!(
                                 spec.binning,
                                 crate::input::dotplot::DotplotBinning::Histodot { .. }
