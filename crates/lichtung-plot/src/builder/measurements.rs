@@ -168,6 +168,7 @@ impl PlotInput {
             P::Qq { values }
             | P::StackedBar { value: values, .. }
             | P::Boxplot { value: values, .. }
+            | P::Boxenplot { value: values, .. }
             | P::Violin { value: values, .. }
             | P::Interaction {
                 estimate: values, ..
@@ -185,6 +186,24 @@ impl PlotInput {
                     .into_iter()
                     .find(|c| c.get_unit().is_some())
                     .unwrap_or_else(|| summary.median()),
+                ),
+            ],
+            P::BoxenplotSummary { summary, .. } => [
+                None,
+                Some(
+                    [
+                        summary.get_centers().median(),
+                        summary.get_layers().lower(),
+                        summary.get_layers().upper(),
+                    ]
+                    .into_iter()
+                    .chain(
+                        summary
+                            .get_outliers()
+                            .map(crate::data::GroupedObservations::values),
+                    )
+                    .find(|c| c.get_unit().is_some())
+                    .unwrap_or_else(|| summary.get_centers().median()),
                 ),
             ],
             P::ViolinCurves { profiles, .. } => [None, Some(profiles.coordinate())],

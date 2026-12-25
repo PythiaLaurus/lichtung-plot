@@ -30,6 +30,8 @@ pub enum AccessibilityStatistic {
     Stat,
     /// Box summaries.
     Box,
+    /// Deep-quantile letter values.
+    LetterValues,
     /// Categorical density profiles.
     Profiles,
     /// Raincloud geometry.
@@ -110,6 +112,7 @@ impl Tree {
                 R::Fit(v) => (S::Fit, v.domains()),
                 R::Stat(v) => (S::Stat, v.domains()),
                 R::Box(v) => (S::Box, v.domains()),
+                R::LetterValues(v) => (S::LetterValues, v.domains()),
                 R::Profiles(v) => (S::Profiles, v.domains()),
                 R::Raincloud(v) => (S::Raincloud, v.domains()),
             };

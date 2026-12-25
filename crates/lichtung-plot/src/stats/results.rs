@@ -986,6 +986,8 @@ pub enum ScientificResult {
     Stat(StatResult),
     /// Actual box summaries and outlier relations.
     Box(crate::plots::BoxSummary),
+    /// Actual deep-quantile letter values (centers, nested layers, and outliers).
+    LetterValues(crate::plots::LetterValues),
     /// Actual categorical density profiles and auxiliary domains.
     Profiles(crate::plots::DensityProfiles),
     /// Actual raincloud geometry and independent original domains.

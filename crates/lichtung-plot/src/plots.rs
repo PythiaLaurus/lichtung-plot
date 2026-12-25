@@ -5,6 +5,8 @@ pub(crate) mod bar_data;
 pub(crate) mod connection;
 pub use connection::ConnectionTemplate;
 pub(crate) mod beeswarm;
+pub(crate) mod boxenplot;
+pub use boxenplot::{LetterLevel, LetterValueCenters, LetterValueLayers, LetterValues};
 pub(crate) mod boxplot;
 pub(crate) mod categorical_distribution;
 pub use categorical_distribution::result::BoxSummary;
@@ -67,9 +69,9 @@ pub use crate::geometry::{
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, BoxFliers, BoxMeanStyle, BoxNotch,
-    BoxWhiskers, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail, GapUnit, HeatmapLayout,
-    HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde, InteractionStyle,
-    KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, PlotKind, QqLine, QuartileMethod,
-    RawOverlay, Side, StemHead, StepWhere, ViolinInner, ViolinNormalization, ViolinSide,
-    ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
+    BoxWhiskers, BoxenWidthMethod, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail,
+    GapUnit, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite, HistogramElement,
+    HistogramKde, InteractionStyle, KDepth, KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth,
+    PlotKind, QqLine, QuartileMethod, RawOverlay, Side, StemHead, StepWhere, ViolinInner,
+    ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

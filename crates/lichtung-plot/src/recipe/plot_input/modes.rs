@@ -556,6 +556,45 @@ pub(super) const BOXPLOT_SUMMARY: &[Field] = &[
     .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
 ];
 
+pub(super) const BOXENPLOT_SUMMARY_CENTERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    numeric("median", true),
+];
+pub(super) const BOXENPLOT_SUMMARY_LAYERS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    category("series", false),
+    category("facet_row", false),
+    category("facet_column", false),
+    category("level_key", false),
+    numeric("lower_probability", true),
+    numeric("upper_probability", true),
+    numeric("lower", true),
+    numeric("upper", true),
+];
+pub(super) const BOXENPLOT_SUMMARY: &[Field] = &[
+    custom("centers", true, |ctx| {
+        super::position::schema(grammar::group(ctx, BOXENPLOT_SUMMARY_CENTERS))
+    })
+    .example(Example::Group(BOXENPLOT_SUMMARY_CENTERS)),
+    custom("layers", true, |ctx| {
+        super::position::schema(grammar::group(ctx, BOXENPLOT_SUMMARY_LAYERS))
+    })
+    .example(Example::Group(BOXENPLOT_SUMMARY_LAYERS)),
+    custom("outliers", false, |ctx| {
+        super::position::schema(grammar::group(ctx, VIOLIN_CURVE_OBSERVATIONS))
+    })
+    .example(Example::Group(VIOLIN_CURVE_OBSERVATIONS)),
+];
+
 pub(super) const VIOLIN_CURVE_SUMMARIES: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
@@ -732,6 +771,16 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             Mode {
                 name: "summary",
                 fields: BOXPLOT_SUMMARY,
+                grouped: false,
+            },
+            group("wide", WIDE_DISTRIBUTION),
+            group("columns", COLUMNS),
+        ],
+        K::Boxenplot => vec![
+            group("samples", DISTRIBUTION),
+            Mode {
+                name: "summary",
+                fields: BOXENPLOT_SUMMARY,
                 grouped: false,
             },
             group("wide", WIDE_DISTRIBUTION),

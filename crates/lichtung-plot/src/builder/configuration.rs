@@ -4610,3 +4610,70 @@ impl Plot<crate::kind::Boxplot> {
         Ok(self)
     }
 }
+
+impl Plot<crate::kind::Boxenplot> {
+    /// Select the sample letter-value depth rule for sampled boxenplots.
+    pub fn k_depth(mut self, k_depth: crate::plots::KDepth) -> crate::Result<Self> {
+        k_depth.validate()?;
+        self.description.payload_mut().boxenplot.k_depth = Some(k_depth);
+        Ok(self)
+    }
+
+    /// Inspect the effective sample letter-value depth rule.
+    #[must_use]
+    pub fn get_k_depth(&self) -> crate::plots::KDepth {
+        self.description.payload.boxenplot.effective_k_depth()
+    }
+
+    /// Select the nested box width scaling rule.
+    #[must_use]
+    pub fn width_method(mut self, method: crate::plots::BoxenWidthMethod) -> Self {
+        self.description.payload_mut().boxenplot.width_method = method;
+        self
+    }
+
+    /// Inspect the active nested box width scaling rule.
+    #[must_use]
+    pub fn get_width_method(&self) -> crate::plots::BoxenWidthMethod {
+        self.description.payload.boxenplot.width_method
+    }
+
+    /// Show or hide outlier markers outside the outermost letter-value layer.
+    #[must_use]
+    pub fn show_fliers(mut self, show: bool) -> Self {
+        self.description.payload_mut().boxenplot.show_fliers = show;
+        self
+    }
+
+    /// Whether outlier markers are drawn outside the outermost letter-value layer.
+    #[must_use]
+    pub fn get_show_fliers(&self) -> bool {
+        self.description.payload.boxenplot.show_fliers
+    }
+
+    /// Borrow the caller-supplied letter values when constructed via [`Plot::boxenplot_summary`].
+    #[must_use]
+    pub fn get_summary(&self) -> Option<&crate::plots::LetterValues> {
+        self.description.boxenplot_summary_input()
+    }
+
+    /// Replace the caller-supplied letter values on a supplied-summary boxenplot.
+    pub fn with_summary(mut self, summary: crate::plots::LetterValues) -> crate::Result<Self> {
+        if self.description.boxenplot_summary_input().is_none() {
+            return Err(crate::Error::Data(
+                "boxenplot: with_summary requires a supplied-summary boxenplot".into(),
+            ));
+        }
+        let category =
+            crate::input::Positions::new(summary.get_centers().groups().columns()[0].clone());
+        self.description.payload_mut().input =
+            std::sync::Arc::new(crate::input::PlotInput::BoxenplotSummary { summary, category });
+        self.description
+            .renew_domain(crate::data::DomainSlot::LetterValueCenters);
+        self.description
+            .renew_domain(crate::data::DomainSlot::LetterValueLayers);
+        self.description
+            .renew_domain(crate::data::DomainSlot::LetterValueOutliers);
+        Ok(self)
+    }
+}

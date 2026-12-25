@@ -110,6 +110,7 @@ impl CategoricalBinding {
                 | PlotKind::Density
                 | PlotKind::Ecdf
                 | PlotKind::Boxplot
+                | PlotKind::Boxenplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud
                 | PlotKind::Interaction
@@ -138,12 +139,13 @@ impl CategoricalBinding {
                     },
                 ))
             }
-            PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud
+            PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud
                 if source.hue_dimension_key().is_none() =>
             {
                 if source.has_facets()
                     && source.raincloud_geometry_input().is_none()
                     && source.boxplot_summary_input().is_none()
+                    && source.boxenplot_summary_input().is_none()
                     && source.violin_curves_input().is_none()
                 {
                     CategoricalDomainSource::DistributionFacetCategories

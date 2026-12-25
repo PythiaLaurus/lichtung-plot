@@ -43,6 +43,7 @@ mod cells;
 mod components;
 mod extras;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
+mod boxenplot;
 mod boxplot;
 mod insets;
 mod intervals;
@@ -738,6 +739,9 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("boxplot_show_means"),
     grammar::optional::<crate::plots::BoxMeanStyle>("boxplot_mean_style"),
     grammar::optional::<crate::plots::BoxFliers>("boxplot_fliers"),
+    grammar::optional::<crate::plots::KDepth>("boxenplot_k_depth"),
+    grammar::optional::<crate::plots::BoxenWidthMethod>("boxenplot_width_method"),
+    grammar::optional::<bool>("boxenplot_show_fliers"),
     grammar::optional::<crate::plots::ViolinSide>("violin_side"),
     grammar::optional::<crate::plots::ViolinInner>("violin_inner"),
     grammar::optional::<crate::plots::ViolinNormalization>("violin_normalization"),
@@ -1059,7 +1063,10 @@ impl Blueprint {
                     hue.get_or_insert_with(generated);
                     groups.get_or_insert_with(generated);
                 }
-                PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+                PlotKind::Boxplot
+                | PlotKind::Boxenplot
+                | PlotKind::Violin
+                | PlotKind::Raincloud => {
                     series.get_or_insert_with(generated);
                 }
                 _ => {}
@@ -1319,6 +1326,18 @@ impl Blueprint {
                 Some(crate::plots::BoxMeanStyle::Point),
             )?,
             fliers: field(fields, "boxplot_fliers", Some(crate::plots::BoxFliers::All))?,
+        };
+        let boxenplot_spec = crate::spec::BoxenplotSpec {
+            k_depth: fields
+                .contains_key("boxenplot_k_depth")
+                .then(|| field(fields, "boxenplot_k_depth", None))
+                .transpose()?,
+            width_method: field(
+                fields,
+                "boxenplot_width_method",
+                Some(crate::plots::BoxenWidthMethod::Exponential),
+            )?,
+            show_fliers: field(fields, "boxenplot_show_fliers", Some(true))?,
         };
         let violin_gap = field(fields, "violin_gap", Some(0.0_f64))?;
         if !violin_gap.is_finite() || !(0.0..1.0).contains(&violin_gap) {
@@ -1588,6 +1607,7 @@ impl Blueprint {
                 payload.ecdf_complementary = ecdf_complementary;
                 payload.ecdf_stat = ecdf_stat;
                 payload.boxplot = boxplot_spec;
+                payload.boxenplot = boxenplot_spec;
                 payload.violin = violin_spec;
                 payload.summary_line_spec = summary_line_spec;
                 payload.qq_line = qq_line;
@@ -2893,6 +2913,27 @@ impl PlotDescription {
             "boxplot_fliers",
             &boxplot.fliers,
             &crate::plots::BoxFliers::All,
+        );
+        let boxenplot = &payload.boxenplot;
+        if let Some(k_depth) = &boxenplot.k_depth {
+            authored(
+                &mut fields,
+                "boxenplot_k_depth",
+                k_depth,
+                &crate::plots::KDepth::Tukey,
+            );
+        }
+        authored(
+            &mut fields,
+            "boxenplot_width_method",
+            &boxenplot.width_method,
+            &crate::plots::BoxenWidthMethod::Exponential,
+        );
+        authored(
+            &mut fields,
+            "boxenplot_show_fliers",
+            &boxenplot.show_fliers,
+            &true,
         );
         let violin = &payload.violin;
         authored(

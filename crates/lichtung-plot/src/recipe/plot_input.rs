@@ -151,7 +151,7 @@ pub(crate) fn read(
         (PlotKind::Heatmap, "grid")
             | (PlotKind::Line | PlotKind::Scatter, "wide" | "indexed")
             | (
-                PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
+                PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud,
                 "wide" | "columns"
             )
     ) {
@@ -293,7 +293,10 @@ pub(crate) fn read(
                 })
             }))
         }
-        (PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud, "samples") => {
+        (
+            PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud,
+            "samples",
+        ) => {
             let mut group = group!()?;
             let positions = Position::read(&mut group, false)?;
             let value = group.required(
@@ -309,6 +312,10 @@ pub(crate) fn read(
                 let value = value.numeric(resolver)?;
                 Ok(match kind {
                     PlotKind::Boxplot => PlotInput::Boxplot {
+                        category: crate::input::Positions::new(category),
+                        value,
+                    },
+                    PlotKind::Boxenplot => PlotInput::Boxenplot {
                         category: crate::input::Positions::new(category),
                         value,
                     },
@@ -844,6 +851,9 @@ pub(crate) fn read(
         }
         (PlotKind::Boxplot, "summary") => {
             read_boxplot_summary(item, &prefix, fallback, requirements)
+        }
+        (PlotKind::Boxenplot, "summary") => {
+            read_boxenplot_summary(item, &prefix, fallback, requirements)
         }
         (PlotKind::Violin, "curves") => read_violin_curves(item, &prefix, fallback, requirements),
         (PlotKind::Raincloud, "geometry") => {
@@ -1511,13 +1521,18 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 Ok(group_record("edges", fields))
             }
         }
-        PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
+        PlotInput::Boxplot { category, value }
+        | PlotInput::Boxenplot { category, value }
+        | PlotInput::Violin { category, value } => {
             put_position!("samples", category);
             put!("samples", "value", value, numeric);
             Ok(group_record("samples", fields))
         }
         PlotInput::BoxplotSummary { summary, .. } => {
             capture_boxplot_summary(summary, context, path)
+        }
+        PlotInput::BoxenplotSummary { summary, .. } => {
+            capture_boxenplot_summary(summary, context, path)
         }
         PlotInput::ViolinCurves { profiles, .. } => capture_violin_curves(profiles, context, path),
         PlotInput::Heatmap { x, y, fill } => {
@@ -2447,6 +2462,207 @@ fn capture_boxplot_summary(
         );
     }
     outer.insert("summary", Value::InlineTable(sub));
+
+    if let Some(obs) = summary.get_outliers() {
+        let mut osub = InlineTable::new();
+        let op = format!("{prefix}.outliers");
+        capture_profile_keys(obs.groups(), &op, &mut osub, context)?;
+        osub.insert(
+            "value",
+            context.numeric(obs.values(), "value", &format!("{op}.value"))?,
+        );
+        outer.insert("outliers", Value::InlineTable(osub));
+    }
+
+    Ok(group_record("summary", outer))
+}
+
+fn read_boxenplot_summary(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    use BindingValueType::{Category, Numeric};
+    let fields = grammar::record_fields(item, modes::BOXENPLOT_SUMMARY)?;
+
+    let mut cg = Group::new(
+        required(fields, "centers")?,
+        &grammar::names(modes::BOXENPLOT_SUMMARY_CENTERS),
+        format!("{path}.centers"),
+        format!("{path}.centers.rows"),
+        fallback,
+        requirements,
+    )?;
+    let center_keys = ProfileKeyRefs::read(&mut cg)?;
+    let median = cg.required("median", Numeric)?;
+
+    let mut lg = Group::new(
+        required(fields, "layers")?,
+        &grammar::names(modes::BOXENPLOT_SUMMARY_LAYERS),
+        format!("{path}.layers"),
+        format!("{path}.layers.rows"),
+        fallback,
+        requirements,
+    )?;
+    let layer_keys = ProfileKeyRefs::read(&mut lg)?;
+    let level_key = lg.optional("level_key", Category)?;
+    let lower_prob = lg.required("lower_probability", Numeric)?;
+    let upper_prob = lg.required("upper_probability", Numeric)?;
+    let lower = lg.required("lower", Numeric)?;
+    let upper = lg.required("upper", Numeric)?;
+
+    let outliers_spec = if let Some(sub) = fields.get("outliers") {
+        let mut og = Group::new(
+            sub,
+            &grammar::names(modes::VIOLIN_CURVE_OBSERVATIONS),
+            format!("{path}.outliers"),
+            format!("{path}.outliers.rows"),
+            fallback,
+            requirements,
+        )?;
+        Some((
+            ProfileKeyRefs::read(&mut og)?,
+            og.required("value", Numeric)?,
+        ))
+    } else {
+        None
+    };
+
+    Ok(Box::new(move |resolver| {
+        let (_, c_keys) = center_keys.resolve(resolver)?;
+        let med_col = median.numeric(resolver)?;
+        let (_, l_keys) = layer_keys.resolve(resolver)?;
+        let lp_col = lower_prob.numeric(resolver)?;
+        let up_col = upper_prob.numeric(resolver)?;
+        let lower_col = lower.numeric(resolver)?;
+        let upper_col = upper.numeric(resolver)?;
+        let level_key_col = level_key
+            .as_ref()
+            .map(|r| r.category(resolver))
+            .transpose()?;
+
+        let mut levels = Vec::with_capacity(lp_col.len());
+        for idx in 0..lp_col.len() {
+            let p_lo = lp_col.get(idx).flatten().ok_or_else(|| {
+                crate::Error::Data(
+                    format!("boxenplot summary recipe: missing lower_probability at row {idx}")
+                        .into(),
+                )
+            })?;
+            let p_hi = up_col.get(idx).flatten().ok_or_else(|| {
+                crate::Error::Data(
+                    format!("boxenplot summary recipe: missing upper_probability at row {idx}")
+                        .into(),
+                )
+            })?;
+            let lv = if let Some(lk) = &level_key_col {
+                let raw_key = lk.key_at(idx).ok_or_else(|| {
+                    crate::Error::Data(
+                        format!("boxenplot summary recipe: missing level_key at row {idx}").into(),
+                    )
+                })?;
+                crate::plots::LetterLevel::keyed(raw_key, p_lo, p_hi)?
+            } else {
+                crate::plots::LetterLevel::probabilities(p_lo, p_hi)?
+            };
+            levels.push(lv);
+        }
+
+        let mut summary = crate::plots::LetterValues::from_layers(
+            c_keys, med_col, l_keys, levels, lower_col, upper_col,
+        )?;
+        if let Some((ok, ov)) = &outliers_spec {
+            let (_, o_keys) = ok.resolve(resolver)?;
+            let o_vals = ov.numeric(resolver)?;
+            summary = summary.outliers(o_keys, o_vals)?;
+        }
+        let category =
+            crate::input::Positions::new(summary.get_centers().groups().columns()[0].clone());
+        Ok(PlotInput::BoxenplotSummary { summary, category })
+    }))
+}
+
+fn capture_boxenplot_summary(
+    summary: &crate::plots::LetterValues,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let prefix = format!("{path}.input.summary");
+    let mut outer = InlineTable::new();
+
+    let centers = summary.get_centers();
+    let mut csub = InlineTable::new();
+    let cp = format!("{prefix}.centers");
+    capture_profile_keys(centers.groups(), &cp, &mut csub, context)?;
+    csub.insert(
+        "median",
+        context.numeric(centers.median(), "median", &format!("{cp}.median"))?,
+    );
+    outer.insert("centers", Value::InlineTable(csub));
+
+    let layers = summary.get_layers();
+    let mut lsub = InlineTable::new();
+    let lp = format!("{prefix}.layers");
+    capture_profile_keys(layers.groups(), &lp, &mut lsub, context)?;
+    let has_custom_keys = layers.levels().iter().any(|lv| {
+        lv.key()
+            != &crate::data::RawKey::Tuple(vec![
+                crate::data::RawKey::Float(lv.lower_probability()),
+                crate::data::RawKey::Float(lv.upper_probability()),
+            ])
+    });
+    if has_custom_keys {
+        let key_strs: Vec<String> = layers
+            .levels()
+            .iter()
+            .map(|lv| crate::labels::format_raw_key_display(lv.key()))
+            .collect();
+        let lk_cat = crate::CategoryValues::new("level_key", key_strs)?;
+        lsub.insert(
+            "level_key",
+            context.category(&lk_cat, "level_key", &format!("{lp}.level_key"))?,
+        );
+    }
+    let lp_col = crate::NumericValues::new(
+        "lower_probability",
+        layers
+            .levels()
+            .iter()
+            .map(crate::plots::LetterLevel::lower_probability),
+    );
+    let up_col = crate::NumericValues::new(
+        "upper_probability",
+        layers
+            .levels()
+            .iter()
+            .map(crate::plots::LetterLevel::upper_probability),
+    );
+    lsub.insert(
+        "lower_probability",
+        context.numeric(
+            &lp_col,
+            "lower_probability",
+            &format!("{lp}.lower_probability"),
+        )?,
+    );
+    lsub.insert(
+        "upper_probability",
+        context.numeric(
+            &up_col,
+            "upper_probability",
+            &format!("{lp}.upper_probability"),
+        )?,
+    );
+    lsub.insert(
+        "lower",
+        context.numeric(layers.lower(), "lower", &format!("{lp}.lower"))?,
+    );
+    lsub.insert(
+        "upper",
+        context.numeric(layers.upper(), "upper", &format!("{lp}.upper"))?,
+    );
+    outer.insert("layers", Value::InlineTable(lsub));
 
     if let Some(obs) = summary.get_outliers() {
         let mut osub = InlineTable::new();

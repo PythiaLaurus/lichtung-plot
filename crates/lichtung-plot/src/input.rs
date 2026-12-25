@@ -635,6 +635,14 @@ pub(crate) enum PlotInput {
         summary: crate::plots::BoxSummary,
         category: Positions,
     },
+    Boxenplot {
+        category: Positions,
+        value: NumericValues,
+    },
+    BoxenplotSummary {
+        summary: crate::plots::LetterValues,
+        category: Positions,
+    },
     Violin {
         category: Positions,
         value: NumericValues,
@@ -677,6 +685,8 @@ impl PlotInput {
             | Self::StackedBar { category, .. }
             | Self::Boxplot { category, .. }
             | Self::BoxplotSummary { category, .. }
+            | Self::Boxenplot { category, .. }
+            | Self::BoxenplotSummary { category, .. }
             | Self::Violin { category, .. }
             | Self::ViolinCurves { category, .. } => Some((category, 0)),
             Self::HorizontalBar { category, .. }
@@ -771,6 +781,7 @@ impl PlotInput {
             | Self::StackedBar { category: x, .. }
             | Self::StackedHorizontalBar { category: x, .. }
             | Self::Boxplot { category: x, .. }
+            | Self::Boxenplot { category: x, .. }
             | Self::Violin { category: x, .. }
             | Self::Beeswarm { category: x, .. } => x.values().len(),
             Self::Raincloud { input } => input
@@ -782,6 +793,7 @@ impl PlotInput {
             Self::Waterfall { input } => input.category().len(),
             Self::ViolinCurves { profiles, .. } => profiles.groups().len(),
             Self::BoxplotSummary { summary, .. } => summary.groups().len(),
+            Self::BoxenplotSummary { summary, .. } => summary.get_centers().len(),
             Self::Drawing => 0,
             Self::Table(table) => table.shape.0,
         }
@@ -848,6 +860,14 @@ impl PlotInput {
                 category: condition,
                 ..
             }
+            | Self::Boxenplot {
+                category: condition,
+                ..
+            }
+            | Self::BoxenplotSummary {
+                category: condition,
+                ..
+            }
             | Self::Violin {
                 category: condition,
                 ..
@@ -904,12 +924,18 @@ impl PlotInput {
             | Self::Boxplot {
                 value: estimate, ..
             }
+            | Self::Boxenplot {
+                value: estimate, ..
+            }
             | Self::Violin {
                 value: estimate, ..
             } => Some(estimate.raw_name()),
             Self::Waterfall { input } => Some(input.numeric().raw_name()),
             Self::ViolinCurves { profiles, .. } => Some(profiles.coordinate().raw_name()),
             Self::BoxplotSummary { summary, .. } => Some(summary.median().raw_name()),
+            Self::BoxenplotSummary { summary, .. } => {
+                Some(summary.get_centers().median().raw_name())
+            }
             Self::Raincloud { input } => input.samples_input().map(|(_, values)| values.raw_name()),
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => Some(input.value_name()),
             Self::Heatmap { y, .. } => Some(y.name()),

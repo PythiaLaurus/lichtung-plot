@@ -721,7 +721,7 @@ impl PlotRegistration<'_> {
                 let a = marks.get_data_lines().get_series_line().get_alpha();
                 (AlphaTarget::Line, a)
             }
-            PlotKind::Boxplot => {
+            PlotKind::Boxplot | PlotKind::Boxenplot => {
                 let a = marks
                     .get_fills()
                     .get_bodies()
@@ -1380,6 +1380,7 @@ fn composed_groups<'v>(
             | crate::plots::PlotKind::StackedBar
             | crate::plots::PlotKind::StackedHorizontalBar
             | crate::plots::PlotKind::Boxplot
+            | crate::plots::PlotKind::Boxenplot
             | crate::plots::PlotKind::Violin
             | crate::plots::PlotKind::Raincloud
     ) && (!source.has_facets() || source.group_col().is_none())

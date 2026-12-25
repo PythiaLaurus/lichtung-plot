@@ -745,6 +745,14 @@ impl PlotDescription {
                     .into(),
             ));
         }
+        if self.boxenplot_summary_input().is_some()
+            && self.boxenplot_spec().has_sample_estimation_options()
+        {
+            return Err(Error::Data(
+                "boxenplot summary: supplied LetterValues cannot be combined with sample k_depth"
+                    .into(),
+            ));
+        }
         if kind == PlotKind::Ecdf {
             let _ = self.ecdf_tail_spec()?;
         }
@@ -963,6 +971,7 @@ impl PlotDescription {
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
+                | PlotKind::Boxenplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
@@ -995,6 +1004,7 @@ impl PlotDescription {
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
+                | PlotKind::Boxenplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
@@ -1055,10 +1065,12 @@ impl PlotDescription {
                 "interaction: markers and connectors cannot both be hidden".into(),
             ));
         }
-        if matches!(kind, PlotKind::Boxplot | PlotKind::Violin)
-            && self
-                .hue_col()
-                .is_some_and(|column| Some(column) == self.x_col())
+        if matches!(
+            kind,
+            PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin
+        ) && self
+            .hue_col()
+            .is_some_and(|column| Some(column) == self.x_col())
         {
             return Err(Error::Data(format!(
                 "plot kind {kind:?}: hue must use a different column from the x category; a redundant hue channel is not silently ignored"

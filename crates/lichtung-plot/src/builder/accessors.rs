@@ -387,6 +387,17 @@ impl PlotDescription {
         }
     }
 
+    pub(crate) fn boxenplot_spec(&self) -> &crate::spec::BoxenplotSpec {
+        &self.payload.boxenplot
+    }
+
+    pub(crate) fn boxenplot_summary_input(&self) -> Option<&crate::plots::LetterValues> {
+        match self.payload.input.as_ref() {
+            PlotInput::BoxenplotSummary { summary, .. } => Some(summary),
+            _ => None,
+        }
+    }
+
     pub(crate) fn violin_spec(&self) -> &crate::spec::ViolinSpec {
         &self.payload.violin
     }
@@ -1210,6 +1221,7 @@ impl PlotDescription {
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
+                | PlotKind::Boxenplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall => Role::Category,
@@ -1236,6 +1248,7 @@ impl PlotDescription {
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Boxplot
+                | PlotKind::Boxenplot
                 | PlotKind::Violin
                 | PlotKind::Raincloud => Role::Value,
                 PlotKind::Waterfall => {
@@ -1352,6 +1365,14 @@ impl PlotDescription {
                 category: condition,
                 ..
             }
+            | PlotInput::Boxenplot {
+                category: condition,
+                ..
+            }
+            | PlotInput::BoxenplotSummary {
+                category: condition,
+                ..
+            }
             | PlotInput::Violin {
                 category: condition,
                 ..
@@ -1416,6 +1437,9 @@ impl PlotDescription {
             | PlotInput::Boxplot {
                 value: estimate, ..
             }
+            | PlotInput::Boxenplot {
+                value: estimate, ..
+            }
             | PlotInput::Violin {
                 value: estimate, ..
             } => Some(DataColumn::Numeric(estimate)),
@@ -1425,6 +1449,9 @@ impl PlotDescription {
             }
             PlotInput::BoxplotSummary { summary, .. } => {
                 Some(DataColumn::Numeric(summary.median()))
+            }
+            PlotInput::BoxenplotSummary { summary, .. } => {
+                Some(DataColumn::Numeric(summary.get_centers().median()))
             }
             PlotInput::Raincloud { input } => input
                 .samples_input()
@@ -1468,6 +1495,7 @@ impl PlotDescription {
                 | PlotKind::Bar
                 | PlotKind::StackedBar
                 | PlotKind::Boxplot
+                | PlotKind::Boxenplot
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::SummaryLine
@@ -1674,7 +1702,9 @@ impl PlotDescription {
                 DataColumn::Numeric(value),
                 DataColumn::Category(series),
             ],
-            PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
+            PlotInput::Boxplot { category, value }
+            | PlotInput::Boxenplot { category, value }
+            | PlotInput::Violin { category, value } => {
                 vec![Self::position_column(category)?, DataColumn::Numeric(value)]
             }
             PlotInput::Beeswarm {
@@ -1706,6 +1736,7 @@ impl PlotDescription {
                 cols
             }
             PlotInput::BoxplotSummary { .. }
+            | PlotInput::BoxenplotSummary { .. }
             | PlotInput::ViolinCurves { .. }
             | PlotInput::Drawing
             | PlotInput::Table(_) => Vec::new(),
@@ -3063,6 +3094,11 @@ impl PlotDescription {
                 .get(idx)
                 .and_then(|c| c.as_category());
         }
+        if let Some(summary) = self.boxenplot_summary_input() {
+            let groups = summary.get_centers().groups();
+            let idx = crate::plots::violin::curves::series_dim_index(groups.dimensions())?;
+            return groups.columns().get(idx).and_then(|c| c.as_category());
+        }
         if let Some(profiles) = self.violin_curves_input() {
             let idx =
                 crate::plots::violin::curves::series_dim_index(profiles.groups().dimensions())?;
@@ -3091,6 +3127,11 @@ impl PlotDescription {
                 .columns()
                 .get(idx)
                 .and_then(|c| c.as_category());
+        }
+        if let Some(summary) = self.boxenplot_summary_input() {
+            let groups = summary.get_centers().groups();
+            let idx = crate::plots::violin::curves::series_dim_index(groups.dimensions())?;
+            return groups.columns().get(idx).and_then(|c| c.as_category());
         }
         if let Some(profiles) = self.violin_curves_input() {
             let idx =
@@ -3214,6 +3255,13 @@ impl PlotDescription {
                 })
             })
             .or_else(|| {
+                self.boxenplot_summary_input().and_then(|summary| {
+                    let groups = summary.get_centers().groups();
+                    let idx = crate::plots::violin::curves::series_dim_index(groups.dimensions())?;
+                    groups.columns().get(idx).map(AxisValues::name)
+                })
+            })
+            .or_else(|| {
                 self.violin_curves_input().and_then(|profiles| {
                     let idx = crate::plots::violin::curves::series_dim_index(
                         profiles.groups().dimensions(),
@@ -3247,6 +3295,7 @@ impl PlotDescription {
             | crate::plots::PlotKind::StackedBar
             | crate::plots::PlotKind::StackedHorizontalBar
             | crate::plots::PlotKind::Boxplot
+            | crate::plots::PlotKind::Boxenplot
             | crate::plots::PlotKind::Violin
             | crate::plots::PlotKind::Raincloud => self
                 .x_data_column()

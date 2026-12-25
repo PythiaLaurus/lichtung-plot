@@ -35,7 +35,7 @@ pub(crate) fn mode(input: &Item, kind: PlotKind) -> Option<CollectionMode> {
         Some(CollectionMode::Indexed)
     } else if matches!(
         kind,
-        PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud
+        PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud
     ) && input.get("columns").is_some()
     {
         Some(CollectionMode::ColumnSamples)
@@ -117,6 +117,10 @@ pub(super) fn read(mut group: Group<'_, '_>, kind: PlotKind, mode: &str) -> Resu
         };
         Ok(match kind {
             PlotKind::Boxplot => PlotInput::Boxplot {
+                category: crate::input::Positions::new(category),
+                value,
+            },
+            PlotKind::Boxenplot => PlotInput::Boxenplot {
                 category: crate::input::Positions::new(category),
                 value,
             },

@@ -1005,6 +1005,26 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::BoxplotSummary { summary, category })
     }
 
+    /// Construct a deep-quantile letter-value plot (boxenplot) from raw samples.
+    #[must_use]
+    pub fn boxenplot(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Boxenplot> {
+        Self::new(PlotInput::Boxenplot {
+            category: crate::input::Positions::new(category),
+            value,
+        })
+    }
+
+    /// Construct a deep-quantile letter-value plot (boxenplot) from caller-supplied or reused [`crate::plots::LetterValues`].
+    #[must_use]
+    pub fn boxenplot_summary(summary: crate::plots::LetterValues) -> Plot<crate::kind::Boxenplot> {
+        let category =
+            crate::input::Positions::new(summary.get_centers().groups().columns()[0].clone());
+        Self::new(PlotInput::BoxenplotSummary { summary, category })
+    }
+
     /// Construct a violin plot from raw samples.
     #[must_use]
     pub fn violin(
