@@ -111,6 +111,30 @@ record!(
     lichtung_plot::plots::BoxSummary
 );
 record!(
+    PyLetterLevel,
+    "LetterLevel",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::LetterLevel
+);
+record!(
+    PyLetterValueCenters,
+    "LetterValueCenters",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::LetterValueCenters
+);
+record!(
+    PyLetterValueLayers,
+    "LetterValueLayers",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::LetterValueLayers
+);
+record!(
+    PyLetterValues,
+    "LetterValues",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::LetterValues
+);
+record!(
     PyDensityProfiles,
     "DensityProfiles",
     "lichtung_plot.plots",
@@ -407,6 +431,278 @@ grouped_result!(PyBoxSummary,
             .map(|native| PyGroupedObservations { native })
     }
 );
+
+pub(crate) fn py_extract_letter_levels(
+    levels: &Bound<'_, PyAny>,
+) -> PyResult<Vec<lichtung_plot::plots::LetterLevel>> {
+    let mut out = Vec::new();
+    for item in levels.try_iter()? {
+        let item = item?;
+        if let Ok(lv) = item.cast::<PyLetterLevel>() {
+            out.push(lv.get().native.clone());
+        } else {
+            let pair: (f64, f64) = item.extract().map_err(|_| {
+                PyTypeError::new_err(
+                    "letter levels must be LetterLevel instances or (lower, upper) probability pairs",
+                )
+            })?;
+            out.push(
+                lichtung_plot::plots::LetterLevel::probabilities(pair.0, pair.1)
+                    .map_err(native_error)?,
+            );
+        }
+    }
+    Ok(out)
+}
+
+#[pymethods]
+impl PyLetterLevel {
+    #[new]
+    #[pyo3(signature = (lower, upper, *, key=None))]
+    fn py_new(lower: f64, upper: f64, key: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let native = if let Some(k) = key.filter(|k| !k.is_none()) {
+            let raw = super::data::capture_key(k)?;
+            lichtung_plot::plots::LetterLevel::keyed(raw, lower, upper).map_err(native_error)?
+        } else {
+            lichtung_plot::plots::LetterLevel::probabilities(lower, upper).map_err(native_error)?
+        };
+        Ok(Self { native })
+    }
+
+    #[staticmethod]
+    fn probabilities(lower: f64, upper: f64) -> PyResult<Self> {
+        let native =
+            lichtung_plot::plots::LetterLevel::probabilities(lower, upper).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[staticmethod]
+    fn keyed(key: &Bound<'_, PyAny>, lower: f64, upper: f64) -> PyResult<Self> {
+        let raw = super::data::capture_key(key)?;
+        let native =
+            lichtung_plot::plots::LetterLevel::keyed(raw, lower, upper).map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[getter]
+    fn key(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        super::data::key_object(py, self.native.key())
+    }
+
+    #[getter]
+    fn lower_probability(&self) -> f64 {
+        self.native.lower_probability()
+    }
+
+    #[getter]
+    fn upper_probability(&self) -> f64 {
+        self.native.upper_probability()
+    }
+}
+
+#[pymethods]
+impl PyLetterValueCenters {
+    #[getter]
+    fn groups(&self) -> super::data::access::PyGroupKeys {
+        super::data::access::PyGroupKeys {
+            native: self.native.groups().clone(),
+        }
+    }
+
+    #[getter]
+    fn median(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.median().clone(),
+        }
+    }
+
+    fn __len__(&self) -> usize {
+        self.native.len()
+    }
+}
+
+#[pymethods]
+impl PyLetterValueLayers {
+    #[getter]
+    fn groups(&self) -> super::data::access::PyGroupKeys {
+        super::data::access::PyGroupKeys {
+            native: self.native.groups().clone(),
+        }
+    }
+
+    #[getter]
+    fn levels(&self) -> Vec<PyLetterLevel> {
+        self.native
+            .levels()
+            .iter()
+            .cloned()
+            .map(|native| PyLetterLevel { native })
+            .collect()
+    }
+
+    #[getter]
+    fn lower(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.lower().clone(),
+        }
+    }
+
+    #[getter]
+    fn upper(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.upper().clone(),
+        }
+    }
+
+    fn __len__(&self) -> usize {
+        self.native.len()
+    }
+}
+
+#[pymethods]
+impl PyLetterValues {
+    #[new]
+    #[pyo3(signature = (category, level, lower, upper, median))]
+    fn py_new(
+        category: &Bound<'_, PyAny>,
+        level: &Bound<'_, PyAny>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        median: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let cat = crate::input::direct_profile_axis(category, "category")?;
+        let levels = py_extract_letter_levels(level)?;
+        let lo = py_profile_numeric(lower, "lower")?;
+        let hi = py_profile_numeric(upper, "upper")?;
+        let med = py_profile_numeric(median, "median")?;
+        let native = lichtung_plot::plots::LetterValues::new(cat, levels, lo, hi, med)
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (category, level, lower, upper, median))]
+    fn new(
+        category: &Bound<'_, PyAny>,
+        level: &Bound<'_, PyAny>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        median: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        Self::py_new(category, level, lower, upper, median)
+    }
+
+    #[staticmethod]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors LetterValues::from_layers center and layer domains with optional grouping dimensions"
+    )]
+    #[pyo3(signature = (
+        center_keys, median, layer_keys, levels, lower, upper, *,
+        center_series=None, center_facet_row=None, center_facet_column=None,
+        layer_series=None, layer_facet_row=None, layer_facet_column=None
+    ))]
+    fn from_layers(
+        center_keys: &Bound<'_, PyAny>,
+        median: &Bound<'_, PyAny>,
+        layer_keys: &Bound<'_, PyAny>,
+        levels: &Bound<'_, PyAny>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        center_series: Option<&Bound<'_, PyAny>>,
+        center_facet_row: Option<&Bound<'_, PyAny>>,
+        center_facet_column: Option<&Bound<'_, PyAny>>,
+        layer_series: Option<&Bound<'_, PyAny>>,
+        layer_facet_row: Option<&Bound<'_, PyAny>>,
+        layer_facet_column: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let c_keys = py_box_group_keys(
+            center_keys,
+            center_series,
+            center_facet_row,
+            center_facet_column,
+        )?;
+        let med = py_profile_numeric(median, "median")?;
+        let l_keys = py_box_group_keys(
+            layer_keys,
+            layer_series,
+            layer_facet_row,
+            layer_facet_column,
+        )?;
+        let lvs = py_extract_letter_levels(levels)?;
+        let lo = py_profile_numeric(lower, "lower")?;
+        let hi = py_profile_numeric(upper, "upper")?;
+        let native =
+            lichtung_plot::plots::LetterValues::from_layers(c_keys, med, l_keys, lvs, lo, hi)
+                .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    #[pyo3(signature = (category, value, *, series=None, facet_row=None, facet_column=None, source_rows=None))]
+    fn outliers(
+        &self,
+        category: &Bound<'_, PyAny>,
+        value: &Bound<'_, PyAny>,
+        series: Option<&Bound<'_, PyAny>>,
+        facet_row: Option<&Bound<'_, PyAny>>,
+        facet_column: Option<&Bound<'_, PyAny>>,
+        source_rows: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let groups = py_box_group_keys(category, series, facet_row, facet_column)?;
+        let values = py_profile_numeric(value, "value")?;
+        let rows = source_rows
+            .filter(|r| !r.is_none())
+            .map(|r| -> PyResult<lichtung_plot::data::SourceRows> {
+                let ids: Vec<usize> = r.extract()?;
+                lichtung_plot::data::SourceRows::new(ids).map_err(native_error)
+            })
+            .transpose()?;
+        let native = self
+            .native
+            .outliers_with_source_rows(groups, values, rows)
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    fn get_centers(&self) -> PyLetterValueCenters {
+        PyLetterValueCenters {
+            native: self.native.get_centers().clone(),
+        }
+    }
+
+    fn get_layers(&self) -> PyLetterValueLayers {
+        PyLetterValueLayers {
+            native: self.native.get_layers().clone(),
+        }
+    }
+
+    fn get_outliers(&self) -> Option<PyGroupedObservations> {
+        self.native
+            .get_outliers()
+            .cloned()
+            .map(|native| PyGroupedObservations { native })
+    }
+
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let found = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(found
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
 
 grouped_result!(PyDensityProfiles,
     coordinate => PyNumericValues, density => PyNumericValues,
@@ -711,6 +1007,13 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Box(native) => Ok(Py::new(
             py,
             PyBoxSummary {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::LetterValues(native) => Ok(Py::new(
+            py,
+            PyLetterValues {
                 native: native.clone(),
             },
         )?
@@ -1567,6 +1870,10 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     function::register(module)?;
     module.add_class::<PyStatResult>()?;
     module.add_class::<PyBoxSummary>()?;
+    module.add_class::<PyLetterLevel>()?;
+    module.add_class::<PyLetterValueCenters>()?;
+    module.add_class::<PyLetterValueLayers>()?;
+    module.add_class::<PyLetterValues>()?;
     module.add_class::<PyDensityProfiles>()?;
     module.add_class::<PyProfileCounts>()?;
     module.add_class::<PyProfileMeans>()?;

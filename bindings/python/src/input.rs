@@ -55,16 +55,17 @@ pub(crate) use families::{
     dumbbell, ecdf, forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans,
     interaction, line_path, marginal, point_interval, qq, regression, stacked_bar,
     stacked_horizontal_bar, stackplot, stairs, stem, step, summary_line, trajectory, waterfall,
-    BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs,
-    BoxplotSummaryArgs, CoefficientArgs, DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs,
-    ForestArgs, HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs,
-    LinePathArgs, MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs,
-    RegressionArgs, StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs,
-    StepArgs, SummaryLineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs,
+    BoxenplotSummaryArgs, BoxplotArgs, BoxplotSummaryArgs, CoefficientArgs, DensityArgs,
+    DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs, HeatmapArgs, HistogramArgs,
+    HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs,
+    PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, StackedBarArgs,
+    StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs, SummaryLineArgs,
+    TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{
-    composite_precomputed_kde, histogram, owned_boxplot_summary, owned_raincloud,
-    owned_violin_curves, raincloud,
+    composite_precomputed_kde, histogram, owned_boxenplot_summary, owned_boxplot_summary,
+    owned_raincloud, owned_violin_curves, raincloud,
 };
 pub(crate) use layers::{
     bar_point_layer, horizontal_bar_point_layer, line_point_layer, BarPointLayerArgs,
@@ -78,7 +79,8 @@ pub(crate) use significance::{
 pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
 pub(crate) use wide::{
-    boxplot, boxplot_summary_data, heatmap, line, line_band, matrix, violin, violin_curves_data,
+    boxenplot, boxenplot_summary_data, boxplot, boxplot_summary_data, heatmap, line, line_band,
+    matrix, violin, violin_curves_data,
 };
 
 use lichtung_plot::{

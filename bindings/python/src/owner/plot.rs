@@ -197,7 +197,7 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
         [
             Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
-            StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
+            StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
             Beeswarm, Waterfall, Drawing
         ]
         native
@@ -372,12 +372,12 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, SummaryLine], $config => $body)
     };
     (Series, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud, Waterfall], $config => $body)
+        prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Histogram, Density, Ecdf, Stackplot, Qq, PointInterval,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
-            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
+            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
     };
     (EstimateStatus, $native:expr, $config:ident => $body:expr) => {
@@ -388,21 +388,21 @@ macro_rules! prepare_capability {
     };
     (PairwiseSignificance, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
-            Boxplot, Violin, Raincloud], $config => $body)
+            Boxplot, Boxenplot, Violin, Raincloud], $config => $body)
     };
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem,
-            Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
+            Interaction, Coefficient, Forest, Dumbbell, Boxplot, Boxenplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Ecdf, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
-            Boxplot, Violin, Raincloud, Regression], $config => $body)
+            Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
-            StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
+            StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall], $config => $body)
     };
     ($kind:ident, $native:expr, $config:ident => $body:expr) => {
@@ -1645,6 +1645,21 @@ owner_api! {
             series: Option<&Bound<'_, PyAny>>, by_column_name: bool,
             numeric_only: bool, unset: &Bound<'_, PyAny>,
         ) => Boxplot, BoxplotArgs { category, value, series, by_column_name, numeric_only, unset };
+        #[pyo3(signature = (data=None, *, category, value, series=None,
+            by_column_name=false, numeric_only=false, unset))]
+        fn boxenplot(
+            category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+            series: Option<&Bound<'_, PyAny>>, by_column_name: bool,
+            numeric_only: bool, unset: &Bound<'_, PyAny>,
+        ) => Boxenplot, BoxenplotArgs { category, value, series, by_column_name, numeric_only, unset };
+        #[pyo3(signature = (data=None, *, category, level, lower, upper, median))]
+        fn boxenplot_summary_data(
+            category: &Bound<'_, PyAny>,
+            level: &Bound<'_, PyAny>,
+            lower: &Bound<'_, PyAny>,
+            upper: &Bound<'_, PyAny>,
+            median: &Bound<'_, PyAny>,
+        ) => Boxenplot, BoxenplotSummaryArgs { category, level, lower, upper, median };
         #[expect(clippy::too_many_arguments, reason = "flat BoxSummary column bindings mirror BoxSummary fields")]
         #[pyo3(signature = (data=None, *, category, q1, median, q3, low, high,
             series=None, mean=None, notch_lower=None, notch_upper=None,
@@ -5615,6 +5630,127 @@ owner_api! {
     }
 
     #[staticmethod]
+    fn boxenplot_summary(summary: &crate::values::results::PyLetterValues) -> Self {
+        let prepared = crate::input::owned_boxenplot_summary(&summary.native);
+        Self::from_initial(prepared, NativePlot::Boxenplot, None)
+    }
+
+    #[pyo3(signature = (k_depth, *, outlier_prop=None, trust_alpha=None))]
+    fn boxenplot_k_depth(
+        slf: &Bound<'_, Self>,
+        k_depth: &Bound<'_, PyAny>,
+        outlier_prop: Option<f64>,
+        trust_alpha: Option<f64>,
+    ) -> PyResult<()> {
+        let parsed = if let Ok(count) = k_depth.extract::<usize>() {
+            core::plots::KDepth::count(count).map_err(crate::native_error)?
+        } else if let Ok(name) = k_depth.extract::<String>() {
+            match name.as_str() {
+                "tukey" => core::plots::KDepth::Tukey,
+                "full" => core::plots::KDepth::Full,
+                "proportion" => match outlier_prop {
+                    Some(p) => core::plots::KDepth::proportion(p).map_err(crate::native_error)?,
+                    None => core::plots::KDepth::proportion_default(),
+                },
+                "trustworthy" => match trust_alpha {
+                    Some(a) => core::plots::KDepth::trustworthy(a).map_err(crate::native_error)?,
+                    None => core::plots::KDepth::trustworthy_default(),
+                },
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "unknown k_depth {other:?}; expected 'tukey', 'full', 'proportion', 'trustworthy', or a positive integer"
+                    )));
+                }
+            }
+        } else {
+            return Err(PyTypeError::new_err(
+                "k_depth must be 'tukey', 'full', 'proportion', 'trustworthy', or a positive integer",
+            ));
+        };
+        Self::update(slf, |native| {
+            let NativePlot::Boxenplot(mut config) = native else {
+                return Err(PyTypeError::new_err("k_depth requires a Boxenplot plot"));
+            };
+            config.native = config.native.k_depth(parsed).map_err(crate::native_error)?;
+            Ok(NativePlot::Boxenplot(config))
+        })
+    }
+
+    fn boxenplot_get_k_depth(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use pyo3::IntoPyObjectExt;
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxenplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("get_k_depth requires a Boxenplot plot"));
+        };
+        match config.native.get_k_depth() {
+            core::plots::KDepth::Tukey => "tukey".into_py_any(py),
+            core::plots::KDepth::Full => "full".into_py_any(py),
+            core::plots::KDepth::Count(k) => k.into_py_any(py),
+            core::plots::KDepth::Proportion(p) => ("proportion", p).into_py_any(py),
+            core::plots::KDepth::Trustworthy(a) => ("trustworthy", a).into_py_any(py),
+        }
+    }
+
+    fn boxenplot_width_method(slf: &Bound<'_, Self>, method: &str) -> PyResult<()> {
+        let parsed = core::plots::BoxenWidthMethod::from_name(method).ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "unknown width_method {method:?}; expected 'exponential', 'linear', or 'area'"
+            ))
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Boxenplot(mut config) = native else {
+                return Err(PyTypeError::new_err("width_method requires a Boxenplot plot"));
+            };
+            config.native = config.native.width_method(parsed);
+            Ok(NativePlot::Boxenplot(config))
+        })
+    }
+
+    fn boxenplot_get_width_method(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxenplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "get_width_method requires a Boxenplot plot",
+            ));
+        };
+        Ok(config.native.get_width_method().as_str())
+    }
+
+    fn boxenplot_show_fliers(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Boxenplot(mut config) = native else {
+                return Err(PyTypeError::new_err("show_fliers requires a Boxenplot plot"));
+            };
+            config.native = config.native.show_fliers(enabled);
+            Ok(NativePlot::Boxenplot(config))
+        })
+    }
+
+    fn boxenplot_get_show_fliers(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxenplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "get_show_fliers requires a Boxenplot plot",
+            ));
+        };
+        Ok(config.native.get_show_fliers())
+    }
+
+    fn boxenplot_get_summary(&self) -> PyResult<Option<crate::values::results::PyLetterValues>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Boxenplot(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "get_summary requires a Boxenplot plot",
+            ));
+        };
+        Ok(config
+            .native
+            .get_summary()
+            .cloned()
+            .map(|native| crate::values::results::PyLetterValues { native }))
+    }
+
+    #[staticmethod]
     fn violin_curves(profiles: &crate::values::results::PyDensityProfiles) -> Self {
         let prepared = crate::input::owned_violin_curves(&profiles.native);
         Self::from_initial(prepared, NativePlot::Violin, None)
@@ -7876,6 +8012,7 @@ owner_api! {
                 NativePlot::Interaction(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Waterfall(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Boxplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Box),
+                NativePlot::Boxenplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::LetterValues),
                 NativePlot::Violin(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Profiles),
                 NativePlot::Raincloud(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Raincloud),
                 NativePlot::PointInterval(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),

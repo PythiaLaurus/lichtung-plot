@@ -162,6 +162,18 @@ arguments!(BoxplotSummaryArgs {
     notch_lower: Option<&'a Bound<'py, PyAny>>, notch_upper: Option<&'a Bound<'py, PyAny>>,
     lower_fence: Option<&'a Bound<'py, PyAny>>, upper_fence: Option<&'a Bound<'py, PyAny>>,
 });
+arguments!(BoxenplotArgs {
+    category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool,
+    numeric_only: bool, unset: &'a Bound<'py, PyAny>,
+});
+arguments!(BoxenplotSummaryArgs {
+    category: &'a Bound<'py, PyAny>,
+    level: &'a Bound<'py, PyAny>,
+    lower: &'a Bound<'py, PyAny>,
+    upper: &'a Bound<'py, PyAny>,
+    median: &'a Bound<'py, PyAny>,
+});
 arguments!(ViolinArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     series: Option<&'a Bound<'py, PyAny>>, by_column_name: bool,

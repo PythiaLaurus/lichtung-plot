@@ -14,6 +14,10 @@ from ._native import (
     WaterfallLabels,
     RaincloudGeometry,
     BoxSummary,
+    LetterLevel,
+    LetterValueCenters,
+    LetterValueLayers,
+    LetterValues,
     DensityProfiles,
     ProfileCounts,
     ProfileMeans,
@@ -42,6 +46,7 @@ from ._owners import (
     Bar,
     Beeswarm,
     Boxplot,
+    Boxenplot,
     Coefficient,
     Density,
     Dumbbell,
@@ -125,6 +130,7 @@ class PlotKind(_Enum):
     STACKED_BAR = "stacked_bar"
     STACKED_HORIZONTAL_BAR = "stacked_horizontal_bar"
     BOXPLOT = "boxplot"
+    BOXENPLOT = "boxenplot"
     VIOLIN = "violin"
     RAINCLOUD = "raincloud"
     REGRESSION = "regression"
@@ -152,6 +158,10 @@ __all__ = [
     "PlotKind",
     "RaincloudGeometry",
     "BoxSummary",
+    "LetterLevel",
+    "LetterValueCenters",
+    "LetterValueLayers",
+    "LetterValues",
     "DensityProfiles",
     "ProfileCounts",
     "ProfileMeans",
@@ -159,6 +169,7 @@ __all__ = [
     "ProfileQuantiles",
     "Bar",
     "Beeswarm",
+    "Boxenplot",
     "Boxplot",
     "Coefficient",
     "Density",

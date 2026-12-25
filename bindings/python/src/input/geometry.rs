@@ -533,6 +533,19 @@ pub(crate) fn owned_boxplot_summary(summary: &core::plots::BoxSummary) -> Prepar
     )
 }
 
+pub(crate) fn owned_boxenplot_summary(
+    summary: &core::plots::LetterValues,
+) -> Prepared<kind::Boxenplot> {
+    families::finish(
+        Config {
+            native: Plot::boxenplot_summary(summary.clone()),
+            origin: Origin::Core,
+        },
+        InputRoots::default(),
+        Vec::new(),
+    )
+}
+
 pub(crate) fn owned_violin_curves(
     profiles: &core::plots::DensityProfiles,
 ) -> Prepared<kind::Violin> {

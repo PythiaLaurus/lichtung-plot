@@ -70,6 +70,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
         "category": "category", "value": "numeric", "series": "category",
     },
     "boxplot": {"category": "category", "value": "numeric", "series": "category"},
+    "boxenplot": {"category": "category", "value": "numeric", "series": "category"},
     "violin": {"category": "category", "value": "numeric", "series": "category"},
     "raincloud": {
         "category": "category", "value": "numeric", "series": "category",
