@@ -975,7 +975,7 @@ pub(crate) fn measure_marks(
 }
 
 // Cut the reported band at open strips before projecting any vertices.
-fn visible_faces(
+pub(crate) fn visible_faces(
     points: Vec<[f64; 2]>,
     projection: &crate::layout::Projection,
 ) -> Result<Vec<Vec<[f64; 2]>>> {

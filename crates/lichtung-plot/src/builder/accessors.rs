@@ -2163,12 +2163,31 @@ impl PlotDescription {
 
     fn drawable_bounds(&self) -> Option<&crate::data::Bounds> {
         match self.payload.input.as_ref() {
-            PlotInput::PointInterval { bounds, .. }
-            | PlotInput::Interaction { bounds, .. }
-            | PlotInput::Forest { bounds, .. } => Some(bounds),
+            PlotInput::PointInterval { bounds, .. } => bounds.as_single(),
+            PlotInput::Interaction { bounds, .. } | PlotInput::Forest { bounds, .. } => {
+                Some(bounds)
+            }
             PlotInput::Coefficient { input, .. } => input.bounds(),
-            _ => self.payload.line_band.as_ref(),
+            _ => self
+                .payload
+                .line_band
+                .as_ref()
+                .and_then(crate::input::SuppliedIntervals::as_single),
         }
+    }
+
+    pub(crate) fn interval_bands(&self) -> Option<&crate::data::IntervalBands> {
+        match self.payload.input.as_ref() {
+            PlotInput::PointInterval { bounds, .. } => bounds.as_levels(),
+            _ => self.line_band_levels(),
+        }
+    }
+
+    pub(crate) fn line_band_levels(&self) -> Option<&crate::data::IntervalBands> {
+        self.payload
+            .line_band
+            .as_ref()
+            .and_then(crate::input::SuppliedIntervals::as_levels)
     }
 
     pub(crate) fn line_band_configured(&self) -> bool {

@@ -667,11 +667,14 @@ impl PlotDescription {
             PlotInput::Line { x, y } => {
                 if target == AlphaTarget::Fill {
                     axis_ok(x)
-                        && self
-                            .payload
-                            .line_band
-                            .as_ref()
-                            .is_some_and(|b| num_ok(b.lower()) && num_ok(b.upper()))
+                        && self.payload.line_band.as_ref().is_some_and(|b| match b {
+                            crate::input::SuppliedIntervals::Single(b) => {
+                                num_ok(b.lower()) && num_ok(b.upper())
+                            }
+                            crate::input::SuppliedIntervals::Levels(bands) => (0..bands
+                                .level_count())
+                                .any(|li| bands.bounds_at(li, row).flatten().is_some()),
+                        })
                 } else {
                     axis_ok(x) && axis_ok(y)
                 }

@@ -43544,6 +43544,129 @@
                         "intervals"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "interval_levels": {
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "required": [
+                                  "category_cf_time"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "instant"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            },
+                            {
+                              "if": {
+                                "required": [
+                                  "category_duration_unit"
+                                ]
+                              },
+                              "then": {
+                                "properties": {
+                                  "category_type": {
+                                    "const": "duration"
+                                  }
+                                },
+                                "required": [
+                                  "category_type"
+                                ]
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "category_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "category_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
+                            "category_type": {
+                              "enum": [
+                                "category",
+                                "numeric",
+                                "date",
+                                "instant",
+                                "duration"
+                              ]
+                            },
+                            "entries": {
+                              "allOf": [
+                                {
+                                  "minItems": 1
+                                }
+                              ],
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "binding": {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  "level": {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  "lower": {
+                                    "$ref": "#/$defs/VectorReference"
+                                  },
+                                  "upper": {
+                                    "$ref": "#/$defs/VectorReference"
+                                  }
+                                },
+                                "required": [
+                                  "level",
+                                  "lower",
+                                  "upper"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "estimate": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "unit": {
+                              "$ref": "#/$defs/String"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "estimate",
+                            "entries"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "interval_levels"
+                      ],
+                      "type": "object"
                     }
                   ]
                 },
@@ -74454,6 +74577,7 @@
                         "coordinates",
                         "labels",
                         "band",
+                        "band_levels",
                         "axes",
                         "panel_text_annotations",
                         "heatmap_null_row_annotations",
@@ -76710,6 +76834,49 @@
           "required": [
             "lower",
             "upper"
+          ],
+          "type": "object"
+        },
+        "band_levels": {
+          "additionalProperties": false,
+          "properties": {
+            "entries": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "binding": {
+                    "$ref": "#/$defs/String"
+                  },
+                  "level": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "lower": {
+                    "$ref": "#/$defs/DataReference"
+                  },
+                  "upper": {
+                    "$ref": "#/$defs/DataReference"
+                  }
+                },
+                "required": [
+                  "level",
+                  "lower",
+                  "upper"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "unit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "entries"
           ],
           "type": "object"
         },

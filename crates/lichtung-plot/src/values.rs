@@ -977,6 +977,11 @@ impl NumericValues {
         &self.source
     }
 
+    pub(crate) fn with_vector_source(mut self, source: VectorSource) -> Self {
+        self.source = source;
+        self
+    }
+
     pub(crate) fn has_nulls(&self) -> bool {
         !matches!(self.validity, Validity::All)
     }

@@ -649,7 +649,21 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::PointInterval {
             estimate,
             category: crate::input::Positions::new(category),
-            bounds,
+            bounds: crate::input::SuppliedIntervals::Single(bounds),
+        })
+    }
+
+    /// Construct a point-interval plot with supplied multi-level interval bands.
+    #[must_use]
+    pub fn point_interval_levels(
+        category: impl Into<AxisValues>,
+        estimate: NumericValues,
+        intervals: crate::data::IntervalBands,
+    ) -> Plot<crate::kind::PointInterval> {
+        Self::new(PlotInput::PointInterval {
+            estimate,
+            category: crate::input::Positions::new(category),
+            bounds: crate::input::SuppliedIntervals::Levels(intervals),
         })
     }
 

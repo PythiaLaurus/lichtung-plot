@@ -21,6 +21,8 @@ mod result;
 #[derive(Debug)]
 pub(crate) struct PreparedEstimate {
     estimates: Vec<Option<EstimateTuple>>,
+    level_intervals: Vec<Vec<crate::plots::point_interval::LevelInterval>>,
+    all_levels: Vec<f64>,
     alphas: Vec<ObservationAlpha>,
     line_alphas: Vec<ObservationAlpha>,
     // Optional index in the registered significance subset; None for numeric text.
@@ -53,15 +55,20 @@ impl PreparedEstimate {
             .get_summaries()
             .get_estimate_interval()
             .backend_style();
-        for ((row, &alpha), &interval) in self
+        for (index, ((row, &alpha), &interval)) in self
             .estimates
             .iter()
             .zip(&self.alphas)
             .zip(&self.line_alphas)
+            .enumerate()
         {
             let Some(row) = row else { continue };
             guide.point(AlphaGlyphRole::Primary, alpha, point.clone(), false)?;
-            if row.lower.zip(row.upper).is_some() {
+            let has_levels = self
+                .level_intervals
+                .get(index)
+                .is_some_and(|levels| !levels.is_empty());
+            if row.lower.zip(row.upper).is_some() || has_levels {
                 guide.line(
                     AlphaGlyphRole::Line,
                     crate::alpha::AlphaUnitKind::Observation,
@@ -84,12 +91,21 @@ impl PreparedEstimate {
             .get_estimate_interval()
             .backend_style();
         let mut width = 0.0_f64;
-        for (row, alpha) in self.estimates.iter().zip(&self.line_alphas) {
-            if row.and_then(|tuple| tuple.lower.zip(tuple.upper)).is_some() {
-                width = width.max(crate::render::geometry::line_ink_width(&line_style(
-                    alpha.value,
-                    style.clone(),
-                ))?);
+        let max_level_factor = if self.all_levels.len() > 1 { 2.2 } else { 1.0 };
+        for (index, (row, alpha)) in self.estimates.iter().zip(&self.line_alphas).enumerate() {
+            let has_levels = self
+                .level_intervals
+                .get(index)
+                .is_some_and(|levels| !levels.is_empty());
+            if row.and_then(|tuple| tuple.lower.zip(tuple.upper)).is_some() || has_levels {
+                let mut s = line_style(alpha.value, style.clone());
+                if has_levels {
+                    #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
+                    {
+                        s.width = (f64::from(s.width) * max_level_factor) as f32;
+                    }
+                }
+                width = width.max(crate::render::geometry::line_ink_width(&s)?);
             }
         }
         Ok(width)
@@ -353,8 +369,25 @@ impl PreparedEstimate {
                 .map_err(crate::layout::fit::PlanError::into_error);
         }
         let mut rows = crate::plots::point_interval::prepare(chart, data)?;
+        let mut all_levels = chart
+            .interval_bands()
+            .map(crate::data::IntervalBands::level_values)
+            .transpose()?
+            .unwrap_or_default();
+        crate::data::source::sort_source_by(&mut all_levels, |a, b| b.total_cmp(a))?;
         let plan = chart.arm_plan()?;
-        let full = estimate_data_range(rows.iter().map(|row| &row.estimate));
+        let row_range = |rows: &[crate::plots::point_interval::PointIntervalRow]| {
+            let mut range = estimate_data_range(rows.iter().map(|row| &row.estimate));
+            for row in rows {
+                for lv in &row.levels {
+                    range = Some(range.map_or((lv.lower, lv.upper), |(lo, hi)| {
+                        (lo.min(lv.lower), hi.max(lv.upper))
+                    }));
+                }
+            }
+            range
+        };
+        let full = row_range(&rows);
         for row in &mut rows {
             if let Some(tuple) = &mut row.estimate {
                 if let Some(bounds) = tuple.lower.zip(tuple.upper) {
@@ -365,7 +398,7 @@ impl PreparedEstimate {
             }
         }
         let range = if plan.drawn_domain {
-            estimate_data_range(rows.iter().map(|row| &row.estimate))
+            row_range(&rows)
         } else {
             full
         };
@@ -382,21 +415,26 @@ impl PreparedEstimate {
         };
         let mut labels = Vec::new();
         let mut estimates = Vec::new();
+        let mut level_intervals = Vec::new();
         let mut alphas = Vec::new();
         let mut line_alphas = Vec::new();
         crate::data::source::reserve_source(&mut labels, rows.len())?;
         crate::data::source::reserve_source(&mut estimates, rows.len())?;
+        crate::data::source::reserve_source(&mut level_intervals, rows.len())?;
         crate::data::source::reserve_source(&mut alphas, rows.len())?;
         crate::data::source::reserve_source(&mut line_alphas, rows.len())?;
         for row in rows {
             labels.push(row.label);
             estimates.push(row.estimate);
+            level_intervals.push(row.levels);
             alphas.push(row.alpha);
             line_alphas.push(row.line_alpha);
         }
         Ok((
             Self {
                 estimates,
+                level_intervals,
+                all_levels,
                 alphas,
                 line_alphas,
                 adjacent: Vec::new(),
@@ -453,6 +491,7 @@ struct EstimateRowPayload {
     row_slot: usize,
     row_id: Option<usize>,
     interval: Option<[Point2D; 2]>,
+    level_intervals: Vec<(f64, [Point2D; 2], LineStyle)>,
     caps: [Option<[Point2D; 2]>; 2],
     point: Option<Point2D>,
     point_style: crate::render::backend::PointStyle,
@@ -476,6 +515,9 @@ impl EstimatePayload {
         for row in &self.rows {
             if let Some(line) = &row.interval {
                 full.line(line, &row.interval_style, None)?;
+            }
+            for (_, line, style) in &row.level_intervals {
+                full.line(line, style, None)?;
             }
             for cap in row.caps.iter().flatten() {
                 full.line(cap, &row.interval_style, None)?;
@@ -509,6 +551,16 @@ impl EstimatePayload {
                         &PrimaryMarkTag::role(ElementRole::ErrorBar)
                             .with_row(row.row_slot, row.row_id),
                         |b| b.draw_line(line, &row.interval_style),
+                    )?;
+                }
+                for (level, line, style) in &row.level_intervals {
+                    let mk = crate::elements::MemberKey::level(crate::data::RawKey::Float(*level))?;
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(ElementRole::ErrorBar)
+                            .with_row(row.row_slot, row.row_id)
+                            .with_member(mk),
+                        |b| b.draw_line(line, style),
                     )?;
                 }
                 for cap in row.caps.iter().flatten() {
@@ -1104,6 +1156,8 @@ fn prepare_model<'a>(
     Ok((
         PreparedEstimate {
             estimates: transformed_estimates,
+            level_intervals: Vec::new(),
+            all_levels: Vec::new(),
             alphas,
             line_alphas,
             adjacent,
@@ -1291,6 +1345,7 @@ fn project(
             row_slot: alpha.slot,
             row_id,
             interval: None,
+            level_intervals: Vec::new(),
             caps: [None, None],
             point: None,
             point_style: alpha.point(point_style.clone()),
@@ -1307,6 +1362,52 @@ fn project(
             text_role: EstimateLabel::Status,
         };
         if let Some(tuple) = estimates[index] {
+            if let Some(levels) = prepared
+                .level_intervals
+                .get(index)
+                .filter(|l| !l.is_empty())
+            {
+                let k = prepared.all_levels.len();
+                for lv in levels {
+                    let visible_lower = lv.lower.max(x_range.0);
+                    let visible_upper = lv.upper.min(x_range.1);
+                    if visible_lower <= visible_upper {
+                        let (left, py) = layout.projection.project(visible_lower, y);
+                        let (right, _) = layout.projection.project(visible_upper, y);
+                        layout.projection.validate_span(
+                            crate::layout::AxisSide::Bottom,
+                            (visible_lower, visible_upper),
+                            (left, right),
+                            visible_lower < visible_upper,
+                            "estimate interval",
+                        )?;
+                        let rank = prepared
+                            .all_levels
+                            .iter()
+                            .position(|p| p.to_bits() == lv.level.to_bits())
+                            .unwrap_or(0);
+                        let factor = if k > 1 {
+                            0.6 + 1.6 * (rank as f64) / ((k - 1) as f64)
+                        } else {
+                            1.0
+                        };
+                        let mut style = row.interval_style.clone();
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            reason = "CSS pixel stroke width"
+                        )]
+                        {
+                            style.width = (f64::from(style.width) * factor) as f32;
+                        }
+                        crate::data::source::reserve_source(&mut row.level_intervals, 1)?;
+                        row.level_intervals.push((
+                            lv.level,
+                            [Point2D::new(left, py), Point2D::new(right, py)],
+                            style,
+                        ));
+                    }
+                }
+            }
             if let Some((lower, upper)) = tuple.lower.zip(tuple.upper) {
                 let (visible_lower, visible_upper) = if point_interval {
                     (lower.max(x_range.0), upper.min(x_range.1))
@@ -1495,6 +1596,9 @@ fn project(
     for row in &payload.rows {
         if let Some(line) = &row.interval {
             geometry.line(line, &row.interval_style, Some(clip))?;
+        }
+        for (_, line, style) in &row.level_intervals {
+            geometry.line(line, style, Some(clip))?;
         }
         for cap in row.caps.iter().flatten() {
             geometry.line(cap, &row.interval_style, Some(clip))?;

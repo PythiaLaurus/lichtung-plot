@@ -128,13 +128,17 @@ impl PlotDescription {
         use PlotInput as P;
         let logical = self.payload.axis_order.pair([0, 1])[side];
         let bounds = match (self.input_ref(), logical) {
-            (P::PointInterval { bounds, .. } | P::Forest { bounds, .. }, 0)
-            | (P::Interaction { bounds, .. }, 1) => Some(bounds),
+            (P::PointInterval { bounds, .. }, 0) => bounds.as_single(),
+            (P::Forest { bounds, .. }, 0) | (P::Interaction { bounds, .. }, 1) => Some(bounds),
             (P::Coefficient { input, .. }, 0) => input.bounds(),
             (P::HorizontalBar { input, .. }, 0) | (P::Bar { input, .. }, 1) => input.bounds(),
             (P::Waterfall { input }, 0) => return [input.base_column(), None],
             (P::Dumbbell { right, .. }, 0) => return [Some(right), None],
-            (_, 1) => self.payload.line_band.as_ref(),
+            (_, 1) => self
+                .payload
+                .line_band
+                .as_ref()
+                .and_then(crate::input::SuppliedIntervals::as_single),
             _ => None,
         };
         [
@@ -144,10 +148,22 @@ impl PlotDescription {
     }
 
     pub(super) fn supplied_positions_have_units(&self, side: usize) -> bool {
-        self.estimate_positions(side)
-            .into_iter()
-            .flatten()
-            .any(|v| v.get_unit().is_some() || v.variable_units().is_some())
+        let logical = self.payload.axis_order.pair([0, 1])[side];
+        let bands_have_unit = match (self.input_ref(), logical) {
+            (PlotInput::PointInterval { bounds, .. }, 0) => {
+                bounds.as_levels().is_some_and(|b| b.get_unit().is_some())
+            }
+            (PlotInput::Line { .. }, 1) => self
+                .line_band_levels()
+                .is_some_and(|b| b.get_unit().is_some()),
+            _ => false,
+        };
+        bands_have_unit
+            || self
+                .estimate_positions(side)
+                .into_iter()
+                .flatten()
+                .any(|v| v.get_unit().is_some() || v.variable_units().is_some())
     }
 
     pub(in crate::builder) fn original_measurement_unit(

@@ -8,14 +8,26 @@ use crate::Error;
 use crate::layout::AuthoredAxisSpec;
 use crate::spec::{CategoryOrder, ValueSort};
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LevelInterval {
+    pub(crate) level: f64,
+    pub(crate) lower: f64,
+    pub(crate) upper: f64,
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct PointIntervalRow {
     pub(crate) label: String,
     pub(crate) estimate: Option<crate::plots::interval_estimate::EstimateTuple>,
+    pub(crate) levels: Vec<LevelInterval>,
     pub(crate) alpha: ObservationAlpha,
     pub(crate) line_alpha: ObservationAlpha,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single validation and row-preparation pass for single-bound and multi-level point_interval"
+)]
 pub(crate) fn prepare(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
@@ -40,12 +52,28 @@ pub(crate) fn prepare(
     let category_col = chart
         .y_col()
         .ok_or_else(|| Error::Data("point_interval: y category column not set".into()))?;
+    let level_bands = chart.interval_bands();
+    if let Some(bands) = level_bands {
+        let expected = chart.row_count();
+        if bands.len() != expected {
+            return Err(Error::Data(
+                format!(
+                    "point_interval: interval_bands observation length {} does not match row count {expected}",
+                    bands.len()
+                )
+                .into(),
+            ));
+        }
+    }
+    let level_values = level_bands
+        .map(crate::data::IntervalBands::level_values)
+        .transpose()?;
     let labels = crate::data::strict_strings(data, category_col, "point_interval")?;
     let estimates = crate::plots::interval_estimate::prepare_estimate_tuples(
         chart,
         data,
         "point_interval",
-        true,
+        level_bands.is_none(),
     )?;
     let length = labels.len();
     if length == 0 || estimates.len() != length {
@@ -61,6 +89,7 @@ pub(crate) fn prepare(
     for (index, (label, estimate)) in labels.into_iter().zip(estimates).enumerate() {
         let label = crate::data::source::normalize_source_string(&label)?;
         let source_row = data.source_row(index);
+        let slot = data.row_index(index);
         if label.is_empty() {
             return Err(Error::Data(
                 format!("point_interval: category label is empty at source row {source_row}")
@@ -73,30 +102,63 @@ pub(crate) fn prepare(
                 "point_interval: duplicate rendered category label {label:?} at source row {source_row}"
             ).into()));
         }
+        let mut row_levels = Vec::new();
         if let Some(tuple) = estimate {
-            let lower = tuple.lower.ok_or_else(|| {
-                Error::Render("point_interval: prepared lower bound is absent".into())
-            })?;
-            let upper = tuple.upper.ok_or_else(|| {
-                Error::Render("point_interval: prepared upper bound is absent".into())
-            })?;
-            if axis.spec.scale.is_nonlinear() {
-                for value in [lower, tuple.estimate, upper] {
-                    axis.spec.scale.forward(value).map_err(|e| {
+            if let (Some(bands), Some(levels)) = (level_bands, level_values.as_ref()) {
+                if axis.spec.scale.is_nonlinear() {
+                    axis.spec.scale.forward(tuple.estimate).map_err(|e| {
                         e.with_prefix(&format!("point_interval: source row {source_row}"))
                     })?;
                 }
-            }
-            if lower > tuple.estimate || tuple.estimate > upper {
-                return Err(Error::Data(format!(
-                    "point_interval: source row {source_row} must satisfy lower <= estimate <= upper; got {lower} <= {} <= {upper}",
-                    tuple.estimate
-                ).into()));
+                for (li, &p) in levels.iter().enumerate() {
+                    if let Some((lower, upper)) = bands.bounds_at(li, slot).flatten() {
+                        if axis.spec.scale.is_nonlinear() {
+                            for value in [lower, upper] {
+                                axis.spec.scale.forward(value).map_err(|e| {
+                                    e.with_prefix(&format!(
+                                        "point_interval: source row {source_row}, level {p}"
+                                    ))
+                                })?;
+                            }
+                        }
+                        crate::data::source::reserve_source(&mut row_levels, 1)?;
+                        row_levels.push(LevelInterval {
+                            level: p,
+                            lower,
+                            upper,
+                        });
+                    }
+                }
+                // Wider level first (underneath), narrower level on top.
+                crate::data::source::sort_source_by(&mut row_levels, |a, b| {
+                    b.level.total_cmp(&a.level)
+                })?;
+            } else {
+                let lower = tuple.lower.ok_or_else(|| {
+                    Error::Render("point_interval: prepared lower bound is absent".into())
+                })?;
+                let upper = tuple.upper.ok_or_else(|| {
+                    Error::Render("point_interval: prepared upper bound is absent".into())
+                })?;
+                if axis.spec.scale.is_nonlinear() {
+                    for value in [lower, tuple.estimate, upper] {
+                        axis.spec.scale.forward(value).map_err(|e| {
+                            e.with_prefix(&format!("point_interval: source row {source_row}"))
+                        })?;
+                    }
+                }
+                if lower > tuple.estimate || tuple.estimate > upper {
+                    return Err(Error::Data(format!(
+                        "point_interval: source row {source_row} must satisfy lower <= estimate <= upper; got {lower} <= {} <= {upper}",
+                        tuple.estimate
+                    ).into()));
+                }
             }
         }
         rows.push(PointIntervalRow {
             label,
             estimate,
+            levels: row_levels,
             alpha: ObservationAlpha::resolve(data, &alpha, index)?,
             line_alpha: ObservationAlpha::resolve(data, &line_alpha, index)?,
         });

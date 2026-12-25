@@ -954,22 +954,45 @@ fn extract_raw_bounds(
     }
     if let Some(band) = source.payload.line_band.as_ref() {
         let selected = panel.scope.rows.selected().map(|(slots, _)| slots);
-        let push_row = |acc: &mut Option<(f64, f64)>, row: usize| {
-            if let Some(lo) = band.lower().get(row).flatten() {
-                include_bound(acc, lo);
+        match band {
+            crate::input::SuppliedIntervals::Single(band) => {
+                let push_row = |acc: &mut Option<(f64, f64)>, row: usize| {
+                    if let Some(lo) = band.lower().get(row).flatten() {
+                        include_bound(acc, lo);
+                    }
+                    if let Some(hi) = band.upper().get(row).flatten() {
+                        include_bound(acc, hi);
+                    }
+                };
+                if let Some(slots) = selected {
+                    for &row in slots {
+                        push_row(&mut out[1], row);
+                    }
+                } else {
+                    let len = band.lower().len().min(band.upper().len());
+                    for row in 0..len {
+                        push_row(&mut out[1], row);
+                    }
+                }
             }
-            if let Some(hi) = band.upper().get(row).flatten() {
-                include_bound(acc, hi);
-            }
-        };
-        if let Some(slots) = selected {
-            for &row in slots {
-                push_row(&mut out[1], row);
-            }
-        } else {
-            let len = band.lower().len().min(band.upper().len());
-            for row in 0..len {
-                push_row(&mut out[1], row);
+            crate::input::SuppliedIntervals::Levels(bands) => {
+                let push_row = |acc: &mut Option<(f64, f64)>, row: usize| {
+                    for li in 0..bands.level_count() {
+                        if let Some((lo, hi)) = bands.bounds_at(li, row).flatten() {
+                            include_bound(acc, lo);
+                            include_bound(acc, hi);
+                        }
+                    }
+                };
+                if let Some(slots) = selected {
+                    for &row in slots {
+                        push_row(&mut out[1], row);
+                    }
+                } else {
+                    for row in 0..bands.len() {
+                        push_row(&mut out[1], row);
+                    }
+                }
             }
         }
     }

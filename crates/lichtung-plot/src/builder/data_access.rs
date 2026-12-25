@@ -1105,6 +1105,28 @@ impl<'a> RoleInventory<'a> {
         self.numeric(Role::Upper, bounds.upper());
     }
 
+    fn supplied_intervals(&mut self, intervals: &crate::input::SuppliedIntervals) {
+        match intervals {
+            crate::input::SuppliedIntervals::Single(bounds) => self.bounds(bounds),
+            crate::input::SuppliedIntervals::Levels(bands) => self.interval_bands(bands),
+        }
+    }
+
+    fn interval_bands(&mut self, bands: &data::IntervalBands) {
+        let shape = vec![bands.level_count(), bands.len()];
+        let length = bands.len();
+        let levels_comp = DataComponentInfo::numeric(vec!["levels".into()], bands.levels());
+        let payload = DataPayload::IntervalBands(bands.clone());
+        let bands_comp =
+            DataComponentInfo::captured("intervals", &payload).expect("native interval bands");
+        let domain = self.domain(
+            DomainSlot::Observations,
+            length,
+            vec![bands_comp, levels_comp],
+        );
+        self.push(Role::Intervals, payload, Some(shape), None, vec![domain]);
+    }
+
     fn array(&mut self, role: Role, values: crate::data::ArrayValues) {
         let shape = values.shape();
         let length = values.len();
@@ -1326,7 +1348,7 @@ impl<'a> RoleInventory<'a> {
             } => {
                 self.axis(Role::Category, category.values());
                 self.numeric(Role::Estimate, estimate);
-                self.bounds(bounds);
+                self.supplied_intervals(bounds);
             }
             PlotInput::Interaction {
                 condition,
@@ -1586,7 +1608,7 @@ impl<'a> RoleInventory<'a> {
             }
         }
         if let Some(bounds) = &plot.payload.line_band {
-            self.bounds(bounds);
+            self.supplied_intervals(bounds);
         }
         if let Some(binding) = &plot.payload.estimate_status {
             self.simple(

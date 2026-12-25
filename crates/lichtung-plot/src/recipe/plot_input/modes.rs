@@ -254,6 +254,25 @@ const POINT_INTERVAL: &[Field] = &[
     numeric("lower", true),
     numeric("upper", true),
 ];
+const POINT_INTERVAL_LEVEL_ENTRY: &[Field] = &[
+    grammar::mandatory::<f64>("level"),
+    numeric("lower", true),
+    numeric("upper", true),
+];
+const POINT_INTERVAL_LEVELS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("estimate", true),
+    grammar::optional::<String>("unit"),
+    grammar::custom("entries", true, |ctx| {
+        grammar::with(
+            grammar::array(grammar::group(ctx, POINT_INTERVAL_LEVEL_ENTRY)),
+            json!({"minItems": 1}),
+        )
+    }),
+];
 const COEFFICIENT_ESTIMATES: &[Field] = &[category("term", true), numeric("estimate", true)];
 const COEFFICIENT_INTERVALS: &[Field] = &[
     category("term", true),
@@ -733,7 +752,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         ],
         K::LinePath => vec![group("xy", LINE_PATH)],
         K::Stem => vec![group("records", STEM_RECORDS)],
-        K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
+        K::PointInterval => vec![
+            group("intervals", POINT_INTERVAL),
+            group("interval_levels", POINT_INTERVAL_LEVELS),
+        ],
         K::Coefficient => vec![
             group("estimates", COEFFICIENT_ESTIMATES),
             group("intervals", COEFFICIENT_INTERVALS),

@@ -1021,7 +1021,14 @@ impl PlotDescription {
                     }
                     if logical == 1 {
                         if let Some(band) = &mut payload.line_band {
-                            convert_bounds(band, source, target, relation, rows)?;
+                            match band {
+                                crate::input::SuppliedIntervals::Single(bounds) => {
+                                    convert_bounds(bounds, source, target, relation, rows)?;
+                                }
+                                crate::input::SuppliedIntervals::Levels(bands) => {
+                                    bands.convert_positions(source, target, relation)?;
+                                }
+                            }
                         }
                     }
                     if let PlotInput::Coefficient { .. } = input {
@@ -1403,8 +1410,18 @@ impl PlotInput {
             }
             Self::PointInterval {
                 estimate, bounds, ..
+            } => {
+                convert(estimate, source, target, relation)?;
+                match bounds {
+                    crate::input::SuppliedIntervals::Single(bounds) => {
+                        convert_bounds(bounds, source, target, relation, rows)?;
+                    }
+                    crate::input::SuppliedIntervals::Levels(bands) => {
+                        bands.convert_positions(source, target, relation)?;
+                    }
+                }
             }
-            | Self::Interaction {
+            Self::Interaction {
                 estimate, bounds, ..
             } => {
                 convert(estimate, source, target, relation)?;

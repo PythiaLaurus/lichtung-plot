@@ -165,7 +165,9 @@ pub(crate) fn active_primary_children_in(
         PlotKind::PointInterval => {
             out.push((R::Point, None, 0));
             out.push((R::ErrorBar, None, 0));
-            out.push((R::ErrorCap, None, 0));
+            if desc.interval_bands().is_none() {
+                out.push((R::ErrorCap, None, 0));
+            }
             if p.zero_line {
                 out.push((R::ReferenceLine, None, 0));
             }
@@ -865,10 +867,11 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
             vec![M::Aggregate, M::Index]
         }
         (PlotKind::Waterfall, R::Bar | R::Connector) => vec![M::Stage],
-        (
-            PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest,
-            R::ErrorBar | R::ErrorCap,
-        ) => {
+        (PlotKind::PointInterval, R::ErrorBar) => {
+            vec![M::Level, M::Interval, M::Index]
+        }
+        (PlotKind::PointInterval, R::ErrorCap)
+        | (PlotKind::Coefficient | PlotKind::Forest, R::ErrorBar | R::ErrorCap) => {
             vec![M::Interval, M::Index]
         }
         (
@@ -881,8 +884,8 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         ) => {
             vec![M::Path, M::Segment]
         }
-        (PlotKind::Line | PlotKind::LinePath | PlotKind::Regression, R::Band) => vec![M::Interval],
-        (PlotKind::SummaryLine, R::Band) => vec![M::Level, M::Interval],
+        (PlotKind::Line | PlotKind::SummaryLine, R::Band) => vec![M::Level, M::Interval],
+        (PlotKind::LinePath | PlotKind::Regression, R::Band) => vec![M::Interval],
         (PlotKind::Heatmap, R::MissingRow) => vec![M::Level, M::Index],
         (PlotKind::Interaction, R::Line) => vec![M::Path, M::Segment],
         (PlotKind::Waterfall, R::DataLabel) | (_, R::ReferenceLine | R::ReferenceBand) => {
@@ -1209,6 +1212,27 @@ pub(crate) fn validate_member_key_payload(
                     return Err(unknown_key_error("select an actual interval level"));
                 }
                 if !group_keys.is_empty() && mk.group_key().is_none() {
+                    return Err(unknown_key_error(
+                        "qualify the interval level with the actual group key",
+                    ));
+                }
+            } else if let Some(src) =
+                src_desc.filter(|s| matches!(s.kind(), PlotKind::Line | PlotKind::PointInterval))
+            {
+                let Some(bands) = src.interval_bands() else {
+                    return Err(unknown_key_error(
+                        "level member selection requires multi-level IntervalBands",
+                    ));
+                };
+                let valid = bands.level_values().unwrap_or_default();
+                if !matches!(lv, RawKey::Float(p) if valid.iter().any(|v| v.to_bits() == p.to_bits()))
+                {
+                    return Err(unknown_key_error("select an actual interval level"));
+                }
+                if src.kind() == PlotKind::Line
+                    && !group_keys.is_empty()
+                    && mk.group_key().is_none()
+                {
                     return Err(unknown_key_error(
                         "qualify the interval level with the actual group key",
                     ));
@@ -4333,6 +4357,7 @@ fn scope_primary_child_data(
                 r,
                 R::X | R::Lower
                     | R::Upper
+                    | R::Intervals
                     | R::Hue
                     | R::Series
                     | R::Group
@@ -4396,6 +4421,7 @@ fn scope_primary_child_data(
                 r,
                 R::Lower
                     | R::Upper
+                    | R::Intervals
                     | R::Category
                     | R::Term
                     | R::Hue
@@ -4513,9 +4539,9 @@ fn build_closed_primary_child(
             Ok((el, l))
         }
         (PlotInput::Line { x, .. }, ElementRole::Band) => {
-            let Some(band) = p.line_band.as_ref() else {
+            let Some(crate::input::SuppliedIntervals::Single(band)) = p.line_band.as_ref() else {
                 return Err(
-                    "Line::Band has no attached lower/upper band values to form a closed ribbon declaration"
+                    "Line::Band requires single lower/upper band values to form a closed ribbon declaration"
                         .to_owned(),
                 );
             };
@@ -4657,12 +4683,31 @@ fn build_closed_primary_child(
                 estimate,
                 category,
                 bounds,
-            }
-            ,
+            },
             ElementRole::Point | ElementRole::ErrorBar,
         ) => {
             let category = category.axis(p.native_scale).map_err(|e| e.to_string())?;
-            Ok(extract_interval_layer(observation_layer(), role, category, estimate, bounds, p.hue.clone()))
+            match bounds {
+                crate::input::SuppliedIntervals::Single(bounds) => Ok(extract_interval_layer(
+                    observation_layer(),
+                    role,
+                    category,
+                    estimate,
+                    bounds,
+                    p.hue.clone(),
+                )),
+                crate::input::SuppliedIntervals::Levels(_) => {
+                    if role == ElementRole::Point {
+                        let mut l = observation_layer();
+                        l.x = Some(estimate.clone().into());
+                        l.y = Some(category);
+                        l.hue.clone_from(&p.hue);
+                        Ok((Element::point(), l))
+                    } else {
+                        Err("PointInterval::ErrorBar with multi-level IntervalBands cannot be flattened into a single segment declaration".to_owned())
+                    }
+                }
+            }
         }
         (PlotInput::Forest {estimate,term,bounds,..},ElementRole::Point | ElementRole::ErrorBar) => {
             Ok(extract_interval_layer(observation_layer(), role, term.clone().into(), estimate, bounds, p.hue.clone()))

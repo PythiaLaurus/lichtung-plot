@@ -6,6 +6,7 @@ pub use crate::values::SourceRows;
 pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};
 #[doc(hidden)]
 pub use arrow_measurement::ArrowMeasurement;
+pub use interval_bands::IntervalBands;
 #[doc(hidden)]
 /// The actual native collection capture, for source-free adapter restoration.
 #[doc(hidden)]
@@ -79,6 +80,7 @@ mod facet_grid;
 pub(crate) mod group_key;
 mod identity;
 mod integer;
+mod interval_bands;
 mod key;
 mod labels;
 pub use labels::{IntoLabelValues, LabelValues, TextValues};

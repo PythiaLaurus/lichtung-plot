@@ -64,41 +64,95 @@ impl Address {
 
     pub(super) fn group_bindings<'a>(&self, mut item: &'a Item) -> Result<Vec<&'a str>> {
         let mut names = Vec::new();
+        let mut val: Option<&'a Value> = None;
         for (index, part) in self.0.iter().enumerate() {
             if matches!(part, Part::Field(_)) {
-                let fields = item
-                    .as_table_like()
-                    .ok_or_else(|| invalid("invalid role group"))?;
+                let fields: &dyn toml_edit::TableLike = match val {
+                    Some(Value::InlineTable(t)) => t,
+                    Some(_) => return Err(invalid("invalid role group")),
+                    None => item
+                        .as_table_like()
+                        .ok_or_else(|| invalid("invalid role group"))?,
+                };
                 if let Some(name) = fields.get("binding").and_then(Item::as_str) {
                     names.push(name);
                 }
             }
             if index + 1 < self.0.len() {
-                item = part
-                    .get(item)
-                    .ok_or_else(|| invalid("invalid role address"))?;
+                if let Some(current) = val {
+                    val = Some(
+                        part.get_value(current)
+                            .ok_or_else(|| invalid("invalid role address"))?,
+                    );
+                } else if let Some(next) = part.get(item) {
+                    item = next;
+                } else if let Some(current) = item.as_value() {
+                    val = Some(
+                        part.get_value(current)
+                            .ok_or_else(|| invalid("invalid role address"))?,
+                    );
+                } else {
+                    return Err(invalid("invalid role address"));
+                }
             }
         }
         Ok(names)
     }
 
-    pub(super) fn set_reference(&self, mut item: &mut Item, value: Value) -> Result<()> {
+    pub(super) fn set_reference(&self, item: &mut Item, value: Value) -> Result<()> {
+        enum Cursor<'a> {
+            Item(&'a mut Item),
+            Value(&'a mut Value),
+        }
+        let mut cursor = Cursor::Item(item);
         for (index, part) in self.0.iter().enumerate() {
             if let Part::Field(name) = part {
-                let fields = item
-                    .as_table_like_mut()
-                    .ok_or_else(|| invalid("invalid role group"))?;
-                if fields.get("binding").is_some_and(Item::is_str) {
-                    fields.remove("binding");
-                }
-                if index + 1 == self.0.len() {
-                    fields.insert(name, Item::Value(value));
-                    return Ok(());
+                match &mut cursor {
+                    Cursor::Item(current) => {
+                        let fields = current
+                            .as_table_like_mut()
+                            .ok_or_else(|| invalid("invalid role group"))?;
+                        if fields.get("binding").is_some_and(Item::is_str) {
+                            fields.remove("binding");
+                        }
+                        if index + 1 == self.0.len() {
+                            fields.insert(name, Item::Value(value));
+                            return Ok(());
+                        }
+                    }
+                    Cursor::Value(current) => {
+                        let fields = current
+                            .as_inline_table_mut()
+                            .ok_or_else(|| invalid("invalid role group"))?;
+                        if fields.get("binding").is_some_and(Value::is_str) {
+                            fields.remove("binding");
+                        }
+                        if index + 1 == self.0.len() {
+                            fields.insert(name, value);
+                            return Ok(());
+                        }
+                    }
                 }
             }
-            item = part
-                .get_mut(item)
-                .ok_or_else(|| invalid("invalid role address"))?;
+            cursor = match cursor {
+                Cursor::Item(current) if matches!(part, Part::Index(_)) && current.is_array() => {
+                    let v = current
+                        .as_value_mut()
+                        .ok_or_else(|| invalid("invalid role address"))?;
+                    Cursor::Value(
+                        part.get_value_mut(v)
+                            .ok_or_else(|| invalid("invalid role address"))?,
+                    )
+                }
+                Cursor::Item(current) => Cursor::Item(
+                    part.get_mut(current)
+                        .ok_or_else(|| invalid("invalid role address"))?,
+                ),
+                Cursor::Value(current) => Cursor::Value(
+                    part.get_value_mut(current)
+                        .ok_or_else(|| invalid("invalid role address"))?,
+                ),
+            };
         }
         Err(invalid("role path does not select a data field"))
     }
@@ -129,6 +183,20 @@ impl Part {
         match self {
             Self::Field(name) => item.as_table_like_mut()?.get_mut(name),
             Self::Index(index) => item.get_mut(*index),
+        }
+    }
+
+    fn get_value<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        match self {
+            Self::Field(name) => value.as_inline_table()?.get(name.as_str()),
+            Self::Index(index) => value.as_array()?.get(*index),
+        }
+    }
+
+    fn get_value_mut<'a>(&self, value: &'a mut Value) -> Option<&'a mut Value> {
+        match self {
+            Self::Field(name) => value.as_inline_table_mut()?.get_mut(name.as_str()),
+            Self::Index(index) => value.as_array_mut()?.get_mut(*index),
         }
     }
 }

@@ -682,6 +682,19 @@ impl DataComponentInfo {
                 relation: None,
                 unit: None,
             },
+            DataPayload::IntervalBands(bands) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::IntervalBands,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: Arc::from([bands.level_count(), bands.len()]),
+                nullable: true,
+                has_nulls: bands.has_nulls(),
+                relation: None,
+                unit: bands.get_unit().cloned().map(Arc::new),
+            },
             _ => return Err(Error::Render("unsupported scientific field payload".into())),
         };
         component.value_type = value.value_type();

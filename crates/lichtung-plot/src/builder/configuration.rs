@@ -3591,10 +3591,36 @@ impl Plot<crate::kind::Line> {
     /// Add a drawable band to the line series.
     #[must_use]
     pub fn band(mut self, bounds: Bounds) -> Self {
-        self.description.payload_mut().line_band = Some(bounds);
+        self.description.payload_mut().line_band =
+            Some(crate::input::SuppliedIntervals::Single(bounds));
         self.description.renew_role(DataRole::Lower);
         self.description.renew_role(DataRole::Upper);
         self
+    }
+
+    /// Attach supplied multi-level interval bands to the line series.
+    ///
+    /// Rejects conflicting with an existing single [`Bounds`] band on the same line.
+    pub fn band_levels(mut self, bands: crate::data::IntervalBands) -> crate::Result<Self> {
+        if matches!(
+            self.description.payload.line_band,
+            Some(crate::input::SuppliedIntervals::Single(_))
+        ) {
+            return Err(crate::Error::Data(
+                "line: band_levels conflicts with an existing single band; use either band() or band_levels()"
+                    .into(),
+            ));
+        }
+        self.description.payload_mut().line_band =
+            Some(crate::input::SuppliedIntervals::Levels(bands));
+        self.description.renew_role(DataRole::Intervals);
+        Ok(self)
+    }
+
+    /// Borrow the supplied multi-level interval bands, if attached.
+    #[must_use]
+    pub fn get_band_levels(&self) -> Option<&crate::data::IntervalBands> {
+        self.description.line_band_levels()
     }
 }
 

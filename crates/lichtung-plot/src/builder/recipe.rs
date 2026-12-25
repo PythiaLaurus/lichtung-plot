@@ -783,6 +783,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     ),
     grammar::custom("labels", false, labels_schema),
     grammar::custom("band", false, |ctx| grammar::group(ctx, BAND_FIELDS)),
+    grammar::custom("band_levels", false, band_levels_schema),
     grammar::custom("axes", false, axes_schema),
     grammar::optional::<crate::text::roles::TextRoles>("text_layouts"),
     grammar::optional::<Vec<crate::spec::PlotTextAnnotation>>("panel_text_annotations"),
@@ -1397,6 +1398,52 @@ impl Blueprint {
         } else {
             None
         };
+        let band_levels = if let Some(bl) = fields.get("band_levels") {
+            if band.is_some() {
+                return Err(Error::Data(
+                    format!("{path}: cannot specify both band and band_levels on the same plot")
+                        .into(),
+                ));
+            }
+            let table = bl.as_table_like().ok_or_else(|| {
+                Error::Data(format!("{path}.band_levels: expected a table").into())
+            })?;
+            for (k, _) in table.iter() {
+                if !matches!(k, "unit" | "entries") {
+                    return Err(Error::Data(
+                        format!("{path}.band_levels: unknown field {k:?}").into(),
+                    ));
+                }
+            }
+            let unit: Option<String> = field(table, "unit", Some(None))?;
+            let entries_item = table.get("entries").ok_or_else(|| {
+                Error::Data(format!("{path}.band_levels.entries: required array").into())
+            })?;
+            let mut entries = Vec::new();
+            for (i, entry) in crate::recipe::codec::array_items(entries_item)?.enumerate() {
+                let ep = format!("{path}.band_levels.entries[{i}]");
+                let mut group = Group::new(
+                    entry,
+                    &grammar::names(BAND_LEVEL_ENTRY_FIELDS),
+                    &ep,
+                    &domain,
+                    fallback,
+                    requirements,
+                )?;
+                let level: f64 = field(group.fields, "level", None)?;
+                let lower = group.required("lower", BindingValueType::Numeric)?;
+                let upper = group.required("upper", BindingValueType::Numeric)?;
+                entries.push((level, lower, upper));
+            }
+            if entries.is_empty() {
+                return Err(Error::Data(
+                    format!("{path}.band_levels.entries: must contain at least one level").into(),
+                ));
+            }
+            Some((unit, entries))
+        } else {
+            None
+        };
         let text_layouts = field(
             fields,
             "text_layouts",
@@ -1611,14 +1658,35 @@ impl Blueprint {
                 }
                 payload.secondary_axes = secondary_axes;
                 payload.coordinates = coordinates;
-                payload.line_band = band
-                    .map(|(lower, upper)| {
-                        Ok::<_, crate::Error>(crate::spec::Bounds::new(
-                            lower.numeric(resolver)?,
-                            upper.numeric(resolver)?,
+                payload.line_band = if let Some((unit, entries)) = band_levels {
+                    let mut levels = Vec::with_capacity(entries.len());
+                    let mut lowers = Vec::with_capacity(entries.len());
+                    let mut uppers = Vec::with_capacity(entries.len());
+                    for (lv, lo, hi) in entries {
+                        levels.push(lv);
+                        lowers.push(lo.numeric(resolver)?);
+                        uppers.push(hi.numeric(resolver)?);
+                    }
+                    let mut bands = crate::data::IntervalBands::from_level_columns(
+                        crate::NumericValues::new("levels", levels),
+                        &lowers,
+                        &uppers,
+                    )?;
+                    if let Some(expr) = unit {
+                        bands = bands.unit(expr)?;
+                    }
+                    Some(crate::input::SuppliedIntervals::Levels(bands))
+                } else {
+                    band.map(|(lower, upper)| {
+                        Ok::<_, crate::Error>(crate::input::SuppliedIntervals::Single(
+                            crate::spec::Bounds::new(
+                                lower.numeric(resolver)?,
+                                upper.numeric(resolver)?,
+                            ),
                         ))
                     })
-                    .transpose()?;
+                    .transpose()?
+                };
                 for (side, key) in ["x", "y"].into_iter().enumerate() {
                     if description.payload.axes[side].units.is_some() {
                         description.reduction_unit(side)?;
@@ -1748,6 +1816,28 @@ impl Blueprint {
 
 const BAND_FIELDS: &[grammar::Field] =
     &[grammar::role("lower", true), grammar::role("upper", true)];
+
+const BAND_LEVEL_ENTRY_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<f64>("level"),
+    grammar::role("lower", true),
+    grammar::role("upper", true),
+];
+
+fn band_levels_schema(ctx: &mut Schema) -> serde_json::Value {
+    let entry = grammar::group(ctx, BAND_LEVEL_ENTRY_FIELDS);
+    let mut props = serde_json::Map::new();
+    props.insert("unit".to_owned(), serde_json::json!({ "type": "string" }));
+    props.insert(
+        "entries".to_owned(),
+        grammar::with(grammar::array(entry), serde_json::json!({ "minItems": 1 })),
+    );
+    serde_json::json!({
+        "type": "object",
+        "properties": props,
+        "required": ["entries"],
+        "additionalProperties": false
+    })
+}
 
 const LABEL_KEY_ALIAS: &[grammar::Field] = &[
     grammar::mandatory::<crate::data::RawKey>("key"),
@@ -2592,17 +2682,46 @@ impl PlotDescription {
                 fields.insert("annotation_values", encoded);
             }
         }
-        if let Some(bounds) = &payload.line_band {
-            let mut band = InlineTable::new();
-            band.insert(
-                "lower",
-                context.numeric(bounds.lower(), "lower", &format!("{path}.band.lower"))?,
-            );
-            band.insert(
-                "upper",
-                context.numeric(bounds.upper(), "upper", &format!("{path}.band.upper"))?,
-            );
-            fields.insert("band", band.into());
+        if let Some(line_band) = &payload.line_band {
+            match line_band {
+                crate::input::SuppliedIntervals::Single(bounds) => {
+                    let mut band = InlineTable::new();
+                    band.insert(
+                        "lower",
+                        context.numeric(bounds.lower(), "lower", &format!("{path}.band.lower"))?,
+                    );
+                    band.insert(
+                        "upper",
+                        context.numeric(bounds.upper(), "upper", &format!("{path}.band.upper"))?,
+                    );
+                    fields.insert("band", band.into());
+                }
+                crate::input::SuppliedIntervals::Levels(bands) => {
+                    let mut bl = InlineTable::new();
+                    if let Some(unit) = bands.get_unit() {
+                        bl.insert("unit", unit.expression().into());
+                    }
+                    let mut entries = toml_edit::Array::new();
+                    for (i, (level, lo, hi)) in
+                        bands.level_numeric_columns()?.into_iter().enumerate()
+                    {
+                        let ep = format!("{path}.band_levels.entries[{i}]");
+                        let mut row = InlineTable::new();
+                        row.insert("level", level.into());
+                        row.insert(
+                            "lower",
+                            context.numeric(&lo, "lower", &format!("{ep}.lower"))?,
+                        );
+                        row.insert(
+                            "upper",
+                            context.numeric(&hi, "upper", &format!("{ep}.upper"))?,
+                        );
+                        entries.push(row);
+                    }
+                    bl.insert("entries", entries.into());
+                    fields.insert("band_levels", bl.into());
+                }
+            }
         }
         authored(
             &mut fields,
