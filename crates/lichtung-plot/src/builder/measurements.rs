@@ -190,6 +190,12 @@ impl PlotInput {
                 axes[crate::plots::rugplot::value_axis_index(*side)] = values.as_numeric();
                 axes
             }
+            P::Strip {
+                value, orientation, ..
+            } => match orientation {
+                crate::coordinates::Orientation::Vertical => [None, Some(value)],
+                crate::coordinates::Orientation::Horizontal => [Some(value), None],
+            },
             P::SummaryLine { x, value, .. } => [x.as_numeric(), Some(value)],
             P::Regression { x, y } | P::Marginal { x, y } => [Some(x), Some(y)],
             P::Histogram { input } => [Some(input.measurement()), None],

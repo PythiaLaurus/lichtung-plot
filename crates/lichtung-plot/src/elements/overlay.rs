@@ -894,6 +894,14 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
                 }
             }
         }
+        PlotInput::Strip { orientation, .. } => {
+            let cat = AxisDomainKind::Categorical { reversed: false };
+            if *orientation == crate::coordinates::Orientation::Vertical {
+                [cat, AxisDomainKind::Numeric]
+            } else {
+                [AxisDomainKind::Numeric, cat]
+            }
+        }
         PlotInput::SummaryLine { x, .. } => {
             [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric]
         }

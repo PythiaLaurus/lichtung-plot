@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Stackplot, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -177,7 +177,9 @@ pub(crate) fn measure_selected_interior(
             layout
         };
     match plot.kind() {
-        PlotKind::Scatter => crate::plots::scatter::measure_marks(plot, context, request, layout),
+        PlotKind::Scatter | PlotKind::Strip => {
+            crate::plots::scatter::measure_marks(plot, context, request, layout)
+        }
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
             crate::plots::line::measure_marks(plot, context, request, layout)
         }
@@ -339,9 +341,9 @@ impl PlotDescription {
         let mut minimum = self.intrinsic_axes_minimum(registered, intrinsic, operation, theme)?;
         let mark = match self.kind() {
             PlotKind::Table => return Err(Error::Data("Table has no scientific marks".into())),
-            PlotKind::Scatter => Some(crate::plots::scatter::intrinsic_body_minimum(
-                self, registered, theme,
-            )?),
+            PlotKind::Scatter | PlotKind::Strip => Some(
+                crate::plots::scatter::intrinsic_body_minimum(self, registered, theme)?,
+            ),
             PlotKind::Stackplot => None,
             PlotKind::Qq => Some(crate::plots::qq::intrinsic_body_minimum(
                 self, registered, theme,

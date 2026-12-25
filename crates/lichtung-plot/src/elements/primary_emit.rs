@@ -242,6 +242,7 @@ fn resolve_exact_tag_data_position(
         && !matches!(
             source.kind(),
             crate::plots::PlotKind::Scatter
+                | crate::plots::PlotKind::Strip
                 | crate::plots::PlotKind::Line
                 | crate::plots::PlotKind::Step
                 | crate::plots::PlotKind::Trajectory
@@ -829,10 +830,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
         source: &'a PlotDescription,
         ctx: &'a PrimaryRenderContext,
     ) -> Self {
-        let scatter_builtin_shape_only = source.kind() == crate::plots::PlotKind::Scatter
-            && source
-                .point_shape_override_spec()
-                .is_some_and(|sh| !matches!(sh, PointShape::Path(_)));
+        let scatter_builtin_shape_only = matches!(
+            source.kind(),
+            crate::plots::PlotKind::Scatter | crate::plots::PlotKind::Strip
+        ) && source
+            .point_shape_override_spec()
+            .is_some_and(|sh| !matches!(sh, PointShape::Path(_)));
         let has_native_style_overrides = (source.point_shape_override_spec().is_some()
             && !scatter_builtin_shape_only)
             || matches!(source.point_outline_stroke_spec(), StyleOverride::Set(_))
@@ -1183,8 +1186,10 @@ impl<'a> PrimaryOverrideBackend<'a> {
         // `plots/scatter.rs` resolves and applies observation-level visual properties itself
         // during measurement; strip those fields here so declaration-level overrides are not
         // double-applied (e.g. squaring `opacity` or overwriting per-row `point_color`).
-        if self.source.kind == crate::spec::PlotKind::Scatter
-            && tag.role == ElementRole::Point
+        if matches!(
+            self.source.kind,
+            crate::spec::PlotKind::Scatter | crate::spec::PlotKind::Strip
+        ) && tag.role == ElementRole::Point
             && tag.auxiliary_layer.is_none()
         {
             rec.visible = None;
@@ -1534,6 +1539,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
     }
 
     fn attach_observation_sources(&mut self, tag: &mut PrimaryMarkTag) -> Result<()> {
+        use crate::data::DataRole;
+        use crate::input::PlotInput;
+
         let Some(slot) = tag.row_slot else {
             return Ok(());
         };
@@ -1555,26 +1563,33 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 .ok_or_else(|| crate::Error::Render("missing observation owner".into()))?;
             Ok(this.source.primary_layer_data(&owner.declaration()))
         };
-        if matches!(
-            tag.role,
-            ElementRole::RawPoint | ElementRole::Outlier | ElementRole::Whisker | ElementRole::Rug
-        ) && (self.source.input_ref().sample_sets().is_some()
-            || matches!(
-                self.source.input_ref(),
-                crate::input::PlotInput::Boxplot { .. }
-                    | crate::input::PlotInput::Boxenplot { .. }
-                    | crate::input::PlotInput::Rugplot { .. }
-            ))
-        {
-            use crate::data::DataRole;
+        let roles: &[DataRole] = match (tag.role, self.source.input_ref()) {
+            (ElementRole::Point, PlotInput::Strip { .. }) => &[DataRole::Category, DataRole::Value],
+            (ElementRole::Rug, PlotInput::Rugplot { .. }) => &[DataRole::Value],
+            (
+                ElementRole::RawPoint
+                | ElementRole::Outlier
+                | ElementRole::Whisker
+                | ElementRole::Rug,
+                input,
+            ) if input.sample_sets().is_some()
+                || matches!(
+                    input,
+                    PlotInput::Boxplot { .. } | PlotInput::Boxenplot { .. }
+                ) =>
+            {
+                &[DataRole::Value, DataRole::Samples, DataRole::Weights]
+            }
+            _ => &[],
+        };
+        if !roles.is_empty() {
             let sources = if let Some(sources) = &self.sample_sources {
                 sources
             } else {
                 let originals = inputs(self)?;
                 self.sample_sources
                     .insert(crate::input::samples::SampleSources::new(
-                        &originals,
-                        &[DataRole::Value, DataRole::Samples, DataRole::Weights],
+                        &originals, roles,
                     )?)
             };
             tag.source_members = Some(sources.shared([slot])?);

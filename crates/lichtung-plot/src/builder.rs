@@ -897,6 +897,19 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct an individual-observation strip plot from categories and numeric values.
+    #[must_use]
+    pub fn strip(
+        category: impl Into<AxisValues>,
+        value: NumericValues,
+    ) -> Plot<crate::kind::Strip> {
+        Self::new(PlotInput::Strip {
+            category: crate::input::Positions::new(category),
+            value,
+            orientation: crate::coordinates::Orientation::Vertical,
+        })
+    }
+
     /// Construct a precomputed interaction-profile plot.
     #[must_use]
     pub fn interaction(

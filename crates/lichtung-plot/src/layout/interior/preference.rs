@@ -286,8 +286,11 @@ pub(crate) fn mark_preference(
         Ok(x.max(y))
     };
     let (count, primary_ink) = match plot.kind() {
-        PlotKind::Scatter => {
-            let marks = standard!("Scatter", F::Scatter(marks) => marks);
+        PlotKind::Scatter | PlotKind::Strip => {
+            let marks = standard!(
+                "Scatter",
+                (F::Scatter(marks) | F::Strip(marks)) => marks
+            );
             (
                 marks.checked_primary_mark_count()?,
                 point_ink(theme.marks.get_points().get_radii().get_scatter())?,
@@ -467,8 +470,8 @@ pub(crate) fn mark_preference(
     let mark_pitch = em.max(primary_ink);
     let mut density_side = f64::from(ceil_sqrt(count)?) * mark_pitch;
     let mut width = hard.0.max(continuous_width(theme)?).max(density_side);
-    let swarm_extent = if plot.kind() == PlotKind::Scatter {
-        let F::Scatter(marks) = panel(registered, "Scatter")? else {
+    let swarm_extent = if matches!(plot.kind(), PlotKind::Scatter | PlotKind::Strip) {
+        let (F::Scatter(marks) | F::Strip(marks)) = panel(registered, "Scatter")? else {
             return Err(Error::Render(
                 "Scatter mark preference lacks preparation".into(),
             ));

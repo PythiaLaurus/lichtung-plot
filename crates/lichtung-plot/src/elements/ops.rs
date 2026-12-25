@@ -112,7 +112,7 @@ pub(crate) fn active_primary_children_in(
     }
     let mut out = Vec::new();
     match desc.kind {
-        PlotKind::Scatter => {
+        PlotKind::Scatter | PlotKind::Strip => {
             if !desc.is_label_collection() {
                 out.push((R::Point, None, 0));
             }
@@ -1048,6 +1048,7 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
     matches!(
         desc.kind(),
         PlotKind::Scatter
+            | PlotKind::Strip
             | PlotKind::Histogram
             | PlotKind::Density
             | PlotKind::Ecdf
@@ -2780,7 +2781,7 @@ fn primary_child_record(
     }
 
     // Authoritative Scatter point channels and sole-child path effects.
-    if desc.kind == PlotKind::Scatter && role == ElementRole::Point {
+    if matches!(desc.kind, PlotKind::Scatter | PlotKind::Strip) && role == ElementRole::Point {
         rec.point_color.clone_from(&p.point_color);
         match &p.point_size {
             None => {
@@ -4563,8 +4564,8 @@ fn scope_primary_child_data(
     use crate::data::DataRole as R;
     let keep = |r: R| -> bool {
         match (kind, role) {
-            (PlotKind::Scatter, ElementRole::Point) => r != R::Labels,
-            (PlotKind::Scatter, ElementRole::DataLabel) => matches!(
+            (PlotKind::Scatter | PlotKind::Strip, ElementRole::Point) => r != R::Labels,
+            (PlotKind::Scatter | PlotKind::Strip, ElementRole::DataLabel) => matches!(
                 r,
                 R::Labels
                     | R::X
@@ -4706,11 +4707,64 @@ fn build_closed_primary_child(
         layer
     };
     match (p.input.as_ref(), role) {
-        (PlotInput::Scatter { .. }, ElementRole::DataLabel) => Err("labels_at needs its scientific projection; attach the collection directly rather than flattening it into an authored layer".into()),
+        (PlotInput::Scatter { .. } | PlotInput::Strip { .. }, ElementRole::DataLabel) => Err("labels_at needs its scientific projection; attach the collection directly rather than flattening it into an authored layer".into()),
         (PlotInput::Scatter { x, y, .. }, ElementRole::Point) => {
             let mut l = observation_layer();
             l.x = Some(x.clone());
             l.y = Some(y.clone());
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(&p.group);
+            l.point_color.clone_from(&p.point_color);
+            l.point_size = p
+                .point_size
+                .as_ref()
+                .and_then(PointSizeDeclaration::mapped)
+                .map(|(v, s)| (v.clone(), s.clone()));
+            let mut el = Element::point();
+            if let Some(r) = p.point_size.as_ref().and_then(PointSizeDeclaration::fixed) {
+                el.point_radius = Some(r);
+            }
+            if let Some(sh) = &p.point_shape_override {
+                el.point_shape = Some(sh.clone());
+            }
+            if !matches!(p.point_outline_stroke, StyleOverride::Inherited) {
+                el.point_outline = p.point_outline_stroke.clone();
+            } else if !p.point_outline_visible {
+                el.point_outline = StyleOverride::Disabled;
+            }
+            if !p.primary_path_effects.is_empty() {
+                el.path_effects.clone_from(&p.primary_path_effects);
+            }
+            Ok((el, l))
+        }
+        (
+            PlotInput::Strip {
+                category,
+                value,
+                orientation,
+            },
+            ElementRole::Point,
+        ) => {
+            let mut l = observation_layer();
+            let cat = if p.native_scale {
+                category.values().clone()
+            } else {
+                category
+                    .groups(false)
+                    .map_err(|e| e.to_string())?
+                    .clone()
+                    .into()
+            };
+            match orientation {
+                crate::coordinates::Orientation::Vertical => {
+                    l.x = Some(cat);
+                    l.y = Some(value.clone().into());
+                }
+                crate::coordinates::Orientation::Horizontal => {
+                    l.x = Some(value.clone().into());
+                    l.y = Some(cat);
+                }
+            }
             l.hue.clone_from(&p.hue);
             l.group.clone_from(&p.group);
             l.point_color.clone_from(&p.point_color);
@@ -5746,7 +5800,9 @@ pub(crate) fn validate_primary_child_edit(
             ))
         }
         (F::PointColor, V::ColorChannel(ch)) if !matches!(ch, ColorChannel::Fixed(_)) => {
-            if desc.kind != PlotKind::Scatter || role != ElementRole::Point {
+            if !matches!(desc.kind, PlotKind::Scatter | PlotKind::Strip)
+                || role != ElementRole::Point
+            {
                 return Err(Error::Data(
                     format!(
                         "role '{}' on {} does not own a native mapped 'point_color' channel; pass a fixed color",
@@ -5759,7 +5815,9 @@ pub(crate) fn validate_primary_child_edit(
             validate_color_channel_len(edit.field, ch, desc.row_count())
         }
         (F::PointSize, V::SizeMapped(vals, _)) => {
-            if desc.kind != PlotKind::Scatter || role != ElementRole::Point {
+            if !matches!(desc.kind, PlotKind::Scatter | PlotKind::Strip)
+                || role != ElementRole::Point
+            {
                 return Err(Error::Data(
                     format!(
                         "role '{}' on {} does not own a native mapped 'point_size' channel; pass a fixed size",
@@ -5961,7 +6019,10 @@ pub(crate) fn apply_primary_child_edit(
                 return Ok(());
             }
         }
-        (F::PointColor, val) if desc.kind == PlotKind::Scatter && role == ElementRole::Point => {
+        (F::PointColor, val)
+            if matches!(desc.kind, PlotKind::Scatter | PlotKind::Strip)
+                && role == ElementRole::Point =>
+        {
             match val {
                 V::Clear => desc.set_point_color(None),
                 V::ColorChannel(c) => desc.set_point_color(Some(c.clone())),
@@ -6017,7 +6078,10 @@ pub(crate) fn apply_primary_child_edit(
                 }
             }
         }
-        (F::PointSize, val) if desc.kind == PlotKind::Scatter && role == ElementRole::Point => {
+        (F::PointSize, val)
+            if matches!(desc.kind, PlotKind::Scatter | PlotKind::Strip)
+                && role == ElementRole::Point =>
+        {
             match val {
                 V::Clear => desc.set_point_size(None),
                 V::Float(r) => desc.set_point_size(Some(PointSizeDeclaration::Fixed(*r))),
@@ -6058,7 +6122,10 @@ pub(crate) fn apply_primary_child_edit(
             }
             return Ok(());
         }
-        (F::PathEffects, val) if desc.kind == PlotKind::Scatter && role == ElementRole::Point => {
+        (F::PathEffects, val)
+            if matches!(desc.kind, PlotKind::Scatter | PlotKind::Strip)
+                && role == ElementRole::Point =>
+        {
             match val {
                 V::Clear => desc.set_primary_path_effects(Vec::new()),
                 V::PathEffects(list) => desc.set_primary_path_effects(list.clone()),

@@ -135,6 +135,7 @@ from lengths or a similar upstream plotting signature.
 | Stairs | edges, values (or `indexed(values)`) | `n + 1` strictly monotonic numeric or exact temporal edges paired with `n` supplied heights, optional shared `Baseline`, `fill`, `close_chord`, and `Orientation`. |
 | Stem | position, value | Two-dimensional stem/lollipop plot accepting categorical, key, numeric, or temporal positions; `baseline` (`constant` or bound `values`, default true zero), `head` (`circle` or `none`), and `orientation` (`vertical` or `horizontal`) with readback. |
 | Rugplot | value | Standalone one-dimensional marginal rugplot accepting numeric, temporal, categorical, or raw-key observations; `side` (`bottom`, `top`, `left`, `right`), `length` (theme `sampled_rug_height` or `RelativeSpacing` in `[0, 1]`), and `baseline` (`Edge` or finite `Coordinate`) with readback. |
+| Strip | category, value | Individual-observation strip plot accepting categorical, key, numeric, or temporal positions; default `identity` placement with shared `Position` (`jitter`, `dodge`, `jitter_dodge`, `nudge`, `swarm`), `native_scale`, `orientation` (`vertical` or `horizontal`), and shared observation point channels. |
 | Interaction | condition, estimate, group, lower, upper | Constructor-owned group and supplied bounds. |
 | Coefficient | term, estimate | Point-only; with_intervals chooses supplied bounds. |
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |

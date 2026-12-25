@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [33 families](#families), add labels and export it. The same plot can serve
+the [34 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -421,6 +421,18 @@ nonlinear value axes (such as `log10`) require an explicit in-domain baseline.
 `head="none"` draws stem segments only (`ElementRole.STEM`) without emitting
 `ElementRole.STEM_HEAD`; `orientation="horizontal"` swaps the displayed axes.
 Use `.get_baseline()`, `.get_head()`, and `.get_orientation()` for readback.
+
+`strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
+draws individual observations on a categorical or `native_scale` axis with real
+`DataRole.CATEGORY` and `DataRole.VALUE` roles and original row IDs
+(`source_rows`). `position` defaults to identity (`None`) and accepts `Position`
+declarations or `"identity"`, `"jitter"`, `"dodge"`, and `"jitter_dodge"`
+shortcuts, reusing the common position and scatter point projection, color,
+size, label, editing (`ElementRole.POINT`), and picking pipelines.
+`orientation="horizontal"` swaps the displayed category and value axes without
+changing data meaning, with default jitter and dodge displacing along the
+category axis. Use `.get_position()`, `.get_orientation()`, and
+`.get_native_scale()` for readback.
 
 `summary_line(data, x=..., value=...)` summarizes repeated observations per
 actual `(group, hue, x)` cell using the same engine as `Stat.summary`, without

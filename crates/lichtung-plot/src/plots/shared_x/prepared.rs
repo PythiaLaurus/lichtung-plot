@@ -682,6 +682,17 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
             Ok(PreparedFamily::Stem(marks))
         }
+        PlotKind::Strip => {
+            let (marks, ranges, cats, hues) =
+                crate::plots::scatter::PreparedScatter::new_strip(source, data, None)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+            Ok(PreparedFamily::Strip(marks))
+        }
         PlotKind::Rugplot => {
             let (marks, cats, hues) =
                 crate::plots::rugplot::PreparedRugplot::new(source, data, None)?;
@@ -885,6 +896,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Regression
             | PlotKind::Dumbbell
             | PlotKind::Stem
+            | PlotKind::Strip
             | PlotKind::PointInterval
             | PlotKind::Coefficient
             | PlotKind::Forest
@@ -1303,6 +1315,21 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Stem(marks)
+                }
+                PlotKind::Strip => {
+                    let (marks, ranges, cats, hues) =
+                        crate::plots::scatter::PreparedScatter::new_strip(
+                            source,
+                            data,
+                            facet.conditions,
+                        )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
+                    PreparedFamily::Strip(marks)
                 }
                 PlotKind::Rugplot => {
                     let (marks, cats, hues) = crate::plots::rugplot::PreparedRugplot::new(
@@ -1923,13 +1950,16 @@ fn prepare(
             marks!(reference, PreparedFamily::Marginal(marks) => marks, "marginal axes require retained semantics");
             prepared_axes.as_ref().expect("prepared Marginal axes").ranges()
         }
-        PlotKind::Stem | PlotKind::Rugplot => {
+        PlotKind::Stem | PlotKind::Rugplot | PlotKind::Strip => {
             match chart.kind() {
                 PlotKind::Stem => {
                     marks!(family, PreparedFamily::Stem(marks) => marks, "Stem axes require prepared semantics");
                 }
                 PlotKind::Rugplot => {
                     marks!(family, PreparedFamily::Rugplot(marks) => marks, "Rugplot axes require prepared semantics");
+                }
+                PlotKind::Strip => {
+                    marks!(family, PreparedFamily::Strip(marks) => marks, "Strip axes require prepared semantics");
                 }
                 _ => unreachable!(),
             }
@@ -2147,8 +2177,12 @@ fn prepare(
             ))
         }
     };
-    if let Some((_, side)) = chart.native_positions() {
-        let entries = categories[side].take().expect("group positions");
+    // Individual observations already occupy their physical coordinates.
+    // Only grouped marks need to replace discrete slots with native positions.
+    if let Some((side, entries)) = chart
+        .native_positions()
+        .and_then(|(_, side)| categories[side].take().map(|entries| (side, entries)))
+    {
         let source = &mut prepared_axes.as_mut().expect("grouped axes").sources_mut()[side];
         let groups = group_source(entries, Vec::new());
         let positions = super::positions::NativePositions::prepare(
@@ -2219,6 +2253,7 @@ fn prepare(
                 | PlotKind::Stem
                 | PlotKind::Stackplot
                 | PlotKind::Scatter
+                | PlotKind::Strip
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory

@@ -63,14 +63,14 @@ pub(crate) use families::{
     dumbbell, ecdf, forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans,
     interaction, line_path, line_path_columns, marginal, point_interval, point_interval_levels, qq,
     regression, rugplot, sample_sets, scatter_cells, set_weights, stacked_bar,
-    stacked_horizontal_bar, stackplot, stairs, stem, step, summary_line, trajectory, waterfall,
-    BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs,
+    stacked_horizontal_bar, stackplot, stairs, stem, step, strip, summary_line, trajectory,
+    waterfall, BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs,
     BoxenplotSummaryArgs, BoxplotArgs, BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs,
     DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs, HeatmapArgs, HistogramArgs,
     HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs,
     PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, RugplotArgs, StackedBarArgs,
-    StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs, SummaryLineArgs,
-    TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs, StripArgs,
+    SummaryLineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{
     composite_precomputed_kde, histogram, owned_boxenplot_summary, owned_boxplot_summary,

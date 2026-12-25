@@ -187,7 +187,7 @@ pub(crate) fn observed_color_levels(
             .expect("prepared family")
             .as_ref()
         {
-            F::Scatter(marks) => {
+            F::Scatter(marks) | F::Strip(marks) => {
                 for value in marks.hue_levels() {
                     include(value)?;
                 }
@@ -308,9 +308,9 @@ pub(crate) fn guide_sources(
                 operation,
             )
         }
-        PlotKind::Scatter => {
+        PlotKind::Scatter | PlotKind::Strip => {
             let marks = family_marks(family, scope, kind, |family| match family {
-                F::Scatter(marks) => Some(marks),
+                F::Scatter(marks) | F::Strip(marks) => Some(marks),
                 _ => None,
             })?;
             let binding = categorical.expect("prepared color binding");
@@ -640,7 +640,7 @@ fn append_series_key(
         return Ok(());
     }
     let complete_band = match family {
-        F::Scatter(marks) if marks.checked_primary_mark_count()? > 0 => false,
+        F::Scatter(marks) | F::Strip(marks) if marks.checked_primary_mark_count()? > 0 => false,
         F::Line { marks, .. }
             if source.kind() == PlotKind::Line && marks.checked_primary_mark_count()? > 0 =>
         {
@@ -1108,7 +1108,9 @@ pub(crate) fn alpha_sources(
         };
     }
     match chart.kind() {
-        PlotKind::Scatter => standard!(F::Scatter(marks) => marks),
+        PlotKind::Scatter | PlotKind::Strip => {
+            standard!(F::Scatter(marks) | F::Strip(marks) => marks);
+        }
         PlotKind::Qq => standard!(F::Qq(marks) => marks),
         PlotKind::Regression => standard!(F::Regression(marks) => marks),
         PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {

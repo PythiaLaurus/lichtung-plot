@@ -293,6 +293,22 @@ const VIOLIN_FIELDS: &[&str] = &[
     "violin_quantiles",
 ];
 
+const DENSITY_FIELDS: &[&str] = &[
+    "density_support",
+    "density_boundary",
+    "density_support_norm",
+    "density_cumulative",
+    "density_grid_scope",
+    "density_normalization",
+];
+
+const ECDF_FIELDS: &[&str] = &[
+    "ecdf_complementary",
+    "ecdf_tail",
+    "ecdf_stat",
+    "ecdf_normalization",
+];
+
 const HISTOGRAM_FIELDS: &[&str] = &[
     "histogram_bins",
     "histogram_bin_scope",
@@ -326,26 +342,8 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["baseline"],
         ),
         (kind == PlotKind::Histogram, HISTOGRAM_FIELDS),
-        (
-            kind == PlotKind::Ecdf,
-            &[
-                "ecdf_complementary",
-                "ecdf_tail",
-                "ecdf_stat",
-                "ecdf_normalization",
-            ],
-        ),
-        (
-            kind == PlotKind::Density,
-            &[
-                "density_support",
-                "density_boundary",
-                "density_support_norm",
-                "density_cumulative",
-                "density_grid_scope",
-                "density_normalization",
-            ],
-        ),
+        (kind == PlotKind::Ecdf, ECDF_FIELDS),
+        (kind == PlotKind::Density, DENSITY_FIELDS),
         (
             kind == PlotKind::Stackplot,
             &["alignment", "normalization", "stack_baseline"],
@@ -371,12 +369,16 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             ],
         ),
         (
-            kind == PlotKind::Scatter,
+            crate::kind::Capability::ObservationPoints.admits(kind),
             &["labels_at", "point_size_label"],
         ),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
-        (kind == PlotKind::Stem, &["stem_head", "orientation"]),
+        (kind == PlotKind::Stem, &["stem_head"]),
+        (
+            matches!(kind, PlotKind::Stem | PlotKind::Strip),
+            &["orientation"],
+        ),
         (
             kind == PlotKind::Rugplot,
             &["rug_side", "rug_length", "rug_baseline"],

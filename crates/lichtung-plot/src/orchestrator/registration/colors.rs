@@ -106,6 +106,7 @@ impl CategoricalBinding {
                 | PlotKind::LinePath
                 | PlotKind::Stem
                 | PlotKind::Scatter
+                | PlotKind::Strip
                 | PlotKind::Histogram
                 | PlotKind::Density
                 | PlotKind::Ecdf
@@ -450,6 +451,7 @@ fn should_prepare_binding(panel: &PlotRegistrationBuild<'_>, binding: &Categoric
             !matches!(
                 family,
                 PreparedFamily::Scatter(_)
+                    | PreparedFamily::Strip(_)
                     | PreparedFamily::Histogram(_)
                     | PreparedFamily::Density(_)
                     | PreparedFamily::Ecdf(_)
@@ -505,7 +507,7 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
     }
     let mut values = Vec::new();
     match panel.family.as_ref() {
-        Some(PreparedFamily::Scatter(marks)) => {
+        Some(PreparedFamily::Scatter(marks) | PreparedFamily::Strip(marks)) => {
             values.extend(marks.hue_levels().map(str::to_owned));
         }
         Some(PreparedFamily::Histogram(marks)) => {
@@ -702,8 +704,10 @@ fn primary_category_rows<'a>(panel: &'a PlotRegistrationBuild<'_>) -> CategoryRo
 /// Categorical point colors use the same role alpha as hue. Do not train
 /// on row-dependent alpha, data-sized marks, or exact style edits.
 fn automatic_point_alpha(panel: &PlotRegistrationBuild<'_>) -> Option<f64> {
-    if !matches!(panel.family, Some(PreparedFamily::Scatter(_)))
-        || panel.source.point_size_spec().is_some()
+    if !matches!(
+        panel.family,
+        Some(PreparedFamily::Scatter(_) | PreparedFamily::Strip(_))
+    ) || panel.source.point_size_spec().is_some()
         || crate::elements::ops::has_any_primary_overrides(panel.source)
     {
         return None;
@@ -970,7 +974,7 @@ fn desc_hue_usage(
     use crate::alpha::AlphaTarget;
 
     match chart.kind() {
-        PlotKind::Scatter => {
+        PlotKind::Scatter | PlotKind::Strip => {
             if chart.point_size_spec().is_some() {
                 return None;
             }
@@ -1097,7 +1101,9 @@ fn primary_member_conditions(
         Some(ColorChannel::Categorical(_))
     ) && channel == ScaleChannel::PointColor
     {
-        if host_plot.kind() != PlotKind::Scatter || host_plot.point_size_spec().is_some() {
+        if !matches!(host_plot.kind(), PlotKind::Scatter | PlotKind::Strip)
+            || host_plot.point_size_spec().is_some()
+        {
             return None;
         }
         let role = layer_theme
@@ -1311,6 +1317,7 @@ fn hue_usage(panel: &PlotRegistrationBuild<'_>) -> Option<CategoricalUse> {
             marks,
         } => Some(marks.complete_band()),
         PreparedFamily::Scatter(_)
+        | PreparedFamily::Strip(_)
         | PreparedFamily::Bars {
             mode: BarMode::Grouped | BarMode::Stacked,
             ..
@@ -1560,7 +1567,7 @@ pub(crate) fn scatter_auxiliary_shape_allowed(
     chart: &PlotDescription,
     theme: &ResolvedTheme,
 ) -> bool {
-    chart.kind() == PlotKind::Scatter
+    matches!(chart.kind(), PlotKind::Scatter | PlotKind::Strip)
         && chart.point_size_spec().is_none()
         && chart.point_shape_override_spec().is_none()
         && chart.group_col().is_none()

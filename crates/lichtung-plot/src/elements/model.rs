@@ -2220,7 +2220,7 @@ pub(crate) fn primary_role_slots_for_kind(
     use ElementRole as R;
     use ElementSide as S;
     match kind {
-        K::Scatter => &[(R::Point, None, 0), (R::DataLabel, None, 0)],
+        K::Scatter | K::Strip => &[(R::Point, None, 0), (R::DataLabel, None, 0)],
         K::Beeswarm | K::Qq => &[(R::Point, None, 0), (R::ReferenceLine, None, 0)],
         K::Histogram => &[
             (R::Bin, None, 0),

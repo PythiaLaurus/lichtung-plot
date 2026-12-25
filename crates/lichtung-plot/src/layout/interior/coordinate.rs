@@ -390,35 +390,29 @@ pub(crate) fn projection_for_panel(
 }
 
 impl InteriorRoute {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "measures coordinate interior marks across standard and categorical-axis plot families"
-    )]
-    pub(crate) fn measure(
+    fn axis_orientation_valid(
         self,
         plot: &PlotDescription,
-        context: &PlotMeasureContext<'_, '_>,
-        request: &crate::text::TextRequestContext<'_, '_>,
-    ) -> Result<PlotRenderResult, PlanError> {
-        self.validate(plot)?;
-        let inputs = context.registered.axes.coordinate().ok_or_else(|| {
-            Error::Render("native coordinate panel requires root-prepared axes".into())
-        })?;
-        let valid = match self {
-            Self::StandardCoordinate(StandardCoordinate::Stem) => {
-                let value_side = usize::from(
-                    plot.stem_orientation_spec() == crate::coordinates::Orientation::Vertical,
-                );
-                inputs.categories(value_side).is_none()
+        has_categories: [bool; 2],
+        has_groups: [bool; 2],
+        logarithmic: bool,
+    ) -> bool {
+        match self {
+            Self::StandardCoordinate(StandardCoordinate::Stem | StandardCoordinate::Strip) => {
+                let orient = if plot.kind() == crate::spec::PlotKind::Stem {
+                    plot.stem_orientation_spec()
+                } else {
+                    plot.strip_orientation_spec()
+                };
+                !has_categories[usize::from(orient == crate::coordinates::Orientation::Vertical)]
             }
             Self::StandardCoordinate(StandardCoordinate::Rugplot) => {
-                let perp_side = 1 - crate::plots::rugplot::value_axis_index(plot.rug_side_spec());
-                inputs.categories(perp_side).is_none()
+                !has_categories[1 - crate::plots::rugplot::value_axis_index(plot.rug_side_spec())]
             }
             Self::StandardCoordinate(family) => {
-                !inputs.logarithmic()
-                    && inputs.categories(1).is_none()
-                    && (inputs.categories(0).is_none()
+                !logarithmic
+                    && !has_categories[1]
+                    && (!has_categories[0]
                         || matches!(
                             family,
                             StandardCoordinate::Trajectory
@@ -427,8 +421,6 @@ impl InteriorRoute {
                         ))
             }
             Self::OneCategoricalAxis(family) => {
-                // The prepared source owns orientation and midpoint order. New
-                // categorical clusters reuse this boundary without rebuilding it.
                 let category_side = match family {
                     OneCategoricalAxis::Violin
                         if plot.violin_orientation()
@@ -450,13 +442,34 @@ impl InteriorRoute {
                     | OneCategoricalAxis::HorizontalBar
                     | OneCategoricalAxis::StackedHorizontalBar => 1,
                 };
-                inputs.groups(category_side).is_some()
-                    && inputs.categories(1 - category_side).is_none()
-                    && (!inputs.logarithmic()
-                        || (family == OneCategoricalAxis::Forest && inputs.categories(0).is_none()))
+                has_groups[category_side]
+                    && !has_categories[1 - category_side]
+                    && (!logarithmic
+                        || (family == OneCategoricalAxis::Forest && !has_categories[0]))
             }
             Self::SpecializedGrid(_) => false,
-        };
+        }
+    }
+
+    pub(crate) fn measure(
+        self,
+        plot: &PlotDescription,
+        context: &PlotMeasureContext<'_, '_>,
+        request: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<PlotRenderResult, PlanError> {
+        self.validate(plot)?;
+        let inputs = context.registered.axes.coordinate().ok_or_else(|| {
+            Error::Render("native coordinate panel requires root-prepared axes".into())
+        })?;
+        let valid = self.axis_orientation_valid(
+            plot,
+            [
+                inputs.categories(0).is_some(),
+                inputs.categories(1).is_some(),
+            ],
+            [inputs.groups(0).is_some(), inputs.groups(1).is_some()],
+            inputs.logarithmic(),
+        );
         if !valid {
             return Err(Error::Render("invalid native coordinate axis orientation".into()).into());
         }

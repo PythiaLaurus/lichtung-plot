@@ -114,6 +114,17 @@ const RUGPLOT_VALUES: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const STRIP_RECORDS: &[Field] = &[
+    scoped_role("category", true).example(Example::Column("one category per observation")),
+    numeric("value", true),
+    custom("category_type", false, |_| {
+        grammar::choices(&["category", "numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("category_cf_time"),
+    custom("category_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 const SAMPLES: &[Field] = &[numeric("values", true)];
 const SET_KEY: Field =
     mandatory::<crate::data::RawKey>("level").example(Example::Literal(r#""A""#));
@@ -923,6 +934,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         ],
         K::Stem => vec![group("records", STEM_RECORDS)],
         K::Rugplot => vec![group("values", RUGPLOT_VALUES)],
+        K::Strip => vec![group("records", STRIP_RECORDS)],
         K::PointInterval => vec![
             group("intervals", POINT_INTERVAL),
             group("interval_levels", POINT_INTERVAL_LEVELS),

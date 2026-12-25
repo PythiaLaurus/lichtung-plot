@@ -72,17 +72,20 @@ pub(super) fn source_columns(chart: &PlotDescription) -> Result<[DataColumn<'_>;
     // Slots belong to the declaration. Keep the other facets even when
     // this panel's working columns were restricted for a unit conversion.
     let original = match chart.payload.position_input.as_deref() {
-        Some(crate::input::PlotInput::Scatter { x, y, .. }) => Some([x, y]),
+        Some(crate::input::PlotInput::Scatter { x, y, .. }) => Some([
+            PlotDescription::axis_column(x),
+            PlotDescription::axis_column(y),
+        ]),
+        Some(input @ crate::input::PlotInput::Strip { .. }) => return chart.strip_columns(input),
         _ => None,
     };
     let column = |axis: usize| -> Result<DataColumn<'_>> {
         if let Some(values) = original {
-            PlotDescription::axis_column(values[axis])
-                .ok_or_else(|| Error::Data("expected a scatter coordinate".into()))
+            values[axis].ok_or_else(|| Error::Data("expected a positioned coordinate".into()))
         } else {
             chart
                 .data_column([crate::data::X, crate::data::Y][axis])
-                .ok_or_else(|| Error::Data("expected a scatter coordinate".into()))
+                .ok_or_else(|| Error::Data("expected a positioned coordinate".into()))
         }
     };
     Ok([column(0)?, column(1)?])
@@ -163,10 +166,12 @@ impl Direction<'_, '_, '_> {
             }
             match other {
                 DataColumn::Numeric(v) => v.get(row).flatten().is_some_and(f64::is_finite),
+                DataColumn::Category(c) => c.key_at(row).is_some(),
                 _ => other.exact_temporal_at(row).flatten().is_some(),
             }
         };
         let step = match columns[self.logical] {
+            DataColumn::Category(_) => 1.0,
             DataColumn::Numeric(values) => {
                 let converter = self.chart.estimate_converter(self.logical)?;
                 let mut anchors = Vec::new();
@@ -217,6 +222,11 @@ impl Direction<'_, '_, '_> {
         match offset {
             PositionOffset::Px(d) => Ok(Shift::Screen(d)),
             PositionOffset::Data(d) => {
+                if matches!(self.column, DataColumn::Category(_)) {
+                    return Err(Error::Data(
+                        "categorical positions require a slot or CSS px offset".into(),
+                    ));
+                }
                 if self.column.is_temporal() {
                     return Err(Error::Data(
                         "time positions require a duration, slot or CSS px offset".into(),
@@ -326,12 +336,23 @@ impl Moves {
             })
         };
         let mut directions = [None, None];
+        let default_slot_axis = match chart.input_ref() {
+            crate::input::PlotInput::Strip {
+                orientation: crate::coordinates::Orientation::Horizontal,
+                ..
+            } => 1,
+            _ => 0,
+        };
         for step in positions.steps() {
             crate::operation::check()?;
             step.validate()?;
             if matches!(step.kind, PositionKind::Stack | PositionKind::Fill) {
                 return Err(Error::Data(
-                    "scatter: stack and fill require a defined contribution and baseline".into(),
+                    format!(
+                        "{}: stack and fill require a defined contribution and baseline",
+                        chart.kind().name()
+                    )
+                    .into(),
                 ));
             }
             if step.kind == PositionKind::Identity {
@@ -349,7 +370,11 @@ impl Moves {
                 moves.apply_function(step, &mut axes, rows)?;
                 continue;
             }
-            for (logical, offset) in step.effective_offsets().into_iter().enumerate() {
+            for (logical, offset) in step
+                .effective_offsets_for(default_slot_axis)
+                .into_iter()
+                .enumerate()
+            {
                 let Some(offset) = offset else { continue };
                 let axis = ["x", "y"][logical];
                 let dir = match &mut directions[logical] {

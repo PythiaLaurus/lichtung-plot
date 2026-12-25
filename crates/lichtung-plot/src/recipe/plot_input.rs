@@ -600,6 +600,24 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Strip, "records") => {
+            let mut group = group!()?;
+            let cat_type: String =
+                field(group.fields, "category_type", Some("category".to_owned()))?;
+            let cat_dur = read_duration_unit(group.fields, "category_duration_unit", &cat_type)?;
+            let cat_bt = axis_binding_type(&cat_type, true)?;
+            let category = group.required("category", cat_bt)?;
+            let value = group.required("value", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Strip {
+                    category: crate::input::Positions::new(resolve_axis(
+                        &category, &cat_type, cat_dur, resolver,
+                    )?),
+                    value: value.numeric(resolver)?,
+                    orientation: crate::coordinates::Orientation::Vertical,
+                })
+            }))
+        }
         (
             PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
@@ -1788,6 +1806,21 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 position,
                 "position",
                 "position_type",
+                &field_path,
+                &mut fields,
+                context,
+            )?;
+            put!("records", "value", value, numeric);
+            Ok(group_record("records", fields))
+        }
+        PlotInput::Strip {
+            category, value, ..
+        } => {
+            let field_path = format!("{path}.input.records.category");
+            capture_axis_at(
+                category.values(),
+                "category",
+                "category_type",
                 &field_path,
                 &mut fields,
                 context,

@@ -241,7 +241,7 @@ impl EffectiveScaleOverrides {
         match source.kind() {
             PlotKind::Heatmap => Some(ScaleChannel::FillColor),
             PlotKind::Beeswarm if source.color_col().is_some() => Some(ScaleChannel::PointColor),
-            PlotKind::Scatter
+            PlotKind::Scatter | PlotKind::Strip
                 if matches!(
                     source.point_color_spec(),
                     Some(ColorChannel::Numeric { .. })
@@ -688,7 +688,9 @@ impl PlotRegistration<'_> {
         use crate::plots::PlotKind;
         use crate::scales::ScaleChannel;
         match kind {
-            PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => ScaleChannel::PointColor,
+            PlotKind::Scatter | PlotKind::Strip | PlotKind::Matrix | PlotKind::Marginal => {
+                ScaleChannel::PointColor
+            }
             PlotKind::Line
             | PlotKind::Step
             | PlotKind::SummaryLine
@@ -708,7 +710,7 @@ impl PlotRegistration<'_> {
 
         let marks = &registered.appearance.marks;
         let (target, role) = match registered.source.kind() {
-            PlotKind::Scatter | PlotKind::Matrix | PlotKind::Marginal => {
+            PlotKind::Scatter | PlotKind::Strip | PlotKind::Matrix | PlotKind::Marginal => {
                 let mark = marks.get_points().get_primary().get_fill_alpha();
                 (AlphaTarget::Point, mark)
             }
@@ -799,7 +801,7 @@ impl PlotRegistration<'_> {
             }
         }
         match registered.source.kind() {
-            PlotKind::Scatter => {
+            PlotKind::Scatter | PlotKind::Strip => {
                 let use_aux = cat_colors.uses_auxiliary_cue()
                     && scatter_auxiliary_shape_allowed(registered.source, &registered.appearance);
                 (
@@ -1735,6 +1737,7 @@ impl<'src> PlotRegistryBuilder<'src> {
 #[derive(Debug)]
 pub(crate) enum PreparedFamily {
     Scatter(crate::plots::scatter::PreparedScatter),
+    Strip(crate::plots::scatter::PreparedScatter),
     Line {
         kind: crate::plots::PlotKind,
         marks: crate::plots::line::PreparedLine,
@@ -1805,6 +1808,7 @@ impl PreparedFamily {
     pub(crate) const fn as_ref(&self) -> FamilyRef<'_> {
         match self {
             Self::Scatter(marks) => FamilyRef::Scatter(marks),
+            Self::Strip(marks) => FamilyRef::Strip(marks),
             Self::Line { kind, marks } => FamilyRef::Line { kind: *kind, marks },
             Self::Stem(marks) => FamilyRef::Stem(marks),
             Self::Histogram(marks) => FamilyRef::Histogram(marks),
@@ -1838,6 +1842,7 @@ impl PreparedFamily {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FamilyRef<'v> {
     Scatter(&'v crate::plots::scatter::PreparedScatter),
+    Strip(&'v crate::plots::scatter::PreparedScatter),
     Line {
         kind: crate::plots::PlotKind,
         marks: &'v crate::plots::line::PreparedLine,
@@ -1886,6 +1891,7 @@ impl<'v> FamilyRef<'v> {
     pub(crate) const fn kind(self) -> crate::plots::PlotKind {
         match self {
             Self::Scatter(_) => crate::plots::PlotKind::Scatter,
+            Self::Strip(_) => crate::plots::PlotKind::Strip,
             Self::Histogram(_) => crate::plots::PlotKind::Histogram,
             Self::SummaryLine(_) => crate::plots::PlotKind::SummaryLine,
             Self::Density(_) => crate::plots::PlotKind::Density,

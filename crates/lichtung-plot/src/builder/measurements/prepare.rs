@@ -1047,6 +1047,7 @@ impl PlotDescription {
                                 | PlotInput::Bar { .. }
                                 | PlotInput::HorizontalBar { .. }
                                 | PlotInput::Stem { .. }
+                                | PlotInput::Strip { .. }
                         )
                     {
                         // Position offsets and bar bases belong to the source
@@ -1380,6 +1381,15 @@ impl PlotInput {
                     if let AxisValues::Numeric(val) = values {
                         convert(val, source, target, relation)?;
                     }
+                }
+            }
+            Self::Strip {
+                value, orientation, ..
+            } => {
+                let value_side =
+                    usize::from(*orientation == crate::coordinates::Orientation::Vertical);
+                if side == value_side {
+                    convert(value, source, target, relation)?;
                 }
             }
             Self::SummaryLine { x, value, .. } => {

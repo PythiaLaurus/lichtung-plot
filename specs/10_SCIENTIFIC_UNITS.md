@@ -446,3 +446,12 @@ display unit, and equivalency. `RugBaseline::Edge` stays anchored on the
 physical panel edge regardless of perpendicular axis units; when
 `RugBaseline::Coordinate(c)` is used on a perpendicular axis with declared
 source/target units, `c` converts with that perpendicular axis.
+
+## Strip axis units and native-scale categories
+
+`Plot::strip(category, value)` converts `value` measurements on the value axis
+(`Y` when `Orientation::Vertical`, `X` when `Orientation::Horizontal`). When
+`native_scale(true)` is enabled on numeric `category` measurements, the
+category axis retains and converts its declared physical unit on the category
+axis (`X` when `Vertical`, `Y` when `Horizontal`); discrete categorical axes
+accept slot and CSS pixel position offsets and reject numeric data-unit offsets.

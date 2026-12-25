@@ -9,7 +9,7 @@ lists the available signatures, and options that do not apply to a family are
 rejected rather than silently ignored. Choose a family from the data you have
 and the comparison you want to show, not just from the shape of a mark.
 
-The table lists all 33 families with links to examples and usage notes:
+The table lists all 34 families with links to examples and usage notes:
 
 | Constructor | Use and required input | Figure and code walkthrough |
 | --- | --- | --- |
@@ -28,6 +28,7 @@ The table lists all 33 families with links to examples and usage notes:
 | `stackplot` | Contributions on a shared or independently sampled x axis | [Stacked areas](#stackplot) |
 | `line_path` | Numeric paths connected in input order | [Ordered processes](#ordered-processes) |
 | `stem` | Two-dimensional stems from a true baseline to each value, with optional circle heads and vertical or horizontal orientation | [Ordered processes](#ordered-processes) |
+| `strip` | Individual observations on a categorical or native-scale axis with default identity, stable jitter, within-group dodge, and vertical or horizontal orientation | [Distribution diagnostics](#distribution-diagnostics) |
 | `interaction` | Profiles across categorical conditions, with grouped estimates and bounds | [Ordered processes](#ordered-processes) |
 | `coefficient` | Named additive contrasts or estimates, with optional availability status, detail and value labels | [Estimate comparisons](#estimate-comparisons) |
 | `forest` | Estimates and intervals around a reference, optionally on a Log10 display | [Effects and intervals](#effect-intervals) |
@@ -97,7 +98,7 @@ afterward. Configure the exact plot before erasing it or placing it in a Canvas.
 used as whole plots in `facet_series`; `facet_map` builds a composite from a
 table grouped by rows. See [facets and Canvas](#composition).
 
-The [Python interface](#python) provides the same 33 families as exact classes
+The [Python interface](#python) provides the same 34 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
 

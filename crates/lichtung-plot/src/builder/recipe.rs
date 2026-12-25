@@ -1602,6 +1602,13 @@ impl Blueprint {
                         return Err(invalid("expected a stem input"));
                     };
                     *orientation = stem_orientation;
+                } else if kind == PlotKind::Strip {
+                    let crate::input::PlotInput::Strip { orientation, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected a strip input"));
+                    };
+                    *orientation = stem_orientation;
                 }
                 if kind == PlotKind::Rugplot {
                     crate::plots::rugplot::validate_rug_length(rug_length.as_ref())?;
@@ -2791,6 +2798,13 @@ impl PlotDescription {
                 &mut fields,
                 "orientation",
                 &self.stem_orientation_spec(),
+                &crate::coordinates::Orientation::Vertical,
+            );
+        } else if self.kind() == PlotKind::Strip {
+            authored(
+                &mut fields,
+                "orientation",
+                &self.strip_orientation_spec(),
                 &crate::coordinates::Orientation::Vertical,
             );
         }

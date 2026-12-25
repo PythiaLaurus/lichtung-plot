@@ -3788,6 +3788,33 @@ a data weight.
   participates in recipes (`rug_side`, `rug_length`, `rug_baseline`), style
   transfer, scientific overlays, freezing, and all output devices.
 
+### Observation Strip (`Plot::strip`)
+
+`Plot::strip(category, value)` constructs a native individual-observation strip
+plot with authored `DataRole::Category` (`AxisValues`: categorical, raw-key,
+numeric, Gregorian date, exact UTC instant, or exact duration) and
+`DataRole::Value` (`NumericValues`).
+
+- **Projection, Orientation & Native Scale.** `Orientation::Vertical` (default)
+  maps `category` to the horizontal axis and `value` to the vertical axis;
+  `Orientation::Horizontal` swaps displayed axes without altering data meaning.
+  With `native_scale(false)` (default), `category` maps into discrete category
+  slots; with `native_scale(true)`, numeric or temporal `category` values
+  project at their true physical coordinates and units while pure string or
+  raw-key categories remain discrete.
+- **Shared Position & Scatter Pipeline.** `Plot::strip` reuses the shared
+  `Position` and scatter point projection, color, size, outline, alpha, label,
+  editing (`ElementRole::Point`), and picking pipelines. Default placement is
+  `Position::identity()`. Default
+  `Position::jitter()`, `Position::dodge()`, and `Position::jitter_dodge()`
+  displace along the category axis (`X` when vertical, `Y` when horizontal)
+  using each observation's stable `row_id` (or source slot) and bound
+  `group`/`hue` keys. `PositionOffset::Data` is rejected on categorical axes.
+- **Identity & Composition.** Every observation retains its exact original
+  row slot and any supplied row ID. Picked points report the original category
+  and value sources, including after placement, filtering and faceting. The
+  plot supports overlays, Canvas layout and recipe capture and rebinding.
+
 Density results retain each actual group's evaluation grid, values, bandwidth,
 actual built-in kernel, normalizing mass and complete original group/hue keys.
 A standalone query of Density, a native Matrix diagonal or a native Marginal

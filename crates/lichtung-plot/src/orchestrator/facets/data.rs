@@ -231,6 +231,7 @@ pub(super) fn parent_orders(
             | PlotKind::Rugplot
             | PlotKind::Line
             | PlotKind::Stem
+            | PlotKind::Strip
             | PlotKind::SummaryLine
             | PlotKind::Interaction
     ) || matches!(kind, PlotKind::LinePath | PlotKind::Step)

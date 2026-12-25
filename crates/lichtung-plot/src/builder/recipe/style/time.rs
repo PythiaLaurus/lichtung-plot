@@ -26,6 +26,7 @@ pub(super) fn supported(kind: PlotKind) -> bool {
                 | PlotKind::SummaryLine
                 | PlotKind::LinePath
                 | PlotKind::Scatter
+                | PlotKind::Strip
                 | PlotKind::Trajectory
                 | PlotKind::Drawing
         )
