@@ -940,6 +940,62 @@ impl<'a> Resolver<'a> {
         self.project_rows(reference, values)
     }
 
+    /// Resolve a two-dimensional `[rows, cols]` numeric matrix binding
+    /// (rejecting 1D vectors, non-numeric columns, or ragged tables) while
+    /// retaining its bound `DataSourceInfo`.
+    pub(crate) fn numeric_matrix_2d(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(crate::data::NdArray<f64, 2>, Option<crate::units::Unit>)> {
+        let (selection, info) = self.selected(reference, true)?;
+        let (rows, fields) = selection.value.table_fields()?;
+        let cols = fields.len();
+        let mut columns = Vec::new();
+        crate::data::source::reserve_source(&mut columns, cols)?;
+        let mut unit: Option<crate::units::Unit> = None;
+        for field in fields {
+            crate::operation::check()?;
+            let col = field.object().numeric_values(field.name(), false)?;
+            if col.len() != rows {
+                return Err(invalid(format!(
+                    "matrix column {:?} has length {}, expected {rows}",
+                    field.name(),
+                    col.len()
+                )));
+            }
+            if columns.is_empty() {
+                unit = col.get_unit().cloned();
+            } else {
+                match (&unit, col.get_unit()) {
+                    (Some(a), Some(b)) if a.same_representation(b) => {}
+                    (None, None) => {}
+                    _ => {
+                        return Err(invalid(format!(
+                            "interval matrix column {:?} has a conflicting unit",
+                            field.name()
+                        )))
+                    }
+                }
+            }
+            columns.push(col);
+        }
+        let total = rows
+            .checked_mul(cols)
+            .ok_or_else(|| invalid("matrix size overflow"))?;
+        let mut flat = Vec::new();
+        crate::data::source::reserve_source(&mut flat, total)?;
+        for r in 0..rows {
+            for col in &columns {
+                crate::operation::check()?;
+                flat.push(col.get(r).flatten());
+            }
+        }
+        Ok((
+            crate::data::NdArray::nullable([rows, cols], flat)?.with_source(info),
+            unit,
+        ))
+    }
+
     pub(crate) fn category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
         if reference.scope == Some(ValueScope::Cells) {
             let (rectangle, object) = self.selected_rectangle(reference, false)?;

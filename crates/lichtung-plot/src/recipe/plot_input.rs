@@ -650,7 +650,38 @@ pub(crate) fn read(
                 Ok(PlotInput::PointInterval {
                     category: category.bind(resolver)?,
                     estimate: estimate.numeric(resolver)?,
-                    bounds: numeric_bounds(&lower, &upper, resolver)?,
+                    bounds: crate::input::SuppliedIntervals::Single(numeric_bounds(
+                        &lower, &upper, resolver,
+                    )?),
+                })
+            }))
+        }
+        (PlotKind::PointInterval, "interval_levels") => {
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let estimate = group.required("estimate", Numeric)?;
+            let iv_item = group
+                .fields
+                .get("intervals")
+                .ok_or_else(|| invalid(format!("{prefix}.intervals: required table")))?
+                .clone();
+            let group_binding = group.binding().map(str::to_owned);
+            drop(group);
+            let intervals = crate::recipe::interval_bands::parse(
+                &iv_item,
+                &format!("{prefix}.intervals"),
+                &domain,
+                group_binding.as_deref(),
+                requirements,
+            )?;
+            Ok(Box::new(move |resolver| {
+                let cat = category.bind(resolver)?;
+                let est = estimate.numeric(resolver)?;
+                let bands = intervals.resolve(resolver, &[("category", cat.values().clone())])?;
+                Ok(PlotInput::PointInterval {
+                    category: cat,
+                    estimate: est,
+                    bounds: crate::input::SuppliedIntervals::Levels(bands),
                 })
             }))
         }
@@ -1734,12 +1765,29 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             category,
             estimate,
             bounds,
-        } => {
-            put_position!("intervals", category);
-            put!("intervals", "estimate", estimate, numeric);
-            put_bounds!("intervals", bounds);
-            Ok(group_record("intervals", fields))
-        }
+        } => match bounds {
+            crate::input::SuppliedIntervals::Single(bounds) => {
+                put_position!("intervals", category);
+                put!("intervals", "estimate", estimate, numeric);
+                put_bounds!("intervals", bounds);
+                Ok(group_record("intervals", fields))
+            }
+            crate::input::SuppliedIntervals::Levels(bands) => {
+                bands.validate_center_keys(std::slice::from_ref(category.values()))?;
+                put_position!("interval_levels", category);
+                put!("interval_levels", "estimate", estimate, numeric);
+                fields.insert(
+                    "intervals",
+                    crate::recipe::interval_bands::capture(
+                        bands,
+                        &["category"],
+                        &format!("{path}.input.interval_levels.intervals"),
+                        context,
+                    )?,
+                );
+                Ok(group_record("interval_levels", fields))
+            }
+        },
         PlotInput::Forest {
             term,
             estimate,

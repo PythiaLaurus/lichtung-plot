@@ -53,9 +53,9 @@ pub(crate) use facets::{
 pub(crate) use families::{
     bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
     dumbbell, ecdf, forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans,
-    interaction, line_path, line_path_columns, marginal, point_interval, qq, regression,
-    sample_sets, scatter_cells, set_weights, stacked_bar, stacked_horizontal_bar, stackplot,
-    stairs, stem, step, summary_line, trajectory, waterfall, BarArgs, BarHeightsArgs,
+    interaction, line_path, line_path_columns, marginal, point_interval, point_interval_levels, qq,
+    regression, sample_sets, scatter_cells, set_weights, stacked_bar, stacked_horizontal_bar,
+    stackplot, stairs, stem, step, summary_line, trajectory, waterfall, BarArgs, BarHeightsArgs,
     BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs, CoefficientArgs, CoordinatePairArgs,
     DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs, HeatmapArgs, HistogramArgs,
     HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs,
@@ -77,7 +77,9 @@ pub(crate) use significance::{
 };
 pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
-pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin, violin_curves_data};
+pub(crate) use wide::{
+    boxplot, heatmap, line, line_band, line_band_levels, matrix, violin, violin_curves_data,
+};
 
 use lichtung_plot::{
     coordinates::{AxisTick, AxisValue},
@@ -548,6 +550,77 @@ impl<K: kind::Marker> From<Prepared<K>> for InitialPlot<K> {
 pub(crate) struct Prepared<K: kind::Marker> {
     pub(crate) config: Config<K>,
     pub(crate) roots: InputRoots,
+}
+
+pub(crate) fn interval_matrix(
+    value: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<lichtung_plot::data::NdArray<f64, 2>> {
+    if let Ok(arr) = value.cast::<crate::values::data::PyNdArray>() {
+        if let lichtung_plot::data::ArrayValues::F64D2(nd) = &arr.try_borrow()?.native {
+            return Ok(nd.clone());
+        }
+        return Err(crate::data_error(format!(
+            "interval_bands: {role} NdArray must be a 2D float64 array"
+        )));
+    }
+    if instance(value, "numpy", "ndarray")? {
+        let (scratch, rank) = array::numpy(value)?;
+        if rank != 2 {
+            return Err(crate::data_error(format!(
+                "interval_bands: {role} must be a 2D array"
+            )));
+        }
+        let values = scratch.numeric()?;
+        return lichtung_plot::data::NdArray::nullable(
+            [values.nrows(), values.ncols()],
+            values.into_iter().collect(),
+        )
+        .map_err(crate::native_error);
+    }
+    let mut cells = Vec::new();
+    let mut rows = 0;
+    let mut columns = None;
+    for row in value.try_iter()? {
+        let start = cells.len();
+        for cell in row?.try_iter()? {
+            let cell = cell?;
+            if cell.is_instance_of::<pyo3::types::PyBool>() || instance(&cell, "numpy", "bool_")? {
+                return Err(crate::data_error(format!(
+                    "interval_bands: {role} entries must be numeric, not Boolean"
+                )));
+            }
+            cells.push(cell.extract::<Option<f64>>()?);
+        }
+        let width = cells.len() - start;
+        if columns.get_or_insert(width) != &width {
+            return Err(crate::data_error(format!(
+                "interval_bands: {role} row {rows} has inconsistent length {width}"
+            )));
+        }
+        rows += 1;
+    }
+    lichtung_plot::data::NdArray::nullable([rows, columns.unwrap_or(0)], cells)
+        .map_err(crate::native_error)
+}
+
+pub(crate) fn interval_levels(value: &Bound<'_, PyAny>) -> PyResult<lichtung_plot::NumericValues> {
+    if value.is_instance_of::<pyo3::types::PyList>()
+        || value.is_instance_of::<pyo3::types::PyTuple>()
+        || value.is_instance_of::<crate::values::data::PyNumericValues>()
+        || value.is_instance_of::<crate::values::data::access::PyAxisValues>()
+        || instance(value, "numpy", "ndarray")?
+        || instance(value, "polars", "Series")?
+        || instance(value, "pandas", "Series")?
+    {
+        return direct_numeric(value, "levels", "levels");
+    }
+    let items = value.try_iter()?.collect::<PyResult<Vec<_>>>()?;
+    direct_numeric(
+        pyo3::types::PyList::new(value.py(), items)?.as_any(),
+        "levels",
+        "levels",
+    )
 }
 
 /// Optional containers are recognized through their already-loaded public module.

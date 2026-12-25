@@ -145,6 +145,7 @@ impl PlotDescription {
             return Ok(ArmPlan::default());
         };
         if self.interval_bound_cols().is_none()
+            && self.interval_bands().is_none()
             && self.bar_bound_cols().is_none()
             && !self.sample_cells()
         {

@@ -32,6 +32,7 @@ use crate::{plots::PlotKind, Error};
 
 #[cfg(test)]
 mod labels_tests;
+mod ribbon;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +46,7 @@ pub(crate) struct PreparedLine {
     groups: Vec<LineGroup>,
     layers: Vec<PointLayer>,
     primary_accent_slots: usize,
+    levels: Vec<(usize, f64)>,
     temporal_divisors: [Option<u128>; 2],
     converters: [Option<crate::units::Converter>; 2],
     categorical_x: bool,
@@ -61,6 +63,7 @@ struct LineGroup {
     key: Option<GroupKey>,
     identity: Option<CollectivePair>,
     points: Vec<LinePoint>,
+    has_band: bool,
     line_alpha: Option<ResolvedAlpha>,
     fill_alpha: Option<ResolvedAlpha>,
 }
@@ -379,7 +382,7 @@ pub(crate) fn intrinsic_body_minimum(
     let mut ribbon = (0.0_f64, 0.0_f64);
     if chart.kind() == PlotKind::Line && chart.line_band_configured() {
         for group in &prepared.groups {
-            if !group.points.iter().all(|point| point.interval.is_some()) {
+            if !group.has_band {
                 continue;
             }
             let ink = crate::render::geometry::rectangular_fill_ink_outset(&fill_style(
@@ -411,7 +414,13 @@ pub(crate) fn intrinsic_body_minimum(
 
 #[derive(Debug)]
 pub(crate) enum LineMark {
-    Ribbon(Vec<Point2D>, FillStyle, Option<GroupKey>),
+    Ribbon {
+        polygon: Vec<Point2D>,
+        style: FillStyle,
+        group_key: Option<GroupKey>,
+        member_key: Option<crate::elements::MemberKey>,
+        members: Option<std::sync::Arc<crate::data::SourceMembers>>,
+    },
     Line {
         points: Vec<Point2D>,
         style: LineStyle,
@@ -549,11 +558,7 @@ impl PreparedLine {
     }
 
     pub(crate) fn complete_band(&self) -> bool {
-        !self.groups.is_empty()
-            && self
-                .groups
-                .iter()
-                .all(|g| g.points.iter().all(|p| p.interval.is_some()))
+        !self.groups.is_empty() && self.groups.iter().all(|g| g.has_band)
     }
 
     pub(crate) fn alpha_guide(
@@ -590,10 +595,7 @@ impl PreparedLine {
                     guide.point(AlphaGlyphRole::Primary, vertex.alpha, point.clone(), false)?;
                 }
             }
-            if chart.kind() == PlotKind::Line
-                && chart.line_band_configured()
-                && group.points.iter().all(|point| point.interval.is_some())
-            {
+            if chart.kind() == PlotKind::Line && chart.line_band_configured() && group.has_band {
                 guide.fill(
                     AlphaGlyphRole::Fill,
                     AlphaUnitKind::Series,
@@ -740,8 +742,7 @@ impl PreparedLine {
                 continue;
             };
 
-            let has_fill = chart.kind() == PlotKind::Line
-                && group.points.iter().all(|point| point.interval.is_some());
+            let has_fill = chart.kind() == PlotKind::Line && group.has_band;
             let (line, line_role) = if is_series_line(chart.kind()) {
                 (
                     theme.marks.get_data_lines().get_series_line(),
@@ -872,10 +873,7 @@ impl PreparedLine {
                 Error::Render("prepared line series has no scientific identity".into())
             })?;
             group.line_alpha = alpha.collective(chart, identity)?;
-            if let Some(alpha) = fill_alpha
-                .as_ref()
-                .filter(|_| group.points.iter().all(|point| point.interval.is_some()))
-            {
+            if let Some(alpha) = fill_alpha.as_ref().filter(|_| group.has_band) {
                 group.fill_alpha = alpha.collective(chart, identity)?;
             }
         }
@@ -1025,6 +1023,30 @@ impl PreparedLine {
             return Err(Error::Data(
                 format!("{family}: aligned columns must have equal non-zero lengths").into(),
             ));
+        }
+        let level_bands = if kind == PlotKind::Line {
+            chart.line_band_levels()
+        } else {
+            None
+        };
+        if let Some(bands) = level_bands {
+            let expected = chart.row_count();
+            if bands.len() != expected {
+                return Err(Error::Data(
+                    format!(
+                        "line: interval_bands observation length {} does not match line row count {expected}",
+                        bands.len()
+                    )
+                    .into(),
+                ));
+            }
+        }
+        let mut levels = Vec::new();
+        if let Some(bands) = level_bands {
+            levels = crate::data::source::collect_source(
+                bands.level_values()?.into_iter().enumerate().map(Ok),
+            )?;
+            crate::data::source::sort_source_by(&mut levels, |a, b| b.1.total_cmp(&a.1))?;
         }
         let bounds = if kind == PlotKind::Line {
             chart
@@ -1255,6 +1277,7 @@ impl PreparedLine {
                 key,
                 identity: Some(identity),
                 points,
+                has_band: false,
                 line_alpha: None,
                 fill_alpha: None,
             });
@@ -1315,11 +1338,24 @@ impl PreparedLine {
             });
         }
         let mut ranges = [(f64::INFINITY, f64::NEG_INFINITY); 2];
-        for group in &groups {
+        for group in &mut groups {
             for point in &group.points {
                 ranges[0] = (ranges[0].0.min(point.x), ranges[0].1.max(point.x));
-                let (lower, upper) = point.interval.unwrap_or((point.y, point.y));
-                ranges[1] = (ranges[1].0.min(lower), ranges[1].1.max(upper));
+                ranges[1] = (ranges[1].0.min(point.y), ranges[1].1.max(point.y));
+            }
+            if bounds.is_some() || level_bands.is_some() {
+                let mut has_band = false;
+                for level in ribbon::levels(level_bands, &levels) {
+                    for run in level.runs(group) {
+                        for point in run {
+                            crate::operation::check()?;
+                            let (lower, upper) = level.bounds(point);
+                            ranges[1] = (ranges[1].0.min(lower), ranges[1].1.max(upper));
+                        }
+                        has_band = true;
+                    }
+                }
+                group.has_band = has_band;
             }
         }
         for layer in &layers {
@@ -1400,6 +1436,7 @@ impl PreparedLine {
                 groups,
                 layers,
                 primary_accent_slots,
+                levels,
                 temporal_divisors,
                 converters,
                 categorical_x,
@@ -1489,6 +1526,7 @@ fn project(
         data.source_resources(),
     )?;
 
+    let ribbons = ribbon::Projector::new(chart, layout, context, &prepared.levels)?;
     let source_rows = chart.source_row_map();
     let point_meta = |alpha: crate::alpha::marks::ObservationAlpha| {
         crate::elements::drawn_store::ScatterPointMeta::row(
@@ -1586,85 +1624,10 @@ fn project(
         let mut retained = Vec::new();
         let has_breaks =
             !layout.projection.x_breaks().is_empty() || !layout.projection.y_breaks().is_empty();
+        if group.has_band {
+            ribbons.project(group, &fill, &mut payload.marks)?;
+        }
         for run in group.runs() {
-            let has_fill =
-                chart.kind() == PlotKind::Line && run.iter().all(|point| point.interval.is_some());
-            if has_fill && run.len() >= 2 {
-                let count = run
-                    .len()
-                    .checked_mul(2)
-                    .ok_or_else(|| Error::Render("line ribbon point count overflow".into()))?;
-                let order = chart.payload.axis_order;
-                let predictor = |point: &LinePoint| order.pair([point.x, point.y])[0];
-                if has_breaks {
-                    let mut face = Vec::new();
-                    crate::data::source::reserve_source(&mut face, count)?;
-                    for point in run {
-                        let (_, upper) = point.interval.expect("complete ribbon");
-                        face.push(order.pair([predictor(point), upper]));
-                    }
-                    for point in run.iter().rev() {
-                        let (lower, _) = point.interval.expect("complete ribbon");
-                        face.push(order.pair([predictor(point), lower]));
-                    }
-                    for part in crate::coordinates::scale::split_polygon_by_breaks(
-                        face,
-                        layout.projection.x_breaks(),
-                        layout.projection.y_breaks(),
-                    )? {
-                        let polygon =
-                            crate::data::source::collect_source(part.into_iter().map(|[x, y]| {
-                                let (px, py) = layout.projection.try_project(x, y)?;
-                                Ok(Point2D::new(px, py))
-                            }))?;
-                        crate::data::source::push_source(
-                            &mut payload.marks,
-                            LineMark::Ribbon(polygon, fill.clone(), group_key.clone()),
-                        )?;
-                    }
-                } else {
-                    let mut polygon = Vec::new();
-                    crate::data::source::reserve_source(&mut polygon, count)?;
-                    let edge = |point: &LinePoint, value| {
-                        let [x, y] = order.pair([predictor(point), value]);
-                        project(x, y)
-                    };
-                    let mut has_area = false;
-                    for point in run {
-                        let (lower, upper) = point.interval.expect("complete ribbon");
-                        has_area |= lower < upper;
-                        polygon.push(edge(point, upper));
-                    }
-                    if let Some((first, last)) = run.first().zip(run.last()) {
-                        let (axis, pixels) =
-                            order.span(0, &polygon[0], &polygon[polygon.len() - 1]);
-                        layout.projection.validate_span(
-                            axis,
-                            (predictor(first), predictor(last)),
-                            pixels,
-                            has_area && predictor(first) < predictor(last),
-                            "line ribbon polygon width",
-                        )?;
-                    }
-                    for (index, point) in run.iter().enumerate().rev() {
-                        let (lower, upper) = point.interval.expect("complete ribbon");
-                        let projected = edge(point, lower);
-                        let (axis, pixels) = order.span(1, &projected, &polygon[index]);
-                        layout.projection.validate_span(
-                            axis,
-                            (lower, upper),
-                            pixels,
-                            lower < upper,
-                            "line ribbon polygon",
-                        )?;
-                        polygon.push(projected);
-                    }
-                    crate::data::source::reserve_source(&mut payload.marks, 1)?;
-                    payload
-                        .marks
-                        .push(LineMark::Ribbon(polygon, fill.clone(), group_key.clone()));
-                }
-            }
             let connection_pieces = if let Some(template) = chart.line_connection_spec() {
                 let mut fit_project = |x, y| Projected::primary(&layout.projection, x, y);
                 let context = format!("{} connection group {:?}", chart.kind().name(), group.key);
@@ -2359,7 +2322,9 @@ fn project(
     let mut label_ink = crate::render::geometry::GeometrySnapshot::new();
     for mark in &payload.marks {
         match mark {
-            LineMark::Ribbon(points, style, _) => geometry.polygon(points, style, Some(clip))?,
+            LineMark::Ribbon { polygon, style, .. } => {
+                geometry.polygon(polygon, style, Some(clip))?;
+            }
             LineMark::Line { points, style, .. } => geometry.line(points, style, Some(clip))?,
             LineMark::Points(points, style, _, _) => geometry.scatter(points, style, clip)?,
         }
@@ -2431,7 +2396,7 @@ fn project(
 
     for mark in &payload.marks {
         match mark {
-            LineMark::Ribbon(points, style, _) => mark_ink.polygon(points, style, None)?,
+            LineMark::Ribbon { polygon, style, .. } => mark_ink.polygon(polygon, style, None)?,
             LineMark::Line { points, style, .. } => mark_ink.line(points, style, None)?,
             LineMark::Points(points, style, _, _) => {
                 mark_ink.scatter_with_clip(points, style, None)?;
@@ -2584,13 +2549,22 @@ impl LinePayload {
                 with_clip(backend, self.clip, |backend| {
                     for (index, mark) in self.marks.iter().enumerate() {
                         match mark {
-                            LineMark::Ribbon(points, style, group_key) => {
-                                with_mark_tag(
-                                    backend,
-                                    &PrimaryMarkTag::role(ElementRole::Band)
-                                        .with_group(group_key.clone()),
-                                    |b| b.draw_polygon(points, style),
-                                )?;
+                            LineMark::Ribbon {
+                                polygon,
+                                style,
+                                group_key,
+                                member_key,
+                                members,
+                            } => {
+                                let mut tag = PrimaryMarkTag::role(ElementRole::Band)
+                                    .with_group(group_key.clone());
+                                if let Some(mk) = member_key {
+                                    tag = tag.with_member(mk.clone());
+                                }
+                                if let Some(m) = members {
+                                    tag = tag.with_source_members(std::sync::Arc::clone(m));
+                                }
+                                with_mark_tag(backend, &tag, |b| b.draw_polygon(polygon, style))?;
                             }
                             LineMark::Line {
                                 points,

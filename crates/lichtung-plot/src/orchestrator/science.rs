@@ -45,6 +45,21 @@ pub(crate) fn primary(registered: &PlotRegistration<'_>, panel: &PanelPath) -> R
     }
 }
 
+pub(crate) fn picked_intervals<'a>(
+    context: &crate::spec::PlotMeasureContext<'_, '_>,
+    chart: &'a PlotDescription,
+) -> Result<Option<crate::data::IntervalSources<'a>>> {
+    if context.operation.pick_collector.is_none() || !chart.primary_present_spec() {
+        return Ok(None);
+    }
+    let Some(bands) = chart.interval_bands() else {
+        return Ok(None);
+    };
+    let owner = primary(context.registered, &context.registered.scope.panel_path())?;
+    let inputs = chart.primary_layer_data(&owner.declaration());
+    crate::data::IntervalSources::new(&inputs, bands).map(Some)
+}
+
 pub(crate) fn collect(
     plots: &[PlotRegistration<'_>],
     operation: &crate::font::canonical::OperationContext,

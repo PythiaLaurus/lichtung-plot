@@ -370,6 +370,61 @@ record!(qq, QqArgs, Qq, new, (value: numeric), (), Plot::qq(value), ());
 record!(point_interval, PointIntervalArgs, PointInterval, new,
     (category: axis, estimate: numeric, lower: numeric, upper: numeric), (),
     Plot::point_interval(category, estimate, core::data::Bounds::new(lower, upper)), ());
+
+pub(crate) fn point_interval_levels(
+    data: Option<&Bound<'_, PyAny>>,
+    category: &Bound<'_, PyAny>,
+    estimate: &Bound<'_, PyAny>,
+    intervals: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::PointInterval>> {
+    required(&[
+        ("category", category),
+        ("estimate", estimate),
+        ("intervals", intervals),
+    ])?;
+    let bands = intervals
+        .extract::<PyRef<'_, crate::values::data::access::PyIntervalBands>>()
+        .map_err(|_| {
+            crate::data_error("point_interval_levels: intervals must be an IntervalBands instance")
+        })?
+        .native
+        .clone();
+    let inputs = vec![category, estimate];
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let category = bind_role!(
+        source.as_ref(),
+        category,
+        &mut roots,
+        &mut aliases,
+        category,
+        axis
+    )?;
+    let estimate = bind_role!(
+        source.as_ref(),
+        estimate,
+        &mut roots,
+        &mut aliases,
+        estimate,
+        numeric
+    )?;
+    let config = if native {
+        Config {
+            native: Plot::point_interval_levels(category, estimate, bands),
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(pl::PointInterval::levels(category, estimate, bands).map_err(super::pl_error)?)
+    } else {
+        from_nd(nd::PointInterval::levels(category, estimate, bands).map_err(super::nd_error)?)
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
 record!(trajectory, TrajectoryArgs, Trajectory, new,
     (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue => initial_hue));
 

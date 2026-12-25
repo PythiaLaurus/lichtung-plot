@@ -270,6 +270,24 @@ const POINT_INTERVAL: &[Field] = &[
     numeric("lower", true),
     numeric("upper", true),
 ];
+const INTERVAL_RECORDS: &[Field] = &[
+    mandatory::<String>("kind").example(Example::Literal(r#""long""#)),
+    mandatory::<String>("keys").example(Example::Literal(
+        r#"[{ role = "category", value = "category", value_type = "category" }]"#,
+    )),
+    numeric("level", true),
+    numeric("lower", true),
+    numeric("upper", true),
+];
+const POINT_INTERVAL_LEVELS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("estimate", true),
+    custom("intervals", true, crate::recipe::interval_bands::schema)
+        .example(Example::Group(INTERVAL_RECORDS)),
+];
 const COEFFICIENT_ESTIMATES: &[Field] = &[category("term", true), numeric("estimate", true)];
 const COEFFICIENT_INTERVALS: &[Field] = &[
     category("term", true),
@@ -768,7 +786,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("columns", PATH_COLUMNS),
         ],
         K::Stem => vec![group("records", STEM_RECORDS)],
-        K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
+        K::PointInterval => vec![
+            group("intervals", POINT_INTERVAL),
+            group("interval_levels", POINT_INTERVAL_LEVELS),
+        ],
         K::Coefficient => vec![
             group("estimates", COEFFICIENT_ESTIMATES),
             group("intervals", COEFFICIENT_INTERVALS),

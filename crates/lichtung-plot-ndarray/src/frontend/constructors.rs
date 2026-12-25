@@ -361,7 +361,233 @@ impl PlotAdapter<'_, kind::Line> {
         self.plot = self.plot.band(Bounds::new(lower, upper));
         Ok(self)
     }
+
+    /// Attach supplied multi-level [`crate::data::IntervalBands`] directly.
+    pub fn band_levels(
+        mut self,
+        bands: crate::data::IntervalBands,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.aligned("intervals", "intervals", bands.len())?;
+        self.plot = self.plot.band_levels(bands)?;
+        Ok(self)
+    }
+
+    /// Bind wide per-level lower and upper columns into [`crate::data::IntervalBands`].
+    pub fn band_levels_columns<L: NumericInput, U: NumericInput>(
+        self,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> std::result::Result<Self, AdapterError> {
+        let bands = interval_columns(&self.capture(), levels, lowers, uppers)?;
+        self.band_levels(bands)
+    }
+
+    /// Bind one pair of columns per probability from an independent observation table.
+    /// The columns must follow the line's original row order.
+    pub fn band_levels_from_data<L: NumericInput, U: NumericInput>(
+        self,
+        source: impl ArraySource,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(&source));
+        let bands = interval_columns(&capture, levels, lowers, uppers)?;
+        self.band_levels(bands)
+    }
+
+    /// Bind `[k]` levels and `[k, n]` 2D ndarray views into [`crate::data::IntervalBands`].
+    pub fn band_levels_arrays(
+        mut self,
+        levels: impl NumericInput,
+        lower: ndarray::ArrayView2<'_, f64>,
+        upper: ndarray::ArrayView2<'_, f64>,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = self.capture();
+        let levels = capture.bind(levels, 1, |i, s| i.bind_numeric(s, "levels"))?;
+        let (lk, ln) = lower.dim();
+        let (uk, un) = upper.dim();
+        let lo_arr = crate::data::NdArray::new([lk, ln], lower.iter().copied().collect())?;
+        let hi_arr = crate::data::NdArray::new([uk, un], upper.iter().copied().collect())?;
+        let bands = crate::data::IntervalBands::new(levels, lo_arr, hi_arr)?;
+        self.aligned("intervals", "intervals", bands.len())?;
+        self.plot = self.plot.band_levels(bands)?;
+        Ok(self)
+    }
+
+    /// Bind a separate table by predictor, group, hue and facet keys in that order,
+    /// omitting absent roles. Records may be shuffled; missing levels remain absent.
+    pub fn band_levels_long(
+        mut self,
+        table: impl ArraySource,
+        key_cols: &[usize],
+        level_col: usize,
+        lower_col: usize,
+        upper_col: usize,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::new(Some(&table));
+        let keys = key_cols
+            .iter()
+            .map(|&key| capture.bind(key, 1, |i, s| i.bind_axis(s, "key")))
+            .collect::<BindingResult<Vec<_>>>()?;
+        self.plot = self.plot.band_levels_long(
+            keys,
+            capture.bind(level_col, 1, |i, s| i.bind_numeric(s, "level"))?,
+            capture.bind(lower_col, 1, |i, s| i.bind_numeric(s, "lower"))?,
+            capture.bind(upper_col, 1, |i, s| i.bind_numeric(s, "upper"))?,
+        )?;
+        Ok(self)
+    }
 }
+
+fn interval_columns<L: NumericInput, U: NumericInput>(
+    capture: &Capture<'_>,
+    levels: impl NumericInput,
+    lowers: impl IntoIterator<Item = L>,
+    uppers: impl IntoIterator<Item = U>,
+) -> BindingResult<crate::data::IntervalBands> {
+    let levels = capture.bind(levels, 1, |i, s| i.bind_numeric(s, "levels"))?;
+    let lower = lowers
+        .into_iter()
+        .map(|v| capture.bind(v, 1, |i, s| i.bind_numeric(s, "lower")))
+        .collect::<BindingResult<Vec<_>>>()?;
+    let upper = uppers
+        .into_iter()
+        .map(|v| capture.bind(v, 1, |i, s| i.bind_numeric(s, "upper")))
+        .collect::<BindingResult<Vec<_>>>()?;
+    Ok(crate::data::IntervalBands::from_level_columns(
+        levels, &lower, &upper,
+    )?)
+}
+
+impl<'source> PlotAdapter<'source, kind::PointInterval> {
+    /// Construct a point-interval plot with supplied multi-level [`crate::data::IntervalBands`].
+    pub fn levels(
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        intervals: crate::data::IntervalBands,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::levels_input(None, category, estimate, intervals)
+    }
+
+    /// Construct a point-interval plot from `source` with supplied multi-level [`crate::data::IntervalBands`].
+    pub fn levels_from_data(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        intervals: crate::data::IntervalBands,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::levels_input(context(source)?, category, estimate, intervals)
+    }
+
+    fn levels_input(
+        source: Context<'source>,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        intervals: crate::data::IntervalBands,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let category = capture.bind(category, 1, |i, s| i.bind_axis(s, "category"))?;
+        let len = category.slots();
+        let estimate = capture.bind(estimate, 1, |i, s| i.bind_numeric(s, "estimate"))?;
+        length("estimate", estimate.name(), len, estimate.slots())?;
+        length("intervals", "intervals", len, intervals.len())?;
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::point_interval_levels(category, estimate, intervals),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+
+    /// Construct a point-interval plot from wide per-level lower/upper inputs.
+    pub fn levels_columns<L: NumericInput, U: NumericInput>(
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::levels_columns_input(None, category, estimate, levels, lowers, uppers)
+    }
+
+    /// Construct a point-interval plot from `source` and wide per-level lower/upper columns.
+    pub fn levels_columns_from_data<L: NumericInput, U: NumericInput>(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::levels_columns_input(context(source)?, category, estimate, levels, lowers, uppers)
+    }
+
+    fn levels_columns_input<L: NumericInput, U: NumericInput>(
+        source: Context<'source>,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        levels: impl NumericInput,
+        lowers: impl IntoIterator<Item = L>,
+        uppers: impl IntoIterator<Item = U>,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let category = capture.bind(category, 1, |i, s| i.bind_axis(s, "category"))?;
+        let len = category.slots();
+        let estimate = capture.bind(estimate, 1, |i, s| i.bind_numeric(s, "estimate"))?;
+        length("estimate", estimate.name(), len, estimate.slots())?;
+        let bands = interval_columns(&capture, levels, lowers, uppers)?;
+        length("intervals", "intervals", len, bands.len())?;
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::point_interval_levels(category, estimate, bands),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+
+    /// Join a separate interval table on the raw category key and probability.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "two independent tables with explicit center and bound roles"
+    )]
+    pub fn levels_long_from_data(
+        source: impl ArraySource + 'source,
+        category: impl AxisInput,
+        estimate: impl NumericInput,
+        intervals_table: impl ArraySource,
+        category_col: usize,
+        level_col: usize,
+        lower_col: usize,
+        upper_col: usize,
+    ) -> std::result::Result<Self, AdapterError> {
+        let source = context(source)?;
+        let capture = Capture::new(source.as_deref());
+        let category = capture.bind(category, 1, |i, s| i.bind_axis(s, "category"))?;
+        let len = category.slots();
+        let estimate = capture.bind(estimate, 1, |i, s| i.bind_numeric(s, "estimate"))?;
+        length("estimate", estimate.name(), len, estimate.slots())?;
+        let records = Capture::new(Some(&intervals_table));
+        let bands = crate::data::IntervalBands::join_long_table(
+            std::slice::from_ref(&category),
+            vec![records.bind(category_col, 1, |i, s| i.bind_axis(s, "category"))?],
+            records.bind(level_col, 1, |i, s| i.bind_numeric(s, "level"))?,
+            records.bind(lower_col, 1, |i, s| i.bind_numeric(s, "lower"))?,
+            records.bind(upper_col, 1, |i, s| i.bind_numeric(s, "upper"))?,
+        )?;
+        let reference = capture.reference();
+        Ok(Self::bound(
+            Plot::point_interval_levels(category, estimate, bands),
+            source,
+            Some(len),
+            reference,
+        ))
+    }
+}
+
 struct PairColumnRecord {
     origin: DataSourceInfo,
     source_column: usize,

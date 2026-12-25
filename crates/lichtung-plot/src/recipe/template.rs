@@ -77,11 +77,11 @@ fn binding(text: &mut String, name: &str, prefix: &str) {
 fn bindings(text: &mut String, mode: Mode) {
     if mode.grouped {
         binding(text, "data", "");
-    } else {
-        for field in mode.fields {
-            if field.needed && matches!(field.example, Some(Example::Group(_))) {
-                binding(text, field.name, "");
-            }
+    }
+    // A grouped input can also require an independently keyed table.
+    for field in mode.fields {
+        if field.needed && matches!(field.example, Some(Example::Group(_))) {
+            binding(text, field.name, "");
         }
     }
 }

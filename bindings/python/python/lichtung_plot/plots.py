@@ -2,7 +2,7 @@
 
 from enum import Enum as _Enum
 
-from .data import WaterfallMeasure
+from .data import IntervalBands, WaterfallMeasure
 from ._native import (
     BarSpacing,
     Baseline,
@@ -183,6 +183,7 @@ __all__ = [
     "HorizontalBar",
     "Interaction",
     "InteractionStyle",
+    "IntervalBands",
     "Position",
     "PositionContext",
     "PositionItem",

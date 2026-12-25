@@ -61,6 +61,7 @@ pub use table::{
 pub(crate) mod violin;
 pub(crate) mod waterfall;
 
+pub use crate::data::IntervalBands;
 pub use crate::geometry::{
     HistogramBinsData, HistogramGeometry, HistogramRugData, RaincloudGeometry,
 };

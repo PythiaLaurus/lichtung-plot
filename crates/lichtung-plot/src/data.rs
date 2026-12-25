@@ -6,6 +6,7 @@ pub use crate::values::SourceRows;
 pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};
 #[doc(hidden)]
 pub use arrow_measurement::ArrowMeasurement;
+pub use interval_bands::IntervalBands;
 #[doc(hidden)]
 /// The actual native collection capture, for source-free adapter restoration.
 #[doc(hidden)]
@@ -44,7 +45,7 @@ pub use key::{
 };
 pub use payload::{DataPayload, DataValueType};
 mod quantity;
-pub(crate) use protocol::{select_value, DomainSlot};
+pub(crate) use protocol::{select_value, DomainSlot, IntervalSources};
 pub use protocol::{
     AxisValueType, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
     DataRoleInfo, DataRoleRef, DataSelector, DataValue, MemberAddress, SourceMember, SourceMembers,
@@ -79,6 +80,7 @@ mod facet_grid;
 pub(crate) mod group_key;
 mod identity;
 mod integer;
+pub(crate) mod interval_bands;
 mod key;
 mod labels;
 pub use labels::{IntoLabelValues, LabelValues, TextValues};

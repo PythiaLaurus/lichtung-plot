@@ -938,6 +938,10 @@ fn extract_raw_bounds(
         let pair: Option<(f64, f64)> = match panel.family.as_ref() {
             Some(PreparedFamily::Density(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             Some(PreparedFamily::Ecdf(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
+            // Use only intervals that form a retained ribbon in this panel.
+            Some(PreparedFamily::Line { marks, .. }) if source.line_band_configured() => {
+                Some(marks.mark_ranges[side])
+            }
             Some(PreparedFamily::SummaryLine(marks)) => Some(marks.mark_ranges()[side]),
             Some(PreparedFamily::Qq(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             _ => panel
@@ -950,27 +954,6 @@ fn extract_raw_bounds(
         if let Some((lo, hi)) = pair {
             include_bound(slot, lo);
             include_bound(slot, hi);
-        }
-    }
-    if let Some(band) = source.payload.line_band.as_ref() {
-        let selected = panel.scope.rows.selected().map(|(slots, _)| slots);
-        let push_row = |acc: &mut Option<(f64, f64)>, row: usize| {
-            if let Some(lo) = band.lower().get(row).flatten() {
-                include_bound(acc, lo);
-            }
-            if let Some(hi) = band.upper().get(row).flatten() {
-                include_bound(acc, hi);
-            }
-        };
-        if let Some(slots) = selected {
-            for &row in slots {
-                push_row(&mut out[1], row);
-            }
-        } else {
-            let len = band.lower().len().min(band.upper().len());
-            for row in 0..len {
-                push_row(&mut out[1], row);
-            }
         }
     }
     out

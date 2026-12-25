@@ -525,6 +525,28 @@ impl AxisValues {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SuppliedIntervals {
+    Single(Bounds),
+    Levels(crate::data::IntervalBands),
+}
+
+impl SuppliedIntervals {
+    pub(crate) const fn as_single(&self) -> Option<&Bounds> {
+        match self {
+            Self::Single(bounds) => Some(bounds),
+            Self::Levels(_) => None,
+        }
+    }
+
+    pub(crate) const fn as_levels(&self) -> Option<&crate::data::IntervalBands> {
+        match self {
+            Self::Single(_) => None,
+            Self::Levels(bands) => Some(bands),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum PlotInput {
     Scatter {
@@ -554,7 +576,7 @@ pub(crate) enum PlotInput {
     PointInterval {
         estimate: NumericValues,
         category: Positions,
-        bounds: Bounds,
+        bounds: SuppliedIntervals,
     },
     Line {
         x: AxisValues,

@@ -567,6 +567,14 @@ impl PlotDescription {
             })?;
             check(unit)
         })?;
+        if secondary.is_none() {
+            if let Some(unit) = self
+                .supplied_interval_bands(side)
+                .and_then(crate::data::IntervalBands::get_unit)
+            {
+                check(unit)?;
+            }
+        }
         if !seen {
             return Err(Error::Data(
                 format!("{} axis has no measurement unit", axis_name(side)).into(),
@@ -679,11 +687,48 @@ impl PlotDescription {
                     Ok(())
                 },
             )?;
+            plot.train_interval_bands(side, key, host, source, relation, &mut domain)?;
         }
         if domain.0 > domain.1 {
             domain = (0., 0.);
         }
         Ok(domain)
+    }
+
+    fn train_interval_bands(
+        &self,
+        side: usize,
+        key: Option<&AxisRef>,
+        host: Option<&Unit>,
+        source: &Unit,
+        relation: Option<Equivalency>,
+        domain: &mut (f64, f64),
+    ) -> Result<()> {
+        if key.is_some() {
+            return Ok(());
+        }
+        let Some(bands) = self.supplied_interval_bands(side) else {
+            return Ok(());
+        };
+        let Some(from) = bands.get_unit().or(host) else {
+            return Ok(());
+        };
+        let rows = self.payload.measurement_rows[side].as_deref();
+        let mut extent = (f64::INFINITY, f64::NEG_INFINITY);
+        let n = bands.len();
+        let count = rows.map_or(n, <[usize]>::len);
+        for i in 0..count {
+            let obs = rows.map_or(i, |r| r[i]);
+            for li in 0..bands.level_count() {
+                if let Some((lo, hi)) = bands.bounds_at(li, obs).flatten() {
+                    if lo.is_finite() && hi.is_finite() {
+                        extent.0 = extent.0.min(lo);
+                        extent.1 = extent.1.max(hi);
+                    }
+                }
+            }
+        }
+        include_extent(domain, from, source, relation, extent)
     }
 
     pub(crate) fn measured_copy(&self) -> Result<Option<Box<Self>>> {
@@ -694,6 +739,7 @@ impl PlotDescription {
         &self,
         shared: [Option<&Unit>; 2],
     ) -> Result<Option<Box<Self>>> {
+        self.validate_supplied_interval_bands()?;
         if !self.has_facets()
             || !self
                 .local_axis_overrides_spec()
@@ -1021,7 +1067,14 @@ impl PlotDescription {
                     }
                     if logical == 1 {
                         if let Some(band) = &mut payload.line_band {
-                            convert_bounds(band, source, target, relation, rows)?;
+                            match band {
+                                crate::input::SuppliedIntervals::Single(bounds) => {
+                                    convert_bounds(bounds, source, target, relation, rows)?;
+                                }
+                                crate::input::SuppliedIntervals::Levels(bands) => {
+                                    bands.convert_positions(source, target, relation, rows)?;
+                                }
+                            }
                         }
                     }
                     if let PlotInput::Coefficient { .. } = input {
@@ -1403,8 +1456,18 @@ impl PlotInput {
             }
             Self::PointInterval {
                 estimate, bounds, ..
+            } => {
+                convert(estimate, source, target, relation)?;
+                match bounds {
+                    crate::input::SuppliedIntervals::Single(bounds) => {
+                        convert_bounds(bounds, source, target, relation, rows)?;
+                    }
+                    crate::input::SuppliedIntervals::Levels(bands) => {
+                        bands.convert_positions(source, target, relation, rows)?;
+                    }
+                }
             }
-            | Self::Interaction {
+            Self::Interaction {
                 estimate, bounds, ..
             } => {
                 convert(estimate, source, target, relation)?;

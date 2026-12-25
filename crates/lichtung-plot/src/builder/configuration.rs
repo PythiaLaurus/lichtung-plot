@@ -3628,13 +3628,62 @@ impl Plot<crate::kind::Line> {
         self
     }
 
-    /// Add a drawable band to the line series.
+    /// Set single bounds for the line, replacing any previous band.
     #[must_use]
     pub fn band(mut self, bounds: Bounds) -> Self {
-        self.description.payload_mut().line_band = Some(bounds);
+        self.description.payload_mut().line_band =
+            Some(crate::input::SuppliedIntervals::Single(bounds));
         self.description.renew_role(DataRole::Lower);
         self.description.renew_role(DataRole::Upper);
         self
+    }
+
+    /// Attach supplied multi-level interval bands to the line series.
+    ///
+    /// Fails if the line already has a single [`Bounds`] band.
+    pub fn band_levels(mut self, bands: crate::data::IntervalBands) -> crate::Result<Self> {
+        if matches!(
+            self.description.payload.line_band,
+            Some(crate::input::SuppliedIntervals::Single(_))
+        ) {
+            return Err(crate::Error::Data(
+                "line: band_levels conflicts with an existing single band; use either band() or band_levels()"
+                    .into(),
+            ));
+        }
+        if bands.has_long_center_keys() {
+            let keys = self.description.supplied_interval_center_keys()?;
+            let axes: Vec<crate::data::AxisValues> = keys.into_iter().map(|(_, ax)| ax).collect();
+            bands.validate_center_keys(&axes)?;
+        }
+        self.description.payload_mut().line_band =
+            Some(crate::input::SuppliedIntervals::Levels(bands));
+        self.description.renew_role(DataRole::Intervals);
+        Ok(self)
+    }
+
+    /// Join independent interval records to this line's current primary observations.
+    /// Supply key columns in predictor, group, hue, facet row, facet column, facet wrap
+    /// order, omitting roles absent from the line. The table may be shuffled or sparse.
+    pub fn band_levels_long(
+        self,
+        keys: Vec<crate::data::AxisValues>,
+        levels: crate::NumericValues,
+        lower: crate::NumericValues,
+        upper: crate::NumericValues,
+    ) -> crate::Result<Self> {
+        let centers = self.description.supplied_interval_center_keys()?;
+        let axes =
+            crate::data::source::collect_source(centers.into_iter().map(|(_, axis)| Ok(axis)))?;
+        self.band_levels(crate::data::IntervalBands::join_long_table(
+            &axes, keys, levels, lower, upper,
+        )?)
+    }
+
+    /// Borrow the supplied multi-level interval bands, if attached.
+    #[must_use]
+    pub fn get_band_levels(&self) -> Option<&crate::data::IntervalBands> {
+        self.description.line_band_levels()
     }
 }
 

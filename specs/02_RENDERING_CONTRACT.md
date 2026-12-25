@@ -382,6 +382,28 @@ probability levels underneath narrower levels, preserve non-nested HDI bounds
 without clamping, and address individual level bands by `MemberKey::level`
 (qualified with the actual `GroupKey` when grouped).
 
+`IntervalBands` (`DataRole::Intervals`, `DataValueType::IntervalBands`) stores unique
+ordered probability fractions `[k]` in `(0, 1]` and two nullable `[k, n]` matrices in the
+same optional physical unit. Fractions may be bare or measured in unit `1`. At each
+level and observation, both endpoints must be finite with `lower <= upper`, or both
+must be absent. A missing interval leaves its center intact. Levels paint in descending
+probability order. Endpoints may be non-nested and may exclude their center.
+
+`Plot<kind::Line>::band_levels` requires a line without a single band. The existing
+`band(Bounds)` setter replaces the band with single bounds. The line uses its normal
+sort and gap policy before splitting each level at missing intervals. A run needs at
+least two points. Axis breaks clip each retained face in data space. All visible
+pieces of a level in one group share the same `MemberKey::level` and source members.
+`Plot::point_interval_levels` (Python `point_interval(..., intervals=...)`) emits one
+center `SummaryField` domain and one `IntervalField` domain of present pairs. It draws
+one center per estimate and varies stroke weight by level. `interval_selection`
+controls arms and the requested display range while preserving both domains. Neither
+clipping nor axis breaks create endpoint caps.
+
+Recipes preserve `matrix`, `wide` or keyed `long` declarations. Rebinding a long
+table joins the new observations on their original typed keys and level. Duplicate
+or unknown keys, conflicting units, and partially missing bounds are errors.
+
 Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x
 conditions may be numeric or categorical. LinePath takes quantitative x/y, optionally

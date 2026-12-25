@@ -433,6 +433,29 @@ plot = summary_line(
 )
 ```
 
+For precomputed intervals, pass unique probabilities in `(0, 1]` to
+`IntervalBands` in the order of the rows in the two endpoint matrices.
+Each column corresponds to one original observation. Set both endpoints
+to `None` to omit that interval. A missing pair interrupts only that level
+of a line band. The center and other levels remain available.
+
+`line(...).band_levels(bands)` and `point_interval(..., intervals=bands)`
+draw larger probability levels first and preserve non-nested bounds. Use
+`DataRole.INTERVALS` to read back the supplied values and `MemberKey.level(...)`
+to pick or edit one level:
+
+```python
+from lichtung_plot import IntervalBands, line, point_interval
+
+bands = IntervalBands(
+    [0.5, 0.95],
+    [[1.5, 2.4, 3.2], [1.0, 1.8, 2.5]],
+    [[2.5, 3.6, 4.8], [3.0, 4.2, 5.5]],
+)
+p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
+p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
+```
+
 Attached results are available on `Bar`, `HorizontalBar` and `Coefficient`;
 pairwise results on `Bar`, `HorizontalBar`, `StackedBar`,
 `StackedHorizontalBar`, `Boxplot`, `Violin` and `Raincloud`. Call

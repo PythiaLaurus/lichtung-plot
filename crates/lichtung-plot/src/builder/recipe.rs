@@ -785,6 +785,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     ),
     grammar::custom("labels", false, labels_schema),
     grammar::custom("band", false, |ctx| grammar::group(ctx, BAND_FIELDS)),
+    grammar::custom("band_levels", false, band_levels_schema),
     grammar::custom("axes", false, axes_schema),
     grammar::optional::<crate::text::roles::TextRoles>("text_layouts"),
     grammar::optional::<Vec<crate::spec::PlotTextAnnotation>>("panel_text_annotations"),
@@ -1400,6 +1401,23 @@ impl Blueprint {
         } else {
             None
         };
+        let band_levels = if let Some(bl) = fields.get("band_levels") {
+            if band.is_some() {
+                return Err(Error::Data(
+                    format!("{path}: cannot specify both band and band_levels on the same plot")
+                        .into(),
+                ));
+            }
+            Some(crate::recipe::interval_bands::parse(
+                bl,
+                &format!("{path}.band_levels"),
+                &domain,
+                fallback,
+                requirements,
+            )?)
+        } else {
+            None
+        };
         let text_layouts = field(
             fields,
             "text_layouts",
@@ -1617,12 +1635,20 @@ impl Blueprint {
                 payload.coordinates = coordinates;
                 payload.line_band = band
                     .map(|(lower, upper)| {
-                        Ok::<_, crate::Error>(crate::spec::Bounds::new(
-                            lower.numeric(resolver)?,
-                            upper.numeric(resolver)?,
+                        Ok::<_, crate::Error>(crate::input::SuppliedIntervals::Single(
+                            crate::spec::Bounds::new(
+                                lower.numeric(resolver)?,
+                                upper.numeric(resolver)?,
+                            ),
                         ))
                     })
                     .transpose()?;
+                if let Some(band_levels) = band_levels {
+                    let center_keys = description.supplied_interval_center_keys()?;
+                    let bands = band_levels.resolve(resolver, &center_keys)?;
+                    description.payload_mut().line_band =
+                        Some(crate::input::SuppliedIntervals::Levels(bands));
+                }
                 for (side, key) in ["x", "y"].into_iter().enumerate() {
                     if description.payload.axes[side].units.is_some() {
                         description.reduction_unit(side)?;
@@ -1752,6 +1778,10 @@ impl Blueprint {
 
 const BAND_FIELDS: &[grammar::Field] =
     &[grammar::role("lower", true), grammar::role("upper", true)];
+
+fn band_levels_schema(ctx: &mut Schema) -> serde_json::Value {
+    crate::recipe::interval_bands::schema(ctx)
+}
 
 const LABEL_KEY_ALIAS: &[grammar::Field] = &[
     grammar::mandatory::<crate::data::RawKey>("key"),
@@ -2596,17 +2626,38 @@ impl PlotDescription {
                 fields.insert("annotation_values", encoded);
             }
         }
-        if let Some(bounds) = &payload.line_band {
-            let mut band = InlineTable::new();
-            band.insert(
-                "lower",
-                context.numeric(bounds.lower(), "lower", &format!("{path}.band.lower"))?,
-            );
-            band.insert(
-                "upper",
-                context.numeric(bounds.upper(), "upper", &format!("{path}.band.upper"))?,
-            );
-            fields.insert("band", band.into());
+        if let Some(line_band) = &payload.line_band {
+            match line_band {
+                crate::input::SuppliedIntervals::Single(bounds) => {
+                    let mut band = InlineTable::new();
+                    band.insert(
+                        "lower",
+                        context.numeric(bounds.lower(), "lower", &format!("{path}.band.lower"))?,
+                    );
+                    band.insert(
+                        "upper",
+                        context.numeric(bounds.upper(), "upper", &format!("{path}.band.upper"))?,
+                    );
+                    fields.insert("band", band.into());
+                }
+                crate::input::SuppliedIntervals::Levels(bands) => {
+                    self.validate_supplied_interval_bands()?;
+                    let center_roles: Vec<&'static str> = self
+                        .supplied_interval_center_keys()?
+                        .into_iter()
+                        .map(|(name, _)| name)
+                        .collect();
+                    fields.insert(
+                        "band_levels",
+                        crate::recipe::interval_bands::capture(
+                            bands,
+                            &center_roles,
+                            &format!("{path}.band_levels"),
+                            context,
+                        )?,
+                    );
+                }
+            }
         }
         authored(
             &mut fields,

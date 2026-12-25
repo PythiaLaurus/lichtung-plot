@@ -725,6 +725,40 @@ p.interval_selection(None)
   `domain="drawn"` to exclude the omitted bounds, or `indices=[]` to hide
   every arm.
 
+### Supplied multi-level intervals (`IntervalBands`)
+
+Use `IntervalBands(levels, lower, upper, *, unit=None)` to supply
+pre-computed multi-level bounds (`levels` of length `[k]` in `(0, 1]`,
+`lower` and `upper` nullable `[k, n]` matrices). Attach them to a line via
+`Line.band_levels(bands, *, unit=None)` or wide/matrix form
+`Line.band_levels(levels=..., lower=..., upper=..., unit=None)` (mutually
+exclusive), or pass `intervals=bands` to `point_interval(...)` (mutually
+exclusive with `lower`/`upper`):
+
+```python
+from lichtung_plot import IntervalBands, line, point_interval
+
+bands = IntervalBands(
+    [0.5, 0.95],
+    [[1.0, None, 3.0], [0.0, 2.0, 1.0]],
+    [[3.0, None, 5.0], [4.0, 5.0, 5.0]],
+)
+p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
+p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
+```
+
+Supply probabilities as fractions (for example, `0.95` for 95%). For a table
+with one column pair per probability, pass column selectors in the same order
+as `levels`: `plot.band_levels(levels=[0.5, 0.95], lower=["lo50", "lo95"],
+upper=["hi50", "hi95"])`. A `None` pair removes that interval only. A line
+breaks the band at missing pairs after applying its center gap policy.
+`band_levels` rejects a line that already has single bounds; calling `band`
+replaces the current band with a single pair of bounds.
+
+`plot.data(DataRole.INTERVALS)` exposes two independent domains (`[k]`
+levels and `[k, n]` bounds / wide columns / long-table records) without
+fabricating observation `source_rows`.
+
 ### Read R² for a constant response
 
 `FitDiagnostics.r_squared` is `float | None`. Equal responses have zero

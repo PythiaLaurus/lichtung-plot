@@ -90,6 +90,54 @@ impl PlotDescription {
         self.refresh_panel_rows();
     }
 
+    /// Extract the primary plot's actual center key columns in canonical role order
+    /// for supplied multi-level [`data::IntervalBands`] long-table validation and recipes.
+    pub(crate) fn supplied_interval_center_keys(&self) -> Result<Vec<(&'static str, AxisValues)>> {
+        let root = PanelPath::root();
+        let owner = ElementRef::layer(
+            &self.identity,
+            &crate::elements::AncestorChain::EMPTY,
+            &self.identity,
+            &self.identity,
+            LayerSlot::Primary,
+            &root,
+            &root,
+        );
+        let values = self.primary_layer_data(&owner.declaration());
+        let candidates: &[(Role, &'static str)] = match self.kind() {
+            crate::plots::PlotKind::PointInterval => &[(Role::Category, "category")],
+            _ => &[
+                (Role::X, "x"),
+                (Role::Group, "group"),
+                (Role::Hue, "hue"),
+                (Role::FacetRow, "facet_row"),
+                (Role::FacetColumn, "facet_column"),
+                (Role::FacetWrap, "facet_wrap"),
+            ],
+        };
+        let mut keys = Vec::new();
+        for &(role, name) in candidates {
+            if let Some(val) = values.iter().find(|v| v.info().role() == Some(role)) {
+                keys.push((name, val.axis()?));
+            }
+        }
+        Ok(keys)
+    }
+
+    /// Validate any attached long-table [`data::IntervalBands`] against the plot's
+    /// actual center key columns.
+    pub(crate) fn validate_supplied_interval_bands(&self) -> Result<()> {
+        let Some(bands) = self.interval_bands() else {
+            return Ok(());
+        };
+        if !bands.has_long_center_keys() {
+            return Ok(());
+        }
+        let keys = self.supplied_interval_center_keys()?;
+        let axes: Vec<AxisValues> = keys.into_iter().map(|(_, ax)| ax).collect();
+        bands.validate_center_keys(&axes)
+    }
+
     /// Only the actual observation channels participate. Independent overlays,
     /// supplied geometry and keyed (rather than observation) alpha do not.
     fn common_panel_rows(&self) -> Option<&std::sync::Arc<data::PanelRows>> {
@@ -1170,6 +1218,193 @@ impl<'a> RoleInventory<'a> {
         self.numeric(Role::Upper, bounds.upper());
     }
 
+    fn supplied_intervals(&mut self, intervals: &crate::input::SuppliedIntervals) {
+        match intervals {
+            crate::input::SuppliedIntervals::Single(bounds) => self.bounds(bounds),
+            crate::input::SuppliedIntervals::Levels(bands) => self.interval_bands(bands),
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "registers independent levels and bounds domains across Matrix, Wide, and Long IntervalBands provenances"
+    )]
+    fn interval_bands(&mut self, bands: &data::IntervalBands) {
+        use crate::data::interval_bands::IntervalBandsProvenance;
+
+        let k = bands.level_count();
+        let n = bands.len();
+        let shape = vec![k, n];
+        let effective_unit = bands.get_unit().cloned().or_else(|| {
+            let plot = self.description?;
+            let logical_value_side = match plot.kind() {
+                crate::plots::PlotKind::PointInterval => 0,
+                _ => 1,
+            };
+            let display_side = plot.payload.axis_order.pair([0, 1])[logical_value_side];
+            plot.source_unit(display_side).cloned()
+        });
+        let levels_domain = self
+            .domain(
+                DomainSlot::IntervalLevels,
+                k,
+                vec![DataComponentInfo::numeric(
+                    vec!["levels".into()],
+                    bands.levels(),
+                )],
+            )
+            .with_keys(&bands.level_keys);
+
+        let bounds_domain = match bands.provenance() {
+            IntervalBandsProvenance::Matrix(sources) => self
+                .domain(
+                    DomainSlot::IntervalCells,
+                    k * n,
+                    vec![
+                        DataComponentInfo::ndarray_2d(
+                            vec!["lower".into()],
+                            Some("lower"),
+                            bands.lower(),
+                            &sources[0],
+                            effective_unit.as_ref(),
+                        ),
+                        DataComponentInfo::ndarray_2d(
+                            vec!["upper".into()],
+                            Some("upper"),
+                            bands.upper(),
+                            &sources[1],
+                            effective_unit.as_ref(),
+                        ),
+                    ],
+                )
+                .rectangular([k, n]),
+            IntervalBandsProvenance::Wide(cols) => {
+                let plot_panel = self
+                    .description
+                    .and_then(|plot| plot.payload.panel_rows.as_ref());
+                let primary_table_source: Option<&data::DataSourceRef> =
+                    self.description.and_then(|plot| {
+                        let aligned = plot.aligned_columns().ok()?;
+                        let mut refs = aligned.into_iter().map(|col| match col {
+                            crate::data::DataColumn::Numeric(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Category(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Boolean(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Date(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Instant(v) => {
+                                v.vector_source().info().reference()
+                            }
+                            crate::data::DataColumn::Duration(v) => {
+                                v.vector_source().info().reference()
+                            }
+                        });
+                        let first = refs.next()?;
+                        let shares_table = refs.any(|r| r.same_source(first));
+                        shares_table.then_some(first)
+                    });
+                let same_observation_domain = n == self.length
+                    && match (plot_panel, primary_table_source) {
+                        (Some(panel), _) => cols.iter().all(|c| {
+                            c.lower_source
+                                .panel()
+                                .is_some_and(|p| std::sync::Arc::ptr_eq(p, panel))
+                                && c.upper_source
+                                    .panel()
+                                    .is_some_and(|p| std::sync::Arc::ptr_eq(p, panel))
+                        }),
+                        (None, Some(table_src)) => cols.iter().all(|c| {
+                            c.lower_source.info().reference().same_source(table_src)
+                                && c.upper_source.info().reference().same_source(table_src)
+                        }),
+                        (None, None) => cols.iter().all(|c| {
+                            c.lower_source.panel().is_none()
+                                && c.upper_source.panel().is_none()
+                                && c.lower_source.info().selected_keys().is_none()
+                                && c.upper_source.info().selected_keys().is_none()
+                        }),
+                    };
+                let slot = if same_observation_domain {
+                    DomainSlot::Observations
+                } else {
+                    DomainSlot::IntervalWide
+                };
+                let mut components = Vec::with_capacity(cols.len() * 2);
+                for (level, c) in bands.level_keys.iter().zip(cols) {
+                    let key =
+                        ComponentPathPart::Key(level.expect("validated interval level").clone());
+                    components.push(DataComponentInfo::wide_bound(
+                        vec!["lower".into(), key.clone()],
+                        &c.lower_name,
+                        c.lower_field.as_ref(),
+                        &c.lower_source,
+                        n,
+                        c.lower_has_nulls,
+                        effective_unit.as_ref(),
+                    ));
+                    components.push(DataComponentInfo::wide_bound(
+                        vec!["upper".into(), key],
+                        &c.upper_name,
+                        c.upper_field.as_ref(),
+                        &c.upper_source,
+                        n,
+                        c.upper_has_nulls,
+                        effective_unit.as_ref(),
+                    ));
+                }
+                self.domain(slot, n, components)
+            }
+            IntervalBandsProvenance::Long(long) => {
+                let m = long.level_column.len();
+                let mut components = Vec::with_capacity(long.key_columns.len() + 3);
+                for kc in &long.key_columns {
+                    components.push(DataComponentInfo::position(
+                        vec![
+                            "keys".into(),
+                            ComponentPathPart::Field(kc.name().to_owned()),
+                        ],
+                        kc,
+                    ));
+                }
+                components.push(DataComponentInfo::numeric(
+                    vec!["level".into()],
+                    &long.level_column,
+                ));
+                let lo_col = match &effective_unit {
+                    Some(u) if long.lower_column.get_unit().is_none() => {
+                        long.lower_column.with_default_unit(u)
+                    }
+                    _ => long.lower_column.clone(),
+                };
+                let hi_col = match &effective_unit {
+                    Some(u) if long.upper_column.get_unit().is_none() => {
+                        long.upper_column.with_default_unit(u)
+                    }
+                    _ => long.upper_column.clone(),
+                };
+                components.push(DataComponentInfo::numeric(vec!["lower".into()], &lo_col));
+                components.push(DataComponentInfo::numeric(vec!["upper".into()], &hi_col));
+                self.domain(DomainSlot::IntervalRecords, m, components)
+                    .with_keys(&long.record_keys)
+            }
+        };
+
+        let payload = DataPayload::IntervalBands(bands.clone());
+        self.push(
+            Role::Intervals,
+            payload,
+            Some(shape),
+            None,
+            vec![levels_domain, bounds_domain],
+        );
+    }
+
     fn array(&mut self, role: Role, values: crate::data::ArrayValues) {
         let shape = values.shape();
         let length = values.len();
@@ -1402,7 +1637,7 @@ impl<'a> RoleInventory<'a> {
             } => {
                 self.axis(Role::Category, category.values());
                 self.numeric(Role::Estimate, estimate);
-                self.bounds(bounds);
+                self.supplied_intervals(bounds);
             }
             PlotInput::Interaction {
                 condition,
@@ -1667,7 +1902,7 @@ impl<'a> RoleInventory<'a> {
             }
         }
         if let Some(bounds) = &plot.payload.line_band {
-            self.bounds(bounds);
+            self.supplied_intervals(bounds);
         }
         if let Some(binding) = &plot.payload.estimate_status {
             self.simple(

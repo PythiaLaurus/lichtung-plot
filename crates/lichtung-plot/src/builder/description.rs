@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::panel_selection::PanelTarget;
 use super::{
-    AnnotationValues, Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds,
+    AnnotationValues, Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues,
     CategoryOrders, CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation,
     HistogramBins, HistogramComposite, HistogramStat, Labels, LegendPolicy, LinePathStyle,
     NumericFormat, PlotInput, PlotKind, PlotTextAnnotation, PointLayer, QqLine, RawOverlay,
@@ -1890,7 +1890,7 @@ pub(crate) struct SharedPayload {
     pub(super) category_orders: CategoryOrders,
     pub(super) color_by_sign: bool,
     pub(crate) zero_line: bool,
-    pub(crate) line_band: Option<Bounds>,
+    pub(crate) line_band: Option<crate::input::SuppliedIntervals>,
     pub(crate) estimate_status: Option<crate::data::EstimateStatusBinding>,
     pub(crate) markers_visible: bool,
     pub(crate) coefficient_reference_line: Option<f64>,

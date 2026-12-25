@@ -829,3 +829,143 @@ pub(crate) fn line_band(
     };
     Ok(families::finish(config, roots, aliases))
 }
+
+// A native rectangle is indexed [level, observation]. Column selectors and
+// bound columns keep the original vector sources, including null metadata.
+fn interval_rows<'py>(value: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, bool)> {
+    use pyo3::types::{PyInt, PyList, PyString};
+    if value.is_instance_of::<crate::values::data::PyNdArray>()
+        || super::instance(value, "numpy", "ndarray")?
+    {
+        return Ok((value.clone(), false));
+    }
+    if value.is_instance_of::<PyString>() {
+        return Err(crate::data_error(
+            "interval_bands: supply one column per level",
+        ));
+    }
+    let rows = value.try_iter()?.collect::<PyResult<Vec<_>>>()?;
+    let wide = if let Some(first) = rows.first() {
+        first.is_instance_of::<PyString>()
+            || first.is_instance_of::<PyInt>()
+            || first.is_instance_of::<crate::values::data::PyNumericValues>()
+            || first.is_instance_of::<crate::values::data::access::PyAxisValues>()
+            || super::selectors::description(first)?.is_some()
+            || super::instance(first, "numpy", "integer")?
+            || super::instance(first, "polars", "Series")?
+            || super::instance(first, "pandas", "Series")?
+    } else {
+        false
+    };
+    Ok((PyList::new(value.py(), rows)?.into_any(), wide))
+}
+
+pub(crate) fn line_band_levels(
+    config: &Config<kind::Line>,
+    roots: &InputRoots,
+    bands: Option<&Bound<'_, PyAny>>,
+    levels: Option<&Bound<'_, PyAny>>,
+    lower: Option<&Bound<'_, PyAny>>,
+    upper: Option<&Bound<'_, PyAny>>,
+    unit: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Prepared<kind::Line>> {
+    let py = bands
+        .or(levels)
+        .or(lower)
+        .or(upper)
+        .ok_or_else(|| {
+            crate::data_error(
+                "line.band_levels requires either an IntervalBands object or levels/lower/upper",
+            )
+        })?
+        .py();
+    let mut roots = roots.stage(py)?;
+    let mut aliases = Vec::new();
+    let interval_bands = if let Some(b) = bands.filter(|v| !v.is_none()) {
+        if levels.is_some_and(|v| !v.is_none())
+            || lower.is_some_and(|v| !v.is_none())
+            || upper.is_some_and(|v| !v.is_none())
+        {
+            return Err(crate::data_error(
+                "line.band_levels: pass either IntervalBands or (levels, lower, upper), not both",
+            ));
+        }
+        let mut parsed = b
+            .extract::<PyRef<'_, crate::values::data::access::PyIntervalBands>>()
+            .map_err(|_| crate::data_error("line.band_levels: expected an IntervalBands instance"))?
+            .native
+            .clone();
+        if let Some(u) = unit.filter(|v| !v.is_none()) {
+            let parsed_unit = crate::values::units::extract_unit(u)?;
+            parsed = parsed.unit(parsed_unit).map_err(crate::native_error)?;
+        }
+        parsed
+    } else {
+        let levels = levels
+            .filter(|v| !v.is_none())
+            .ok_or_else(|| crate::data_error("line.band_levels: levels is required"))?;
+        let lower = lower
+            .filter(|v| !v.is_none())
+            .ok_or_else(|| crate::data_error("line.band_levels: lower is required"))?;
+        let upper = upper
+            .filter(|v| !v.is_none())
+            .ok_or_else(|| crate::data_error("line.band_levels: upper is required"))?;
+        let polars = matches!(config.origin, Origin::Polars(_));
+        let lv = super::interval_levels(levels)?;
+        let (lower, lo_wide) = interval_rows(lower)?;
+        let (upper, hi_wide) = interval_rows(upper)?;
+        let mut parsed = if lo_wide || hi_wide {
+            let mut columns = |values: &Bound<'_, PyAny>,
+                               role: &'static str|
+             -> PyResult<Vec<NumericValues>> {
+                values
+                    .try_iter()?
+                    .map(|item| {
+                        let mut s =
+                            binding::fresh_series(&mut roots, &item?, polars, &mut aliases, role)?;
+                        s.copies_for(role)?;
+                        s.native_numeric(role)
+                    })
+                    .collect()
+            };
+            core::data::IntervalBands::from_level_columns(
+                lv,
+                &columns(&lower, "lower")?,
+                &columns(&upper, "upper")?,
+            )
+        } else {
+            core::data::IntervalBands::new(
+                lv,
+                super::interval_matrix(&lower, "lower")?,
+                super::interval_matrix(&upper, "upper")?,
+            )
+        }
+        .map_err(crate::native_error)?;
+        if let Some(u) = unit.filter(|v| !v.is_none()) {
+            let parsed_unit = crate::values::units::extract_unit(u)?;
+            parsed = parsed.unit(parsed_unit).map_err(crate::native_error)?;
+        }
+        parsed
+    };
+    let config = match &config.origin {
+        Origin::Core => Config {
+            native: config
+                .native
+                .clone()
+                .band_levels(interval_bands)
+                .map_err(crate::native_error)?,
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => families::from_nd(
+            nd::Line::from_parts(config.native.clone(), metadata.clone())
+                .band_levels(interval_bands)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => families::from_pl(
+            pl::Line::from_parts(config.native.clone(), metadata.clone())
+                .band_levels(interval_bands)
+                .map_err(super::pl_error)?,
+        ),
+    };
+    Ok(families::finish(config, roots, aliases))
+}

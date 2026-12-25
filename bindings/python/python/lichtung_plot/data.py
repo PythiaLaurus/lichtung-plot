@@ -30,6 +30,7 @@ from ._native import (
     SourceMembersEntry,
     SourceMember,
     AxisValues,
+    IntervalBands,
     VariableValues,
     NamedNumericValues,
 
@@ -322,6 +323,7 @@ class DataValueType(_Enum):
     MARK_WIDTH = "mark_width"
     BASELINE = "baseline"
     BAR_SPACING = "bar_spacing"
+    INTERVAL_BANDS = "interval_bands"
 
 
 class AxisValueType(_Enum):
@@ -549,6 +551,7 @@ __all__ = [
     "ArrayElementType",
     "ArrayValueType",
     "Bounds",
+    "IntervalBands",
     "NamedKeyValues",
     "KeyColumns",
     "Duration",
