@@ -182,7 +182,80 @@ struct LetterValuesData {
     centers: LetterValueCenters,
     layers: LetterValueLayers,
     outliers: Option<GroupedObservations>,
+    flat_center_rows: Option<Arc<[Vec<usize>]>>,
+    flat_median: Option<NumericValues>,
     domains: ResultDomains,
+}
+
+/// Validate that two group dimension lists have identical roles and length.
+///
+/// Dimension 0 allows different `Named` column names across tables/adapters;
+/// non-position roles and dimensions `1..` must match identically.
+pub(crate) fn check_compatible_group_dimensions(
+    expected: &[GroupDimensionRef],
+    actual: &[GroupDimensionRef],
+    context: &str,
+) -> Result<()> {
+    if expected.len() != actual.len() {
+        return Err(Error::Data(
+            format!(
+                "{context}: group dimension count ({}) differs from centers ({})",
+                actual.len(),
+                expected.len()
+            )
+            .into(),
+        ));
+    }
+    for (idx, (exp, act)) in expected.iter().zip(actual.iter()).enumerate() {
+        let compatible = if idx == 0 {
+            matches!(
+                (exp, act),
+                (GroupDimensionRef::Named(_), GroupDimensionRef::Named(_))
+            ) || exp == act
+        } else {
+            exp == act
+        };
+        if !compatible {
+            return Err(Error::Data(
+                format!(
+                    "{context}: group dimension {idx} ({act:?}) does not match centers ({exp:?})"
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Build an affine unit converter from `col`'s unit to `base` (when units are present).
+pub(crate) fn common_unit_converter(
+    base: Option<&crate::units::Unit>,
+    col: &NumericValues,
+    context: &str,
+) -> Result<Option<crate::units::Converter>> {
+    match (base, col.get_unit()) {
+        (None, None) => Ok(None),
+        (Some(b), Some(u)) => {
+            if u.same_representation(b) {
+                Ok(None)
+            } else {
+                u.converter_to(b).map(Some)
+            }
+        }
+        (Some(b), None) => Err(Error::Data(
+            format!("{context}: cannot mix unitless column with unit {b:?}").into(),
+        )),
+        (None, Some(u)) => Err(Error::Data(
+            format!("{context}: cannot mix unit {u:?} with unitless column").into(),
+        )),
+    }
+}
+
+fn convert_opt(conv: Option<&crate::units::Converter>, v: f64) -> Result<f64> {
+    match conv {
+        Some(c) => c.convert(v),
+        None => Ok(v),
+    }
 }
 
 /// Scientific result and caller-supplied summary for deep-quantile boxenplots.
@@ -215,7 +288,16 @@ impl LetterValues {
         lower: NumericValues,
         upper: NumericValues,
     ) -> Result<Self> {
-        Self::build_validated(center_keys, median, layer_keys, levels, lower, upper)
+        Self::build_validated(
+            center_keys,
+            median,
+            layer_keys,
+            levels,
+            lower,
+            upper,
+            None,
+            None,
+        )
     }
 
     /// Construct caller-supplied letter values from a flat layer table with repeated per-group medians.
@@ -250,10 +332,14 @@ impl LetterValues {
         let layer_keys = GroupKeys::new(vec![dim.clone()], vec![category.clone()])?;
 
         let mut center_first_rows: Vec<usize> = Vec::new();
+        let mut center_source_rows: Vec<Vec<usize>> = Vec::new();
         let mut center_values: Vec<f64> = Vec::new();
         let mut key_to_center: HashMap<GroupKey, usize> = HashMap::new();
 
         for row in 0..l {
+            if row % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
             let mv = median.get(row).flatten().ok_or_else(|| {
                 Error::Data(format!("letter values: missing median at row {row}").into())
             })?;
@@ -278,10 +364,16 @@ impl LetterValues {
                         .into(),
                     ));
                 }
+                crate::data::source::reserve_source(&mut center_source_rows[c_idx], 1)?;
+                center_source_rows[c_idx].push(row);
             } else {
                 let c_idx = center_first_rows.len();
                 key_to_center.insert(gk.clone(), c_idx);
+                crate::data::source::reserve_source(&mut center_first_rows, 1)?;
+                crate::data::source::reserve_source(&mut center_source_rows, 1)?;
+                crate::data::source::reserve_source(&mut center_values, 1)?;
                 center_first_rows.push(row);
+                center_source_rows.push(vec![row]);
                 center_values.push(mv);
             }
         }
@@ -290,9 +382,19 @@ impl LetterValues {
         let center_keys = GroupKeys::new(vec![dim], vec![center_cat])?;
         let center_median = median.select(&center_first_rows)?;
 
-        Self::build_validated(center_keys, center_median, layer_keys, levels, lower, upper)
+        Self::build_validated(
+            center_keys,
+            center_median,
+            layer_keys,
+            levels,
+            lower,
+            upper,
+            Some(Arc::from(center_source_rows)),
+            Some(median),
+        )
     }
 
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn build_validated(
         center_keys: GroupKeys,
         median: NumericValues,
@@ -300,6 +402,8 @@ impl LetterValues {
         levels: Vec<LetterLevel>,
         lower: NumericValues,
         upper: NumericValues,
+        flat_center_rows: Option<Arc<[Vec<usize>]>>,
+        flat_median: Option<NumericValues>,
     ) -> Result<Self> {
         let s = center_keys.len();
         if s == 0 {
@@ -333,25 +437,44 @@ impl LetterValues {
                 .into(),
             ));
         }
-        if center_keys.dimensions().len() != layer_keys.dimensions().len() {
-            return Err(Error::Data(
-                format!(
-                    "letter values: layer group dimension count ({}) differs from center groups ({})",
-                    layer_keys.dimensions().len(),
-                    center_keys.dimensions().len()
-                )
-                .into(),
-            ));
-        }
+        check_compatible_group_dimensions(
+            center_keys.dimensions(),
+            layer_keys.dimensions(),
+            "letter values layers",
+        )?;
 
-        let mut center_map: HashMap<GroupKey, (usize, f64)> = HashMap::with_capacity(s);
+        // Align all value columns into a common authored unit for validation while
+        // preserving the original unmodified NumericValues columns and their units.
+        let base_unit = [median.get_unit(), lower.get_unit(), upper.get_unit()]
+            .into_iter()
+            .flatten()
+            .next();
+        let med_conv = common_unit_converter(base_unit, &median, "letter values median")?;
+        let lo_conv = common_unit_converter(base_unit, &lower, "letter values lower")?;
+        let hi_conv = common_unit_converter(base_unit, &upper, "letter values upper")?;
+
+        let mut center_map: HashMap<GroupKey, (usize, f64)> = HashMap::new();
+        let mut center_medians_common: Vec<f64> = Vec::new();
+        crate::data::source::reserve_source(&mut center_medians_common, s)?;
         for row in 0..s {
-            let mv = median.get(row).flatten().ok_or_else(|| {
+            if row % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
+            let mv_raw = median.get(row).flatten().ok_or_else(|| {
                 Error::Data(format!("letter values: missing median at center row {row}").into())
             })?;
+            if !mv_raw.is_finite() {
+                return Err(Error::Data(
+                    format!("letter values: non-finite median {mv_raw} at center row {row}").into(),
+                ));
+            }
+            let mv = convert_opt(med_conv.as_ref(), mv_raw)?;
             if !mv.is_finite() {
                 return Err(Error::Data(
-                    format!("letter values: non-finite median {mv} at center row {row}").into(),
+                    format!(
+                        "letter values: converted median {mv} is non-finite at center row {row}"
+                    )
+                    .into(),
                 ));
             }
             if center_map
@@ -362,13 +485,21 @@ impl LetterValues {
                     format!("letter values: duplicate center group key at row {row}").into(),
                 ));
             }
+            center_medians_common.push(mv);
         }
 
-        let mut per_center_layers: Vec<Vec<(usize, &LetterLevel, f64, f64)>> = vec![Vec::new(); s];
-        let mut seen_layer_keys: HashSet<(usize, RawKey)> = HashSet::with_capacity(l);
-        let mut seen_prob_pairs: HashSet<(usize, u64, u64)> = HashSet::with_capacity(l);
+        let mut per_center_layers: Vec<Vec<(usize, &LetterLevel, f64, f64)>> = Vec::new();
+        crate::data::source::reserve_source(&mut per_center_layers, s)?;
+        for _ in 0..s {
+            per_center_layers.push(Vec::new());
+        }
+        let mut seen_layer_keys: HashSet<(usize, RawKey)> = HashSet::new();
+        let mut seen_prob_pairs: HashSet<(usize, u64, u64)> = HashSet::new();
 
         for (row, lv) in levels.iter().enumerate() {
+            if row % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
             let gk = &layer_keys.keys()[row];
             let Some(&(c_idx, _)) = center_map.get(gk) else {
                 return Err(Error::Data(
@@ -396,16 +527,28 @@ impl LetterValues {
                     .into(),
                 ));
             }
-            let lo = lower.get(row).flatten().ok_or_else(|| {
+            let lo_raw = lower.get(row).flatten().ok_or_else(|| {
                 Error::Data(format!("letter values: missing lower endpoint at row {row}").into())
             })?;
-            let hi = upper.get(row).flatten().ok_or_else(|| {
+            let hi_raw = upper.get(row).flatten().ok_or_else(|| {
                 Error::Data(format!("letter values: missing upper endpoint at row {row}").into())
             })?;
+            if !lo_raw.is_finite() || !hi_raw.is_finite() {
+                return Err(Error::Data(
+                    format!(
+                        "letter values: non-finite endpoints ({lo_raw}, {hi_raw}) at layer row {row}"
+                    )
+                    .into(),
+                ));
+            }
+            let lo = convert_opt(lo_conv.as_ref(), lo_raw)?;
+            let hi = convert_opt(hi_conv.as_ref(), hi_raw)?;
             if !lo.is_finite() || !hi.is_finite() {
                 return Err(Error::Data(
-                    format!("letter values: non-finite endpoints ({lo}, {hi}) at layer row {row}")
-                        .into(),
+                    format!(
+                        "letter values: converted endpoints ({lo}, {hi}) are non-finite at layer row {row}"
+                    )
+                    .into(),
                 ));
             }
             if lo > hi {
@@ -414,27 +557,28 @@ impl LetterValues {
                         .into(),
                 ));
             }
+            crate::data::source::reserve_source(&mut per_center_layers[c_idx], 1)?;
             per_center_layers[c_idx].push((row, lv, lo, hi));
         }
 
-        // Validate that every center has at least one layer and layers within each group are nested
-        // (when all columns share the same unit; cross-unit nesting is re-validated in common units).
-        let same_unit =
-            median.get_unit() == lower.get_unit() && lower.get_unit() == upper.get_unit();
-
+        // Validate that every center has at least one layer, layers within each group are nested,
+        // and the median lies inside every layer enclosing probability 0.5 (all in common units).
         for (c_idx, group_layers) in per_center_layers.iter_mut().enumerate() {
+            if c_idx % 256 == 0 {
+                crate::operation::checkpoint()?;
+            }
             if group_layers.is_empty() {
                 return Err(Error::Data(
                     format!("letter values: center group at row {c_idx} has no layers").into(),
                 ));
             }
-            group_layers.sort_by(|a, b| {
+            crate::data::source::sort_source_by(group_layers, |a, b| {
                 a.1.mass()
                     .total_cmp(&b.1.mass())
                     .then_with(|| b.1.lower_probability.total_cmp(&a.1.lower_probability))
                     .then_with(|| a.1.upper_probability.total_cmp(&b.1.upper_probability))
-            });
-            let med = median.get(c_idx).flatten().expect("validated median");
+            })?;
+            let med = center_medians_common[c_idx];
             for pair in group_layers.windows(2) {
                 let (r_in, lv_in, inner_lo, inner_hi) = pair[0];
                 let (r_out, lv_out, outer_lo, outer_hi) = pair[1];
@@ -453,7 +597,7 @@ impl LetterValues {
                         .into(),
                     ));
                 }
-                if same_unit && (outer_lo > inner_lo || outer_hi < inner_hi) {
+                if outer_lo > inner_lo || outer_hi < inner_hi {
                     return Err(Error::Data(
                         format!(
                             "letter values: crossing layer endpoints [{inner_lo}, {inner_hi}] (row {r_in}) \
@@ -463,19 +607,17 @@ impl LetterValues {
                     ));
                 }
             }
-            if same_unit {
-                for &(row, lv, lo, hi) in group_layers.iter() {
-                    if lv.lower_probability <= 0.5
-                        && 0.5 <= lv.upper_probability
-                        && (med < lo || med > hi)
-                    {
-                        return Err(Error::Data(
-                            format!(
-                                "letter values: median {med} falls outside enclosing layer [{lo}, {hi}] at row {row}"
-                            )
-                            .into(),
-                        ));
-                    }
+            for &(row, lv, lo, hi) in group_layers.iter() {
+                if lv.lower_probability <= 0.5
+                    && 0.5 <= lv.upper_probability
+                    && (med < lo || med > hi)
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "letter values: median {med} falls outside enclosing layer [{lo}, {hi}] at row {row}"
+                        )
+                        .into(),
+                    ));
                 }
             }
         }
@@ -494,6 +636,8 @@ impl LetterValues {
             centers,
             layers,
             outliers: None,
+            flat_center_rows,
+            flat_median,
             domains: ResultDomains::default(),
         })?))
     }
@@ -511,18 +655,25 @@ impl LetterValues {
         source_rows: Option<SourceRows>,
     ) -> Result<Self> {
         let obs = GroupedObservations::new(groups, values, source_rows)?;
-        let c_dims = self.0.centers.groups.dimensions().len();
-        let o_dims = obs.groups().dimensions().len();
-        if o_dims != c_dims {
-            return Err(Error::Data(
-                format!(
-                    "letter values outliers: group dimension count ({o_dims}) differs from centers ({c_dims})"
-                )
-                .into(),
-            ));
-        }
+        check_compatible_group_dimensions(
+            self.0.centers.groups.dimensions(),
+            obs.groups().dimensions(),
+            "letter values outliers",
+        )?;
+        let base_unit = [
+            self.0.centers.median.get_unit(),
+            self.0.layers.lower.get_unit(),
+            self.0.layers.upper.get_unit(),
+        ]
+        .into_iter()
+        .flatten()
+        .next();
+        let _ = common_unit_converter(base_unit, obs.values(), "letter values outliers")?;
         let known: HashSet<&GroupKey> = self.0.centers.groups.keys().iter().collect();
         for (idx, key) in obs.groups().keys().iter().enumerate() {
+            if idx % 1024 == 0 {
+                crate::operation::checkpoint()?;
+            }
             if !known.contains(key) {
                 return Err(Error::Data(
                     format!(
@@ -536,8 +687,18 @@ impl LetterValues {
             centers: self.0.centers.clone(),
             layers: self.0.layers.clone(),
             outliers: Some(obs),
+            flat_center_rows: self.0.flat_center_rows.clone(),
+            flat_median: self.0.flat_median.clone(),
             domains: ResultDomains::default(),
         })?))
+    }
+
+    pub(crate) fn flat_center_rows(&self) -> Option<&[Vec<usize>]> {
+        self.0.flat_center_rows.as_deref()
+    }
+
+    pub(crate) fn flat_median(&self) -> Option<&NumericValues> {
+        self.0.flat_median.as_ref()
     }
 
     /// Borrow the group-level median centers.
@@ -637,6 +798,8 @@ impl LetterValues {
             centers,
             layers,
             outliers,
+            flat_center_rows: None,
+            flat_median: None,
             domains,
         })?))
     }

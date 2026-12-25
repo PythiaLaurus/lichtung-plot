@@ -157,7 +157,18 @@ impl super::PreparedBoxenplot {
             upper_col = upper_col.unit(unit)?;
         }
 
-        let center_members = if let Some(domain) = center_domain {
+        let center_members = if let Some(flat_rows) = supplied.flat_center_rows() {
+            if let Some(domain) = layer_domain {
+                crate::data::source::collect_source(c_rows.iter().map(|&row| {
+                    Ok(Some(SourceMembers::from_domains(
+                        &[domain],
+                        flat_rows[row].iter().copied(),
+                    )?))
+                }))?
+            } else {
+                vec![None; c_rows.len()]
+            }
+        } else if let Some(domain) = center_domain {
             crate::data::source::collect_source(
                 c_rows
                     .iter()

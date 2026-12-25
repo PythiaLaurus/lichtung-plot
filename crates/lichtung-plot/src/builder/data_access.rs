@@ -1932,6 +1932,12 @@ impl<'a> RoleInventory<'a> {
             vec!["get_layers".into(), "upper".into()],
             layers.upper(),
         ));
+        if let Some(flat_median) = summary.flat_median() {
+            layer_cols.push(DataComponentInfo::numeric(
+                vec!["median".into()],
+                flat_median,
+            ));
+        }
         let mut layer_domain = self.domain(DomainSlot::LetterValueLayers, layers.len(), layer_cols);
         let layer_keys: Vec<crate::data::RawKey> = layers
             .groups()

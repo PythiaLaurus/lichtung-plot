@@ -864,8 +864,10 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         (PlotKind::Stackplot, R::Area) => vec![M::Segment],
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
+        (PlotKind::Boxenplot, R::BoxBody) => vec![M::Level],
+        (PlotKind::Boxenplot, R::Median) => vec![M::Aggregate],
         (
-            PlotKind::Boxplot | PlotKind::Boxenplot | PlotKind::Violin | PlotKind::Raincloud,
+            PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
             R::BoxBody | R::ViolinBody | R::Median | R::Whisker | R::WhiskerCap,
         ) => {
             vec![M::Aggregate]
@@ -1099,11 +1101,23 @@ pub(crate) fn validate_member_key_payload(
     mk: &crate::elements::MemberKey,
 ) -> Result<()> {
     use crate::elements::MemberKeyValue as V;
-    if let Some(gk) = mk.group_key() {
-        if !group_keys.is_empty() && !group_keys.contains(gk) {
-            return Err(unknown_key_error(format!(
-                "unknown member group key {gk:?} on target declaration"
-            )));
+    let src_desc_for_member = || match target {
+        ResolvedTarget::PrimaryChild { .. } | ResolvedTarget::PrimaryRoot => Some(desc),
+        ResolvedTarget::ScientificChild { vec_index, .. }
+        | ResolvedTarget::ScientificRoot { vec_index, .. } => desc.payload.added_layers[*vec_index]
+            .as_scientific()
+            .map(|s| &s.source),
+        _ => None,
+    };
+    let is_boxen_level = matches!(mk.value(), V::Level(_))
+        && src_desc_for_member().is_some_and(|s| s.kind() == PlotKind::Boxenplot);
+    if !is_boxen_level {
+        if let Some(gk) = mk.group_key() {
+            if !group_keys.is_empty() && !group_keys.contains(gk) {
+                return Err(unknown_key_error(format!(
+                    "unknown member group key {gk:?} on target declaration"
+                )));
+            }
         }
     }
     match mk.value() {
@@ -1215,6 +1229,53 @@ pub(crate) fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
+            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Boxenplot) {
+                let Some(gk) = mk.group_key() else {
+                    return Err(unknown_key_error(
+                        "qualify the boxenplot layer level with the actual group key",
+                    ));
+                };
+                match src.payload.input.as_ref() {
+                    PlotInput::BoxenplotSummary { summary, .. } => {
+                        let layers = summary.get_layers();
+                        let found = layers
+                            .groups()
+                            .keys()
+                            .iter()
+                            .zip(layers.levels().iter())
+                            .any(|(layer_gk, level)| layer_gk == gk && level.key() == lv);
+                        if !found {
+                            return Err(unknown_key_error(format!(
+                                "boxenplot layer ({gk:?}, {lv:?}) is not present in supplied LetterValues"
+                            )));
+                        }
+                    }
+                    PlotInput::Boxenplot { category, .. } => {
+                        let cat_values = category.values();
+                        let series = src.legend_group_values();
+                        let found = (0..cat_values.len()).any(|row| {
+                            let Some(cat_key) = cat_values.position_key(row) else {
+                                return false;
+                            };
+                            let actual = if let Some(series) = series {
+                                let Some(s_key) = series.key_at(row) else {
+                                    return false;
+                                };
+                                GroupKey::tuple(vec![cat_key, s_key])
+                            } else {
+                                GroupKey::single(cat_key)
+                            };
+                            &actual == gk
+                        });
+                        if !found {
+                            return Err(unknown_key_error(format!(
+                                "unknown boxenplot group key {gk:?} on target declaration"
+                            )));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::SummaryLine) {
                 let crate::stats::DisplayInterval::Levels(levels) =
                     &src.summary_line_spec().interval

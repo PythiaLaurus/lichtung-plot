@@ -3975,20 +3975,32 @@ deep-quantile letter-value plots, supporting both sampled observations
   percentiles). Outliers are observations strictly outside the outermost layer
   endpoints (values equal to an outer endpoint are not outliers).
 - **Width scaling (`BoxenWidthMethod`)**: `exponential` (`2^-j`, default),
-  `linear` (`(m - j) / m`), and `area` (adjacent band probability mass divided
-  by actual band height, uniformly normalized across positive-height bands).
-  Zero-height positive-mass bands are retained as coincident quantiles without
-  producing infinite widths or synthetic continuous areas.
+  `linear` (`(m - j) / m`), and `area` (each non-overlapping band—the innermost
+  core `[lower_0, upper_0]` and each outer layer's separate lower wing
+  `[lower_j, lower_{j-1}]` and upper wing `[upper_{j-1}, upper_j]`—uses its own
+  independent probability mass divided by its own vertical height, normalized by
+  the group's maximum positive-height density without pooling both wings or
+  clamping widths to an artificial floor). Outer layers paint only their
+  non-overlapping lower and upper wings without intruding into inner layers;
+  single-sided or core zero-height positive-mass bands are retained as
+  coincident quantiles without producing infinite widths or synthetic
+  continuous areas. Each layer's `ElementRole::BoxBody` marks carry an
+  independent `(actual_group_key, level_key)` `MemberKey::level` identity for
+  picking and local edits.
 - **Supplied `LetterValues`**: `LetterValues::from_layers(center_keys, median,
   layer_keys, levels, lower, upper)` retains independent center (`groups`,
   `median`), layer (`groups`, `levels` via `LetterLevel::probabilities` or
   `LetterLevel::keyed`, `lower`, `upper`), and optional `.outliers(keys,
   values)` domains under `DataRole::Summary` without re-running `k_depth` or
-  synthesizing missing `SourceRows`. The flat convenience constructor
+  synthesizing missing `SourceRows`. Endpoint ordering, nesting, and median
+  containment are validated in a common compatible affine unit while preserving
+  original columns, units, and full group dimension identities across centers,
+  layers, and outliers. The flat convenience constructor
   `LetterValues::new(category, levels, lower, upper, median)` deduplicates
-  per-group centers and rejects conflicting repeated medians while rejecting
-  crossing probability or value intervals. Combining supplied `LetterValues`
-  with sample `k_depth` fails with `Error::Data`.
+  per-group centers, retains every repeated input row in each center's source
+  membership, and rejects conflicting repeated medians or crossing probability
+  or value intervals. Combining supplied `LetterValues` with sample `k_depth`
+  fails with `Error::Data`.
 
 Violin profiles
 retain the evaluated Gaussian density and bandwidth, including the unmodified

@@ -4,8 +4,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::alpha::{marks::ObservationAlpha, AlphaTarget, AlphaUnitKind};
 use crate::builder::PlotDescription;
-use crate::data::{GroupKey, PlotData, RawKey};
-use crate::plots::boxenplot::letter_values::LetterValues;
+use crate::data::{GroupDimension, GroupDimensionRef, GroupKey, PlotData, RawKey};
+use crate::plots::boxenplot::letter_values::{
+    check_compatible_group_dimensions, common_unit_converter, LetterValues,
+};
 use crate::plots::boxenplot::stats::{assign_layer_widths, BoxenLayer};
 use crate::plots::boxenplot::{BoxenGroupStats, PreparedBoxenplot};
 use crate::plots::distribution_sample::{
@@ -39,6 +41,19 @@ pub(crate) fn prepare_summary(
 
     let centers = summary.get_centers();
     let layers = summary.get_layers();
+    check_compatible_group_dimensions(
+        centers.groups().dimensions(),
+        layers.groups().dimensions(),
+        "boxenplot summary layers",
+    )?;
+    if let Some(outliers) = summary.get_outliers() {
+        check_compatible_group_dimensions(
+            centers.groups().dimensions(),
+            outliers.groups().dimensions(),
+            "boxenplot summary outliers",
+        )?;
+    }
+
     let position = chart.distribution_position(1)?;
     let authored_unit = chart
         .input_unit(1)
@@ -54,17 +69,10 @@ pub(crate) fn prepare_summary(
                 .find_map(crate::NumericValues::get_unit)
         });
 
-    let authored_conv = |col: &crate::NumericValues| -> Result<Option<crate::units::Converter>> {
-        if let (Some(base), Some(u)) = (authored_unit, col.get_unit()) {
-            if !u.same_representation(base) {
-                return u.converter_to(base).map(Some);
-            }
-        }
-        Ok(None)
-    };
-    let med_auth = authored_conv(centers.median())?;
-    let lo_auth = authored_conv(layers.lower())?;
-    let hi_auth = authored_conv(layers.upper())?;
+    let med_auth =
+        common_unit_converter(authored_unit, centers.median(), "boxenplot summary median")?;
+    let lo_auth = common_unit_converter(authored_unit, layers.lower(), "boxenplot summary lower")?;
+    let hi_auth = common_unit_converter(authored_unit, layers.upper(), "boxenplot summary upper")?;
 
     let convert_opt = |conv: Option<&crate::units::Converter>, v: f64| -> Result<f64> {
         match conv {
@@ -78,6 +86,48 @@ pub(crate) fn prepare_summary(
     let cols = group_keys.columns();
     let series_idx = series_dim_index(dims);
     let n = group_keys.len();
+
+    // Validate that any explicit facet dimensions already carried by LetterValues agree with
+    // the chart's facet specification instead of silently mismatching.
+    if let Some(facet) = chart.facet_spec() {
+        for (dim, field) in [
+            (
+                GroupDimensionRef::Role(GroupDimension::FacetRow),
+                facet.row_values(),
+            ),
+            (
+                GroupDimensionRef::Role(GroupDimension::FacetColumn),
+                facet.column_values().or_else(|| facet.wrap_values()),
+            ),
+        ] {
+            if let Some(field) = field {
+                if let Some(d_idx) = dims.iter().position(|d| d == &dim) {
+                    if field.len() != n {
+                        return Err(Error::Data(
+                            format!(
+                                "boxenplot summary: facet dimension {dim:?} length ({}) differs from LetterValues centers ({n})",
+                                field.len()
+                            )
+                            .into(),
+                        ));
+                    }
+                    for row in 0..n {
+                        if row % 1024 == 0 {
+                            crate::operation::checkpoint()?;
+                        }
+                        if cols[d_idx].position_key(row) != field.key_at(row) {
+                            return Err(Error::Data(
+                                format!(
+                                    "boxenplot summary: explicit facet value conflicts with LetterValues {dim:?} at center row {row}"
+                                )
+                                .into(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // Global ordered series keys so faceted panels keep consistent series colors and slots.
     let mut full_series_keys: Vec<RawKey> = Vec::new();
@@ -158,7 +208,7 @@ pub(crate) fn prepare_summary(
         )?;
 
         let stat_idx = stats.len();
-        panel_key_to_stat.insert(key, stat_idx);
+        panel_key_to_stat.insert(key.clone(), stat_idx);
         groups.push(DistributionGroup {
             label: category_labels[x_index].clone(),
             group_label: series_label.clone(),
@@ -172,6 +222,7 @@ pub(crate) fn prepare_summary(
         stats.push(BoxenGroupStats {
             x_index,
             group_index,
+            actual_group_key: key,
             median,
             layers: Vec::new(),
             layer_source_rows: Vec::new(),
@@ -186,6 +237,9 @@ pub(crate) fn prepare_summary(
     // Attach supplied layers to their panel groups in authored analysis units.
     let layer_keys = layers.groups();
     for l_row in 0..layers.len() {
+        if l_row % 1024 == 0 {
+            crate::operation::checkpoint()?;
+        }
         let key = &layer_keys.keys()[l_row];
         if !all_center_keys.contains(key) {
             return Err(Error::Data(
@@ -218,12 +272,16 @@ pub(crate) fn prepare_summary(
                     .into(),
                 ));
             }
+            crate::data::source::reserve_source(&mut stats[stat_idx].layers, 1)?;
+            crate::data::source::reserve_source(&mut stats[stat_idx].layer_source_rows, 1)?;
             stats[stat_idx].layers.push(BoxenLayer {
                 level: layers.levels()[l_row].clone(),
                 lower: lo,
                 upper: hi,
-                coincident: false,
-                width_ratio: 1.0,
+                lower_coincident: false,
+                upper_coincident: false,
+                lower_width_ratio: 1.0,
+                upper_width_ratio: 1.0,
             });
             stats[stat_idx].layer_source_rows.push(l_row);
         }
@@ -281,23 +339,19 @@ pub(crate) fn prepare_summary(
 
     // Attach supplied outliers without synthesizing missing source_rows.
     if let Some(outliers) = summary.get_outliers() {
-        let out_auth = authored_conv(outliers.values())?;
+        let out_auth = common_unit_converter(
+            authored_unit,
+            outliers.values(),
+            "boxenplot summary outliers",
+        )?;
         let out_keys = outliers.groups();
         let out_vals = outliers.values();
         let out_rows = outliers.source_rows();
-        let center_dim_count = group_keys.dimensions().len();
-        let out_dim_count = out_keys.dimensions().len();
         for o_idx in 0..out_vals.len() {
-            let full_key = &out_keys.keys()[o_idx];
-            if out_dim_count != center_dim_count {
-                return Err(Error::Data(
-                    format!(
-                        "boxenplot summary outliers: group dimension count ({out_dim_count}) \
-                         does not match centers ({center_dim_count})"
-                    )
-                    .into(),
-                ));
+            if o_idx % 1024 == 0 {
+                crate::operation::checkpoint()?;
             }
+            let full_key = &out_keys.keys()[o_idx];
             if !all_center_keys.contains(full_key) {
                 return Err(Error::Data(
                     format!(
@@ -322,6 +376,7 @@ pub(crate) fn prepare_summary(
                 }
                 let v_authored = convert_opt(out_auth.as_ref(), raw_v)?;
                 let source_row = out_rows.and_then(|sr| sr.get(o_idx)).unwrap_or(o_idx);
+                crate::data::source::reserve_source(&mut stats[stat_idx].fliers, 1)?;
                 stats[stat_idx].fliers.push(DistributionObservation {
                     alpha: ObservationAlpha {
                         slot: o_idx,
@@ -351,7 +406,7 @@ pub(crate) fn prepare_summary(
     }
 
     for stat in &mut stats {
-        assign_layer_widths(&mut stat.layers, spec.width_method);
+        assign_layer_widths(&mut stat.layers, spec.width_method)?;
         crate::data::source::sort_source_by(&mut stat.fliers, |a, b| {
             a.value
                 .total_cmp(&b.value)

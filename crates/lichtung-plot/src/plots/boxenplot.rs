@@ -32,6 +32,7 @@ pub use letter_values::{LetterLevel, LetterValueCenters, LetterValueLayers, Lett
 pub(crate) struct BoxenGroupStats {
     pub(crate) x_index: usize,
     pub(crate) group_index: usize,
+    pub(crate) actual_group_key: crate::data::GroupKey,
     pub(crate) median: f64,
     pub(crate) layers: Vec<stats::BoxenLayer>,
     pub(crate) layer_source_rows: Vec<usize>,
@@ -204,8 +205,15 @@ pub(crate) fn prepare(
     let (mut sample, categories, hue_levels) =
         crate::plots::distribution_sample::prepare_scoped(chart, data, "boxenplot", facet)?;
 
+    let position_values = chart
+        .input_ref()
+        .positions()
+        .map(|(p, _)| p.values().clone());
+    let series_values = chart.legend_group_values();
+
     let mut stats = crate::data::source::collect_source(sample.groups.iter().map(
         |group| -> Result<BoxenGroupStats, Error> {
+            crate::operation::checkpoint()?;
             let mut ys = crate::data::source::collect_source(
                 group.observations.iter().map(|o| Ok(o.value)),
             )?;
@@ -222,9 +230,28 @@ pub(crate) fn prepare(
                     .total_cmp(&b.value)
                     .then_with(|| a.alpha.slot.cmp(&b.alpha.slot))
             })?;
+            let slot = group
+                .observations
+                .first()
+                .expect("nonempty boxenplot sample group")
+                .alpha
+                .slot;
+            let cat_key = position_values
+                .as_ref()
+                .and_then(|pv| pv.position_key(slot))
+                .unwrap_or_else(|| RawKey::from(group.label.as_str()));
+            let actual_group_key = if let Some(series) = series_values {
+                let s_key = series
+                    .key_at(slot)
+                    .unwrap_or_else(|| RawKey::from(group.group_label.as_deref().unwrap_or("")));
+                crate::data::GroupKey::tuple(vec![cat_key, s_key])
+            } else {
+                crate::data::GroupKey::single(cat_key)
+            };
             Ok(BoxenGroupStats {
                 x_index: group.x_index,
                 group_index: group.group_index,
+                actual_group_key,
                 median: computed.median,
                 layers: computed.layers,
                 layer_source_rows: Vec::new(),
@@ -254,7 +281,7 @@ pub(crate) fn prepare(
     }
 
     for stat in &mut stats {
-        stats::assign_layer_widths(&mut stat.layers, spec.width_method);
+        stats::assign_layer_widths(&mut stat.layers, spec.width_method)?;
     }
 
     let range = compute_display_range(&stats, spec);
@@ -499,21 +526,19 @@ pub(crate) fn measure_marks(
         let gk = chart.resolve_mark_group_key(group.hue_label.as_deref(), None, Some(&group.label));
         let agg_member = crate::elements::MemberKey::aggregate(gk.clone().expect("group key"))?;
 
-        // Paint nested letter-value boxes from outermost to innermost so narrower outer bands
-        // sit cleanly beneath the wider inner core.
+        // Paint nested letter-value bands without overlapping outer rectangles into inner layers:
+        // - Layer 0 (innermost core) paints [layer.lower, layer.upper].
+        // - Each outer layer `depth_idx >= 1` paints its independent non-overlapping lower wing
+        //   [layer.lower, inner.lower] and upper wing [inner.upper, layer.upper] using their
+        //   respective per-wing width ratios (no artificial 0.05 floor).
+        // - Each layer is tagged with its own `(actual_group_key, level.key)` MemberKey for
+        //   independent per-layer picking and editing.
         let total = stat.layers.len();
         for depth_idx in (0..total).rev() {
+            if depth_idx % 16 == 0 {
+                crate::operation::checkpoint()?;
+            }
             let layer = &stat.layers[depth_idx];
-            let (_, y_lo) = proj.project(x_center_data, layer.lower);
-            let (_, y_hi) = proj.project(x_center_data, layer.upper);
-            proj.validate_span(
-                crate::layout::AxisSide::Left,
-                (layer.lower, layer.upper),
-                (y_lo, y_hi),
-                layer.lower < layer.upper,
-                "boxenplot layer polygon",
-            )?;
-            let half_w = (box_w_px * layer.width_ratio.clamp(0.05, 1.0)) / 2.0;
             let tinted = layer_tint(base_color, depth_idx, total);
             let fill = crate::alpha::marks::fill_style(
                 group.fill_alpha,
@@ -524,30 +549,92 @@ pub(crate) fn measure_marks(
                     .get_box_body()
                     .backend_style(tinted),
             );
-            let pts = crate::data::source::collect_source(
-                [
-                    Point2D::new(xc - half_w, y_lo),
-                    Point2D::new(xc - half_w, y_hi),
-                    Point2D::new(xc + half_w, y_hi),
-                    Point2D::new(xc + half_w, y_lo),
-                ]
-                .into_iter()
-                .map(Ok),
-            )?;
-            payload.polygon_tagged(
-                pts,
-                fill,
-                crate::elements::primary_emit::PrimaryMarkTag::role(
-                    crate::elements::ElementRole::BoxBody,
-                )
-                .with_group(gk.clone())
-                .with_member(agg_member.clone()),
-            )?;
+            let layer_member = crate::elements::MemberKey::level(layer.level.key().clone())?
+                .group(stat.actual_group_key.clone());
+            let tag = crate::elements::primary_emit::PrimaryMarkTag::role(
+                crate::elements::ElementRole::BoxBody,
+            )
+            .with_group(gk.clone())
+            .with_member(layer_member);
+
+            if depth_idx == 0 {
+                let (_, y_lo) = proj.project(x_center_data, layer.lower);
+                let (_, y_hi) = proj.project(x_center_data, layer.upper);
+                proj.validate_span(
+                    crate::layout::AxisSide::Left,
+                    (layer.lower, layer.upper),
+                    (y_lo, y_hi),
+                    layer.lower < layer.upper,
+                    "boxenplot core layer polygon",
+                )?;
+                let half_w = (box_w_px * layer.lower_width_ratio) / 2.0;
+                let pts = crate::data::source::collect_source(
+                    [
+                        Point2D::new(xc - half_w, y_lo),
+                        Point2D::new(xc - half_w, y_hi),
+                        Point2D::new(xc + half_w, y_hi),
+                        Point2D::new(xc + half_w, y_lo),
+                    ]
+                    .into_iter()
+                    .map(Ok),
+                )?;
+                payload.polygon_tagged(pts, fill, tag)?;
+            } else {
+                let inner = &stat.layers[depth_idx - 1];
+                // Lower wing: [layer.lower, inner.lower]
+                if layer.lower < inner.lower || layer.lower_coincident {
+                    let (_, y_lo) = proj.project(x_center_data, layer.lower);
+                    let (_, y_in_lo) = proj.project(x_center_data, inner.lower);
+                    proj.validate_span(
+                        crate::layout::AxisSide::Left,
+                        (layer.lower, inner.lower),
+                        (y_lo, y_in_lo),
+                        layer.lower < inner.lower,
+                        "boxenplot lower wing polygon",
+                    )?;
+                    let half_w = (box_w_px * layer.lower_width_ratio) / 2.0;
+                    let pts = crate::data::source::collect_source(
+                        [
+                            Point2D::new(xc - half_w, y_lo),
+                            Point2D::new(xc - half_w, y_in_lo),
+                            Point2D::new(xc + half_w, y_in_lo),
+                            Point2D::new(xc + half_w, y_lo),
+                        ]
+                        .into_iter()
+                        .map(Ok),
+                    )?;
+                    payload.polygon_tagged(pts, fill.clone(), tag.clone())?;
+                }
+                // Upper wing: [inner.upper, layer.upper]
+                if inner.upper < layer.upper || layer.upper_coincident {
+                    let (_, y_in_hi) = proj.project(x_center_data, inner.upper);
+                    let (_, y_hi) = proj.project(x_center_data, layer.upper);
+                    proj.validate_span(
+                        crate::layout::AxisSide::Left,
+                        (inner.upper, layer.upper),
+                        (y_in_hi, y_hi),
+                        inner.upper < layer.upper,
+                        "boxenplot upper wing polygon",
+                    )?;
+                    let half_w = (box_w_px * layer.upper_width_ratio) / 2.0;
+                    let pts = crate::data::source::collect_source(
+                        [
+                            Point2D::new(xc - half_w, y_in_hi),
+                            Point2D::new(xc - half_w, y_hi),
+                            Point2D::new(xc + half_w, y_hi),
+                            Point2D::new(xc + half_w, y_in_hi),
+                        ]
+                        .into_iter()
+                        .map(Ok),
+                    )?;
+                    payload.polygon_tagged(pts, fill, tag)?;
+                }
+            }
         }
 
         // Median line across the innermost box width.
-        let inner_ratio = stat.layers.first().map_or(1.0, |l| l.width_ratio);
-        let med_half_w = (box_w_px * inner_ratio.clamp(0.05, 1.0)) / 2.0;
+        let inner_ratio = stat.layers.first().map_or(1.0, |l| l.lower_width_ratio);
+        let med_half_w = (box_w_px * inner_ratio) / 2.0;
         payload.line_tagged(
             &[
                 Point2D::new(xc - med_half_w, y_med),
