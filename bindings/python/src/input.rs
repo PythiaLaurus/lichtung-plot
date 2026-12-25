@@ -53,9 +53,9 @@ pub(crate) use facets::{
 pub(crate) use families::{
     bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
     dumbbell, ecdf, forest, horizontal_bar, horizontal_bar_heights, horizontal_bar_spans,
-    interaction, line_path, marginal, point_interval, qq, regression, stacked_bar,
-    stacked_horizontal_bar, stackplot, stairs, stem, step, summary_line, trajectory, waterfall,
-    BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs,
+    interaction, line_path, marginal, point_interval, point_interval_levels, qq, regression,
+    stacked_bar, stacked_horizontal_bar, stackplot, stairs, stem, step, summary_line, trajectory,
+    waterfall, BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxplotArgs,
     CoefficientArgs, DensityArgs, DensityCurveArgs, DumbbellArgs, EcdfArgs, ForestArgs,
     HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
     MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs,
@@ -76,7 +76,9 @@ pub(crate) use significance::{
 };
 pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
-pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin, violin_curves_data};
+pub(crate) use wide::{
+    boxplot, heatmap, line, line_band, line_band_levels, matrix, violin, violin_curves_data,
+};
 
 use lichtung_plot::{
     coordinates::{AxisTick, AxisValue},

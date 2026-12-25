@@ -2328,6 +2328,7 @@ pub(in crate::values) fn payload_object(
         DataPayload::MarkWidth(native) => wrap!(PyMarkWidth, native),
         DataPayload::Baseline(native) => wrap!(PyBaseline, native),
         DataPayload::BarSpacing(native) => wrap!(PyBarSpacing, native),
+        DataPayload::IntervalBands(native) => wrap!(PyIntervalBands, native),
         _ => Err(PyTypeError::new_err("unsupported native data payload")),
     }
 }
@@ -2518,5 +2519,182 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyAxisValues>()?;
     module.add_class::<PyEvaluationGrid>()?;
     module.add_class::<PyVariableValues>()?;
-    module.add_class::<PyNamedNumericValues>()
+    module.add_class::<PyNamedNumericValues>()?;
+    module.add_class::<PyIntervalBands>()
+}
+
+fn extract_2d_nullable_f64(
+    value: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<data::NdArray<f64, 2>> {
+    if let Ok(arr) = value.extract::<PyRef<'_, PyNdArray>>() {
+        if let data::ArrayValues::F64D2(nd) = &arr.native {
+            return Ok(nd.clone());
+        }
+        return Err(crate::data_error(format!(
+            "interval_bands: {role} NdArray must be a 2D float64 array"
+        )));
+    }
+    let iter = value
+        .try_iter()
+        .map_err(|_| crate::data_error(format!("interval_bands: {role} must be a 2D sequence")))?;
+    let mut rows: Vec<Vec<Option<f64>>> = Vec::new();
+    for row_obj in iter {
+        let row_obj = row_obj?;
+        let row_iter = row_obj.try_iter().map_err(|_| {
+            crate::data_error(format!(
+                "interval_bands: each row of {role} must be a 1D sequence"
+            ))
+        })?;
+        let mut row = Vec::new();
+        for cell in row_iter {
+            let cell = cell?;
+            if cell.is_none() {
+                row.push(None);
+            } else if let Ok(v) = cell.extract::<f64>() {
+                row.push(Some(v));
+            } else {
+                return Err(crate::data_error(format!(
+                    "interval_bands: {role} entries must be float or None"
+                )));
+            }
+        }
+        rows.push(row);
+    }
+    let k = rows.len();
+    let n = rows.first().map_or(0, Vec::len);
+    for (i, r) in rows.iter().enumerate() {
+        if r.len() != n {
+            return Err(crate::data_error(format!(
+                "interval_bands: {role} row {i} length {} does not match expected observation length {n}",
+                r.len()
+            )));
+        }
+    }
+    let flat: Vec<Option<f64>> = rows.into_iter().flatten().collect();
+    data::NdArray::nullable([k, n], flat).map_err(crate::native_error)
+}
+
+pub(crate) fn extract_levels_numeric(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<lichtung_plot::NumericValues> {
+    if let Ok(nv) = value.extract::<PyRef<'_, PyNumericValues>>() {
+        return Ok(nv.native.clone());
+    }
+    let iter = value
+        .try_iter()
+        .map_err(|_| crate::data_error("interval_bands: levels must be a 1D sequence of floats"))?;
+    let mut vals: Vec<Option<f64>> = Vec::new();
+    for item in iter {
+        let item = item?;
+        if item.is_none() {
+            vals.push(None);
+        } else {
+            vals.push(Some(item.extract::<f64>().map_err(|_| {
+                crate::data_error("interval_bands: levels must be numeric probabilities in (0, 1]")
+            })?));
+        }
+    }
+    Ok(lichtung_plot::NumericValues::nullable("levels", vals))
+}
+
+#[pyclass(name = "IntervalBands", module = "lichtung_plot._native", frozen)]
+pub(crate) struct PyIntervalBands {
+    pub(crate) native: data::IntervalBands,
+}
+
+#[pymethods]
+impl PyIntervalBands {
+    #[new]
+    #[pyo3(signature = (levels, lower, upper, *, unit=None))]
+    fn new(
+        levels: &Bound<'_, PyAny>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let levels = extract_levels_numeric(levels)?;
+        let lower = extract_2d_nullable_f64(lower, "lower")?;
+        let upper = extract_2d_nullable_f64(upper, "upper")?;
+        let mut bands =
+            data::IntervalBands::new(levels, lower, upper).map_err(crate::native_error)?;
+        if let Some(u) = unit.filter(|u| !u.is_none()) {
+            let parsed = crate::values::units::extract_unit(u)?;
+            bands = bands.unit(parsed).map_err(crate::native_error)?;
+        }
+        Ok(Self { native: bands })
+    }
+
+    #[getter]
+    fn levels(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.levels().clone(),
+        }
+    }
+
+    #[getter]
+    fn lower(&self) -> PyNdArray {
+        PyNdArray {
+            native: data::ArrayValues::F64D2(self.native.lower().clone()),
+        }
+    }
+
+    #[getter]
+    fn upper(&self) -> PyNdArray {
+        PyNdArray {
+            native: data::ArrayValues::F64D2(self.native.upper().clone()),
+        }
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native
+            .get_unit()
+            .cloned()
+            .map(crate::values::units::PyUnit)
+    }
+
+    #[getter]
+    fn level_count(&self) -> usize {
+        self.native.level_count()
+    }
+
+    fn __len__(&self) -> usize {
+        self.native.len()
+    }
+
+    fn is_valid(&self, level_index: usize, observation: usize) -> Option<bool> {
+        self.native.is_valid(level_index, observation)
+    }
+
+    fn bounds_at(&self, level_index: usize, observation: usize) -> Option<(f64, f64)> {
+        self.native.bounds_at(level_index, observation).flatten()
+    }
+
+    fn with_unit(&self, unit: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let parsed = crate::values::units::extract_unit(unit)?;
+        let native = self
+            .native
+            .clone()
+            .unit(parsed)
+            .map_err(crate::native_error)?;
+        Ok(Self { native })
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, Self>>()
+            .is_ok_and(|rhs| self.native == rhs.native)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "IntervalBands(level_count={}, len={}, unit={:?})",
+            self.native.level_count(),
+            self.native.len(),
+            self.native
+                .get_unit()
+                .map(lichtung_plot::units::Unit::expression),
+        )
+    }
 }

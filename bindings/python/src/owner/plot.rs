@@ -1725,6 +1725,14 @@ owner_api! {
         ): Scatter => input::labels::scatter(config, roots, values, input::labels::options(layout, color, alpha, syntax, repel)?);
 
         fn line_band(lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>): Line => input::line_band(config, roots, lower, upper);
+        #[pyo3(signature = (bands=None, *, levels=None, lower=None, upper=None, unit=None))]
+        fn line_band_levels(
+            bands: Option<&Bound<'_, PyAny>>,
+            levels: Option<&Bound<'_, PyAny>>,
+            lower: Option<&Bound<'_, PyAny>>,
+            upper: Option<&Bound<'_, PyAny>>,
+            unit: Option<&Bound<'_, PyAny>>,
+        ): Line => input::line_band_levels(config, roots, bands, levels, lower, upper, unit);
         fn facet_row(values: &Bound<'_, PyAny>): Facet => input::facet_row(config, roots, values);
         fn facet_column(values: &Bound<'_, PyAny>): Facet => input::facet_column(config, roots, values);
         fn facet_row_cells(values: &Bound<'_, PyAny>): Facet => input::facet_row_cells(config, roots, values);
@@ -5244,6 +5252,23 @@ owner_api! {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (data=None, *, category, estimate, intervals))]
+    fn point_interval_levels(
+        data: Option<&Bound<'_, PyAny>>,
+        category: &Bound<'_, PyAny>,
+        estimate: &Bound<'_, PyAny>,
+        intervals: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(category.py())?;
+        let prepared = input::point_interval_levels(data, category, estimate, intervals)?;
+        Ok(Self::from_initial(
+            prepared,
+            NativePlot::PointInterval,
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (data=None, *, x, y, r#where="post", group=None, hue=None))]
     fn step(
         data: Option<&Bound<'_, PyAny>>,
@@ -5642,6 +5667,15 @@ owner_api! {
         Self::update(slf, |native| {
             try_map_kinds!(native, [Line, LinePath], plot => plot.connection(template.clone()))
         })
+    }
+
+    fn get_band_levels(&self) -> PyResult<Option<crate::values::data::access::PyIntervalBands>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let bands = match native.as_ref() {
+            NativePlot::Line(config) => config.native.get_band_levels().cloned(),
+            _ => None,
+        };
+        Ok(bands.map(|native| crate::values::data::access::PyIntervalBands { native }))
     }
 
     fn get_connection(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {

@@ -825,3 +825,125 @@ pub(crate) fn line_band(
     };
     Ok(families::finish(config, roots, aliases))
 }
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles direct IntervalBands, wide column-name bindings, and 2D sequence construction in one dispatch"
+)]
+pub(crate) fn line_band_levels(
+    config: &Config<kind::Line>,
+    roots: &InputRoots,
+    bands: Option<&Bound<'_, PyAny>>,
+    levels: Option<&Bound<'_, PyAny>>,
+    lower: Option<&Bound<'_, PyAny>>,
+    upper: Option<&Bound<'_, PyAny>>,
+    unit: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Prepared<kind::Line>> {
+    let py = bands
+        .or(levels)
+        .or(lower)
+        .or(upper)
+        .ok_or_else(|| {
+            crate::data_error(
+                "line.band_levels requires either an IntervalBands object or levels/lower/upper",
+            )
+        })?
+        .py();
+    let mut roots = roots.stage(py)?;
+    let mut aliases = Vec::new();
+    let interval_bands = if let Some(b) = bands.filter(|v| !v.is_none()) {
+        if levels.is_some_and(|v| !v.is_none())
+            || lower.is_some_and(|v| !v.is_none())
+            || upper.is_some_and(|v| !v.is_none())
+        {
+            return Err(crate::data_error(
+                "line.band_levels: pass either IntervalBands or (levels, lower, upper), not both",
+            ));
+        }
+        let mut parsed = b
+            .extract::<PyRef<'_, crate::values::data::access::PyIntervalBands>>()
+            .map_err(|_| crate::data_error("line.band_levels: expected an IntervalBands instance"))?
+            .native
+            .clone();
+        if let Some(u) = unit.filter(|v| !v.is_none()) {
+            let parsed_unit = crate::values::units::extract_unit(u)?;
+            parsed = parsed.unit(parsed_unit).map_err(crate::native_error)?;
+        }
+        parsed
+    } else {
+        let levels = levels
+            .filter(|v| !v.is_none())
+            .ok_or_else(|| crate::data_error("line.band_levels: levels is required"))?;
+        let lower = lower
+            .filter(|v| !v.is_none())
+            .ok_or_else(|| crate::data_error("line.band_levels: lower is required"))?;
+        let upper = upper
+            .filter(|v| !v.is_none())
+            .ok_or_else(|| crate::data_error("line.band_levels: upper is required"))?;
+        let polars = matches!(config.origin, Origin::Polars(_));
+        let lv = crate::values::data::access::extract_levels_numeric(levels)?;
+        // If lower/upper are sequences of column names bound against a source, resolve via fresh_series.
+        let mut is_col_names = false;
+        if let Ok(mut it) = lower.try_iter() {
+            if let Some(Ok(first)) = it.next() {
+                if first.extract::<String>().is_ok() {
+                    is_col_names = true;
+                }
+            }
+        }
+        let mut parsed = if is_col_names {
+            let mut lo_cols = Vec::new();
+            for item in lower.try_iter()? {
+                let item = item?;
+                let mut s =
+                    binding::fresh_series(&mut roots, &item, polars, &mut aliases, "lower")?;
+                s.copies_for("lower")?;
+                lo_cols.push(s.native_numeric("lower")?);
+            }
+            let mut hi_cols = Vec::new();
+            for item in upper.try_iter()? {
+                let item = item?;
+                let mut s =
+                    binding::fresh_series(&mut roots, &item, polars, &mut aliases, "upper")?;
+                s.copies_for("upper")?;
+                hi_cols.push(s.native_numeric("upper")?);
+            }
+            core::data::IntervalBands::from_level_columns(lv, &lo_cols, &hi_cols)
+                .map_err(crate::native_error)?
+        } else {
+            let py_bands = py
+                .get_type::<crate::values::data::access::PyIntervalBands>()
+                .call1((levels, lower, upper))?;
+            py_bands
+                .extract::<PyRef<'_, crate::values::data::access::PyIntervalBands>>()?
+                .native
+                .clone()
+        };
+        if let Some(u) = unit.filter(|v| !v.is_none()) {
+            let parsed_unit = crate::values::units::extract_unit(u)?;
+            parsed = parsed.unit(parsed_unit).map_err(crate::native_error)?;
+        }
+        parsed
+    };
+    let config = match &config.origin {
+        Origin::Core => Config {
+            native: config
+                .native
+                .clone()
+                .band_levels(interval_bands)
+                .map_err(crate::native_error)?,
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => families::from_nd(
+            nd::Line::from_parts(config.native.clone(), metadata.clone())
+                .band_levels(interval_bands)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => families::from_pl(
+            pl::Line::from_parts(config.native.clone(), metadata.clone())
+                .band_levels(interval_bands)
+                .map_err(super::pl_error)?,
+        ),
+    };
+    Ok(families::finish(config, roots, aliases))
+}
