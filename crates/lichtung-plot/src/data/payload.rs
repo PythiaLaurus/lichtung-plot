@@ -82,5 +82,6 @@ payloads!(
     BarSpacing(BarSpacing) => "bar_spacing",
     ErrorArms(super::ErrorArms) => "error_arms",
     IntervalBands(super::IntervalBands) => "interval_bands",
+    Geometry2D(crate::elements::Geometry2D) => "geometry_2d",
     SetMembership(super::SetMembership) => "set_membership",
 );

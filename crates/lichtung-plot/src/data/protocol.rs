@@ -882,6 +882,14 @@ impl DataComponentInfo {
                 relation: None,
                 unit: bands.get_unit().cloned().map(Arc::new),
             },
+            DataPayload::Geometry2D(geometry) => Self {
+                path: path.into(), name: None, value_type: DataValueType::Geometry2D,
+                array_type: None, axis_type: None, cf_reference: None,
+                shape: Arc::from([geometry.get_keyed_ellipses().map(|e| e.len())
+                    .or_else(||geometry.get_keyed_polygons().map(|p| p.len())).unwrap_or(1)]),
+                nullable: false, has_nulls: false, relation: None,
+                unit: geometry.get_unit().cloned().map(Arc::new),
+            },
             DataPayload::SetMembership(membership) => Self {
                 path: path.into(),
                 name: None,

@@ -1628,7 +1628,7 @@ impl KeyedPolygons {
         P: Into<MultiPolygon>,
     {
         validate_unique_geometry_keys(&keys, "keyed_polygons")?;
-        let polygons: Vec<MultiPolygon> = polygons.into_iter().map(Into::into).collect();
+        let polygons: Vec<MultiPolygon> = polygons.into_iter().take(keys.len().saturating_add(1)).map(Into::into).collect();
         if keys.len() != polygons.len() {
             return Err(Error::Data(
                 format!(
@@ -1774,6 +1774,9 @@ impl KeyedEllipses {
                 .into(),
             ));
         }
+        if rotation_deg.get_unit().is_some() {
+            return Err(Error::Data("rotation_deg requires numeric degrees without an attached unit".into()));
+        }
         if rotation_deg.len() != n {
             return Err(Error::Data(
                 format!(
@@ -1784,6 +1787,7 @@ impl KeyedEllipses {
             ));
         }
         for i in 0..n {
+            crate::operation::checkpoint()?;
             let cx = centers.get([i, 0]).flatten().copied().ok_or_else(|| {
                 Error::Data(format!("keyed_ellipses center[{i}, 0] is missing").into())
             })?;
@@ -1914,7 +1918,7 @@ pub(crate) fn append_analytic_ellipse(
 ) {
     // Optimal quarter-circle cubic Bezier handle factor: (4/3) * tan(pi / 8).
     const K: f64 = 0.552_284_749_830_793_6;
-    let rad = rotation_deg.to_radians();
+    let rad = (rotation_deg % 360.0).to_radians();
     let (sin_t, cos_t) = rad.sin_cos();
     let pt = |lx: f64, ly: f64| -> (f64, f64) {
         (cx + lx * cos_t - ly * sin_t, cy + lx * sin_t + ly * cos_t)

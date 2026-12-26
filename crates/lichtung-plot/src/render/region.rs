@@ -10,13 +10,14 @@ mod arrange;
 mod curve_ops;
 mod exact;
 mod extract;
+pub(crate) mod ellipses;
 mod reconstruct;
 mod roots;
 mod rotation;
 mod spatial;
 mod verify;
 
-use kurbo::{BezPath, PathEl, Point, Shape};
+use kurbo::{BezPath, PathEl, Point};
 
 use crate::operation;
 use crate::style::FillRule;
@@ -207,7 +208,7 @@ pub(crate) struct DisjointRegion {
     pub(crate) members: Vec<usize>,
     /// Verified closed boundary contours (exterior rings and holes) of this region.
     pub(crate) path: BezPath,
-    /// Exact unsigned planar area of `path`.
+    /// Original rational face area, rounded once to binary64.
     pub(crate) area: f64,
 }
 
@@ -244,12 +245,26 @@ pub(crate) fn decompose_disjoint_regions(
     for (local_members, loops) in raw_regions {
         operation::checkpoint()?;
         let path = reconstruct_verified_bez_path(&arrangement, &loops, false)?;
-        let area = path.area().abs();
-        if !area.is_finite() {
-            return Err(Error::Data(
-                "disjoint region area overflowed finite f64 range".into(),
-            ));
+        // Use rational vertices before drawing coordinates are rounded.
+        // Opposite orientations subtract holes.
+        let mut twice = exact::BigRat::zero();
+        for id in loops.iter().flatten() {
+            operation::checkpoint()?;
+            let edge = &arrangement.half_edges[id.0 as usize];
+            let (roots::RealRoot::Rational(t), roots::RealRoot::Rational(u), kurbo::PathSeg::Line(_)) =
+                (&edge.t_origin, &edge.t_dest, edge.curve) else {
+                    return Err(Error::Data("expected linear polygon boundaries".into()));
+                };
+            let curve = exact::ExactCurve::from_path_seg(edge.curve)?;
+            let (x,y) = curve.eval_point(t);
+            let (a,b) = curve.eval_point(u);
+            twice = &twice + &(&(&x * &b) - &(&y * &a));
+            if twice.den().bits() > 65536 {
+                return Err(Error::Data("polygon intersection exceeds rational area budget".into()));
+            }
         }
+        let area = exact::bigrat_to_f64_exact(&exact::scale_rat_pow2(&twice.abs(), -1))
+            .filter(|r| r.value.is_normal()).ok_or_else(|| Error::Data("polygon area outside normal f64 range".into()))?.value;
         let mut members: Vec<usize> = local_members
             .into_iter()
             .map(|local| original_index[local])
@@ -263,266 +278,6 @@ pub(crate) fn decompose_disjoint_regions(
     }
     regions.sort_by(|a, b| a.members.cmp(&b.members));
     Ok(regions)
-}
-
-/// Certified analytic ellipse descriptor for disjoint-region evaluation.
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code, reason = "consumed by Euler disjoint-region decomposition")]
-pub(crate) struct AnalyticEllipse {
-    pub(crate) cx: f64,
-    pub(crate) cy: f64,
-    pub(crate) rx: f64,
-    pub(crate) ry: f64,
-    pub(crate) rotation_deg: f64,
-}
-
-#[allow(dead_code, reason = "consumed by Euler disjoint-region decomposition")]
-impl AnalyticEllipse {
-    /// Exact analytic area `π · rx · ry`.
-    #[must_use]
-    pub(crate) fn exact_area(self) -> f64 {
-        std::f64::consts::PI * self.rx * self.ry
-    }
-
-    /// Axis-aligned bounding box `(min_x, min_y, max_x, max_y)` of the rotated ellipse.
-    #[must_use]
-    pub(crate) fn bbox(self) -> (f64, f64, f64, f64) {
-        let (s, c) = self.rotation_deg.to_radians().sin_cos();
-        let half_w = (self.rx * c).hypot(self.ry * s);
-        let half_h = (self.rx * s).hypot(self.ry * c);
-        (
-            self.cx - half_w,
-            self.cy - half_h,
-            self.cx + half_w,
-            self.cy + half_h,
-        )
-    }
-
-    /// Exact inscribed `n`-gon (`P_in(n) ⊂ E`) as a closed `BezPath`.
-    pub(crate) fn inscribed_polygon(self, n: usize) -> BezPath {
-        let (sin_t, cos_t) = self.rotation_deg.to_radians().sin_cos();
-        let mut path = BezPath::new();
-        #[expect(clippy::cast_precision_loss, reason = "bounded polygon vertex count")]
-        let step = std::f64::consts::TAU / (n as f64);
-        for k in 0..n {
-            #[expect(clippy::cast_precision_loss, reason = "bounded polygon vertex count")]
-            let phi = (k as f64) * step;
-            let (sin_p, cos_p) = phi.sin_cos();
-            let lx = self.rx * cos_p;
-            let ly = self.ry * sin_p;
-            let x = self.cx + lx * cos_t - ly * sin_t;
-            let y = self.cy + lx * sin_t + ly * cos_t;
-            if k == 0 {
-                path.move_to((x, y));
-            } else {
-                path.line_to((x, y));
-            }
-        }
-        path.close_path();
-        path
-    }
-
-    /// Smooth 4-cubic-arc `BezPath` for visual boundary rendering.
-    pub(crate) fn to_bez_path(self) -> BezPath {
-        let mut cmds = Vec::with_capacity(6);
-        crate::elements::path::append_analytic_ellipse(
-            &mut cmds,
-            self.cx,
-            self.cy,
-            self.rx,
-            self.ry,
-            self.rotation_deg,
-        );
-        let mut path = BezPath::new();
-        for cmd in cmds {
-            match cmd {
-                crate::elements::PathCommand::MoveTo(x, y) => path.move_to((x, y)),
-                crate::elements::PathCommand::CubicTo(x1, y1, x2, y2, x, y) => {
-                    path.curve_to((x1, y1), (x2, y2), (x, y));
-                }
-                crate::elements::PathCommand::Close => path.close_path(),
-                _ => {}
-            }
-        }
-        path
-    }
-}
-
-/// Certified disjoint-region evaluation result for analytic ellipses.
-#[derive(Debug, Clone)]
-#[allow(dead_code, reason = "consumed by Euler disjoint-region decomposition")]
-pub(crate) struct CertifiedEllipseDecomposition {
-    pub(crate) regions: Vec<DisjointRegion>,
-    /// Certified rigorous upper bound on the relative share error `|A_i/ΣA - Â_i/ΣÂ|`
-    /// across every exclusive region (combining inscribed/circumscribed discretization
-    /// gap and floating-point rounding margin).
-    pub(crate) share_error_bound: f64,
-}
-
-/// Decompose analytic ellipses into mutually exclusive regions with a mathematically
-/// certified share-error upper bound `<= max_share_error`.
-///
-/// - For pairwise-disjoint ellipses (non-overlapping bounding boxes), exact analytic
-///   areas `π·rx·ry` are used directly with zero discretization gap.
-/// - For overlapping ellipses, inscribed `n`-gons (`P_in(n) ⊂ E`) are refined
-///   adaptively (`n ∈ {64, 128, 256, 512, 1024}`) while bounding the symmetric
-///   difference `Area(E \ P_in(n)) = rx·ry·(π - (n/2)·sin(2π/n))` plus floating-point
-///   vertex-rounding perimeter error. Rejects when geometric scale or precision makes
-///   the error bound uncertifiable.
-#[allow(dead_code, reason = "consumed by Euler disjoint-region decomposition")]
-#[expect(
-    clippy::too_many_lines,
-    reason = "single certified decomposition with disjoint fast path and adaptive inscribed n-gon refinement"
-)]
-pub(crate) fn decompose_certified_ellipses(
-    ellipses: &[Option<AnalyticEllipse>],
-    max_share_error: f64,
-) -> Result<CertifiedEllipseDecomposition> {
-    const CANDIDATE_N: [usize; 5] = [64, 128, 256, 512, 1024];
-    const MAX_TOTAL_VERTICES: usize = 8192;
-    operation::check()?;
-    let active: Vec<(usize, AnalyticEllipse)> = ellipses
-        .iter()
-        .enumerate()
-        .filter_map(|(i, e)| e.map(|el| (i, el)))
-        .collect();
-    if active.is_empty() {
-        return Ok(CertifiedEllipseDecomposition {
-            regions: Vec::new(),
-            share_error_bound: 0.0,
-        });
-    }
-
-    // Validate scale and compute floating-point rounding area margin per ellipse.
-    let mut round_margin = 0.0_f64;
-    let mut exact_area_sum = 0.0_f64;
-    for &(_, el) in &active {
-        let area = el.exact_area();
-        if !area.is_finite() || area <= 0.0 {
-            return Err(Error::Data(
-                "analytic ellipse area overflowed or underflowed finite f64 range".into(),
-            ));
-        }
-        let max_axis = el.rx.max(el.ry);
-        let coord_scale = el.cx.abs().max(el.cy.abs()) + max_axis;
-        // Vertex rounding shift <= 2 * eps * coord_scale over perimeter <= 2*pi*max_axis.
-        let perim_err = 4.0 * std::f64::consts::PI * f64::EPSILON * coord_scale * max_axis;
-        let area_err = 64.0 * f64::EPSILON * area;
-        round_margin += perim_err + area_err;
-        exact_area_sum += area;
-        if !round_margin.is_finite() || !exact_area_sum.is_finite() {
-            return Err(Error::Data(
-                "analytic ellipse geometric scale is too large to certify area precision".into(),
-            ));
-        }
-    }
-
-    // Fast exact path: check if all active ellipses are pairwise disjoint via exact bbox separation.
-    let bboxes: Vec<(f64, f64, f64, f64)> = active.iter().map(|&(_, e)| e.bbox()).collect();
-    let mut pairwise_disjoint = true;
-    'outer: for i in 0..bboxes.len() {
-        let (ax0, ay0, ax1, ay1) = bboxes[i];
-        for &(bx0, by0, bx1, by1) in bboxes.iter().skip(i + 1) {
-            if ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1 {
-                pairwise_disjoint = false;
-                break 'outer;
-            }
-        }
-    }
-
-    if pairwise_disjoint {
-        let share_bound = if exact_area_sum > 2.0 * round_margin {
-            (2.0 * round_margin) / (exact_area_sum - round_margin)
-        } else {
-            f64::INFINITY
-        };
-        if !share_bound.is_finite() || share_bound > max_share_error {
-            return Err(Error::Data(
-                format!(
-                    "analytic ellipse geometric scale prevents certifying share error <= {max_share_error:.3e} (bound {share_bound:.3e})"
-                )
-                .into(),
-            ));
-        }
-        let regions = active
-            .into_iter()
-            .map(|(orig_idx, el)| DisjointRegion {
-                members: vec![orig_idx],
-                path: el.to_bez_path(),
-                area: el.exact_area(),
-            })
-            .collect();
-        return Ok(CertifiedEllipseDecomposition {
-            regions,
-            share_error_bound: share_bound,
-        });
-    }
-
-    // Adaptive inscribed n-gon refinement with certified symmetric-difference area bound.
-    // Total polygon vertices across all sets are capped to prevent unbounded allocation.
-    let mut chosen_n = None;
-    for &n in &CANDIDATE_N {
-        if n.saturating_mul(active.len()) > MAX_TOTAL_VERTICES && n > CANDIDATE_N[0] {
-            break;
-        }
-        #[expect(clippy::cast_precision_loss, reason = "bounded polygon vertex count")]
-        let nf = n as f64;
-        // Exact area gap of inscribed n-gon vs true ellipse: rx*ry*(pi - (n/2)*sin(2*pi/n)).
-        let gap_factor = std::f64::consts::PI - 0.5 * nf * (std::f64::consts::TAU / nf).sin();
-        let geom_gap = (exact_area_sum / std::f64::consts::PI) * gap_factor;
-        let delta = geom_gap + round_margin;
-        // Conservative lower bound on union area is the largest single inscribed ellipse area.
-        let min_union = active
-            .iter()
-            .map(|&(_, e)| e.exact_area() - (e.rx * e.ry) * gap_factor)
-            .fold(0.0_f64, f64::max);
-        if min_union > 2.0 * delta && (2.0 * delta) / (min_union - delta) <= max_share_error {
-            chosen_n = Some((n, delta));
-            break;
-        }
-        chosen_n = Some((n, delta));
-    }
-
-    let (n, delta) = chosen_n.expect("non-empty candidate n");
-    let poly_paths: Vec<BezPath> = active
-        .iter()
-        .map(|&(_, el)| el.inscribed_polygon(n))
-        .collect();
-    let comps: Vec<RegionComponent<'_>> = poly_paths
-        .iter()
-        .map(|p| RegionComponent {
-            path: p,
-            fill_rule: FillRule::NonZero,
-        })
-        .collect();
-
-    let mut regions = decompose_disjoint_regions(&comps)?;
-    let mut total_area = 0.0_f64;
-    for reg in &mut regions {
-        total_area += reg.area;
-        reg.members = reg.members.iter().map(|&local| active[local].0).collect();
-        reg.members.sort_unstable();
-    }
-    regions.sort_by(|a, b| a.members.cmp(&b.members));
-
-    let share_bound = if total_area > 2.0 * delta {
-        (2.0 * delta) / (total_area - delta)
-    } else {
-        f64::INFINITY
-    };
-    if !share_bound.is_finite() || share_bound > max_share_error {
-        return Err(Error::Data(
-            format!(
-                "cannot certify analytic ellipse intersection share error <= {max_share_error:.3e} (certified bound {share_bound:.3e} at n={n}; geometry scale or overlap is too extreme)"
-            )
-            .into(),
-        ));
-    }
-
-    Ok(CertifiedEllipseDecomposition {
-        regions,
-        share_error_bound: share_bound,
-    })
 }
 
 /// Retain separate nonzero paints, but split them at the same exact
@@ -566,7 +321,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    use kurbo::{BezPath, PathEl, Point, Shape};
+    use kurbo::{BezPath, PathEl, Point};
 
     use super::{union_clipped_regions, RegionComponent, RegionTarget};
     use crate::operation::{self, CancelToken, OperationOptions};
