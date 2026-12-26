@@ -132,8 +132,8 @@ macro_rules! read_text {
     };
 }
 
-// Compile-time exact-family routing for capabilities Table does not implement.
-macro_rules! map_non_table {
+// Compile-time exact-family routing for axis text and legend capabilities.
+macro_rules! map_axis_or_legend {
     ([$($kind:ident),+] $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [$($kind),+], $plot => $body)
     };
@@ -220,13 +220,13 @@ macro_rules! map_capability {
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline, Ohlc, Drawing], $plot => $body)
     };
     (Legend, $native:expr, $plot:ident => $body:expr) => {
-        non_table_families!(map_non_table, $native, $plot => $body)
+        axis_and_legend_families!(map_axis_or_legend, $native, $plot => $body)
     };
     (XAxisText, $native:expr, $plot:ident => $body:expr) => {
-        non_table_families!(map_non_table, $native, $plot => $body)
+        axis_and_legend_families!(map_axis_or_legend, $native, $plot => $body)
     };
     (YAxisText, $native:expr, $plot:ident => $body:expr) => {
-        non_table_families!(map_non_table, $native, $plot => $body)
+        axis_and_legend_families!(map_axis_or_legend, $native, $plot => $body)
     };
     // Exact-only native methods, not invented capability traits.
     ($kind:ident, $native:expr, $plot:ident => $body:expr) => {

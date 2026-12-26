@@ -30,9 +30,9 @@ macro_rules! ordinary_families {
     };
 }
 
-macro_rules! non_table_families {
+macro_rules! axis_and_legend_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families!(@with [MappedMarginal, MappedMatrix] $consumer, $($args)*)
+        all_families!(@guided [MappedMarginal, MappedMatrix] $consumer, $($args)*)
     };
 }
 
@@ -41,11 +41,14 @@ macro_rules! all_families {
         all_families! { @with [MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
+        all_families!(@guided [Indicator $(,$additional)*] $consumer, $($args)*)
+    };
+    (@guided [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
             [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
              LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
              HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
-             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Indicator, Drawing $(,$additional)*]
+             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing $(,$additional)*]
             $($args)*
         }
     };
@@ -103,11 +106,11 @@ impl NativePlot {
             ([$($kind:ident),+]) => {
                 match self {
                     $(NativePlot::$kind(config) => config.native.mounted_guides(path),)+
-                    NativePlot::Table(_) => None,
+                    NativePlot::Table(_) | NativePlot::Indicator(_) => None,
                 }
             };
         }
-        non_table_families!(content,)
+        axis_and_legend_families!(content,)
     }
 }
 
