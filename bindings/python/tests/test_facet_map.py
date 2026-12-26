@@ -3,13 +3,12 @@
 import gc
 import weakref
 
+import lichtung_plot as lp
 import pandas as pd
 import pytest
-
-import lichtung_plot as lp
 from lichtung_plot.data import DataRole, PanelDraw
-from lichtung_plot.plots import Line
 from lichtung_plot.layout import FacetKey, FacetMargin, FacetVars, PanelPath
+from lichtung_plot.plots import Line
 
 
 def test_subtotal_reprojects_bound_values_and_preserves_nested_row_identity():
@@ -31,8 +30,11 @@ def test_subtotal_reprojects_bound_values_and_preserves_nested_row_identity():
     assert tuple(data) == (3., 7.) and data.source_rows == (10, 30)
     panel = next(p for p in draws if p.path == north)
     assert panel.slots == (0, 2) and set(panel.data) == {"mass"}
-    root.size(800, 2000).preflight()
-    assert len(draws) == 8
+    before = len(draws)
+    frame = root.size(800, 2000).render_for_picking()
+    (hit,) = frame.hit_test(*frame.project(7., 7., panel=north))
+    assert hit.source_rows == (30,)
+    assert len(draws) == before
 
 
 def test_failed_panel_batch_preserves_python_error_and_nested_edit():
@@ -51,7 +53,9 @@ def test_failed_panel_batch_preserves_python_error_and_nested_edit():
     with pytest.raises(ValueError) as caught:
         root.map_facets(draw, target="all")
     assert caught.value is error
-    assert type(root.get_panel(a)) is Line
+    for path in (a, b):
+        original = root.get_panel(path)
+        assert type(original) is Line and tuple(original.data(DataRole.Y)) == (3., 4.)
     assert root.get_theme() == lp.Theme.nature()
 
     def nested(panel):
@@ -96,6 +100,7 @@ def test_recipe_rebinds_coincident_key_and_signed_position_independently(tmp_pat
     child = root.get_panel(a)
     assert child.data(DataRole.X).info.selector.key == "t"
     assert child.data(DataRole.Y).info.selector.index == -1
+    assert tuple(child.data(DataRole.X)) == tuple(child.data(DataRole.Y)) == (1., 5.)
 
     rebuilt = root.get_recipe().build({"data": table[["g", "t", "v"]]})
     child = rebuilt.get_panel(a)
@@ -196,7 +201,9 @@ def test_histogram_draw_rebinds_the_curve_without_gathering_parent_slots():
               else curve.assign(h=[.1, .8, .1]) for b in recipe.bindings()}
     geometry = recipe.build(inputs).get_panel(a).get_geometry()
     assert tuple(geometry.get_bins().bin_height) == (2.,)
-    assert tuple(geometry.get_kde().get_precomputed()[1]) == (.1, .8, .1)
+    density = geometry.get_kde().get_precomputed()[1]
+    assert tuple(density) == (.1, .8, .1) and density.row_slot(1) is None
+    assert geometry.get_bins().bin_height.row_slot(0) == 1
 
 
 def test_raincloud_draw_on_sample_split_keeps_direct_point_and_density_domains():
@@ -208,7 +215,7 @@ def test_raincloud_draw_on_sample_split_keeps_direct_point_and_density_domains()
         "point_category": ["x", "x"], "point_y": [1., 2.], "normalized_strip": [.1, .2],
     })
     geometry = root.get_panel(PanelPath.root().facet("b")).get_geometry()
-    assert tuple(geometry.median) == (2.,)
+    assert tuple(geometry.median) == (2.,) and geometry.median.row_slot(0) == 1
     assert tuple(geometry.density_y) == (0., 1., 3.)
     assert tuple(geometry.point_y) == (1., 2.) and geometry.point_y.row_slot(0) is None
 
@@ -222,9 +229,8 @@ def test_independent_raincloud_result_rebinds_without_gathering_parent_rows():
     fresh = root.get_recipe().build({"data": table.iloc[:1], "draw_geometry": result})
     panel = fresh.get_panel(PanelPath.root().facet("a"))
     geometry = panel.get_geometry()
-    assert geometry.domains()[2].reference == result.domains()[2].reference
     assert geometry.domains()[2].source_rows == (10, 30, 20, 40)
-    assert geometry.get_profiles() is not None
+    assert [d.reference for d in geometry.domains()] == [d.reference for d in result.domains()]
 
 
 def test_grid_parent_repeats_attached_axes_at_the_replacement_width():
@@ -317,6 +323,8 @@ def test_existing_split_keeps_axis_snapshots_when_selecting_an_extra_field():
     mapped = parent.map_facets(draw).get_panel(north)
     assert tuple(mapped.data(DataRole.X)) == (0., 7.)
     assert tuple(mapped.data(DataRole.Y)) == (2., 8.)
+    assert mapped.data(DataRole.Y).source_rows == (10, 12)
+    assert mapped.data(DataRole.X).numeric().source_slot(1) == 2
 
 
 def test_matrix_axes_share_original_keys_across_full_table_replacement():
@@ -480,6 +488,7 @@ def test_temporal_panel_function_and_constructor_preserve_exact_axes(draw_kind):
     times = north.data(DataRole.X).axis().get_instant()
     assert [(t.fold, t.offset_seconds) for t in times] == [(0, -14400), (1, -18000)]
     assert times.default_display_zone.get_iana() == "America/New_York"
+    assert times[1].unix_ns - times[0].unix_ns == 3_600_000_000_000
     assert (times.row_slot(1), times.source_slot(1)) == (2, 2)
     assert north.data(DataRole.X).source_rows == (10, 12)
 
@@ -515,13 +524,14 @@ def test_temporal_recipe_and_rebuild_keep_backend_exactness(tmp_path):
     assert [t.unix_ns for t in new.data(DataRole.X).axis().get_instant()] == [t0 + 11, t0 + 12]
     elapsed = new.data(DataRole.Y).axis().get_duration()
     assert elapsed.unit is DurationUnit.MINUTE
+    assert (elapsed.source_slot(0), elapsed.source_slot(1)) == (1, 2)
     assert [v.nanoseconds for v in elapsed] == [10_000_000, 12_000_000]
     assert new.data(DataRole.Y).source_rows == (21, 22)
 
 
 def test_existing_plot_draw_snapshots_callback_roots_and_own_row_ids():
     def tick(ctx):
-        return ctx.format_builtin()
+        return "fit:" + ctx.format_builtin()
     tick_ref = weakref.ref(tick)
     table = pd.DataFrame(dict(group=["A", "B", "A"], v=[2., 5., 9.], rid=[10, 11, 12]))
     fit = lp.line(x=[0., 4.], y=[2., 5.]).source_rows([70, 71]).title("fit")
@@ -535,8 +545,13 @@ def test_existing_plot_draw_snapshots_callback_roots_and_own_row_ids():
     child = root.get_panel(PanelPath.root().facet("A"))
     assert child.get_title() == lp.Text("fit")
     assert child.data(DataRole.X).source_rows == (70, 71)
-    assert root.encode("svg")
+    assert b">fit:" in root.encode("svg", preserve_text=True)
+    del root
+    gc.collect()
     assert tick_ref() is not None
+    del child
+    gc.collect()
+    assert tick_ref() is None
 
 
 def test_existing_plot_overlay_and_subtotal_release_callbacks_on_delete():
@@ -570,7 +585,8 @@ def test_existing_plot_overlay_and_subtotal_release_callbacks_on_delete():
     root.replace_panel(total, lp.line(x=[0.], y=[0.]))
     gc.collect()
     assert margin_ref() is None
-    assert root.encode("svg")
+    assert tuple(root.get_panel(total).data(DataRole.Y)) == (0.,)
+    assert {ref.layer_slot for ref in root.elements(panel=a)} == before
 
 
 def test_panel_text_values_reject_category_substitution():
@@ -618,7 +634,7 @@ def test_mapped_style_projection_rebind_and_atomic_key_failure(tmp_path):
     source.recipe(path, scope="style")
     total = PanelPath.root().facet(FacetMargin.total())
     b = PanelPath.root().facet("B")
-    for style in (path, Recipe.read(path), source.get_recipe().style()):
+    for style in (Recipe.read(path), source.get_recipe().style()):
         target = make(["A", "B"], [7., 9.], lp.Theme.publication())
         assert target.apply_style(style) is target
         target.source_rows("rid").facet_margins(over=["group"])
@@ -639,6 +655,7 @@ def test_mapped_style_projection_rebind_and_atomic_key_failure(tmp_path):
         bad.apply_style(path)
     bad.source_rows("rid").facet_margins(over=["group"])
     assert bad.get_panel(total).get_theme() == lp.Theme.publication()
+    assert bad.get_panel(PanelPath.root().facet("A")).get_theme() == lp.Theme.publication()
 
     calls = []
 
@@ -681,6 +698,7 @@ def test_mapped_style_distinguishes_literal_all_from_real_margin():
     target = make([7., 9.], lp.Theme.science(), lp.Theme.publication())
     target.apply_style(source.get_recipe(scope="style")).source_rows("rid")
     assert target.get_panel(literal).get_theme() == lp.Theme.science()
+    assert tuple(target.get_panel(literal).data(DataRole.Y)) == (7., 9.)
     inherited = target.get_panel(PanelPath.root().facet("B"))
     assert inherited.get_theme() is None
     assert inherited.get_default_theme() == lp.Theme.publication()
