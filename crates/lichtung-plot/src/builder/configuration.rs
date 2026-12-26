@@ -885,7 +885,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// ```
     /// ```compile_fail
     /// use lichtung_plot::{kind, Plot, coordinates::TickGeneration};
-    /// fn categorical(plot: Plot<kind::Bar>, generation: TickGeneration) {
+    /// fn categorical(plot: Plot<kind::Interaction>, generation: TickGeneration) {
     ///     let _ = plot.x_tick_generation(generation);
     /// }
     /// ```
@@ -937,7 +937,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// any previous interval or count; actual categorical axes reject other choices.
     /// ```compile_fail
     /// use lichtung_plot::{kind, Plot, coordinates::TickGeneration};
-    /// fn categorical(plot: Plot<kind::Beeswarm>, generation: TickGeneration) {
+    /// fn categorical(plot: Plot<kind::Coefficient>, generation: TickGeneration) {
     ///     let _ = plot.y_tick_generation(generation);
     /// }
     /// ```

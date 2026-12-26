@@ -334,9 +334,10 @@ use crate::{
 ///
 /// ```compile_fail
 /// use lichtung_plot::{CategoryValues, NumericValues, Plot};
+/// // Line accepts categories on x. Its y coordinate must be quantitative.
 /// let _ = Plot::line(
-///     CategoryValues::new("x", ["before", "after"]).unwrap(),
-///     NumericValues::new("y", [1.0, 2.0]),
+///     NumericValues::new("x", [1.0, 2.0]),
+///     CategoryValues::new("y", ["before", "after"]).unwrap(),
 /// );
 /// ```
 ///
