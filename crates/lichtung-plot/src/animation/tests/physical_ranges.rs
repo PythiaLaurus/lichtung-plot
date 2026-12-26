@@ -24,19 +24,20 @@ fn fraction(frame: &TimedOutput, path: impl Into<PanelPath>, y: f64) -> f64 {
 #[test]
 fn domain_keeps_local_windows_ticks_and_positions_across_frames() -> Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
-    let chart = |unit: &str, upper: f64| -> Result<_> {
+    let chart = |slot, unit: &str, upper: f64| -> Result<_> {
         let count = calls.clone();
         Ok(distances([0., upper], unit)?
             .y_target_unit(unit)?
             .y_tick_generation(TickGeneration::function(move |view| {
                 assert_eq!(view.domain().data_limits(), Some((0., upper)));
-                count.fetch_add(1, Ordering::SeqCst);
+                count.fetch_or(1_usize << slot, Ordering::SeqCst);
                 Ok(vec![0., upper * 0.5, upper].into())
             })))
     };
     // Only the first frame declares a range edge; the second supplies the window.
-    let a = pair(chart("mm", 50.)?, chart("cm", 5.)?)?.range_group(AxisRef::Y, [(0, 0), (0, 1)])?;
-    let b = pair(chart("mm", 50.)?, chart("cm", 5.)?.y_limits(0., 5.))?;
+    let a = pair(chart(0, "mm", 50.)?, chart(1, "cm", 5.)?)?
+        .range_group(AxisRef::Y, [(0, 0), (0, 1)])?;
+    let b = pair(chart(2, "mm", 50.)?, chart(3, "cm", 5.)?.y_limits(0., 5.))?;
     let frames = Frames::from_figures([(&a, JAN), (&b, FEB)])?;
     for frame in frames.render()? {
         assert_eq!(y_unit(&frame, &(0, 0).into())?, "mm");
@@ -45,11 +46,14 @@ fn domain_keeps_local_windows_ticks_and_positions_across_frames() -> Result<()> 
         assert_eq!(projection(&frame, (0, 1)).y_range(), (0., 5.));
         assert!((fraction(&frame, (0, 0), 20.) - fraction(&frame, (0, 1), 2.)).abs() < 1e-7);
     }
-    assert!(calls.load(Ordering::SeqCst) >= 4);
+    assert_eq!(calls.load(Ordering::SeqCst), 0b1111);
 
     let window = |upper| {
-        pair(chart("mm", 50.)?.y_limits(0., upper), chart("cm", 5.)?)?
-            .range_group(AxisRef::Y, [(0, 0), (0, 1)])
+        pair(
+            chart(0, "mm", 50.)?.y_limits(0., upper),
+            chart(1, "cm", 5.)?,
+        )?
+        .range_group(AxisRef::Y, [(0, 0), (0, 1)])
     };
     frames.clone().replace(0, window(50.)?)?.render()?;
     let error = frames.replace(0, window(5.)?)?.render().unwrap_err();
