@@ -63,41 +63,32 @@ fn axial_hard_edges_keep_both_limits_and_match_the_mask_frame() -> Result<()> {
     assert_eq!(alpha_end.nth(1).unwrap(), &[1.]);
     assert_eq!(alpha_start.nth(2).unwrap(), &[0.]);
 
-    // One dense hard jump crossing group boundaries keeps both RGB and
-    // alpha limits on either side.
-    let jump = Color::rgba(255, 0, 255, 0.9)?;
-    let mut stops = Vec::new();
-    for index in 0..=257_u32 {
-        let units = (u64::from(index) * 1_000_000) / 257;
-        let offset = f64::from(u32::try_from(units).unwrap()) / 1_000_000.;
-        let color = Color::rgba(
-            u8::try_from((index * 7) % 256).unwrap(),
-            u8::try_from((index * 13) % 256).unwrap(),
-            u8::try_from((index * 29) % 256).unwrap(),
-            0.2 + 0.8 * f64::from(index) / 257.,
-        )?;
-        stops.push(ColorStop::new(offset, color)?);
-        if index == 256 {
-            stops.push(ColorStop::new(offset, jump)?);
-        }
-    }
+    // 257 intervals force a second stitching group with just one ramp.
+    // Colour and opacity must map its domain identically.
+    let mut stops = (0..256)
+        .map(|i| ColorStop::new(f64::from(i) / 512., if i % 2 == 0 { RED } else { BLUE }))
+        .collect::<Result<Vec<_>>>()?;
+    stops.extend([
+        ColorStop::new(0.5, Color::rgba(0, 255, 0, 0.25)?)?,
+        ColorStop::new(0.5, Color::rgba(255, 0, 255, 0.75)?)?,
+        ColorStop::new(1., BLUE)?,
+    ]);
     let pdf = encode(block(Paint::linear((0., 0.), (1., 0.), stops)?)?)?;
-    let starts = boxes(&pdf, "/C0");
-    let ends = boxes(&pdf, "/C1");
-    for alpha in [false, true] {
-        let channels = if alpha { 1 } else { 3 };
-        let left = if alpha {
-            vec![0.2 + 0.8 * 256. / 257.]
-        } else {
-            vec![0., 0., 0.]
-        };
-        let right = if alpha { vec![0.9] } else { vec![1., 0., 1.] };
-        assert!(ends
-            .iter()
-            .any(|value| value.len() == channels && *value == left));
-        assert!(starts
-            .iter()
-            .any(|value| value.len() == channels && *value == right));
+    let bounds = boxes(&pdf, "/Bounds");
+    assert!(bounds.iter().all(|b| b.len() < 256));
+    let groups = boxes(&pdf, "/Encode");
+    assert_eq!(
+        groups.iter().filter(|b| **b == [0., 0.5, 0.5, 1.]).count(),
+        2
+    );
+    for (name, index, rgb, alpha) in [
+        ("/C1", 255, [0., 1., 0.], 0.25),
+        ("/C0", 256, [1., 0., 1.], 0.75),
+    ] {
+        let limits = boxes(&pdf, name);
+        let at = |n| limits.iter().filter(|v| v.len() == n).nth(index).unwrap();
+        assert_eq!(at(3), &rgb);
+        assert_eq!(at(1), &[alpha]);
     }
     Ok(())
 }

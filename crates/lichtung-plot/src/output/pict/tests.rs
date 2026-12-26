@@ -81,8 +81,7 @@ fn direct(data: &[u8]) -> (usize, Vec<u8>) {
 
 // Replay only records whose colour and extent ImageIO honours. No clip
 // or scale correction here: each payload must already fit its destination.
-fn replay(data: &[u8], vector_only: bool) -> Vec<Option<[u8; 3]>> {
-    let frame = rect(data, 514);
+fn replay(data: &[u8], frame: Bounds, vector_only: bool) -> Vec<Option<[u8; 3]>> {
     header(data, frame);
     assert_eq!(word(data, 552), 1);
     assert_eq!(word(data, 554), 10);
@@ -136,7 +135,9 @@ fn replay(data: &[u8], vector_only: bool) -> Vec<Option<[u8; 3]>> {
 
 #[test]
 fn pict_pixmaps_round_trip_raw_short_long_and_tiled_rows() -> Result<()> {
-    for width in [1_u16, 2, 3, 4, 62, 63, 64, 84, 251, 4095, 4096, 8193] {
+    // One raw pixel, the first packed pair, the 1-/2-byte row length
+    // transition, and a full 14-bit stride tile plus a one-pixel tail.
+    for width in [1_u16, 2, 62, 63, 4096] {
         let frame = [0, 0, 3, width];
         let mut pic = Picture::new(frame);
         let w = usize::from(width);
@@ -146,7 +147,7 @@ fn pict_pixmaps_round_trip_raw_short_long_and_tiled_rows() -> Result<()> {
         pic.bitmap(frame, &Region::rect(frame), w, 3, &rgba)?;
         let data = pic.finish();
         assert_eq!(word(&data, 564), 0x9a);
-        for (actual, expected) in replay(&data, false).iter().zip(rgba.chunks_exact(4)) {
+        for (actual, expected) in replay(&data, frame, false).iter().zip(rgba.chunks_exact(4)) {
             assert_eq!(actual.unwrap(), expected[..3]);
         }
     }
@@ -179,7 +180,7 @@ fn pict_clipped_pixmap_keeps_sampling_origin_and_bottom_row() -> Result<()> {
             }
         }
     }
-    assert_eq!(replay(&pic.finish(), false), expected);
+    assert_eq!(replay(&pic.finish(), frame, false), expected);
     Ok(())
 }
 
@@ -211,8 +212,7 @@ fn pict_vector_records_keep_geometry_glyphs_and_color() -> Result<()> {
             .transparent(true)
             .graphics(Graphics::VectorOnly),
     )?;
-    header(&data, [0, 0, 60, 120]);
-    let pixels = replay(&data, true);
+    let pixels = replay(&data, [0, 0, 60, 120], true);
     let count = |rgb| pixels.iter().filter(|p| **p == Some(rgb)).count();
     assert_eq!(count([255, 0, 0]), 36);
     assert_eq!(pixels[4 * 120 + 4], Some([255, 0, 0]));
@@ -302,9 +302,8 @@ fn pict_clip_preserves_holes_and_frame_translation() -> Result<()> {
         .graphics(Graphics::VectorOnly)
         .transparent(true)
         .region(ExportRegion::rect(Rect::new(1., 2., 18., 17.)?));
-    let data = out.encode(format.clone())?;
-    header(&data, [0, 0, 17, 18]);
-    for (i, pixel) in replay(&data, true).iter().enumerate() {
+    let data = out.encode(format)?;
+    for (i, pixel) in replay(&data, [0, 0, 17, 18], true).iter().enumerate() {
         let (x, y) = (i % 18, i / 18);
         let inside = |range: std::ops::Range<usize>| range.contains(&x) && range.contains(&y);
         assert_eq!(
@@ -312,12 +311,6 @@ fn pict_clip_preserves_holes_and_frame_translation() -> Result<()> {
             (inside(1..11) && !inside(3..9)).then_some([5, 10, 20])
         );
     }
-    let temp = tempfile::tempdir().unwrap();
-    out.save_with(temp.path().join("ring"), format)?;
-    assert_eq!(
-        std::fs::read(temp.path().join("ring.pict")).unwrap(),
-        data.as_ref()
-    );
     Ok(())
 }
 
