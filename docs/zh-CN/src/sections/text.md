@@ -150,7 +150,7 @@ plot = lp.scatter(x=[0.0, 4.0], y=[1.0, 6.0]).add(
     name="brackets",
 )
 span = plot.element_ref(parent=plot.element_ref("brackets"), role=ElementRole.BRACKET)
-assert span.role is ElementRole.BRACKET
+assert span.role == ElementRole.BRACKET
 plot.edit_elements(span.row_id(11), bracket_offset_px=5.0)
 assert plot.element_properties(span.row_id(11)).bracket_offset_px == 5.0
 assert plot.element_properties(span.row_id(40)).bracket_offset_px is None

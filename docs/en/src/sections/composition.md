@@ -297,9 +297,9 @@ scientific checks.
 
 `box="allocated"` targets the boxes given to direct filled grid anchors or
 free panels, including text, elements, axes, images and nested Canvases;
-`plot_area` requires sibling Plots with one direct scientific area. Invalid
-options, selectors, duplicate panels, fewer than two members, cross-level
-targets and non-Plot plot-area targets reject without changing the Canvas.
+`plot_area` requires sibling Plots with one direct scientific area. Choose
+at least two distinct panels at the same level. If an option, selector or
+alignment target is invalid, the Canvas stays unchanged.
 Python `box` accepts `"plot_area"` or `"allocated"`, matching
 `AlignmentBox::PlotArea` and `AlignmentBox::Allocated`. Rust uses
 `AlignmentOptions::allocated(edges)` or `AlignmentOptions::edges(edges)`;

@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#families)
 
 Every plot belongs to one exact family with its own constructors and options.
-The Choose a family based on your data and the comparison you want to show.
+Choose a family based on your data and the comparison you want to show.
 The [Plot API](https://docs.rs/lichtung-plot/0.8.0/lichtung_plot/struct.Plot.html)
 lists the signatures. Each family rejects unsupported options.
 

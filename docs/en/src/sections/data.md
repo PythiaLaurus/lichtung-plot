@@ -27,6 +27,12 @@ text, `Labels::raw()` preserves the original spelling, and aliases override
 display labels. None of these changes the underlying category key, and the
 complete category set is checked so display names cannot become ambiguous.
 
+For discrete `group` and `hue`, a null slot stays missing when you bind the
+data. A tuple or interval used as a key must identify every component.
+For example, `("site", 3)` and `("site", 3.0)` are distinct keys. A tuple
+containing NaN cannot identify a group. If you want missing sites to form a
+group, assign them a label such as `"Unknown site"` before binding.
+
 ### Read measurements from a table
 
 A gauge records readings in millimetres, while the report shows centimetres.

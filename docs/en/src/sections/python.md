@@ -957,9 +957,9 @@ and an in-range opposite index, and does not grow with content. Use
 `Canvas.align(axis, panels, box=..., edges=...)` to align sibling plotting areas
 or whole allocated panel boxes. `box="plot_area"` requires sibling Plots with
 one direct scientific area, while `"allocated"` also aligns text, elements,
-axes, images and nested canvases as whole panels. Invalid selectors, fewer than
-two members, cross-level targets or non-Plot plot-area targets fail without
-changing the canvas. Alignment changes geometry only; each member keeps its own
+axes, images and nested canvases as whole panels. Choose at least two distinct
+panels at the same level. An invalid selector or alignment target leaves the
+canvas unchanged. Alignment changes geometry only; each member keeps its own
 domain, ticks and labels. `range_group` and `scale_group` (with the rules in
 [facets and Canvas](#composition)) share scientific axes without changing
 geometry; conflicting windows or incompatible tick policies fail before

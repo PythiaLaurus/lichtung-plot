@@ -4,8 +4,8 @@
 
 ### Migration from 0.7
 
-- Check keys used for grouping and discrete color. Missing, non-finite or
-  unavailable keys are rejected even inside a tuple. For example, replace
+- Check keys used for grouping and discrete color. Each part of a tuple or
+  interval must be a valid category key. For example, replace a `NaN` inside
   `("site", float("nan"))` with an explicit category before plotting.
 - Keep `recipe_version = "0.7.0"`. Check recipes that use the new input
   modes with the updated [schema](specs/recipe-0.7.0.schema.json) and
