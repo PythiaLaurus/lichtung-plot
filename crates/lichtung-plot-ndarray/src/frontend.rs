@@ -246,6 +246,7 @@ families!(
     Matrix,
     MappedMatrix,
     Beeswarm,
+    Waffle,
     Waterfall,
     Table
 );

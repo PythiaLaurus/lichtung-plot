@@ -1442,6 +1442,36 @@ family_forward!(Raincloud, clear_hue_label_layout());
 family_forward!(Coefficient,reference_line(value:f64));
 family_forward!(Interaction,connectors(visible:bool));
 family_forward!(Interaction,styles(styles:impl IntoIterator<Item=InteractionStyle>));
+family_forward!(Waffle,rounding(rule:crate::plots::WaffleRounding));
+family_forward!(Waffle,order(order:crate::plots::WaffleOrder));
+family_forward!(Waffle,start(start:crate::plots::WaffleStart));
+impl PlotAdapter<'_, kind::Waffle> {
+    /// Fix grid dimensions.
+    pub fn grid(mut self, rows: usize, columns: usize) -> crate::Result<Self> {
+        self.plot = self.plot.grid(rows, columns)?;
+        Ok(self)
+    }
+    /// Set the grid rows.
+    pub fn rows(mut self, value: usize) -> crate::Result<Self> {
+        self.plot = self.plot.rows(value)?;
+        Ok(self)
+    }
+    /// Set the grid columns.
+    pub fn columns(mut self, value: usize) -> crate::Result<Self> {
+        self.plot = self.plot.columns(value)?;
+        Ok(self)
+    }
+    /// Set the grid unit value.
+    pub fn unit_value(mut self, value: f64) -> crate::Result<Self> {
+        self.plot = self.plot.unit_value(value)?;
+        Ok(self)
+    }
+    /// Set the grid gap.
+    pub fn gap(mut self, value: f64) -> crate::Result<Self> {
+        self.plot = self.plot.gap(value)?;
+        Ok(self)
+    }
+}
 family_forward!(Waterfall,base(value:f64));
 family_forward!(Waterfall,connectors(visible:bool));
 family_forward!(Waterfall,terminal_total(visible:bool));
@@ -3078,6 +3108,7 @@ stat_result!(HorizontalBar, crate::stats::StatResult);
 stat_result!(StackedBar, crate::stats::StatResult);
 stat_result!(StackedHorizontalBar, crate::stats::StatResult);
 stat_result!(Interaction, crate::stats::StatResult);
+stat_result!(Waffle, crate::plots::WaffleResult);
 stat_result!(Waterfall, crate::stats::StatResult);
 stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Boxenplot, crate::plots::LetterValues);
