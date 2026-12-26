@@ -1907,6 +1907,129 @@ impl Column {
         }
     }
 
+    fn discrete_keys_from_raw(
+        values: &RawKeyValues,
+        dtype: BindingColumnType,
+        display_labels: Option<&std::collections::HashMap<RawKey, String>>,
+        name: &str,
+        projection: &mut KeyProjection,
+    ) -> Result<CategoryValues> {
+        if matches!(
+            dtype,
+            BindingColumnType::Category | BindingColumnType::Keys | BindingColumnType::Null
+        ) && values
+            .levels()
+            .iter()
+            .all(|key| matches!(key, RawKey::String(_)))
+        {
+            return CategoryValues::nullable(
+                name,
+                values.iter().map(|key| {
+                    key.map(|key| match key {
+                        RawKey::String(value) => value.as_str(),
+                        _ => unreachable!("string key column"),
+                    })
+                }),
+            );
+        }
+        values.validate_discrete_keys(name)?;
+        if matches!(
+            dtype,
+            BindingColumnType::Numeric
+                | BindingColumnType::ExactNumeric
+                | BindingColumnType::Boolean
+        ) && values.levels().iter().any(|key| {
+            !matches!(
+                key,
+                RawKey::Integer(_) | RawKey::Float(_) | RawKey::Boolean(_)
+            )
+        }) {
+            return Err(invalid(
+                "discrete group/hue role requires string, integer, finite float, or Boolean keys",
+            ));
+        }
+        projection.categories_with_labels(values, name, display_labels)
+    }
+
+    pub(super) fn discrete_key_category(
+        &self,
+        name: &str,
+        projection: &mut KeyProjection,
+    ) -> Result<CategoryValues> {
+        match self {
+            Self::Category(values) => {
+                values.validate_discrete_keys(name)?;
+                self.category_values(name, projection)
+            }
+            Self::Text {
+                values,
+                dtype: Some(dtype),
+                ..
+            } if !matches!(dtype, TextType::String) => {
+                let keys = crate::data::source::collect_source(values.iter().map(|value| {
+                    value
+                        .map(|value| dtype.key(value))
+                        .transpose()
+                        .map(Option::flatten)
+                }))?;
+                let raw = RawKeyValues::nullable(name, keys)?;
+                raw.validate_discrete_keys(name)?;
+                projection.categories(&raw, name)
+            }
+            Self::Text { .. } => self.category_values(name, projection),
+            Self::Numeric(values) => {
+                if values.get_unit().is_some() {
+                    return Err(invalid(
+                        "measured numeric column with a physical unit cannot be used as a discrete key",
+                    ));
+                }
+                let raw = RawKeyValues::nullable(
+                    name,
+                    values.iter().map(|value| value.map(RawKey::Float)),
+                )?;
+                raw.validate_discrete_keys(name)?;
+                projection.categories(&raw, name)
+            }
+            Self::Integer(values) => {
+                let raw = RawKeyValues::nullable(
+                    name,
+                    values
+                        .iter()
+                        .map(|value| value.cloned().map(RawKey::Integer)),
+                )?;
+                projection.categories(&raw, name)
+            }
+            Self::Boolean(values) => {
+                let raw = RawKeyValues::nullable(
+                    name,
+                    values.iter().map(|value| value.map(RawKey::Boolean)),
+                )?;
+                projection.categories(&raw, name)
+            }
+            Self::Keys {
+                values,
+                dtype:
+                    dtype @ (BindingColumnType::Category
+                    | BindingColumnType::Keys
+                    | BindingColumnType::Null
+                    | BindingColumnType::Numeric
+                    | BindingColumnType::ExactNumeric
+                    | BindingColumnType::Boolean),
+                display_labels,
+                ..
+            } => Self::discrete_keys_from_raw(
+                values,
+                *dtype,
+                display_labels.as_deref(),
+                name,
+                projection,
+            ),
+            _ => Err(invalid(
+                "discrete group/hue role requires string, integer, finite float, or Boolean keys",
+            )),
+        }
+    }
+
     pub(super) fn key_category(
         &self,
         name: &str,

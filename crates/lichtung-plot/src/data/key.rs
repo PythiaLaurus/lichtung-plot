@@ -261,6 +261,26 @@ impl RawKeyValues {
         crate::CategoryValues::nullable(self.name(), projected)?.with_raw_key_values(self.clone())
     }
 
+    /// Validate that every present floating-point key is finite for a discrete key role.
+    #[doc(hidden)]
+    pub fn validate_discrete_keys(&self, role: &str) -> Result<()> {
+        for (slot, key) in self.iter().enumerate() {
+            crate::operation::check()?;
+            if let Some(RawKey::Float(value)) = key {
+                if !value.is_finite() {
+                    return Err(Error::Data(
+                        format!(
+                            "{role}: discrete key {:?} requires finite floating-point values; got non-finite value at slot {slot}",
+                            self.name()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Capture complete keys in original slot order.
     pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = RawKey>) -> Result<Self> {
         Self::nullable(name, values.into_iter().map(Some))
