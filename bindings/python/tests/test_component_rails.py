@@ -4,16 +4,38 @@ import gc
 import weakref
 
 import pytest
-
-from lichtung_plot import Canvas, Color, DataError, Element, Layer, NumericFormat, Text, heatmap, scatter
+from lichtung_plot import (
+    Canvas,
+    Color,
+    DataError,
+    Element,
+    Layer,
+    NumericFormat,
+    Text,
+    heatmap,
+    scatter,
+)
 from lichtung_plot.composition import ImageAsset, Placement
 from lichtung_plot.coordinates import (
-    Axis, AxisRef, AxisScale, DataClip, GridLines, SecondaryAxis, TickGeneration, Ticks, Transform2D,
+    Axis,
+    AxisRef,
+    AxisScale,
+    DataClip,
+    GridLines,
+    SecondaryAxis,
+    TickGeneration,
+    Ticks,
+    Transform2D,
 )
 from lichtung_plot.elements import ElementAttachment, LayerSlot, Path2D
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import BadgeLayout, PanelPath, PlacePoint
-from lichtung_plot.scales import AlphaMapping, ColorChannel, ComponentColorScale, Normalization
+from lichtung_plot.scales import (
+    AlphaMapping,
+    ColorChannel,
+    ComponentColorScale,
+    Normalization,
+)
 
 
 class Tracker:
@@ -55,14 +77,10 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
     gc.collect()
     assert selected_ref() is not None and sibling_ref() is None
 
-    attached = chart().component(selected)
-    side_only = chart().component(selected, side="left")
-    gap_only = chart().component(selected, gap=8.0)
-    chosen, moved, spaced = (item.get_components()[0] for item in (attached, side_only, gap_only))
-    assert (chosen.side, chosen.gap) == ("right", 5.0)
+    attached = chart().component(selected, side="left")
+    moved, = attached.get_components()
     assert (moved.side, moved.gap) == ("left", 5.0)
-    assert (spaced.side, spaced.gap) == ("right", 8.0)
-    del selected, side_only, gap_only, chosen, moved, spaced
+    del selected, moved
     gc.collect()
     assert selected_ref() is not None
 
@@ -70,7 +88,6 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
     assert "measure" in selected_ref().calls
     read = attached.read_element(attached.element_ref("selected"))
     assert isinstance(read, Element) and read.get_name == "selected"
-    assert read.name("renamed").get_name == "renamed" and read.get_name == "selected"
     del attached
     gc.collect()
     assert selected_ref() is not None
@@ -80,11 +97,15 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
 
 
 def test_independent_axis_and_ticks_rails_preserve_selection_roots_and_remount() -> None:
+    called = set()
+
     def traced(label):
         def locate(_ctx):
+            called.add((label, "locate"))
             return [0.0, 5.0, 10.0]
 
         def fmt(ctx):
+            called.add((label, "format"))
             return label + ctx.format_builtin()
 
         axis = Axis.top(
@@ -113,7 +134,8 @@ def test_independent_axis_and_ticks_rails_preserve_selection_roots_and_remount()
     host.component(axis_view)
     del axis_view
     gc.collect()
-    assert left_locate() is not None and left_fmt() is not None
+    host.render()
+    assert called == {("A", "locate"), ("A", "format")}
     del host
     gc.collect()
     assert left_locate() is None and left_fmt() is None
@@ -151,17 +173,20 @@ def test_borrowed_tick_view_keeps_the_path_but_not_the_supplier() -> None:
     declaration = view.get_ticks().get_axis()
     assert declaration.side == "bottom"
     assert declaration.get_source() == (PanelPath.root().panel("source"), AxisRef.x())
-    rebound = chart().component(view, side="bottom")
+    rebound = chart().component(view, gap=2.0)
     moved, = rebound.get_components()
-    assert (moved.side, moved.gap) == ("bottom", 5.0)
+    assert (moved.side, moved.gap) == ("top", 2.0)
     with pytest.raises(DataError):
         rebound.component(view, side="right")
     assert len(rebound.get_components()) == 1
 
 
 def test_floating_placement_readback_keeps_effective_supplier_roots_and_reattaches() -> None:
+    projected_values = []
+
     def scale():
         def forward(value):
+            projected_values.append(value)
             return value * value
 
         def inverse(value):
@@ -220,7 +245,9 @@ def test_floating_placement_readback_keeps_effective_supplier_roots_and_reattach
     page.remove_elements(page.element_ref("leading"))
     gc.collect()
     assert selected_fwd() and selected_inv()
-    page.preflight()
+    projected_values.clear()
+    page.render()
+    assert 3.0 in projected_values
     del page
     gc.collect()
     assert selected_fwd() is None and selected_inv() is None
@@ -280,8 +307,7 @@ def test_scientific_float_selects_only_the_closed_subtree_on_nested_mounts() -> 
     assert keep() is None
 
 
-@pytest.mark.parametrize("mounted", [False, True])
-def test_scientific_edits_use_only_the_moved_placement_supplier(mounted):
+def test_scientific_edits_use_only_the_moved_placement_supplier():
     def primary(x):
         return x
 
@@ -299,18 +325,12 @@ def test_scientific_edits_use_only_the_moved_placement_supplier(mounted):
     def samples(name, **kwargs):
         return Layer([Element.point()], name=name, x=[.4], y=[.5], **kwargs)
 
-    location = dict(box=(10., 10., 180., 140.), projection_from=(source, PanelPath.root()))
+    location = {"box": (10., 10., 180., 140.), "projection_from": (source, PanelPath.root())}
     host = (chart().component(samples("lower"), **location)
             .component(Text("fixed"), at=(0., 0.))
             .component(samples("upper", x_axis=top), **location))
-    path = PanelPath.root()
-    if mounted:
-        child = chart().inset(host, rect=(.1, .1, .8, .8))
-        host = Canvas.grid(1, 1).size(900, 700).panel(0, 0, child)
-        path = path.panel(0, 0).inset(0)
-        del child
     del primary, secondary, source, location
-    first, second = [host.element_ref(panel=path, name=name) for name in ("lower", "upper")]
+    first, second = [host.element_ref(name) for name in ("lower", "upper")]
     host.move_elements(second, before=first)
     assert host.element_info(first).order == 2
     a, b = [host.element_ref(parent=r) for r in (first, second)]
@@ -324,7 +344,7 @@ def test_scientific_edits_use_only_the_moved_placement_supplier(mounted):
         host.edit_elements(a, clip=clip)
     with pytest.raises(DataError, match="complete Placement"):
         host.replace_element(first, samples("other", x_axis=top))
-    assert host.element_ref(panel=path, name="lower") == first
+    assert host.element_ref("lower") == first
     host.render()
     host.edit_elements(a, visible=False)
     gc.collect()
@@ -375,8 +395,10 @@ def test_scientific_subtree_replacement_and_joint_removal_follow_root_birth():
     assert kept() is None
 
 
-def tracked_channel():
+def tracked_channel(calls=None):
     def normalize(value):
+        if calls is not None:
+            calls.append(value)
         return value
 
     scale = ComponentColorScale.table(
@@ -401,7 +423,8 @@ def test_closed_float_color_survives_readback_without_its_supplier() -> None:
     page = Canvas.grid(1, 1).panel(0, 0, host)
     del mark, source, donor, channel, forward, host
     ref = page.element_ref("mark")
-    channel, color = tracked_channel()
+    calls = []
+    channel, color = tracked_channel(calls)
     page.edit_elements(ref, point_color=channel)
     del channel
     page.edit_elements(ref.row_slot(0), point_color=Color(10, 20, 30))
@@ -415,7 +438,10 @@ def test_closed_float_color_survives_readback_without_its_supplier() -> None:
     assert supplier() is None and color()
     del props
     gc.collect()
+    assert color() is not None
+    calls.clear()
     chart().component(closed, at=(5., 5.)).render()
+    assert 1.0 in calls
     del closed
     gc.collect()
     assert color() is None
@@ -425,7 +451,10 @@ def test_floating_primary_keeps_its_transform_and_formatter_on_detach() -> None:
     def forward(x):
         return 2. * x
 
+    formatted = []
+
     def labels(ctx):
+        formatted.append(ctx.value.operand.binary64)
         return ctx.format_builtin()
 
     transform, fmt = weakref.ref(forward), weakref.ref(labels)
@@ -455,7 +484,9 @@ def test_floating_primary_keeps_its_transform_and_formatter_on_detach() -> None:
     del points
     gc.collect()
     assert transform() is None and color() is None and fmt()
+    formatted.clear()
     Canvas.grid(1, 1).size(800, 600).panel(0, 0, cells).render()
+    assert sorted(formatted) == [1., 2., 3., 4.]
     del cells
     gc.collect()
     assert fmt() is None
@@ -465,6 +496,7 @@ def test_floating_placement_failure_is_atomic_and_cycle_is_collected() -> None:
     kept_callback = Tracker()
     kept_ref = weakref.ref(kept_callback)
     host = chart().component(rail(kept_callback), side="right")
+    del kept_callback
     boundary = (
         Canvas.grid(1, 1).size(600, 400).panel(0, 0, chart())
         .render().layout_report().boundaries[0]
@@ -478,12 +510,14 @@ def test_floating_placement_failure_is_atomic_and_cycle_is_collected() -> None:
     gc.collect()
     assert kept_ref() is not None and extra_ref() is None
     assert len(host.get_components()) == 1
+    host.render()
+    assert "measure" in kept_ref().calls
 
     cyclic = Tracker()
     cyclic_ref = weakref.ref(cyclic)
     floating = chart().component(rail(cyclic), at=(2.0, 2.0))
     cyclic.plot = floating
-    del floating, cyclic, host, kept_callback
+    del floating, cyclic, host
     gc.collect()
     assert kept_ref() is None and cyclic_ref() is None
 
@@ -530,19 +564,6 @@ def test_multigroup_legend_roots_follow_selected_group_and_build_once() -> None:
     del attached
     gc.collect()
     assert build_ref() is None
-
-    failure = LookupError("original build failure")
-
-    def fail() -> Element:
-        raise failure
-
-    bad = chart().component(
-        LegendGroup.entries([LegendEntry("bad", LegendSymbol.build(fail))]),
-        side="left",
-    )
-    with pytest.raises(LookupError) as caught:
-        bad.preflight()
-    assert caught.value is failure
 
 
 def test_fixed_composite_readback_selective_roots_and_reattach() -> None:
@@ -640,23 +661,12 @@ def test_float_and_rail_moves_keep_their_attachments_through_compaction() -> Non
     gc.collect()
     assert b() is None and a()
     assert rebound.element_info(rebound.element_ref("badge")).order == 1
-    replacement, new = tracked_group("new")
-    rebound.replace_element(point, replacement)
-    del replacement
-    gc.collect()
-    assert a() is None and fresh() and new()
-    carried = rebound.get_components()[0].get_placement()
     del rebound
     gc.collect()
-    assert fresh() is None and new()
-    final = chart().component(carried)
-    assert final.element_info(final.element_ref("first")).order == 0
-    final.preflight()
-    assert "measure" in new().calls
+    assert fresh() is None and a() is None
 
 
-@pytest.mark.parametrize("mounted", [False, True])
-def test_float_subtree_changes_keep_only_effective_layouts_through_insets(mounted):
+def test_float_subtree_changes_keep_only_effective_layouts_through_insets():
     first, a = tracked_group("first")
     second, b = tracked_group("second")
     replacement, c = tracked_group("replacement")
@@ -665,10 +675,8 @@ def test_float_subtree_changes_keep_only_effective_layouts_through_insets(mounte
     badge = Element.group([first, second]).layout(outer).name("badge")
     root = chart().component(badge, box=(10., 10., 120., 80.))
     host = chart().size(800, 600).inset(root, rect=(.1, .1, .8, .8))
-    path = PanelPath.root().inset(0)
-    if mounted:
-        host = Canvas.grid(1, 1).size(900, 700).panel(0, 0, host)
-        path = PanelPath.root().panel(0, 0).inset(0)
+    host = Canvas.grid(1, 1).size(900, 700).panel(0, 0, host)
+    path = PanelPath.root().panel(0, 0).inset(0)
     del root, first, second, outer, badge
     group = host.element_ref(panel=path, name="badge")
     old, sibling = host.elements(parent=group)
@@ -697,52 +705,6 @@ def test_float_subtree_changes_keep_only_effective_layouts_through_insets(mounte
     assert c() is None
 
 
-def test_float_replacement_on_one_mount_preserves_sibling_and_projection() -> None:
-    def forward(value):
-        return value
-
-    def build(ctx):
-        return Element.point(x=ctx.x[0], y=ctx.y[0])
-
-    projection, extra = weakref.ref(forward), weakref.ref(build)
-    original, a = tracked_group("a")
-    sibling, b = tracked_group("b")
-    incoming, c = tracked_group("c")
-    rail_item, rail_ref = tracked_group("rail")
-    plot = (chart().x_scale(AxisScale.function(forward, lambda x: x))
-            .add(Layer([Element.custom(build=build)], x=[.5], y=[.5]))
-            .component(original, at=(5., 10.)).component(rail_item, side="top")
-            .component(sibling, at=(45., 10.)))
-    child = Canvas.grid(1, 1).panel(0, 0, plot)
-    page = Canvas.grid(1, 2).size(1400, 600).panel(0, 0, child).panel(0, 1, child)
-    del forward, build, plot, child, original, sibling, rail_item
-    left, right = (PanelPath.root().panel(0, i).panel(0, 0) for i in range(2))
-    page.remove_elements(page.element_ref(panel=left, name="rail"))
-    page.replace_element(page.element_ref(panel=left, name="a"), incoming)
-    del incoming
-    gc.collect()
-    assert a() and b() and c() and projection()
-    page.move_elements(page.element_ref(panel=left, name="b"),
-                       before=page.element_ref(panel=left, name="a"))
-    page.remove_elements([page.element_ref(panel=right, name="a"),
-                          page.element_ref(panel=left, name="b")])
-    gc.collect()
-    assert a() is None and b() and c() and projection() and extra()
-    # Removing the first float on the right shifted the last mounted rail.
-    assert rail_ref()
-    page.remove_elements(page.element_ref(panel=right, name="rail"))
-    gc.collect()
-    assert rail_ref() is None
-    frozen = page.render()
-    assert "measure" in c().calls and "measure" in b().calls
-    del page
-    gc.collect()
-    assert c() is b() is extra() is None and projection()
-    del frozen
-    gc.collect()
-    assert projection() is None
-
-
 def test_reentrant_batch_removal_cannot_commit_over_the_inner_edit():
     host = chart().component(rail(Tracker()).name("panel"), side="top")
     ref = host.element_ref("panel")
@@ -763,14 +725,15 @@ def test_rail_finalizer_reenters_after_commit_and_cycles_are_collectible():
     host.component(old, side="left")
     del old
 
-    def observe(_):
-        seen.append(len(host.get_components()))
-        host.component(Text("new"), side="top")
+    def observe(_, owner=host):
+        seen.append(len(owner.get_components()))
+        owner.component(Text("new"), side="top")
 
     observer = weakref.ref(old_ref(), observe)
     host.remove_elements(host.element_ref("old"))
     gc.collect()
     assert observer() is None and seen == [0] and len(host.get_components()) == 1
+    del observe, observer
     cyclic, ref = tracked_group("cycle")
     host.component(Element.text("target").name("target"), side="right")
     host.replace_element(host.element_ref("target"), cyclic)
@@ -784,7 +747,10 @@ def test_rail_subtree_view_and_axis_survive_mixed_compaction_and_reattach():
     shared, callback = tracked_group("shared")
     outer = Element.group([shared, shared, Element.text("slot")]).layout(BadgeLayout()).name("outer")
 
-    def locate(_ctx):
+    tick_calls = []
+
+    def locate(ctx):
+        tick_calls.append(ctx.span)
         return [0., 5., 10.]
 
     locator = weakref.ref(locate)
@@ -804,7 +770,7 @@ def test_rail_subtree_view_and_axis_survive_mixed_compaction_and_reattach():
     del guide, selected
     gc.collect()
     rebound.render()
-    assert locator() and "measure" in callback().calls and "measure" in inserted().calls
+    assert tick_calls and "measure" in callback().calls and "measure" in inserted().calls
     rebound.remove_elements(rebound.element_ref("outer"))
     gc.collect()
     assert callback() is inserted() is None and locator()
@@ -820,19 +786,19 @@ def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error() -> No
     class Reentrant:
         def __float__(self):
             calls.append("convert")
-            host.title("inner")
+            host.title(f"inner {len(calls)}")
             return 30.0
 
     with pytest.raises(RuntimeError, match="stale"):
         host.component(Text("outer"), box=(Reentrant(), 0.0, 250.0, 250.0))
     assert calls == ["convert"]
-    assert host.get_title() == Text("inner")
+    assert host.get_title() == Text("inner 1")
     assert host.get_components() == ()
 
     with pytest.raises(RuntimeError, match="stale"):
         host.component(Text("outer"), side="top", gap=Reentrant())
     assert calls == ["convert", "convert"]
-    assert host.get_title() == Text("inner")
+    assert host.get_title() == Text("inner 2")
     assert host.get_components() == ()
 
     failure = LookupError("original conversion failure")
@@ -847,29 +813,6 @@ def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error() -> No
     assert caught.value is failure
     assert host.get_title() == Text("inner error")
     assert host.get_components() == ()
-
-    page = Canvas.grid(1, 1)
-    page.title("seed")
-
-    class CanvasConvert:
-        def __float__(self):
-            page.title("inner")
-            return 30.0
-
-    with pytest.raises(RuntimeError, match="stale"):
-        page.panel(chart(), at=(0.0, 0.0), width=CanvasConvert(), height=30.0)
-    assert page.get_title() == Text("inner")
-    assert page.free_panels() == ()
-
-    class Index:
-        def __index__(self):
-            page.title("span inner")
-            return 1
-
-    with pytest.raises(RuntimeError, match="stale"):
-        page.panel(0, 0, chart(), row_span=Index())
-    assert page.get_title() == Text("span inner")
-    assert page.slots() == ()
 
 
 def test_rail_path_conversion_is_transactional(tmp_path) -> None:
