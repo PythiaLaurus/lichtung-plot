@@ -1007,35 +1007,35 @@ pub(crate) fn read(
                 .fields
                 .get("flags")
                 .ok_or_else(|| invalid("upset.input.indicator_matrix.flags is required"))?;
-            let rows: Vec<&Item> = super::codec::array_items(flags_item)?.collect();
+            let rows = super::codec::array_items(flags_item)?;
+            let n = rows.len();
             let k = set_keys_raw.len();
-            let mut flat: Vec<Option<bool>> = Vec::with_capacity(rows.len() * k);
-            for (r_idx, row_item) in rows.iter().enumerate() {
-                let cells: Vec<&Item> = super::codec::array_items(row_item)?.collect();
+            // Only allocate for validated rows, not the product of two unchecked lengths.
+            let mut flat = Vec::new();
+            for (r_idx, row_item) in rows.enumerate() {
+                crate::operation::check()?;
+                let cells = super::codec::array_items(row_item)?;
                 if cells.len() != k {
                     return Err(invalid(format!(
                         "upset.input.indicator_matrix.flags[{r_idx}] has {} entries, expected {k}",
                         cells.len()
                     )));
                 }
-                for cell in cells {
-                    if let Some(b) = cell.as_bool() {
-                        flat.push(Some(b));
-                    } else if cell
-                        .as_table_like()
-                        .and_then(|t| t.get("null"))
-                        .and_then(Item::as_bool)
-                        == Some(true)
+                for (column, cell) in cells.enumerate() {
+                    let value = if let Some(flag) = cell.as_bool() {
+                        Some(flag)
+                    } else if cell.is_table_like()
+                        && table(cell, &["null"])?.get("null").and_then(Item::as_bool) == Some(true)
                     {
-                        flat.push(None);
+                        None
                     } else {
                         return Err(invalid(format!(
-                            "upset.input.indicator_matrix.flags[{r_idx}] expects boolean or {{ null = true }}"
+                            "upset.input.indicator_matrix.flags[{r_idx}][{column}] expects boolean or {{ null = true }}"
                         )));
-                    }
+                    };
+                    flat.push(value);
                 }
             }
-            let n = rows.len();
             let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
             let flags = crate::data::NdArray::nullable([n, k], flat)?;
             let membership = crate::data::SetMembership::indicators(set_keys, flags)?;

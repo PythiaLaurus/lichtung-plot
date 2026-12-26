@@ -643,32 +643,21 @@ impl<'a, 'r> Group<'a, 'r> {
             .fields
             .get(key)
             .ok_or_else(|| invalid(format!("{}.{} is required", self.path, key)))?;
-        let items: Vec<&Item> = super::codec::array_items(item)?.collect();
-        if items.is_empty() {
+        let items = super::codec::array_items(item)?;
+        if items.len() == 0 {
             return Err(invalid(format!(
                 "{}.{} requires at least one entry",
                 self.path, key
             )));
         }
-        let shape = self.binding_shape(key, value_type, None);
-        let mut out = Vec::with_capacity(items.len());
-        for (index, entry) in items.into_iter().enumerate() {
-            let role = format!("{}.{key}[{index}]", self.path);
-            let reference = DataReference::read(entry, self.binding.as_deref())
-                .map_err(|error| error.with_prefix(&role))?;
-            let req = BindingRequirement {
-                role,
-                reference,
-                value_type,
-                temporal_type: None,
-                cf_reference: None,
-                shape: shape.clone(),
-                upstream: Vec::new(),
-            };
-            self.requirements.push(req.clone());
-            out.push(req);
-        }
-        Ok(out)
+        items
+            .enumerate()
+            .map(|(index, entry)| {
+                crate::operation::check()?;
+                let role = format!("{}.{key}[{index}]", self.path);
+                self.read_requirement(key, role, entry, value_type, None, false)
+            })
+            .collect()
     }
 
     /// A projected panel scalar retains its typed row or cell relation.
@@ -789,6 +778,19 @@ impl<'a, 'r> Group<'a, 'r> {
             return Ok(None);
         };
         let role = format!("{}.{}", self.path, toml_edit::Key::new(key));
+        self.read_requirement(key, role, item, value_type, default, panel)
+            .map(Some)
+    }
+
+    fn read_requirement(
+        &mut self,
+        key: &str,
+        role: String,
+        item: &Item,
+        value_type: BindingValueType,
+        default: Option<ValueScope>,
+        panel: bool,
+    ) -> Result<BindingRequirement> {
         let mut reference = DataReference::read(item, self.binding.as_deref())
             .map_err(|error| error.with_prefix(&role))?;
         reference.scope = reference.scope.or(default);
@@ -863,6 +865,6 @@ impl<'a, 'r> Group<'a, 'r> {
             .set_measurement_axis(kind, axis, key)
             .map_err(|e| requirement.context(e))?;
         self.requirements.push(requirement.clone());
-        Ok(Some(requirement))
+        Ok(requirement)
     }
 }
