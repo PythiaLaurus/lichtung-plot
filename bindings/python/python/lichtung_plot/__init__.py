@@ -32,6 +32,7 @@ from ._native import (
     Output,
     RangeErrors,
     RenderError,
+    SetMembership,
     Text,
     Theme,
     col,
@@ -86,6 +87,7 @@ from ._owners import (
     table,
     timeline,
     trajectory,
+    upset,
     violin,
     waterfall,
 )
@@ -106,6 +108,7 @@ __all__ = [
     "Plot",
     "RangeErrors",
     "RenderError",
+    "SetMembership",
     "Text",
     "Theme",
     "animation",
@@ -174,6 +177,7 @@ __all__ = [
     "theme",
     "timeline",
     "trajectory",
+    "upset",
     "violin",
     "waterfall",
 ]

@@ -2,7 +2,7 @@
 
 from enum import Enum as _Enum
 
-from .data import BooleanBinding, ErrorArms, IntervalBands, RangeErrors, WaterfallMeasure
+from .data import BooleanBinding, CountMode, ErrorArms, IntervalBands, RangeErrors, SetMembership, SetMembershipKind, WaterfallMeasure
 from ._native import (
     BarSpacing,
     Baseline,
@@ -30,6 +30,7 @@ from ._native import (
     DensityResult,
     EcdfResult,
     StackplotResult,
+    UpsetResult,
     StackObservation,
     StackNode,
     StackSpan,
@@ -86,6 +87,7 @@ from ._owners import (
     Table,
     Timeline,
     Trajectory,
+    Upset,
     Violin,
     Waterfall,
 )
@@ -160,8 +162,31 @@ class PlotKind(_Enum):
     MATRIX = "matrix"
     BEESWARM = "beeswarm"
     WATERFALL = "waterfall"
+    UPSET = "upset"
     DRAWING = "drawing"
     TABLE = "table"
+
+
+class IntersectionMode(_Enum):
+    """How UpSet intersections are aggregated and displayed."""
+
+    EXCLUSIVE = "exclusive"
+    INCLUSIVE = "inclusive"
+
+
+class IntersectionSort(_Enum):
+    """Display ordering of intersections in an UpSet plot."""
+
+    INPUT = "input"
+    CARDINALITY = "cardinality"
+    DEGREE = "degree"
+
+
+class SetMissingPolicy(_Enum):
+    """Policy for rows with null indicator or weight values."""
+
+    REJECT = "reject"
+    OMIT_NULL = "omit_null"
 
 
 __all__ = [
@@ -214,6 +239,7 @@ __all__ = [
     "DensityResult",
     "EcdfResult",
     "StackplotResult",
+    "UpsetResult",
     "StackObservation",
     "StackNode",
     "StackSpan",
@@ -227,6 +253,12 @@ __all__ = [
     "Interaction",
     "InteractionStyle",
     "IntervalBands",
+    "SetMembership",
+    "SetMembershipKind",
+    "CountMode",
+    "IntersectionMode",
+    "IntersectionSort",
+    "SetMissingPolicy",
     "Position",
     "PositionContext",
     "PositionItem",
@@ -254,6 +286,7 @@ __all__ = [
     "Table",
     "Timeline",
     "Trajectory",
+    "Upset",
     "Violin",
     "Waterfall",
 ]

@@ -178,6 +178,19 @@ pub(crate) struct TimelineArgs<'a, 'py> {
     pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
     pub(crate) group: Option<&'a Bound<'py, PyAny>>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct UpsetArgs<'a, 'py> {
+    pub(crate) membership: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) sets: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) set_keys: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) flags: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) intersections: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) intersection_mass: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) count_mode: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) unit: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) weights: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) source_rows: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -3082,4 +3095,232 @@ pub(crate) fn stackplot(
         roots,
         aliases,
     ))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "upset constructor dispatches mutually exclusive membership, table indicator, direct indicator, count, and mass inputs in one atomic pass"
+)]
+pub(crate) fn upset(
+    data: Option<&Bound<'_, PyAny>>,
+    args: UpsetArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Upset>> {
+    use crate::values::data::access::{
+        parse_counts_membership, parse_indicators_membership, parse_mass_membership,
+        parse_set_keys, PySetMembership,
+    };
+
+    let UpsetArgs {
+        membership,
+        sets,
+        set_keys,
+        flags,
+        intersections,
+        intersection_mass,
+        count_mode,
+        unit,
+        weights,
+        source_rows,
+    } = args;
+
+    // Allow passing a SetMembership as the positional first argument `upset(membership)`.
+    let (data, membership) = match (data, membership) {
+        (Some(first), None) if first.is_instance_of::<PySetMembership>() => (None, Some(first)),
+        other => other,
+    };
+
+    let data = data.filter(|d| !d.is_none());
+    let membership = membership.filter(|v| !v.is_none());
+    let sets = sets.filter(|v| !v.is_none());
+    let set_keys = set_keys.filter(|v| !v.is_none());
+    let flags = flags.filter(|v| !v.is_none());
+    let intersections = intersections.filter(|v| !v.is_none());
+    let intersection_mass = intersection_mass.filter(|v| !v.is_none());
+    let weights = weights.filter(|v| !v.is_none());
+    let source_rows = source_rows.filter(|v| !v.is_none());
+
+    let mode_count = usize::from(membership.is_some())
+        + usize::from(intersections.is_some())
+        + usize::from(intersection_mass.is_some())
+        + usize::from(flags.is_some())
+        + usize::from(data.is_some());
+    if mode_count == 0 {
+        return Err(PyTypeError::new_err(
+            "upset requires data, membership, (set_keys, flags), (set_keys, intersections), or (set_keys, intersection_mass)",
+        ));
+    }
+
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+
+    let resolved_membership = if let Some(m) = membership {
+        if data.is_some()
+            || sets.is_some()
+            || set_keys.is_some()
+            || flags.is_some()
+            || intersections.is_some()
+            || intersection_mass.is_some()
+            || count_mode.is_some()
+            || unit.is_some()
+        {
+            return Err(PyTypeError::new_err(
+                "upset(membership) cannot be combined with data, sets, set_keys, flags, intersections, intersection_mass, count_mode, or unit",
+            ));
+        }
+        m.extract::<PyRef<'_, PySetMembership>>()?.native.clone()
+    } else if let Some(counts) = intersections {
+        if data.is_some()
+            || sets.is_some()
+            || flags.is_some()
+            || intersection_mass.is_some()
+            || unit.is_some()
+        {
+            return Err(PyTypeError::new_err(
+                "upset counts mode accepts set_keys, intersections, and optional count_mode",
+            ));
+        }
+        let sk = set_keys.ok_or_else(|| {
+            PyTypeError::new_err("upset counts mode requires set_keys alongside intersections")
+        })?;
+        let py = sk.py();
+        let default_mode = pyo3::types::PyString::new(py, "exclusive");
+        let mode = count_mode.unwrap_or(default_mode.as_any());
+        parse_counts_membership(sk, counts, mode)?
+    } else if let Some(mass) = intersection_mass {
+        if data.is_some() || sets.is_some() || flags.is_some() || intersections.is_some() {
+            return Err(PyTypeError::new_err(
+                "upset mass mode accepts set_keys, intersection_mass, optional count_mode, and optional unit",
+            ));
+        }
+        let sk = set_keys.ok_or_else(|| {
+            PyTypeError::new_err("upset mass mode requires set_keys alongside intersection_mass")
+        })?;
+        let py = sk.py();
+        let default_mode = pyo3::types::PyString::new(py, "exclusive");
+        let mode = count_mode.unwrap_or(default_mode.as_any());
+        parse_mass_membership(sk, mass, mode, unit)?
+    } else if let Some(flags_arg) = flags {
+        if data.is_some() || sets.is_some() || count_mode.is_some() || unit.is_some() {
+            return Err(PyTypeError::new_err(
+                "upset direct indicator mode accepts set_keys and flags (with optional weights/source_rows)",
+            ));
+        }
+        let sk = set_keys.ok_or_else(|| {
+            PyTypeError::new_err("upset indicator mode requires set_keys alongside flags")
+        })?;
+        parse_indicators_membership(sk, flags_arg)?
+    } else {
+        if count_mode.is_some() || unit.is_some() {
+            return Err(PyTypeError::new_err(
+                "count_mode and unit apply only to supplied counts/mass modes",
+            ));
+        }
+        let table = source
+            .as_ref()
+            .ok_or_else(|| PyTypeError::new_err("upset table mode requires a data source"))?;
+        let selected = table.table_selection(sets)?;
+        let mut columns = Vec::with_capacity(selected.indices.len());
+        let mut inferred_keys = Vec::with_capacity(selected.indices.len());
+        for &col_idx in &selected.indices {
+            let selector = match table {
+                Source::Numpy { .. } => {
+                    let signed = isize::try_from(col_idx)
+                        .map_err(|_| crate::data_error("column index out of supported range"))?;
+                    core::data::BindingSelector::Index(signed)
+                }
+                Source::Polars { names, .. } => core::data::BindingSelector::Key(
+                    core::data::RawKey::from(names[col_idx].as_str()),
+                ),
+                Source::Pandas(t) => core::data::BindingSelector::Key(
+                    crate::values::data::capture_key(&t.keys[col_idx])?,
+                ),
+                Source::External(t) => core::data::BindingSelector::Key(core::data::RawKey::from(
+                    t.names[col_idx].as_str(),
+                )),
+            };
+            let single = binding::Selected::column(col_idx, selector);
+            let col_bool = super::channels::Booleans::selected(
+                table,
+                &single,
+                "sets",
+                &mut roots,
+                &mut aliases,
+            )?;
+            let col_values = col_bool.native()?;
+            if let Some((key, _)) = col_bool.origin().field(0) {
+                inferred_keys.push(key);
+            } else {
+                let idx = i128::try_from(col_idx).unwrap_or_default();
+                inferred_keys.push(core::data::RawKey::Integer(core::data::ExactInteger::from(
+                    idx,
+                )));
+            }
+            columns.push(col_values);
+        }
+        let raw_keys = if let Some(sk) = set_keys {
+            parse_set_keys(sk)?
+        } else {
+            core::data::RawKeyValues::new("set_keys", inferred_keys).map_err(crate::native_error)?
+        };
+        core::data::SetMembership::from_indicator_columns(raw_keys, columns)
+            .map_err(crate::native_error)?
+    };
+
+    let mut native = Plot::upset(resolved_membership);
+    if let Some(w) = weights {
+        let scalar = Scalar::prepare(
+            source.as_ref(),
+            w,
+            super::array::Role::Numeric,
+            "weights",
+            &mut roots,
+            &mut aliases,
+        )?;
+        let values = scalar.numeric("weights")?;
+        native = native.weights(values).map_err(crate::native_error)?;
+    }
+    if let Some(sr) = source_rows {
+        let ids = binding::capture_rows(&mut roots, sr, &mut aliases, |_| Ok(()))?;
+        native = native.source_rows(ids);
+    }
+    if let Some(source) = source {
+        source.verify()?;
+    }
+    Ok(finish(
+        Config {
+            native,
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}
+
+pub(crate) struct PreparedWeights {
+    pub(crate) values: core::NumericValues,
+    pub(crate) roots: InputRoots,
+    pub(crate) aliases: Vec<(String, String)>,
+}
+
+pub(crate) fn upset_weights(
+    config: &Config<kind::Upset>,
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<PreparedWeights> {
+    let mut staged = roots.stage(value.py())?;
+    let mut aliases = Vec::new();
+    let scalar = Scalar::fresh(
+        &mut staged,
+        value,
+        super::array::Role::Numeric,
+        "weights",
+        &mut aliases,
+    )?;
+    let values = scalar.numeric("weights")?;
+    let _ = config;
+    Ok(PreparedWeights {
+        values,
+        roots: staged,
+        aliases,
+    })
 }

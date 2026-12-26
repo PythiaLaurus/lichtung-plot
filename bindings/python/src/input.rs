@@ -10,6 +10,7 @@ pub(crate) use binding::defaults;
 mod cells;
 mod channels;
 pub(crate) use cells::{annotation_values, display_mask, PyCellValues};
+pub(crate) use channels::Booleans;
 mod columns;
 mod facets;
 mod families;
@@ -66,15 +67,16 @@ pub(crate) use families::{
     marginal, point_interval, point_interval_levels, qq, regression, ribbon, ribbon_where,
     ridgeline, rugplot, sample_sets, scatter_cells, set_weights, stacked_bar,
     stacked_horizontal_bar, stackplot, stairs, stem, step, strip, summary_line, timeline,
-    timeline_lane, timeline_lane_extent, trajectory, waterfall, AreaArgs, BarArgs, BarHeightsArgs,
-    BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs,
-    BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs, DensityArgs, DensityCurveArgs,
-    DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs, EventplotArgs, FillBetweenArgs, ForestArgs,
-    HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
-    MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, RibbonArgs,
-    RidgelineArgs, RugplotArgs, StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs,
-    StairsArgs, StemArgs, StepArgs, StripArgs, SummaryLineArgs, TimelineArgs, TrajectoryArgs,
-    ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    timeline_lane, timeline_lane_extent, trajectory, upset, upset_weights, waterfall, AreaArgs,
+    BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs,
+    BoxenplotSummaryArgs, BoxplotArgs, BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs,
+    DensityArgs, DensityCurveArgs, DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs,
+    EventplotArgs, FillBetweenArgs, ForestArgs, HeatmapArgs, HistogramArgs, HorizontalBarArgs,
+    InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs, PointIntervalArgs,
+    PreparedWeights, QqArgs, RaincloudArgs, RegressionArgs, RibbonArgs, RidgelineArgs, RugplotArgs,
+    StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs,
+    StripArgs, SummaryLineArgs, TimelineArgs, TrajectoryArgs, UpsetArgs, ViolinArgs,
+    ViolinCurvesArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{
     composite_precomputed_kde, histogram, owned_boxenplot_summary, owned_boxplot_summary,

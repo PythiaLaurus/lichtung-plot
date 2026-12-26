@@ -4138,6 +4138,48 @@ owner_api! {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Python upset constructor exposes mutually exclusive membership, indicator, count, and mass inputs plus optional weights/source_rows"
+    )]
+    fn upset(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        membership: Option<&Bound<'_, PyAny>>,
+        sets: Option<&Bound<'_, PyAny>>,
+        set_keys: Option<&Bound<'_, PyAny>>,
+        flags: Option<&Bound<'_, PyAny>>,
+        intersections: Option<&Bound<'_, PyAny>>,
+        intersection_mass: Option<&Bound<'_, PyAny>>,
+        count_mode: Option<&Bound<'_, PyAny>>,
+        unit: Option<&Bound<'_, PyAny>>,
+        weights: Option<&Bound<'_, PyAny>>,
+        source_rows: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let prepared = input::upset(
+            data,
+            input::UpsetArgs {
+                membership,
+                sets,
+                set_keys,
+                flags,
+                intersections,
+                intersection_mass,
+                count_mode,
+                unit,
+                weights,
+                source_rows,
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::Upset),
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, hue=None, group=None))]
     #[expect(
         clippy::too_many_arguments,
@@ -8751,6 +8793,7 @@ owner_api! {
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Ecdf),
                 NativePlot::Stackplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stackplot),
+                NativePlot::Upset(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Upset),
                 NativePlot::SummaryLine(config) => match group {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
@@ -9981,6 +10024,183 @@ owner_api! {
             return Err(PyTypeError::new_err("overlap requires a Timeline"));
         };
         Ok(config.native.get_overlap().as_str())
+    }
+
+    fn upset_weights(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
+        let py = slf.py();
+        let mut staged = PyPlotOwner::copy(slf)?;
+        let baseline = native_snapshot(staged.native.as_ref())?;
+        let NativePlot::Upset(config) = baseline.as_ref() else {
+            return Err(PyTypeError::new_err("weights requires an Upset plot"));
+        };
+        let input::PreparedWeights {
+            values: weights,
+            roots,
+            aliases,
+        } = input::upset_weights(config, &staged.inputs, values)?;
+        staged.inputs = roots;
+        let plot = config.native.clone();
+        let (plot, events) =
+            callbacks::draw_batch(py, vec![], move || plot.weights(weights))?;
+        for event in events {
+            let (path, ev_roots, ev_inputs, factory) = event.into_region();
+            staged.roots.reset_regions(py, |p| p == &path, |_| true)?;
+            staged
+                .roots
+                .replace_region(path, ev_roots, ev_inputs, factory, false)?;
+        }
+        let next_config = input::defaults(input::Config::restored(plot)?, &staged.inputs, aliases);
+        staged.native = Some(Arc::new(NativePlot::Upset(next_config)));
+        regions::commit_draw(slf, &baseline, staged)
+    }
+
+    fn upset_intersection_mode(slf: &Bound<'_, Self>, mode: &Bound<'_, PyAny>) -> PyResult<()> {
+        let raw = if let Ok(s) = mode.extract::<String>() {
+            s
+        } else {
+            values::data::enum_value(mode, "lichtung_plot.plots", "IntersectionMode")?
+        };
+        let mode = core::plots::IntersectionMode::parse(&raw)
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        regions::edit_upset(slf, move |plot| Ok(plot.intersection_mode(mode)))
+    }
+
+    fn get_upset_intersection_mode(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Upset(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("intersection_mode requires an Upset plot"));
+        };
+        values::data::enum_member(
+            py,
+            "lichtung_plot.plots",
+            "IntersectionMode",
+            config.native.get_intersection_mode().as_str(),
+        )
+    }
+
+    fn upset_sort_by(slf: &Bound<'_, Self>, sort: &Bound<'_, PyAny>) -> PyResult<()> {
+        let raw = if let Ok(s) = sort.extract::<String>() {
+            s
+        } else {
+            values::data::enum_value(sort, "lichtung_plot.plots", "IntersectionSort")?
+        };
+        let sort = core::plots::IntersectionSort::parse(&raw)
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        regions::edit_upset(slf, move |plot| Ok(plot.sort_by(sort)))
+    }
+
+    fn get_upset_sort_by(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Upset(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("sort_by requires an Upset plot"));
+        };
+        values::data::enum_member(
+            py,
+            "lichtung_plot.plots",
+            "IntersectionSort",
+            config.native.get_sort_by().as_str(),
+        )
+    }
+
+    fn upset_min_intersection(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        let threshold = if value.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(PyTypeError::new_err(
+                "min_intersection requires a nonnegative integer or finite float, not bool",
+            ));
+        } else if value.is_instance_of::<pyo3::types::PyInt>() {
+            core::plots::SetThreshold::Integer(values::data::exact_integer(value)?)
+        } else if let Ok(v) = value.extract::<f64>() {
+            core::plots::SetThreshold::Float(v)
+        } else {
+            return Err(PyTypeError::new_err(
+                "min_intersection requires an integer or float",
+            ));
+        };
+        regions::edit_upset(slf, move |plot| plot.min_intersection(threshold))
+    }
+
+    fn upset_clear_min_intersection(slf: &Bound<'_, Self>) -> PyResult<()> {
+        regions::edit_upset(slf, |plot| Ok(plot.clear_min_intersection()))
+    }
+
+    fn get_upset_min_intersection(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Upset(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("min_intersection requires an Upset plot"));
+        };
+        match config.native.get_min_intersection() {
+            None => Ok(None),
+            Some(core::plots::SetThreshold::Integer(i)) => {
+                Ok(Some(values::data::integer_object(py, i)?))
+            }
+            Some(core::plots::SetThreshold::Float(f)) => {
+                Ok(Some(f.into_pyobject(py)?.into_any().unbind()))
+            }
+        }
+    }
+
+    fn upset_max_intersections(slf: &Bound<'_, Self>, limit: Option<usize>) -> PyResult<()> {
+        regions::edit_upset(slf, move |plot| plot.max_intersections(limit))
+    }
+
+    fn get_upset_max_intersections(&self) -> PyResult<Option<usize>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Upset(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("max_intersections requires an Upset plot"));
+        };
+        Ok(config.native.get_max_intersections())
+    }
+
+    fn upset_include_outside(slf: &Bound<'_, Self>, include: bool) -> PyResult<()> {
+        regions::edit_upset(slf, move |plot| Ok(plot.include_outside(include)))
+    }
+
+    fn get_upset_include_outside(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Upset(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("include_outside requires an Upset plot"));
+        };
+        Ok(config.native.get_include_outside())
+    }
+
+    fn upset_include_empty_subsets(slf: &Bound<'_, Self>, include: bool) -> PyResult<()> {
+        regions::edit_upset(slf, move |plot| Ok(plot.include_empty_subsets(include)))
+    }
+
+    fn get_upset_include_empty_subsets(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Upset(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("include_empty_subsets requires an Upset plot"));
+        };
+        Ok(config.native.get_include_empty_subsets())
+    }
+
+    fn upset_missing(slf: &Bound<'_, Self>, policy: &Bound<'_, PyAny>) -> PyResult<()> {
+        let raw = if let Ok(s) = policy.extract::<String>() {
+            s
+        } else {
+            values::data::enum_value(policy, "lichtung_plot.plots", "SetMissingPolicy")?
+        };
+        let policy = core::plots::SetMissingPolicy::parse(&raw)
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        regions::edit_upset(slf, move |plot| Ok(plot.missing(policy)))
+    }
+
+    fn get_upset_missing(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Upset(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("missing requires an Upset plot"));
+        };
+        values::data::enum_member(
+            py,
+            "lichtung_plot.plots",
+            "SetMissingPolicy",
+            config.native.get_missing().as_str(),
+        )
+    }
+
+    fn upset_attribute_panel(slf: &Bound<'_, Self>, request: &Bound<'_, PyAny>) -> PyResult<()> {
+        regions::mount_upset_attribute(slf, request)
     }
 
     fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {

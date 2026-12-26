@@ -597,6 +597,30 @@ positioning rather than the horizontal time axis. Use `.lane(...)`,
 `.clear_lane_extent()`, `.overlap(...)`, `.get_overlap()`, and
 `.clear_overlap()` on the returned `Timeline` owner.
 
+### UpSet intersection plots (`upset`)
+
+`upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
+constructs an exact set-membership UpSet plot (`PlotKind.UPSET`,
+`DataRole.SET_MEMBERSHIP`, `SetMembership`). Inputs support three distinct
+domains: indicator rows (`data` + `sets=cols[...]` or `set_keys` + `flags`,
+with optional nonnegative `weights` switching counts to physical mass),
+supplied exact integer `intersections` (`SetMembership.counts(...)`, never
+passing through float), and supplied nonnegative `intersection_mass`
+(`SetMembership.mass(..., unit=...)`). Set keys preserve authored order and
+typed key identity (for example `1` vs `"1"`). Inclusive supplied domains
+require every non-empty subset (and optional `()` for total population) and
+invert via exact superset Möbius inversion. Display options
+(`.intersection_mode(...)`, `.sort_by(...)`, `.min_intersection(...)`,
+`.clear_min_intersection()`, `.max_intersections(...)`, `.include_outside(...)`,
+`.include_empty_subsets(...)`, `.missing(...)`) affect display only; marginal
+`set_counts`/`set_mass`, `union_count`/`union_mass`, and
+`population_count`/`population_mass` in `UpsetResult` (`stat_result()` or
+`render_with_results()`) remain exact for the full domain. Use
+`.attribute_panel(draw)` to mount aligned attribute sub-panels via `PanelDraw`
+(indicator mode projects `s.category("intersection")` and attached columns;
+supplied counts/mass reject expansion into synthetic individuals and accept
+independent `Plot`s), addressed by `PanelPath.root().upset_attribute(i)`.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal
