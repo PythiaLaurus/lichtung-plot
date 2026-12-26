@@ -631,7 +631,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 }
 macro_rules! column_role {
-    ($method:ident,$cells:ident,$native:ident,$cap:ident) => {
+    ($method:ident,$cells:ident,$native:ident,$cap:ident,$input:path,$capture_fn:ident) => {
         impl<K: kind::$cap> PlotAdapter<'_, K> {
             /// Use the generated logical-column dimension in this native role.
             pub fn $method(mut self) -> std::result::Result<Self, AdapterError> {
@@ -639,23 +639,43 @@ macro_rules! column_role {
                 self.plot = self.plot.$native(values);
                 Ok(self)
             }
-            /// Bind explicitly expanded categories without source-row repetition.
+            /// Bind explicitly expanded keys without source-row repetition.
             pub fn $cells(
                 mut self,
-                values: impl CategoryInput,
+                values: impl $input,
             ) -> std::result::Result<Self, AdapterError> {
                 let capture = self.capture();
-                let values =
-                    self.captured_category(&capture, values, stringify!($native), 1, false)?;
+                let values = self.$capture_fn(&capture, values, stringify!($native), 1, false)?;
                 self.plot = self.plot.$native(values);
                 Ok(self)
             }
         }
     };
 }
-column_role!(hue_columns, hue_cells, hue, Hue);
-column_role!(group_columns, group_cells, group, Group);
-column_role!(series_columns, series_cells, series, Series);
+column_role!(
+    hue_columns,
+    hue_cells,
+    hue,
+    Hue,
+    crate::binding::DiscreteKeyInput,
+    captured_discrete_key
+);
+column_role!(
+    group_columns,
+    group_cells,
+    group,
+    Group,
+    crate::binding::DiscreteKeyInput,
+    captured_discrete_key
+);
+column_role!(
+    series_columns,
+    series_cells,
+    series,
+    Series,
+    CategoryInput,
+    captured_category
+);
 impl<K: kind::Facet> PlotAdapter<'_, K> {
     /// Facet rows by generated logical-column identity.
     pub fn facet_columns_row(self) -> std::result::Result<Self, AdapterError> {
