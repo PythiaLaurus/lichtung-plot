@@ -70,7 +70,7 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | 路径逐列配对，散点逐格配对。用 `_from_data` 从表中选列。 |
 | `Histogram::sample_sets(s)` / `Boxplot::sample_sets(s)` / `Violin::sample_sets(s)` | 每个 `(原键, 样本向量)` 单独保留长度。各组来自不同表时用 `sample_sets_from_data`。 |
 | `LinePath::series(paths)` / `LinePath::series_from_data([("A", &a, "time", "value")])` | 每条路径按原键保留各自的坐标和行顺序。 |
-| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(&frame, "t", f)` / `LinePath::function((0., TAU), g)` | 在区间或 Polars Series／DataFrame 显式求值节点上构造一元函数线与二维参数曲线，并转发 `.sampling(...)`、`.periodic(...)` 与 `.sample_result()`。 |
+| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(&frame, "t", f)` / `LinePath::function((0., TAU), g)` | 在区间或 Polars Series／DataFrame 显式求值节点上构造一元函数线与二维参数曲线，并转发 `.sampling(...)` 和 `.sample_result()`。仅 `LinePath` 接受 `.periodic(...)`。 |
 | `Line::indexed(&series)` 或 `Line::indexed_from_data(&frame, "a")` | 单个响应按从零开始的行位置排列。若改选 `["a"]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed_from_data(&frame, ["a", "b"])` 及 Scatter 对应方法 | 用行位置作 x；`indexed_numeric_from_data` 按模式顺序发现受支持的数值列。 |
 | `Stairs::from_data(&frame, &edges, "h")?.baseline("b")?.fill(true)` / `Stairs::indexed_from_data(&frame, "h")` | 绑定 `n + 1` 条单调边界（或显式生成 `0..=n` 边）与 `n` 个数据框高度，可选共享 `.baseline(...)`。 |
@@ -80,7 +80,7 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | `Dotplot::from_data(&frame, "value")` / `Dotplot::bins_from_data(&frame, "c", "n")` / `Dotplot::bin_edges(&e, &n)` / `Dotplot::quantiles_from_data(&frame, "p", "q")` | 绑定样本点图（`dotdensity`/`histodot`、`bin_scope`、`.quantiles(k)?`）、给定精确整数计数箱或给定等概率分位点，支持 `stack`/`weave`/`swarm`、`stack_direction`、`dot_size`、`stack_ratio` 与 `orientation`。 |
 | `Timeline::from_data(&frame, "s", "e")?.lane("lane")?` / `Timeline::durations_from_data(&frame, "s", "dt")?.lane_extent("lo", "ht")?` | 从数据框列绑定 `start`+`end` 或 `start`+`duration` 水平时间区间，支持分类 `.lane(...)`／`.overlap(...)` 或与之互斥的成对逐段 `.lane_extent("lo", "ht")?`。 |
 | `Euler::indicators_from_data(&frame, ["A", "B"])?.weights("w")?` | 沿用 UpSet 的布尔指标、`counts` 或 `mass` 入口。传入按键构造的 `Geometry2D` 测量已有边界，或用 `.mode(EulerMode::Venn)` 绘制示意图。用 `.stat_result()?` 读取实际面积和误差。 |
-| `Upset::indicators_from_data(&frame, ["A", "B"])?.weights("w")?.attribute_panel(...)` | 从 Polars 数据框绑定可空布尔指标列（保持列顺序与原键）或给定 `counts`/`mass`，并支持针对同一数据框解析额外属性列的 `PanelDraw` 属性子板。 |
+| `Upset::indicators_from_data(&frame, ["A", "B"])?.weights("w")?.attribute_panel(...)` | 数据框中的可空布尔指标列可绑定观测权重，并按个体行投影属性子板。给定 `counts` 或 `mass` 时，属性子板只接受独立的 `Plot`，不能再绑定观测权重。 |
 | `Ohlc::from_data(&frame, "t", "o", "h", "l", "c")?.style(OhlcStyle::Ticks).bar_width((WidthUnit::Duration, "w"))?` | 从数据框列绑定开高低收蜡烛图或刻线图，按原量校验四价并支持标量或列 `bar_width`（`px`/`data`/`duration`）。 |
 | `StageFunnel::from_data(&frame, "stage", "value")?.series("channel")?.encoding(StageFunnelEncoding::Area)` | 从数据框列以离散原键绑定有序阶段漏斗的 `stage` 与可选 `.series(...)`，转发 `.encoding(...)`、`.connectors(...)`、`.show_values(...)`、`.percent_labels(...)`、`.value_format(...)`、`.percent_format(...)` 与 `.stat_result()`。 |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])` 及 Violin、Raincloud 对应方法 | 列标签是类别，单元格是样本；`numeric_columns_from_data` 显式发现数值列。 |
@@ -92,7 +92,7 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 `Line::connection` 与 `LinePath::connection` 转发核心共用的
 `plots::ConnectionTemplate`；例如
 `Line::from_data(&frame, "year", "rank")?.group("team")?.hue("team")?.connection(ConnectionTemplate::smoothstep())?`
-保留各组路径，并在相邻原记录之间按显式平滑模板连接。显式双列模板使用
+在各队内按年份排序后，用平滑模板连接相邻观测。显式双列模板使用
 `ConnectionTemplate::new`。`Step::new` 与 `Step::from_data` 绑定有序观测阶跃系列，
 并通过 `.step_where(...)` 和 `.get_step_where()` 配置及读取 `Pre`、`Post` 或
 `Mid`（默认 `Post`）。适配器不重排、丢弃或增加行，排序和原序规则由原生核心负责。

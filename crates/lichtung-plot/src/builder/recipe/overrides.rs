@@ -3013,6 +3013,11 @@ fn capture_appearance(el: &Element, t: &mut InlineTable, mut writer: Writer<'_>)
     Ok(())
 }
 
+fn admits_element_color(kind: &str, field: &str, local: bool) -> bool {
+    matches!(kind, "point" | "line" | "ribbon" | "crossbar")
+        || (!local && kind == "segment" && field == "line_color")
+}
+
 const GUIDE_ELEMENT_FIELDS: &[&str] = &[
     "kind",
     "coordinate_units",
@@ -3473,7 +3478,7 @@ fn read_element_template(
                 );
             }
             if matches!(k, "line_color" | "fill_color" | "point_color") {
-                return matches!(kind_str, "point" | "line" | "ribbon" | "crossbar");
+                return admits_element_color(kind_str, k, local);
             }
             if k == "connection" {
                 return kind_str == "line";
@@ -5048,7 +5053,7 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
                 if (kind == path_text::KIND && !path_text::admits(k))
                     || (kind == "guide" && !GUIDE_ELEMENT_FIELDS.contains(k))
                     || (matches!(*k, "line_color" | "fill_color" | "point_color")
-                        && !matches!(kind, "point" | "line" | "ribbon" | "crossbar"))
+                        && !admits_element_color(kind, k, local))
                 {
                     continue;
                 }

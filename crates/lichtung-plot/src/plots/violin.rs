@@ -1427,7 +1427,7 @@ fn measure_violin_marks(
     use crate::data::DomainSlot;
     use crate::elements::{primary_emit::resolve_body_width_override, ElementRole, ElementSide};
     use crate::plots::ViolinInner;
-    use geometry::{compute_slot_geometry, interpolate_width, resolve_placement, ResolvedSideMode};
+    use geometry::{compute_slot_geometry, resolve_placement, DisplayProfile};
 
     let theme = request;
     theme.text.prepared_font_environment()?;
@@ -1574,67 +1574,19 @@ fn measure_violin_marks(
                 .get_violin_body()
                 .backend_style(color),
         );
-        let p_lo = profile.grid[0];
-        let p_hi = profile.grid[profile.grid.len() - 1];
-
-        // 1. Violin body polygon (Both or Half)
-        match slot.mode {
-            ResolvedSideMode::Both => {
-                let n = profile.grid.len();
-                let mut pts = Vec::new();
-                crate::data::source::reserve_source(&mut pts, 2 * n + 1)?;
-                for (&gy, &q) in profile.grid.iter().zip(&profile.display_widths) {
-                    let (_, hi) = slot.bounds_at(q);
-                    pts.push(project_pair(&proj, horizontal, hi, gy));
-                }
-                proj.validate_span(
-                    val_side,
-                    (p_lo, p_hi),
-                    (val_coord(pts[0]), val_coord(pts[pts.len() - 1])),
-                    p_lo < p_hi,
-                    "violin polygon support",
-                )?;
-                for (&gy, &q) in profile.grid.iter().zip(&profile.display_widths).rev() {
-                    let (lo, _) = slot.bounds_at(q);
-                    pts.push(project_pair(&proj, horizontal, lo, gy));
-                }
-                if profile.close_ends && !proj.has_custom_coordinates() {
-                    close_mirrored_profile(&mut pts);
-                }
-                payload.polygon_tagged(pts, fill, body.clone())?;
-            }
-            ResolvedSideMode::Half { spine, dir, .. } => {
-                let n = profile.grid.len();
-                let mut pts = Vec::new();
-                crate::data::source::reserve_source(&mut pts, n + 2)?;
-                for (&gy, &q) in profile.grid.iter().zip(&profile.display_widths) {
-                    let (lo, hi) = slot.bounds_at(q);
-                    let pos = if dir < 0.0 { lo } else { hi };
-                    pts.push(project_pair(&proj, horizontal, pos, gy));
-                }
-                let spine_low = project_pair(&proj, horizontal, spine, p_lo);
-                let spine_high = project_pair(&proj, horizontal, spine, p_hi);
-                proj.validate_span(
-                    val_side,
-                    (p_lo, p_hi),
-                    (val_coord(spine_low), val_coord(spine_high)),
-                    p_lo < p_hi,
-                    "violin polygon support",
-                )?;
-                if profile.close_ends {
-                    close_half_profile(
-                        &mut pts,
-                        spine_low,
-                        spine_high,
-                        horizontal,
-                        !proj.has_custom_coordinates(),
-                    );
-                } else {
-                    pts.push(spine_high);
-                    pts.push(spine_low);
-                }
-                payload.polygon_tagged(pts, fill, body.clone())?;
-            }
+        let contour = DisplayProfile::new(profile, slot, &proj, horizontal)?;
+        for piece in &contour.pieces {
+            let first = &piece[0];
+            let last = &piece[piece.len() - 1];
+            proj.validate_span(
+                val_side,
+                (first.value, last.value),
+                (val_coord(first.edge[1]), val_coord(last.edge[1])),
+                first.value < last.value,
+                "violin polygon support",
+            )?;
+            let points = contour.polygon(piece)?;
+            payload.polygon_tagged(points, fill.clone(), body.clone())?;
         }
 
         let summary_line = crate::alpha::marks::line_style(
@@ -1770,10 +1722,9 @@ fn measure_violin_marks(
                         (summary.median, None),
                         (summary.q3, Some(hi)),
                     ] {
-                        let q = interpolate_width(&profile.grid, &profile.display_widths, val);
-                        let (lo, hi) = slot.bounds_at(q);
-                        let p0 = project_pair(&proj, horizontal, lo, val);
-                        let p1 = project_pair(&proj, horizontal, hi, val);
+                        let Some([p0, p1]) = contour.section(val) else {
+                            continue;
+                        };
                         let (style, tag) = if let Some(probability) = probability {
                             (
                                 &summary_line,
@@ -1817,11 +1768,9 @@ fn measure_violin_marks(
             ViolinInner::Stick => {
                 if let Some(obs_list) = &profile.observations {
                     for obs in obs_list {
-                        let q =
-                            interpolate_width(&profile.grid, &profile.display_widths, obs.value);
-                        let (lo, hi) = slot.bounds_at(q);
-                        let p0 = project_pair(&proj, horizontal, lo, obs.value);
-                        let p1 = project_pair(&proj, horizontal, hi, obs.value);
+                        let Some([p0, p1]) = contour.section(obs.value) else {
+                            continue;
+                        };
                         payload.line_tagged(
                             &[p0, p1],
                             &summary_line,
@@ -1842,11 +1791,11 @@ fn measure_violin_marks(
 
         // 3. Independent summary cues (means, extrema, medians, arbitrary quantiles)
         if spec.show_medians && !drew_median {
-            if let Some(summary) = &profile.summary {
-                let q = interpolate_width(&profile.grid, &profile.display_widths, summary.median);
-                let (lo, hi) = slot.bounds_at(q);
-                let p0 = project_pair(&proj, horizontal, lo, summary.median);
-                let p1 = project_pair(&proj, horizontal, hi, summary.median);
+            if let Some([p0, p1]) = profile
+                .summary
+                .as_ref()
+                .and_then(|summary| contour.section(summary.median))
+            {
                 payload.line_tagged(&[p0, p1], &median_line, summary_tag(ElementRole::Median)?)?;
             }
         }
@@ -1905,10 +1854,9 @@ fn measure_violin_marks(
             }
         }
         for (i, &(prob, val)) in profile.quantiles.iter().enumerate() {
-            let q = interpolate_width(&profile.grid, &profile.display_widths, val);
-            let (lo, hi) = slot.bounds_at(q);
-            let p0 = project_pair(&proj, horizontal, lo, val);
-            let p1 = project_pair(&proj, horizontal, hi, val);
+            let Some([p0, p1]) = contour.section(val) else {
+                continue;
+            };
             payload.line_tagged(
                 &[p0, p1],
                 &summary_line,

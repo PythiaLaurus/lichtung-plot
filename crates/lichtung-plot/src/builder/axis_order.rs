@@ -93,12 +93,13 @@ impl PlotDescription {
     /// physical panel edits. Scientific overlays are flattened at attachment.
     /// Return whether this acquisition actually exchanged the axes.
     pub(super) fn orient_measurement(&mut self, measurement: Orientation) -> Result<bool> {
-        // Q-Q produces (theoretical, observed), unlike the usual strip
-        // convention (value, statistic). A snapshot may already be oriented.
-        let logical_measurement = if self.kind() == PlotKind::Qq {
-            Orientation::Vertical
-        } else {
-            Orientation::Horizontal
+        // Read the producer's logical value axis even for an already oriented
+        // snapshot. Its physical axes and layers may already match the host.
+        let logical_measurement = match self.kind() {
+            PlotKind::Qq => Orientation::Vertical,
+            PlotKind::Dotplot => self.payload.dotplot.orientation,
+            PlotKind::Rugplot if !self.rug_side_spec().is_horizontal() => Orientation::Vertical,
+            _ => Orientation::Horizontal,
         };
         let target = if logical_measurement == measurement {
             AxisOrder::Direct

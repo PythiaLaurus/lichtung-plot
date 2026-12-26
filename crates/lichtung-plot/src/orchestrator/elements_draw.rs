@@ -2763,7 +2763,12 @@ fn prepare_standalone_projected_layer(
                 let mut backend = calls.take_svg_backend()?;
                 calls.replay(width, height, &mut backend, "standalone scientific layer")?;
                 let scene = crate::scene::RenderedScene::new(size, backend.into_output())?;
-                let picks = calls.replay_picks(width, height, scene.native_frozen_fonts())?;
+                let picks = calls.replay_picks(
+                    width,
+                    height,
+                    scene.native_frozen_fonts(),
+                    crate::elements::picking::PlacedAxes::new(),
+                )?;
                 pick.lock()
                     .map_err(|_| Error::Render("scientific pick collector lock poisoned".into()))?
                     .set_scene(picks);
@@ -6328,39 +6333,19 @@ fn emit_leaf_element(
                             st
                         })
                     };
-                    if el.has_paint_mapping() {
-                        let fallback_color = color.unwrap_or(default_stroke_color);
-                        let (baseline, skips) =
-                            paint_mapping::line_baseline(el, fallback_color, edit.as_ref());
-                        let stroke_alpha = edit
-                            .as_ref()
-                            .and_then(paint_mapping::record_stroke_alpha)
-                            .or_else(|| paint_mapping::element_stroke_alpha(el));
-                        let mapped = paint_mapping::evaluate_paint_mappings(
-                            el,
-                            layer,
-                            layer_scales,
-                            rep_idx,
-                            &baseline,
-                            skips,
-                            None,
-                            stroke_alpha,
-                        )?;
-                        if mapped.stroke_mapped {
-                            let canonical = resolve_paint(
-                                mapped.stroke.as_ref().expect("mapped stroke"),
-                                &eff_tf,
-                                frame,
-                                theme,
-                            )?;
-                            if let Some(st) = group_stroke.as_mut() {
-                                st.paint = canonical;
-                            } else {
-                                let stroke =
-                                    Stroke::new(mapped.stroke.expect("mapped stroke"), 1.5)?;
-                                group_stroke =
-                                    Some(resolve_stroke(&stroke, &eff_tf, frame, theme)?);
-                            }
+                    if let Some(paint) = paint_mapping::mapped_line_paint(
+                        el,
+                        layer,
+                        layer_scales,
+                        rep_idx,
+                        color.unwrap_or(default_stroke_color),
+                        edit.as_ref(),
+                    )? {
+                        if let Some(st) = group_stroke.as_mut() {
+                            st.paint = resolve_paint(&paint, &eff_tf, frame, theme)?;
+                        } else {
+                            let stroke = Stroke::new(paint, 1.5)?;
+                            group_stroke = Some(resolve_stroke(&stroke, &eff_tf, frame, theme)?);
                         }
                     }
                     let gap = layer_scales

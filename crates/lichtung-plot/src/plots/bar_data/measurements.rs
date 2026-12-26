@@ -76,9 +76,13 @@ impl PreparedBars {
                         };
                         bar.start = baseline;
                         let fallback = bar.end - bar.start;
-                        bar.segment = if let (Some(src_values), Some(row)) =
-                            (chart.payload.bar_source_values.as_ref(), bar.first_row)
-                        {
+                        bar.segment = if let (Some(src_values), Some(row)) = (
+                            chart
+                                .payload
+                                .original_bar_input()
+                                .and_then(crate::plots::BarInput::numeric_values),
+                            bar.first_row,
+                        ) {
                             let val_unit = src_values
                                 .get_unit()
                                 .or_else(|| chart.source_unit(value_side));

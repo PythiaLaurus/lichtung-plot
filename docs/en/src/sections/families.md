@@ -5,55 +5,55 @@
 
 Every plot belongs to one exact family with its own constructors and options.
 The [Plot API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Plot.html)
-lists the available signatures, and options that do not apply to a family are
-rejected rather than silently ignored. Choose a family from the data you have
-and the comparison you want to show, not just from the shape of a mark.
+lists signatures for the published release. For the development checkout,
+run `cargo doc -p lichtung-plot --no-deps` locally. Choose a family based on
+your data and the comparison you want to show. Each family rejects unsupported options.
 
 The table lists all 54 families with links to examples and usage notes:
 
-| Constructor | Use and required input | Figure and code walkthrough |
+| Constructor | Use and required input | Examples and usage |
 | --- | --- | --- |
 | `scatter` | Paired observations on numeric, temporal or categorical axes | [Enzyme response](#first-plot) |
 | `histogram` | Raw samples or caller-supplied bin heights | [Calibration residuals](#calibration) |
 | `density` | Smoothed sample distribution | [Distribution diagnostics](#distribution-diagnostics) |
 | `ecdf` | Empirical cumulative distribution with optional weights and tails | [Distribution diagnostics](#distribution-diagnostics) |
-| `rugplot` | A tick at each observation on one axis | [Marginal ticks](#python) |
-| `eventplot` | Event raster tick marks at observed times across one or more lanes, including ragged and empty lanes | [Response over time](#time-response) |
-| `dotplot` | Stacked observation/count dotplots (`dotdensity`/`histodot`, supplied bins) and equal-probability quantile dotplots (`quantiles(k)`, `stack`/`weave`/`swarm`) | [Distribution diagnostics](#distribution-diagnostics) |
-| `timeline` | Horizontal interval spans from `start`/`end` or `start`/`duration` across categorical lanes (`overlay`/`pack`) or per-entity `lane_lower`/`lane_height` bar extents | [Response over time](#time-response) |
-| `ohlc` | Open-high-low-close candlesticks (`candle`) and tick bars (`ticks`) at exact observed times with automatic local-spacing or explicit `px`/`data`/`duration` `bar_width` | [Response over time](#time-response) |
+| `rugplot` | A tick at each observation on one axis | [Python](#py-rugplot) |
+| `eventplot` | Event raster tick marks at observed times across one or more lanes, including ragged and empty lanes | [Python](#py-eventplot) |
+| `dotplot` | Stacked observation/count dotplots (`dotdensity`/`histodot`, supplied bins) and equal-probability quantile dotplots (`quantiles(k)`, `stack`/`weave`/`swarm`) | [What each dot represents](#dot-meaning) |
+| `timeline` | Horizontal interval spans from `start`/`end` or `start`/`duration` across categorical lanes (`overlay`/`pack`) or per-entity `lane_lower`/`lane_height` bar extents | [Python](#py-timeline) |
+| `ohlc` | Open-high-low-close candlesticks (`candle`) and tick bars (`ticks`) at exact observed times with automatic local-spacing or explicit `px`/`data`/`duration` `bar_width` | [Python](#py-ohlc) |
 | `qq` | Sample quantiles against a normal reference | [Distribution diagnostics](#distribution-diagnostics) |
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
-| `errorbar` | Two-dimensional Cartesian centers with horizontal, vertical, or dual-axis `ErrorArms` (symmetric, asymmetric offsets, or endpoints), optional limit arrows, and per-axis interval selection | [Python](#python) |
+| `errorbar` | Two-dimensional Cartesian centers with horizontal, vertical, or dual-axis `ErrorArms` (symmetric, asymmetric offsets, or endpoints), optional limit arrows, and per-axis interval selection | [Python](#py-errorbar) |
 | `line` | Ordered observations with numeric, temporal or categorical x, optionally with a band | [Response over time](#time-response) |
 | `horizon` | Signed deviations folded into bands, one strip per group | [Reading a horizon plot](#horizon) |
-| `area` | Filled region between a series and a constant or per-row baseline (`linear`, `step_pre`, `step_post`, `step_mid`) | [Python](#python) |
-| `ribbon` | Ordered filled envelope (`lower <= upper`) with no center and optional boolean `where` mask | [Python](#python) |
-| `fill_between` | Filled region between two potentially crossing curves with optional `above`, `below`, or `where` mask condition | [Python](#python) |
-| `step` | Ordered observation step series (`pre`, `post`, or `mid`) | [Response over time](#time-response) |
-| `stairs` | Constant-height intervals over `n + 1` monotonic edges with optional baseline and fill | [Response over time](#time-response) |
-| `summary_line` | Repeated-observation summary series with optional single- or multi-level intervals | [Python](#python) |
+| `area` | Filled region between a series and a constant or per-row baseline (`linear`, `step_pre`, `step_post`, `step_mid`) | [Filled regions](#py-filled-regions) |
+| `ribbon` | Ordered filled envelope (`lower <= upper`) with no center and optional boolean `where` mask | [Filled regions](#py-filled-regions) |
+| `fill_between` | Filled region between two potentially crossing curves with optional `above`, `below`, or `where` mask condition | [Filled regions](#py-filled-regions) |
+| `step` | Ordered observation step series (`pre`, `post`, or `mid`) | [Steps and intervals](#step-and-stairs) |
+| `stairs` | Constant-height intervals over `n + 1` monotonic edges with optional baseline and fill | [Steps and intervals](#step-and-stairs) |
+| `summary_line` | Repeated-observation summary series with optional single- or multi-level intervals | [Python](#py-summary-line) |
 | `trajectory` | Repeated trajectories kept separate by an explicit group | [Ordered processes](#ordered-processes) |
 | `partial_dependence` | Supplied ICE rows and a supplied or computed population curve | [Partial dependence](#partial-dependence) |
 | `stackplot` | Contributions on a shared or independently sampled x axis | [Stacked areas](#stackplot) |
 | `line_path` | Numeric paths connected in input order, with optional metric-space normal error bands | [Ordered processes](#ordered-processes) |
-| `stem` | Two-dimensional stems from a true baseline to each value, with optional circle heads and vertical or horizontal orientation | [Ordered processes](#ordered-processes) |
-| `strip` | Individual observations on a categorical or native-scale axis with default identity, stable jitter, within-group dodge, and vertical or horizontal orientation | [Distribution diagnostics](#distribution-diagnostics) |
+| `stem` | Two-dimensional stems from a true baseline to each value, with optional circle heads and vertical or horizontal orientation | [Python](#py-stem) |
+| `strip` | Individual observations on a categorical or native-scale axis with default identity, stable jitter, within-group dodge, and vertical or horizontal orientation | [Python](#py-strip) |
 | `interaction` | Profiles across categorical conditions, with grouped estimates and bounds | [Ordered processes](#ordered-processes) |
 | `coefficient` | Named additive contrasts or estimates, with optional availability status, detail and value labels | [Estimate comparisons](#estimate-comparisons) |
 | `forest` | Estimates and intervals around a reference, optionally on a Log10 display | [Effects and intervals](#effect-intervals) |
 | `dumbbell` | Paired positions joined by connectors | [Estimate comparisons](#estimate-comparisons) |
 | `confusion_matrix` | Paired class labels or a labeled square summary | [Classification errors](#confusion-matrix) |
 | `heatmap` | Categorical rows and columns filled by a continuous value | [Response heatmap](#expression-heatmap) |
-| `calendar_heatmap` | Proleptic Gregorian year-by-week calendar heatmap from civil dates or instants and numeric values with daily aggregation, stepped month borders, and shared color scale | [Python](#python) |
+| `calendar_heatmap` | Proleptic Gregorian year-by-week calendar heatmap from civil dates or instants and numeric values with daily aggregation, stepped month borders, and shared color scale | [Python](#py-calendar-heatmap) |
 | `bar` | Vertical bars for samples, supplied estimates, counts or weighted totals | [Estimate comparisons](#estimate-comparisons) |
 | `horizontal_bar` | Horizontal bars for samples, supplied estimates, counts or weighted totals | [Estimate comparisons](#estimate-comparisons) |
 | `stacked_bar` | Vertical stacks of values or shares by category and series | [Composition profiles](#composition-profiles) |
 | `stacked_horizontal_bar` | Horizontal stacks of values or shares by category and series | [Composition profiles](#composition-profiles) |
 | `boxplot` | Quartiles and whiskers from samples or supplied summaries | [Distribution diagnostics](#distribution-diagnostics) |
-| `boxenplot` | Nested quantile intervals from samples or supplied letter values | [Letter values](#data) |
+| `boxenplot` | Nested quantile intervals from samples or supplied letter values | [Letter values](#nested-quantiles) |
 | `violin` | Grouped mirrored, single-sided, or split sample-density or supplied-curve violins with real inner marks | [Distribution diagnostics](#distribution-diagnostics) |
-| `ridgeline` | Horizontal density profiles stacked along vertical category baselines from samples or supplied `DensityProfiles`, with configurable `overlap`, `area`/`width`/`count` normalization, and `profile_scope`/`grid_scope` | [Distribution diagnostics](#distribution-diagnostics) |
+| `ridgeline` | Horizontal density profiles stacked along vertical category baselines from samples or supplied `DensityProfiles`, with configurable `overlap`, `area`/`width`/`count` normalization, and `profile_scope`/`grid_scope` | [Python](#py-ridgeline) |
 | `raincloud` | Grouped samples with density, summary and points, or complete supplied geometry | [Beyond the average](#distributions) |
 | `data_ellipse` | Weighted t or normal ellipse; circle at a data distance | [Data ellipse](#data-ellipse) |
 | `covariance_ellipse` | Paired scatter with sample or supplied covariance | [Covariance](#covariance-ellipse) |
@@ -65,8 +65,8 @@ The table lists all 54 families with links to examples and usage notes:
 | `waffle` | Exact counts or rounded mass allocations | [Integer cells](#waffle) |
 | `waterfall` | Ordered positive and negative deltas from an explicit starting total, or multi-series staged measures (`relative`, `absolute`, `total`) | [Ordered processes](#ordered-processes) |
 | `euler` | Areas fitted to exclusive set sizes, supplied boundaries or a schematic Venn diagram | [Set diagrams](#set-diagrams) |
-| `upset` | Exact set-membership intersection bars, marginal set bars, dot/connector matrix, and aligned attribute sub-panels from indicator matrices/tables, exact integer counts, or weighted mass | [Python](#python) |
-| `stage_funnel` | Ordered stage quantities with exact `width` or 2D `area` encoding, optional discrete series stacking, adjacent connectors, and per-series value/percentage labels | [Ordered processes](#ordered-processes) |
+| `upset` | Exact set-membership intersection bars, marginal set bars, dot/connector matrix, and aligned attribute sub-panels from indicator matrices/tables, exact integer counts, or weighted mass | [Python](#py-upset) |
+| `stage_funnel` | Ordered stage quantities with exact `width` or 2D `area` encoding, optional discrete series stacking, adjacent connectors, and per-series value/percentage labels | [Stage funnels](#stage-encoding) |
 
 For points, segments, rectangles, paths or polygon faces you have already
 specified, use [`geometry` on a Drawing](#supplied-geometry).
@@ -166,6 +166,8 @@ For CSV, generate `lichtung-plot template waffle --input-mode mass`,
 set the binding path and the `category` and `mass` column names, then run
 `lichtung-plot check chart.toml` before publishing.
 
+<a id="dot-meaning"></a>
+
 #### What each dot represents
 
 `Plot::dotplot(values).binning(DotplotBinning::dotdensity_width(1.0)?)`
@@ -214,18 +216,23 @@ plot = lp.waterfall(
 ).connectors(True).terminal_total(False)
 ```
 
+<a id="stage-encoding"></a>
+
 #### Stage funnels (`stage_funnel`)
 
 Use `Plot::stage_funnel(stage, value)` (or Python
 `stage_funnel(data=None, *, stage=..., value=..., series=..., encoding="width")`,
-`nd::StageFunnel::new`, `pl::StageFunnel::from_data`) to compare ordered stage
+`nd::StageFunnel::new`, `pl::StageFunnel::from_data`) to compare ordered, nonnegative stage
 quantities with width-proportional (`StageFunnelEncoding::Width`, default) or
 true 2D frustum polygon-area (`StageFunnelEncoding::Area`) geometry. Rebounds
 and zero stages are preserved without inventing missing stages or merging
 distinct raw keys by display text. Enable adjacent connectors, quantity labels,
 and per-series percentage denominators (`Initial`, `Previous`, `Total`) on
-demand, and read exact prepared ratios and geometry from `stat_result()` or
-`render_with_results()` (`StageFunnelResult`).
+demand. `Previous` is undefined at the first stage and after a zero stage.
+Keep the measurement axis linear and unbroken. A nonlinear scale or a gap
+would distort the encoded widths or areas and is rejected.
+In Python, `stat_result()` returns the ratios and geometry in a `StageFunnelResult`.
+For the rendered plot, read the corresponding entry’s `value` in `render_with_results().results`.
 
 ```rust
 use lichtung_plot::{
@@ -290,8 +297,8 @@ assert r.observations[1].thickness == (2.0, 2.0, 1.0)
 assert r.observations[4].deviation == -5.0
 ```
 
-At time 1, each strip has two full bands and a third band of height 1.
-Read the full bands by color depth and add the remaining height. The direction
+At time 1, color depth indicates two full bands. Multiply their number by
+the band width and add the remaining height: `2 × 2 + 1 = 5`. Direction
 and color give the sign. `negative="below"` puts deficits below zero; the
 default `"mirror"` folds both signs upward. A row-aligned `baseline` can
 follow a changing reference.
@@ -522,6 +529,11 @@ of two describes scatter and makes no confidence claim about the mean.
 
 For a known matrix, use `covariance_ellipse(center=[0, 0], covariance=[[4, 0], [0, 1]], n_std=2)`.
 The radii are 4 and 2. A singular matrix can give a segment or point.
+
+Both covariance and data ellipses are fitted in the original units. An affine
+change of display units preserves the fit. To fit frequencies from periods,
+convert the observations to frequencies first. A logarithmic axis changes how
+the fitted contour is drawn.
 
 <a id="data-ellipse"></a>
 ### Choosing the scale of a data ellipse

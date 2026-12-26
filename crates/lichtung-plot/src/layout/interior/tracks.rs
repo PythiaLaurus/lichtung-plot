@@ -43,11 +43,11 @@ pub(crate) fn projection(
 ) -> crate::Result<crate::layout::Projection> {
     let (axis, _) = registered.local_ticks(0);
     crate::layout::Projection::new(x, y, panel.as_tuple()).with_axis_transforms(
-        crate::coordinates::AxisScale::Linear,
+        axis.scale.clone(),
         crate::coordinates::AxisScale::Linear,
         axis.reversed,
         registered.local_ticks(1).0.reversed,
-        Vec::new(),
+        crate::data::source::collect_source(axis.breaks.iter().copied().map(Ok))?,
         Vec::new(),
         crate::coordinates::Aspect::Auto,
     )

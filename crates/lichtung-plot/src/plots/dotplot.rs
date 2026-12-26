@@ -51,7 +51,7 @@ pub(crate) mod result;
 pub(crate) use binning::DotplotPlan;
 pub use result::{DotplotResult, QuantileDotResult};
 
-/// Value axis logical index (`0` for horizontal dotplot, `1` for vertical dotplot).
+/// Value axis index (`0` for horizontal dotplot, `1` for vertical dotplot).
 pub(crate) const fn value_axis_index(orientation: Orientation) -> usize {
     match orientation {
         Orientation::Horizontal => 0,
@@ -324,8 +324,8 @@ impl PreparedDotplot {
             ));
         }
 
-        let orientation = spec.orientation;
-        let value_side = value_axis_index(orientation);
+        let value_side = chart.dotplot_value_axis();
+        let orientation = [Orientation::Horizontal, Orientation::Vertical][value_side];
         let converter = dotplot_converter(chart, value_side)?;
         let display_unit = converter.as_ref().map(|c| c.target().clone());
         let position = chart

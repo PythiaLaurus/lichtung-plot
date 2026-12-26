@@ -39,7 +39,7 @@ use crate::elements::{
     ElementRef,
 };
 use crate::input::PlotInput;
-use crate::layout::fit::PlanError;
+use crate::layout::fit::{FitKind, PlanError};
 use crate::layout::{Layout, PhysicalTextAlignment, PixelRect, Projection};
 use crate::render::backend::{
     Backend, FillStyle, LineStyle, PlacedText, Point2D, PointStyle, TextAnchor,
@@ -89,6 +89,10 @@ impl PreparedUpset {
         let mut ticks = self.set_labels.clone();
         ticks.extend(self.tick_census.iter().cloned());
         ticks.push("0123456789.-+eE()".to_owned());
+        (ticks, self.axis_titles())
+    }
+
+    fn axis_titles(&self) -> [String; 2] {
         let set_axis_title = match (
             self.evaluated.algebra.is_mass,
             &self.evaluated.algebra.mass_unit,
@@ -113,7 +117,7 @@ impl PreparedUpset {
             }
             (IntersectionMode::Inclusive, true, None) => "Inclusive intersection mass".to_owned(),
         };
-        (ticks, [set_axis_title, inter_axis_title])
+        [set_axis_title, inter_axis_title]
     }
 }
 
@@ -724,14 +728,23 @@ pub(crate) fn measure(
         max_set_tick_w = max_set_tick_w.max(plan.occupied_size().0);
     }
 
-    let left_pad = (max_set_tick_w * 0.5 + 8.0).clamp(12.0, outer.width() * 0.14);
+    let max_left_pad = outer.width() * 0.14;
+    if max_left_pad < 12.0 {
+        return Err(scope
+            .failure(
+                FitKind::SpecializedGeometry,
+                "UpSet body too narrow for axis padding",
+            )
+            .into());
+    }
+    let left_pad = (max_set_tick_w * 0.5 + 8.0).clamp(12.0, max_left_pad);
     let right_pad = 12.0;
     let top_pad = 10.0;
     let bottom_axis_h = tick_font + title_font + 22.0;
     let row_gap = 12.0;
     let attr_gap = 10.0;
 
-    let usable_w = (outer.width() - left_pad - right_pad).max(80.0);
+    let usable_w = outer.width() - left_pad - right_pad;
     let min_inter_axis_gutter = max_inter_tick_w + title_font + 18.0;
     let set_bar_w = (usable_w * 0.24).clamp(48.0, 160.0);
     let left_block_w = (set_bar_w + label_gutter_w)
@@ -740,7 +753,31 @@ pub(crate) fn measure(
     let set_bar_x0 = outer.x0 + left_pad;
     let set_bar_x1 = set_bar_x0 + (left_block_w - label_gutter_w).max(32.0);
     let inter_x0 = set_bar_x0 + left_block_w;
-    let inter_x1 = (outer.x1 - right_pad).max(inter_x0 + 40.0);
+    let inter_x1 = outer.x1 - right_pad;
+    if inter_x1 - inter_x0 < 40.0 || set_bar_x1 >= inter_x0 {
+        return Err(scope
+            .failure(
+                FitKind::SpecializedGeometry,
+                "UpSet body too narrow for bars and labels",
+            )
+            .into());
+    }
+
+    // Measure the rotated title once, before dividing height between
+    // the matrix and bars. Only its vertical translation depends on that split.
+    let [set_axis_title, inter_axis_title] = prepared.axis_titles();
+    let inter_title = make_placed_text(
+        theme,
+        &inter_axis_title,
+        (inter_x0 - max_inter_tick_w - 10.0 - title_font * 0.5).max(outer.x0 + title_font * 0.75),
+        0.0,
+        title_role,
+        TextAnchor::Middle,
+        90.0,
+        scope,
+    )?;
+    let inter_bounds =
+        crate::layout::text::placement::footprint(inter_title.placement, &inter_title.plan)?;
 
     let usable_h = (outer.height() - top_pad - bottom_axis_h).max(80.0);
     let total_attr_gaps = if n_attr > 0 {
@@ -752,6 +789,16 @@ pub(crate) fn measure(
     let bars_share = if n_attr > 0 { 0.30 } else { 0.64 };
     let avail_h = (usable_h - row_gap - total_attr_gaps).max(60.0);
     let matrix_h = (avail_h * matrix_share).clamp(36.0, (k as f64) * 28.0 + 16.0);
+    let matrix_limit = outer.height() - bottom_axis_h - inter_bounds.height();
+    if matrix_limit < matrix_h.min((k as f64 * tick_font * 1.45).max(36.0)) {
+        return Err(scope
+            .failure(
+                FitKind::Text,
+                "UpSet intersection axis title exceeds available height",
+            )
+            .into());
+    }
+    let matrix_h = matrix_h.min(matrix_limit);
     let remaining_h = (avail_h - matrix_h).max(40.0);
     let (bars_h, single_attr_h) = if n_attr > 0 {
         let b_h = (remaining_h * (bars_share / (1.0 - matrix_share))).max(36.0);
@@ -979,15 +1026,7 @@ pub(crate) fn measure(
             scope,
         )?);
     }
-    let set_axis_title = match (
-        prepared.evaluated.algebra.is_mass,
-        &prepared.evaluated.algebra.mass_unit,
-    ) {
-        (false, _) => "Set count".to_owned(),
-        (true, Some(u)) => format!("Set mass ({})", u.expression()),
-        (true, None) => "Set mass".to_owned(),
-    };
-    chrome_texts.push(make_placed_text(
+    let set_title = make_placed_text(
         theme,
         &set_axis_title,
         (set_bar_rect.x0 + set_bar_rect.x1) * 0.5,
@@ -996,7 +1035,20 @@ pub(crate) fn measure(
         TextAnchor::Middle,
         0.0,
         scope,
-    )?);
+    )?;
+    // The title can use the full strip below the ticks, even when the
+    // marginal bars have reached their maximum width.
+    let bounds = crate::layout::text::placement::footprint(set_title.placement, &set_title.plan)?;
+    if bounds.width() > outer.width() {
+        return Err(scope
+            .failure(
+                FitKind::Text,
+                "UpSet set axis title exceeds available width",
+            )
+            .into());
+    }
+    let dx = (outer.x0 - bounds.x0).max(0.0).min(outer.x1 - bounds.x1);
+    chrome_texts.push(set_title.shifted(dx, 0.0));
 
     // Intersection y-axis (left of inter_rect, 0 at bottom -> max at top).
     chrome_lines.push(ChromeLine {
@@ -1042,33 +1094,29 @@ pub(crate) fn measure(
             scope,
         )?);
     }
-    let inter_axis_title = match (
-        prepared.evaluated.intersection_mode,
-        prepared.evaluated.algebra.is_mass,
-        &prepared.evaluated.algebra.mass_unit,
-    ) {
-        (IntersectionMode::Exclusive, false, _) => "Intersection count".to_owned(),
-        (IntersectionMode::Inclusive, false, _) => "Inclusive intersection count".to_owned(),
-        (IntersectionMode::Exclusive, true, Some(u)) => {
-            format!("Intersection mass ({})", u.expression())
+    // Keep the usual center unless the rotated title needs the space
+    // alongside the attribute panels. Stay clear of both panels and ticks.
+    let dy = ((inter_rect.y0 + inter_rect.y1) * 0.5)
+        .max(matrix_rect.y1 - inter_bounds.y0)
+        .min(outer.y1 - inter_bounds.y1);
+    let mut right = inter_x0 - max_inter_tick_w - 6.0;
+    if let Some(panel) = attribute_rects.first() {
+        if inter_bounds.y1 + dy > panel.y0 {
+            right = right.min(panel.x0);
         }
-        (IntersectionMode::Exclusive, true, None) => "Intersection mass".to_owned(),
-        (IntersectionMode::Inclusive, true, Some(u)) => {
-            format!("Inclusive intersection mass ({})", u.expression())
-        }
-        (IntersectionMode::Inclusive, true, None) => "Inclusive intersection mass".to_owned(),
-    };
-    chrome_texts.push(make_placed_text(
-        theme,
-        &inter_axis_title,
-        (inter_rect.x0 - max_inter_tick_w - 10.0 - title_font * 0.5)
-            .max(outer.x0 + title_font * 0.75),
-        (inter_rect.y0 + inter_rect.y1) * 0.5,
-        title_role,
-        TextAnchor::Middle,
-        90.0,
-        scope,
-    )?);
+    }
+    if inter_bounds.width() > right - outer.x0 {
+        return Err(scope
+            .failure(
+                FitKind::Text,
+                "UpSet intersection axis title exceeds available gutter",
+            )
+            .into());
+    }
+    let dx = (outer.x0 - inter_bounds.x0)
+        .max(0.0)
+        .min(right - inter_bounds.x1);
+    chrome_texts.push(inter_title.shifted(dx, dy));
 
     // Intersection bars, membership matrix points, and vertical connectors.
     if d > 0 {

@@ -51,7 +51,7 @@
 | `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | 路径逐列配对，散点逐格配对。用 `_from_data` 从表中选列。 |
 | `Histogram::sample_sets(s)` / `Boxplot::sample_sets(s)` / `Violin::sample_sets(s)` | 每个 `(原键, 样本向量)` 单独保留长度。各组来自不同表时用 `sample_sets_from_data`。 |
 | `LinePath::series(paths)` / `LinePath::series_from_data([("A", a.view(), 0, 1)])` | 每条路径按原键保留各自的坐标和行顺序。 |
-| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(a.view(), 0, f)` / `LinePath::function((0., TAU), g)` | 在区间或 ndarray 显式求值节点上构造一元函数线与二维参数曲线，并转发 `.sampling(...)`、`.periodic(...)` 与 `.sample_result()`。 |
+| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(a.view(), 0, f)` / `LinePath::function((0., TAU), g)` | 在区间或 ndarray 显式求值节点上构造一元函数线与二维参数曲线，并转发 `.sampling(...)` 和 `.sample_result()`。仅 `LinePath` 接受 `.periodic(...)`。 |
 | 一维 `Line::indexed(v.view())` 或 `Line::indexed_from_data(a.view(), 1)` | 每个值配原行位置。若改选 `[1]`，则保留列身份作为分组和颜色键。 |
 | `Line::indexed(view2)` 及 Scatter 对应方法 | 显式使用从零开始的行位置作 x；源绑定形式可选择索引或 `..`。 |
 | `Stairs::new(edges.view(), values.view())` / `Stairs::indexed(values.view())` | 绑定 `n + 1` 条单调边界与 `n` 个高度（或显式生成 `0..=n` 边）；`from_data`／`indexed_from_data` 保留源表以支持 `.baseline(...)`。 |
@@ -61,7 +61,7 @@
 | `Dotplot::new(values.view())` / `Dotplot::bins(c.view(), n.view())` / `Dotplot::bin_edges(e.view(), n.view())` / `Dotplot::quantile_dots(p.view(), q.view())` | 绑定样本点图（`dotdensity`/`histodot`、`bin_scope`、`.quantiles(k)?`）、给定精确整数计数箱或给定等概率分位点，支持 `stack`/`weave`/`swarm`、`stack_direction`、`dot_size`、`stack_ratio` 与 `orientation`。 |
 | `Timeline::new(s.view(), e.view())` / `Timeline::durations_from_data(a.view(), 0, 1)?.lane_extent(2, 3)?` | 绑定 `start`+`end` 或 `start`+`duration` 水平时间区间，支持可选分类 `.lane(...)`／`.overlap(...)`，或与之互斥的成对逐段 `.lane_extent(lo, ht)?`。 |
 | `Euler::indicators(["A", "B"], flags.view())?.boundaries(g)?` | 沿用 UpSet 的布尔指标、`counts` 或 `mass` 入口。传入按键构造的 `Geometry2D` 测量已有边界，或用 `.mode(EulerMode::Venn)` 绘制示意图。用 `.stat_result()?` 读取实际面积和误差。 |
-| `Upset::indicators(keys, flags.view())` / `Upset::indicators_from_data(view, [0, 1])` / `Upset::counts(...)` / `Upset::mass(...)` | 绑定精确集合成员布尔／可空指标、给定整数计数或质量，支持 `.weights(...)`、`.intersection_mode(...)`、`.sort_by(...)`、`.min_intersection(...)`、`.max_intersections(...)`、`.missing(...)` 与 `.attribute_panel(...)`。 |
+| `Upset::indicators(keys, flags.view())` / `Upset::indicators_from_data(view, [0, 1])` / `Upset::counts(...)` / `Upset::mass(...)` | 可空布尔指标输入支持 `.missing(...)`、`.weights(...)` 和按个体行投影的 `.attribute_panel(...)`。给定 `counts` 或 `mass` 时，属性子板只接受独立的 `Plot`，不能再绑定观测权重。用 `.intersection_mode(...)`、`.sort_by(...)`、`.min_intersection(...)` 和 `.max_intersections(...)` 控制展示。 |
 | `Ohlc::new(t.view(), o.view(), h.view(), l.view(), c.view())` / `Ohlc::from_data(a.view(), 0, 1, 2, 3, 4)?.style(OhlcStyle::Ticks).bar_width((WidthUnit::Data, 5))?` | 在连续或时间轴上绑定开高低收蜡烛图或刻线图，按原量校验四价并支持标量或列 `bar_width`（`px`/`data`/`duration`）。 |
 | `StageFunnel::new(stages.view(), values.view())` / `StageFunnel::from_data(a.view(), 0, 1)?.series(s.view())?.encoding(StageFunnelEncoding::Area)` | 以离散原键绑定有序阶段漏斗的 `stage` 与可选 `.series(...)`，转发 `.encoding(...)`、`.connectors(...)`、`.show_values(...)`、`.percent_labels(...)`、`.value_format(...)`、`.percent_format(...)` 与 `.stat_result()`。 |
 | `Boxplot::columns(view2)` 及 Violin、Raincloud 对应方法 | 列名是类别，单元格是样本；普通的类别／多 y 构造器则把各列当作定位系列。 |

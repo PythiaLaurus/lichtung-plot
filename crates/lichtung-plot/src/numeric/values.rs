@@ -133,11 +133,12 @@ fn source<'a>(context: &PlotMeasureContext<'a, '_>) -> Result<Option<&'a Text>> 
             else {
                 return Ok(None);
             };
-            marks.total_explanation(&crate::layout::Projection::new(
+            marks.total_explanation(&crate::layout::interior::tracks::projection(
+                context.registered,
                 x,
                 y,
-                context.assignment.local.body.as_tuple(),
-            ))
+                context.assignment.local.body,
+            )?)
         }
         PlotKind::StageFunnel => {
             Ok(family(

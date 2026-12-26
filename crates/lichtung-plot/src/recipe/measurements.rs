@@ -257,18 +257,20 @@ impl BindingRequirement {
         }
         if let Some(units) = axis.and_then(|axis| axis.units.as_deref()) {
             let policy = Arc::make_mut(measurements.get_or_insert_with(Arc::default));
-            let waterfall_diff =
-                kind == Some(PlotKind::Waterfall) && matches!(key, "deltas" | "value");
+            let difference = (kind == Some(PlotKind::Waterfall)
+                && matches!(key, "deltas" | "value"))
+                || (matches!(kind, Some(PlotKind::Bar | PlotKind::HorizontalBar))
+                    && matches!(key, "heights" | "error_minus" | "error_plus"));
             policy.auxiliary = matches!(key, "lower" | "upper" | "right" | "deltas")
                 || (kind == Some(PlotKind::Waterfall) && key == "baseline")
-                || waterfall_diff;
+                || difference;
             policy.auxiliary |= kind == Some(PlotKind::PartialDependence)
                 && matches!(key, "rug_values" | "average");
             // A dependence target may be an interval unit; the inputs remain points.
             policy.derived_target = key == "density"
                 || kind == Some(PlotKind::PartialDependence)
                     && matches!(key, "individual" | "average");
-            if waterfall_diff {
+            if difference {
                 policy.source = units.source.as_ref().map(Unit::difference).transpose()?;
                 policy.target = match &units.target {
                     Some(UnitTarget::Fixed(target)) => {
@@ -291,7 +293,8 @@ impl BindingRequirement {
 pub(super) fn input_axis(kind: PlotKind, key: &str) -> Option<usize> {
     use PlotKind as P;
     match (kind, key) {
-        (P::PartialDependence, "grid" | "rug_values")
+        (P::HorizontalBar, "heights" | "estimates" | "error_minus" | "error_plus")
+        | (P::PartialDependence, "grid" | "rug_values")
         | (_, "x")
         | (P::Density | P::Ecdf | P::Histogram, "values")
         | (P::PointInterval | P::Forest | P::Coefficient, "estimate" | "lower" | "upper")
@@ -300,7 +303,8 @@ pub(super) fn input_axis(kind: PlotKind, key: &str) -> Option<usize> {
         | (P::StageFunnel, "value")
         | (P::Ridgeline, "value" | "coordinate")
         | (P::Dumbbell, "left" | "right") => Some(0),
-        (P::PartialDependence, "individual" | "average")
+        (P::Bar, "heights" | "estimates" | "error_minus" | "error_plus")
+        | (P::PartialDependence, "individual" | "average")
         | (_, "y")
         | (P::Density, "density")
         | (P::Stackplot, "value" | "thickness")

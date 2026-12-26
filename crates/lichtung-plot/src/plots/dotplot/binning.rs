@@ -324,8 +324,7 @@ fn train_histodot_edges(
     bins: &HistogramBins,
     dims: Option<&[(GroupDimension, RawKey)]>,
 ) -> Result<(Vec<f64>, Option<f64>)> {
-    let side = super::value_axis_index(source.payload.dotplot.orientation);
-    let unit = source.source_unit(source.payload.axis_order.pair([0, 1])[side]);
+    let unit = source.source_unit(source.dotplot_value_axis());
     let rows;
     let view = |rows| SampleView {
         values: scope_values,

@@ -26,7 +26,7 @@ pub(crate) enum BarSource {
     },
     Estimates {
         values: NumericValues,
-        bounds: Option<Bounds>,
+        error: Option<BarErrorSpec>,
     },
     Intervals {
         values: NumericValues,
@@ -65,10 +65,85 @@ pub(crate) struct BarMatrix {
     pub(crate) series: AxisValues,
     pub(crate) values: NdArray<f64, 2>,
     pub(crate) heights: bool,
+    /// Original arrays in the same order as the two working columns in `source`.
+    pub(crate) errors: Option<Box<[NdArray<f64, 2>; 2]>>,
     pub(crate) expanded_series: CategoryValues,
 }
 
+impl BarMatrix {
+    pub(crate) fn captured(values: &NumericValues) -> crate::Result<NdArray<f64, 2>> {
+        let source = values.get_source();
+        let &[rows, columns] = source.selected_shape() else {
+            return Err(Error::Data(
+                "bar matrix expects [categories, series]".into(),
+            ));
+        };
+        if values.variable_units().is_some() {
+            return Err(Error::Data(
+                "bar matrix requires one source unit per matrix".into(),
+            ));
+        }
+        NdArray::nullable([rows, columns], values.iter().collect())?
+            .with_array_source(source.clone())
+    }
+
+    pub(crate) fn check_shape(&self, role: &str, values: &NdArray<f64, 2>) -> crate::Result<()> {
+        let expected = [self.categories.len(), self.series.len()];
+        if values.shape() != expected {
+            return Err(Error::Data(
+                format!(
+                    "bar matrix {role} expects [categories, series] = {expected:?}, got shape {:?}",
+                    values.shape()
+                )
+                .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl BarInput {
+    pub(crate) fn set_matrix_errors(
+        &mut self,
+        columns: [NumericValues; 2],
+        offsets: bool,
+    ) -> crate::Result<()> {
+        let matrix = self.matrix.as_mut().ok_or_else(|| {
+            Error::Data("matrix errors require heights_matrix or estimates_matrix".into())
+        })?;
+        matrix.check_shape("values", &matrix.values)?;
+        let names = if offsets {
+            ["error_minus", "error_plus"]
+        } else {
+            ["lower", "upper"]
+        };
+        let arrays = [
+            BarMatrix::captured(&columns[0])?,
+            BarMatrix::captured(&columns[1])?,
+        ];
+        for (name, array) in names.into_iter().zip(&arrays) {
+            matrix.check_shape(name, array)?;
+        }
+        let [first, second] = columns;
+        let first = first.with_value_name(names[0]);
+        let second = second.with_value_name(names[1]);
+        let (BarSource::Heights { error, .. } | BarSource::Estimates { error, .. }) =
+            &mut self.source
+        else {
+            unreachable!("matrix bar source")
+        };
+        *error = Some(if offsets {
+            BarErrorSpec::Offsets {
+                minus: first,
+                plus: second,
+            }
+        } else {
+            BarErrorSpec::Bounds(Bounds::new(first, second))
+        });
+        matrix.errors = Some(Box::new(arrays));
+        Ok(())
+    }
+
     /// Count observations per category (and optional series/facet cell),
     /// optionally summing additive non-negative weights.
     #[must_use]
@@ -96,7 +171,7 @@ impl BarInput {
         Self {
             source: BarSource::Estimates {
                 values,
-                bounds: None,
+                error: None,
             },
             matrix: None,
         }
@@ -109,7 +184,7 @@ impl BarInput {
         Self {
             source: BarSource::Estimates {
                 values,
-                bounds: Some(bounds),
+                error: Some(BarErrorSpec::Bounds(bounds)),
             },
             matrix: None,
         }
@@ -293,26 +368,19 @@ impl BarInput {
 
     pub(crate) const fn error_spec(&self) -> Option<&BarErrorSpec> {
         match &self.source {
-            BarSource::Heights { error, .. } | BarSource::Spans { error, .. } => error.as_ref(),
+            BarSource::Estimates { error, .. }
+            | BarSource::Heights { error, .. }
+            | BarSource::Spans { error, .. } => error.as_ref(),
             _ => None,
         }
     }
 
     pub(crate) const fn bounds(&self) -> Option<&Bounds> {
-        match &self.source {
-            BarSource::Estimates {
-                bounds: Some(bounds),
-                ..
-            }
-            | BarSource::Intervals { bounds, .. }
-            | BarSource::Heights {
-                error: Some(BarErrorSpec::Bounds(bounds)),
-                ..
-            }
-            | BarSource::Spans {
-                error: Some(BarErrorSpec::Bounds(bounds)),
-                ..
-            } => Some(bounds),
+        if let BarSource::Intervals { bounds, .. } = &self.source {
+            return Some(bounds);
+        }
+        match self.error_spec() {
+            Some(BarErrorSpec::Bounds(bounds)) => Some(bounds),
             _ => None,
         }
     }

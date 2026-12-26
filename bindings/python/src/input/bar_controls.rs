@@ -207,7 +207,7 @@ fn capture_width(
     width.map_err(crate::native_error)
 }
 
-fn capture_baseline(
+pub(super) fn capture_baseline(
     value: &Bound<'_, PyAny>,
     source: Option<&Source<'_>>,
     roots: &mut InputRoots,
@@ -292,44 +292,42 @@ fn capture_spacing(
     spacing.map_err(crate::native_error)
 }
 
-pub(crate) fn capture_matrix(
+pub(super) fn capture_matrix(
+    source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
+    role: &'static str,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
-) -> PyResult<core::data::NdArray<f64, 2>> {
+) -> PyResult<core::NumericValues> {
     if let Ok(array) = value.extract::<PyRef<'_, crate::values::data::PyNdArray>>() {
         if let core::data::ArrayValues::F64D2(values) = &array.native {
-            return Ok(values.clone());
+            return core::NumericValues::nullable(role, values.iter().map(Option::<&f64>::copied))
+                .with_source(values.get_source().clone())
+                .map_err(crate::native_error);
         }
         return Err(PyTypeError::new_err(
             "bar matrix values require a rank-two numeric NdArray",
         ));
     }
-    let mut direct = Direct::new(value, Role::Numeric, "heights", roots, aliases)?;
-    if direct.rank != 2 {
-        return Err(PyTypeError::new_err(
-            "bar matrix values require a two-dimensional numeric array",
-        ));
+    let series = binding::prepare_series(source, value, false, false, roots, aliases, role)?;
+    if !series.collection() {
+        return Err(PyTypeError::new_err(format!(
+            "bar {role} requires a two-dimensional [categories, series] numeric matrix"
+        )));
     }
-    direct.bind_name(value.py(), roots, aliases)?;
-    let matrix = direct.numeric()?;
-    let shape = [matrix.nrows(), matrix.ncols()];
-    let mut flat = Vec::with_capacity(shape[0].saturating_mul(shape[1]));
-    for row in 0..shape[0] {
-        for column in 0..shape[1] {
-            let value = matrix
-                .get((row, column))
-                .copied()
-                .flatten()
-                .ok_or_else(|| {
-                    crate::data_error(format!(
-                        "bar matrix contains a missing value at row {row}, column {column}"
-                    ))
-                })?;
-            flat.push(value);
-        }
+    let matrix = series
+        .native_numeric(role)?
+        .with_source(series.origin().clone())
+        .map_err(crate::native_error)?;
+    if let Some(i) = matrix.iter().position(|v| v.is_none()) {
+        let width = matrix.get_source().selected_shape()[1];
+        return Err(crate::data_error(format!(
+            "bar {role} contains a missing value at row {}, column {}",
+            i / width,
+            i % width
+        )));
     }
-    core::data::NdArray::new(shape, flat).map_err(crate::native_error)
+    Ok(matrix)
 }
 
 fn with_source<T>(

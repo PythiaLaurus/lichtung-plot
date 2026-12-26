@@ -349,13 +349,19 @@ let frame = plot.render_for_picking()?;
   `bar(df, categories="cat", series_keys=keys, heights=matrix, baseline=b)`；
   `estimates=matrix` 提供绝对矩阵端点。给定 `estimates`／`samples` 仍从基线画到
   绝对数值。
+- 矩阵柱的误差也按 `[类别, 系列]` 排列。Rust 用 `.matrix_offsets(minus, plus)?`
+  指定距离，或用 `.matrix_bounds(lower, upper)?` 指定绝对上下限。核心接收一对
+  `NdArray`，ndarray 适配器接收两个 `ArrayView2`，Polars 适配器按顺序选择列，
+  例如 `.matrix_offsets(["a_minus", "b_minus"], ["a_plus", "b_plus"])?`。
 - 宽度、基线、间隙与对齐是独立声明：`.bar_width(MarkWidth::slot/data/duration/px(...))`、
   `.baseline(Baseline::constant(...)/values(...))`、
   `.spacing(BarSpacing::gap_fraction/data/duration/px(...))` 与
-  `.bar_align(BarAlign::{Center,Start,End})`。Python 接受
-  `.bar_width(slot=..., data=..., duration=..., px=..., MarkWidth...)`、
-  `.baseline(...)`、`.spacing(gap=..., data=..., ...)` 与
-  `.bar_align("center"/"start"/"end")`。标量广播；逐单元向量可重复一致的值，同一
+  `.bar_align(BarAlign::{Center,Start,End})`。Python 的 `.bar_width(...)` 接收
+  一个 `MarkWidth`，或从 `slot`、`data`、`duration`、`px` 中选一个参数，如
+  `.bar_width(px=12)`。`.spacing(...)` 接收一条间距规则，或从 `gap`、`data`、
+  `duration`、`px` 中选一个参数，如 `.spacing(gap=0.2)`。另用 `.baseline(...)`
+  设置基线，`.bar_align("center")` 设置居中对齐，也可用 `"start"` 或 `"end"`。
+  标量广播；逐单元向量可重复一致的值，同一
   单元内冲突的原值会报错；`CellValues.keyed` 按键表提供原始分面／位置／系列键的
   实体值。`get_bar_width()`、`get_baseline()`、`get_spacing()` 与
   `get_bar_align()` 无需准备即可读声明；`clear_bar_width()` 与
@@ -579,9 +585,11 @@ layer = Layer(
 Drawing(axes=("x", "y")).add(layer).render()
 ```
 
-`Element.get_mappings()` 返回每项不可变的 `MappingExpression` 及其具类型目标
-`MappingTarget`：坐标使用 `MappingTarget::Data(DataRole)`，画笔及其他基准属性
-使用 `MappingTarget::Property(AestheticProperty)`。从图层读回的元素以
+Python 的 `Element.get_mappings()` 返回由 `ElementMapping` 组成的元组。
+每项的 `.expression` 是不可变的 `MappingExpression`，`.target` 对坐标返回
+`DataRole`，对视觉属性返回 `AestheticProperty`。Rust 中对应的目标是
+`MappingTarget::Data(DataRole)` 和 `MappingTarget::Property(AestheticProperty)`。
+从图层读回的元素以
 `inherited` 标出该元素实际继承的坐标、连线分组、大小、线宽和颜色映射。
 例如，使用 `Stat.count_points()` 的点默认按 `CountPointsField.WEIGHT_SUM`
 映射面积。显式选择同一个字段时，`inherited` 为假。已绑定的开始输入引用原列，
@@ -791,7 +799,7 @@ with TemporaryDirectory() as temp:
     assert list(result.values(S.ESTIMATE)) == [37.8, 39.25]
 ```
 
-范围线、菱形和观测短线使用一致的颜色。范围线和菱形读取同一次
+范围线和观测短线用蓝色，中心菱形用红色。范围线和菱形读取同一次
 `Stat.summary` 结果，因此端点、中心和成员关系都来自同一次统计准备；原始行
 标识保留在观测层。只有一个观测时，下界、中心与上界相等。`supplied` 接收每个
 类别一行以及显式的下界、中心和上界：它的图例把范围标作给定范围，把中心标作
@@ -1009,8 +1017,8 @@ let bump = Plot::line(period, rank)
 bump.render()?;
 ```
 
-**三段颜色，两个标记。** 四个节点组成三条连接。`markers_at` 选中第一个和
-第三个观测。隐藏再显示，仍只标这两点；独立点层始终保留。
+**连接着色与标记选择。** Python 示例给三条连接分别指定颜色，`markers_at` 选中
+第一个和第三个观测。隐藏再显示，仍只标这两点。若另加独立点层，该层会一直显示。
 
 ```python
 from lichtung_plot import line_path
@@ -1021,6 +1029,8 @@ p.show_markers(False).show_markers(True)
 assert p.line_segments() == ((0, 1), (1, 2), (2, 3))
 p.render()
 ```
+
+下面的 Rust 示例用四个顶点的数值映射颜色，每隔一个观测画一个标记。
 
 ```rust
 use lichtung_plot::{elements::IntervalSelection, scales::ColorChannel, NumericValues, Plot};
@@ -1414,6 +1424,8 @@ supplied = boxplot(summary=summary).show_means(True).fliers("classified")
 均值点和均值线都用 `ElementRole.MEAN` 选择。按系列编辑会同时影响多个类别；
 只改其中一个箱体时，可用拾取返回的 `member_key` 选择该类别和系列。
 `outliers(..., source_rows=...)` 为离群点指定独立的行号，配方换源时与离群值一起绑定。
+
+<a id="nested-quantiles"></a>
 
 ### 深分位箱图与嵌套分位区间
 

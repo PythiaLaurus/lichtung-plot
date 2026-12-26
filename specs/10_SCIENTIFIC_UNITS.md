@@ -136,6 +136,16 @@ display value; a nonpositive log baseline reports the actual source/display valu
 Time-axis heights require exact duration deltas and a matching explicit baseline;
 time spans keep exact temporal endpoints.
 
+For a nonlinear display conversion, form relative error bounds at the original
+matrix estimate or numeric span end. Express both nonnegative distances in
+that point's difference unit. A bare distance inherits the source axis unit
+even when the end column carries a different prefix. Then convert
+`end - minus` and `end + plus` as positions. Order the displayed bounds
+while retaining the original offset bindings and members. Signed heights
+still require an affine conversion. For every numeric bar, reject a positive
+error distance if its endpoint rounds back to the center. A zero distance
+may intentionally coincide with the center.
+
 Numeric bar labels evaluate `endpoint` and `segment` from the prepared
 scientific bar in target coordinates rather than reconstructing values from
 screen pixels. `endpoint` formats the converted point endpoint; `segment`
@@ -685,16 +695,28 @@ to indicator rows, or supplying `SetMembership::mass` with `.unit(...)`, switche
 intersection totals, marginal set totals, union, population, and outside mass to
 `f64` mass preserving the source unit (`UpsetResult::mass_unit()`), while
 indicator-mode `member_counts` remain exact observation counts. Unit-bearing
-weights and supplied mass preserve their units across display filtering,
+weights and supplied mass must each use one common additive unit. Linear
+quantities and explicit temperature differences are valid. Reject temperature
+points, unresolved temperature roles and logarithmic levels or ratios before
+aggregation, including when a recipe binds replacement weights. Unitless
+mass remains valid. Preserve the source unit across display filtering,
 `UpsetResult` readback, and recipe capture/rebinding.
 
-### Paired scatter
+## Paired scatter
 
-The center uses axis point units. Matrix entries use difference products
-(xx, xy, yy). For an affine unit change with diagonal scale A and shift b,
-the center becomes Aμ+b and the covariance becomes A S Aᵀ. Supplied
-matrices require affine conversions. Principal radii are numerical lengths
-in the declared coordinate basis; unequal dimensions have no shared length.
+Fit covariance and data ellipses in the original observation coordinates.
+Apply a display unit change to the finished center and retained pairs. For
+an affine change with diagonal scale A and shift b, the center becomes
+Aμ+b and the covariance becomes A S Aᵀ. Matrix entries use difference
+products (xx, xy, yy); translation leaves scatter, rank and the robust
+stopping criterion unchanged. Scale the original moments before rounding
+each result to its display unit. Principal radii are numerical lengths in
+the declared coordinate basis; unequal dimensions have no shared length.
+
+A nonlinear unit change cannot preserve the ellipse model. Reject it for
+both samples and supplied matrices. To model a different quantity, convert
+the observations explicitly before fitting. Axis scales still apply to the
+resulting contour at projection.
 
 A Euclidean radius uses the specified difference unit or the original
 horizontal difference unit. Both axes must admit that common distance

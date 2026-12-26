@@ -87,13 +87,21 @@ pub(crate) struct FrameTrack {
     pub(crate) address: layout::ComponentAddress,
 }
 
+/// Per-variable requirements of mounted cells. The frame estimate informs
+/// natural sizing only; constrained layout uses the actual linked bands.
+#[derive(Debug, Default)]
+pub(crate) struct TrackIntrinsics {
+    pub(crate) minimum: [f64; 2],
+    pub(crate) bands: [f64; 4],
+}
+
 #[derive(Debug)]
 pub(crate) struct PreparedMatrixAxes {
     pub(crate) frame_tracks: Vec<FrameTrack>,
     /// Unpadded observations or KDE support, before child limits and margins.
     pub(crate) support: Vec<Option<(f64, f64)>>,
     pub(crate) links: Vec<Link>,
-    pub(crate) track_minima: std::sync::OnceLock<Vec<[f64; 2]>>,
+    pub(crate) track_intrinsics: std::sync::OnceLock<Vec<TrackIntrinsics>>,
     groups: Vec<HueGroup>,
     diagonals: Vec<Option<MatrixDensity>>,
 }
@@ -327,8 +335,8 @@ fn matrix_track_minimum(
         }
     }
     if let crate::orchestrator::registration::PreparedFamily::Matrix(marks) = &registered.family {
-        if let Some(minima) = marks.track_minima.get() {
-            for (extent, minimum) in extents.iter_mut().zip(minima[index]) {
+        if let Some(tracks) = marks.track_intrinsics.get() {
+            for (extent, minimum) in extents.iter_mut().zip(tracks[index].minimum) {
                 *extent = extent.max(minimum);
             }
         }
@@ -418,28 +426,22 @@ pub(crate) fn natural_body_preference(
         };
         let label = variable_label(source);
         let [x, y] = grid.directions(index);
-        let width = layout::fit::authored_widths(
-            theme,
-            label,
-            crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
-                .layout(theme.text_layouts.matrix[usize::from(x)].as_ref()),
-            "Matrix natural variable",
-        )?
-        .0;
         let (min_col, min_row) =
             matrix_track_minimum(chart, registered, index, numeric, label, theme, point, ink)?;
-        let preference = width
-            .max(point.0)
-            .max(point.1)
-            .max(2.0 * ink.0)
-            .max(2.0 * ink.1)
+        let preference = min_col
+            .max(min_row)
             .max(12.0 * theme.typography.axes.tick_label.font_size);
+        let [left, right, bottom, top] = marks
+            .track_intrinsics
+            .get()
+            .map(|tracks| tracks[index].bands)
+            .unwrap_or_default();
         let base = registered
             .axes
             .axis_at(chart, AxisSlot::MatrixVariable(index));
-        for ((side, min_side, active), total) in [
-            (layout::AxisSide::Bottom, min_col, x),
-            (layout::AxisSide::Left, min_row, y),
+        for ((side, frame, active), total) in [
+            (layout::AxisSide::Bottom, left + right, x),
+            (layout::AxisSide::Left, bottom + top, y),
         ]
         .into_iter()
         .zip(&mut sides)
@@ -460,7 +462,7 @@ pub(crate) fn natural_body_preference(
                 })
                 .transpose()?
                 .unwrap_or(0.0);
-            *total += preference.max(min_side).max(explanation_width);
+            *total += preference.max(explanation_width) + frame;
         }
     }
     Ok((
@@ -935,7 +937,7 @@ pub(crate) fn prepare_axes(
             links: Vec::new(),
             frame_tracks: Vec::new(),
             support,
-            track_minima: std::sync::OnceLock::new(),
+            track_intrinsics: std::sync::OnceLock::new(),
         },
         PreparedAxesOwner::Matrix {
             variables: axes,
@@ -1005,18 +1007,6 @@ pub(crate) fn measure(
     };
     let gaps = theme.matrix_gaps()?;
     let numeric = context.registered.axis_numeric_binding(context.operation)?;
-    if context.assignment.local.content_height {
-        let hard =
-            intrinsic_body_minimum(chart, Some(context.registered), context.operation, theme)?;
-        let height = body_height(chart, outer.width() - legend_reserve, theme)?
-            .max(hard.1)
-            .max(
-                legend
-                    .as_ref()
-                    .map_or(0.0, |legend| legend.allocation_height()),
-            );
-        outer.y1 = outer.y0 + height;
-    }
     let ink = prepared.density_ink(theme)?;
     let point = prepared.point_dimensions(chart, theme)?;
     let crate::orchestrator::assignment::AxisDomainAssignments::Matrix {
@@ -1072,6 +1062,23 @@ pub(crate) fn measure(
             .iter()
             .map(|&i| Ok(specs[i].expect("occupied Matrix row").1)),
     )?;
+    if context.assignment.local.content_height {
+        // Row minima already include the current linked frames. Using the
+        // unframed intrinsic again here can leave a tall child short of space.
+        let hard = y_specs
+            .iter()
+            .map(|track| track.min as f64 / 1024.)
+            .sum::<f64>()
+            + gaps.row * ny.saturating_sub(1) as f64;
+        let height = body_height(chart, outer.width() - legend_reserve, theme)?
+            .max(hard)
+            .max(
+                legend
+                    .as_ref()
+                    .map_or(0.0, |legend| legend.allocation_height()),
+            );
+        outer.y1 = outer.y0 + height;
+    }
     let columns = layout::interior::tracks::assign(
         &x_specs,
         (outer.x0, outer.x1 - legend_reserve),

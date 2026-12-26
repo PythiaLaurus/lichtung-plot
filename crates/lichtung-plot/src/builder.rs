@@ -334,9 +334,10 @@ use crate::{
 ///
 /// ```compile_fail
 /// use lichtung_plot::{CategoryValues, NumericValues, Plot};
+/// // Line accepts categories on x. Its y coordinate must be quantitative.
 /// let _ = Plot::line(
-///     CategoryValues::new("x", ["before", "after"]).unwrap(),
-///     NumericValues::new("y", [1.0, 2.0]),
+///     NumericValues::new("x", [1.0, 2.0]),
+///     CategoryValues::new("y", ["before", "after"]).unwrap(),
 /// );
 /// ```
 ///
@@ -1271,7 +1272,7 @@ impl Plot<crate::kind::Any> {
         series_keys: impl Into<AxisValues>,
         heights: crate::data::NdArray<f64, 2>,
     ) -> Plot<crate::kind::Bar> {
-        let (categories, _series, input) =
+        let (categories, input) =
             crate::input::bar_matrix_inputs(categories.into(), series_keys.into(), heights, true);
         Self::new(PlotInput::Bar {
             category: crate::input::Positions::new(categories),
@@ -1286,7 +1287,7 @@ impl Plot<crate::kind::Any> {
         series_keys: impl Into<AxisValues>,
         estimates: crate::data::NdArray<f64, 2>,
     ) -> Plot<crate::kind::Bar> {
-        let (categories, _series, input) = crate::input::bar_matrix_inputs(
+        let (categories, input) = crate::input::bar_matrix_inputs(
             categories.into(),
             series_keys.into(),
             estimates,
@@ -1296,6 +1297,26 @@ impl Plot<crate::kind::Any> {
             category: crate::input::Positions::new(categories),
             input,
         })
+    }
+
+    /// Retain a measured rectangular selection from a host adapter.
+    #[doc(hidden)]
+    pub fn captured_bar_matrix(
+        categories: impl Into<AxisValues>,
+        series_keys: impl Into<AxisValues>,
+        values: NumericValues,
+        heights: bool,
+    ) -> crate::Result<Plot<crate::kind::Bar>> {
+        let (categories, input) = crate::input::captured_bar_matrix(
+            categories.into(),
+            series_keys.into(),
+            values,
+            heights,
+        )?;
+        Ok(Self::new(PlotInput::Bar {
+            category: crate::input::Positions::new(categories),
+            input,
+        }))
     }
 
     /// Construct a horizontal bar plot.

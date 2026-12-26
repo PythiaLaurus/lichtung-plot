@@ -163,17 +163,17 @@ impl EulerResult {
     pub fn areas(&self) -> &[f64] {
         &self.0.areas
     }
-    /// Absolute area-share differences, undefined at zero total target.
+    /// Absolute area-share differences for proportional Euler diagrams only.
     #[must_use]
     pub fn region_error(&self) -> Option<&[f64]> {
         self.0.region_error.as_deref()
     }
-    /// Relative squared residual after least-squares scaling.
+    /// Relative squared residual after least-squares scaling, absent for Venn.
     #[must_use]
     pub fn stress(&self) -> Option<f64> {
         self.0.stress
     }
-    /// Maximum absolute region-share residual.
+    /// Maximum absolute region-share residual, absent for Venn.
     #[must_use]
     pub fn diag_error(&self) -> Option<f64> {
         self.0.diag_error
@@ -358,6 +358,11 @@ fn mask(subset: &[usize]) -> usize {
     subset.iter().fold(0, |m, &i| m | (1 << i))
 }
 fn targets(e: &EvaluatedSetMembership) -> Result<Vec<f64>> {
+    if !e.algebra.union.is_positive() {
+        return Err(Error::Data(
+            "Euler proportions require positive union mass".into(),
+        ));
+    }
     let mut w = vec![0.; e.intersections.len() + 1];
     for item in &e.intersections {
         let v = item.quantity.ratio_to_max(&e.algebra.union)?;
@@ -388,10 +393,10 @@ fn diagnostics(o: &mut Outcome, w: &[f64]) -> Result<()> {
             "Euler requires a finite positive boundary union".into(),
         ));
     }
-    let ww = w.iter().map(|v| v * v).sum::<f64>();
-    if ww == 0. {
+    if o.mode == EulerMode::Venn {
         return Ok(());
     }
+    let ww = w.iter().map(|v| v * v).sum::<f64>();
     let a: Vec<_> = o.areas.iter().map(|v| v / total).collect();
     let beta = a.iter().zip(w).map(|(v, t)| v * t).sum::<f64>() / ww;
     o.stress = Some(
@@ -437,7 +442,7 @@ fn measure_boundaries(
     m: &SetMembership,
     spec: &EulerSpec,
     e: &EvaluatedSetMembership,
-    w: &[f64],
+    w: Option<&[f64]>,
 ) -> Result<(Geometry2D, Integral, EulerStatus, usize)> {
     let (boundaries, integral, status, iterations) = if let Some(g) = &spec.boundaries {
         (g.clone(), supplied(g, m, spec)?, EulerStatus::Supplied, 0)
@@ -536,14 +541,14 @@ pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<Pre
         false,
         true,
     )?;
-    let weights_by_mask = targets(&evaluated)?;
-    if spec.mode == EulerMode::Euler && !evaluated.algebra.union.is_positive() {
-        return Err(Error::Data(
-            "Euler proportions require positive union mass".into(),
-        ));
-    }
+    // Schematic regions depend on the set keys, even when a positive
+    // count's fraction of the union cannot be represented in binary64.
+    let weights_by_mask = match spec.mode {
+        EulerMode::Euler => Some(targets(&evaluated)?),
+        EulerMode::Venn => None,
+    };
     let (boundaries, mut integral, status, iterations) =
-        measure_boundaries(input, spec, &evaluated, &weights_by_mask)?;
+        measure_boundaries(input, spec, &evaluated, weights_by_mask.as_deref())?;
     let mut outcome = Outcome {
         membership: super::UpsetResult::build(chart, owner, input, &evaluated)?,
         mode: spec.mode,
@@ -561,7 +566,9 @@ pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<Pre
     let mut ordered = Vec::new();
     for (i, item) in evaluated.intersections.iter().enumerate() {
         let key = mask(&item.subset);
-        ordered.push(weights_by_mask[key]);
+        if let Some(weights) = &weights_by_mask {
+            ordered.push(weights[key]);
+        }
         if let Some(face) = integral.faces.remove(&key) {
             outcome.areas.push(face.area);
             let label = if spec.region_labels {

@@ -355,11 +355,7 @@ impl PlotDescription {
 
     fn input_measurement(&self, side: usize) -> Option<&NumericValues> {
         if let PlotInput::Dotplot(input) = self.input_ref() {
-            let pair = match self.payload.dotplot.orientation {
-                crate::coordinates::Orientation::Horizontal => [Some(input.measurement()), None],
-                crate::coordinates::Orientation::Vertical => [None, Some(input.measurement())],
-            };
-            return self.payload.axis_order.pair(pair)[side];
+            return (side == self.dotplot_value_axis()).then(|| input.measurement());
         }
         if let PlotInput::Stairs { edges, values, .. } = self.input_ref() {
             let pair = match self.payload.stairs_orientation {

@@ -46,6 +46,13 @@ fn reduces_rows(chart: &PlotDescription) -> bool {
             .is_some_and(|input| input.is_samples() || input.is_counts())
 }
 
+fn needs_pick_members(chart: &PlotDescription) -> bool {
+    reduces_rows(chart)
+        || chart
+            .bar_input()
+            .is_some_and(|input| input.matrix().is_some())
+}
+
 pub(crate) struct BarSignificance {
     pub(crate) appearance: crate::theme::annotation::EffectiveSignificance,
 }
@@ -782,10 +789,10 @@ impl BarPayload {
                 mark = mark.with_row(slot, id);
             } else {
                 mark = mark.with_member(MemberKey::index([idx])?);
-                if let Some(source) = self.members.get(idx) {
-                    mark.member_rows.clone_from(&source.rows);
-                    mark.source_members = Some(source.members.clone());
-                }
+            }
+            if let Some(source) = self.members.get(idx) {
+                mark.member_rows.clone_from(&source.rows);
+                mark.source_members = Some(source.members.clone());
             }
             mark.data_pos.clone_from(&bar.data_position);
             with_mark_tag(backend, &mark, |b| {
@@ -1560,7 +1567,7 @@ fn prepare_core(
     let callback_rows = callback_rows(chart, data)?;
     let operation = data.source_resources();
     let capture = operation.captures_results()
-        || (operation.pick_collector.is_some() && reduces_rows(chart))
+        || (operation.pick_collector.is_some() && needs_pick_members(chart))
         || extent::needs_source_members(chart)
         || chart.bar_labels_spec().is_some();
     let summary = || -> Result<_, Error> {
@@ -2188,15 +2195,7 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
     }
     if let Some(matrix) = input.matrix() {
         let expected = [matrix.categories.len(), matrix.series.len()];
-        if matrix.values.shape() != expected {
-            return Err(Error::Data(
-                format!(
-                    "bar matrix expects [categories, series] = {expected:?}, got shape {:?}",
-                    matrix.values.shape()
-                )
-                .into(),
-            ));
-        }
+        matrix.check_shape("values", &matrix.values)?;
         if row_count != expected[0].saturating_mul(expected[1]) {
             return Err(Error::Data(
                 "bar: matrix category/value length mismatch".into(),
@@ -2495,16 +2494,7 @@ fn prepare_direct(
         .bar_input()
         .ok_or_else(|| Error::Data("ordinary bar input is not configured".into()))?;
     if let Some(matrix) = input.matrix() {
-        let expected = [matrix.categories.len(), matrix.series.len()];
-        let actual = matrix.values.shape();
-        if actual != expected {
-            return Err(Error::Data(
-                format!(
-                    "bar matrix expects [categories, series] = {expected:?}, got shape {actual:?}"
-                )
-                .into(),
-            ));
-        }
+        matrix.check_shape("values", &matrix.values)?;
     }
     let row_count = data.height();
     if categories.len() != row_count {

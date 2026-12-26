@@ -48,7 +48,11 @@ fn automatic_range_includes_bar_end_and_both_percentiles() -> Result<()> {
 
 #[test]
 fn supplied_bar_interval_round_trips_a_sample_summary_without_reduction() -> Result<()> {
-    use lichtung_plot::recipe::{Bindings, Recipe, RecipeFigure};
+    use lichtung_plot::{
+        data::NdArray,
+        plots::Baseline,
+        recipe::{Bindings, Recipe, RecipeFigure},
+    };
     let result = Plot::bar(
         CategoryValues::new("category", ["a"; 5])?,
         BarInput::samples(NumericValues::new("value", [0., 1., 2., 3., 94.]))
@@ -97,6 +101,47 @@ fn supplied_bar_interval_round_trips_a_sample_summary_without_reduction() -> Res
         assert_eq!(values.get(0), Some(Some(expected)));
     }
     assert!(supplied.values(SummaryField::N).is_err());
+
+    // Rebind asymmetric distances to a different height. The recipe must
+    // recompute the end and both arms, including their source-unit scaling.
+    let series = CategoryValues::new("series", ["z", "a"])?;
+    let minus = NdArray::new([1, 2], vec![1., 3.])?;
+    let plus = NdArray::new([1, 2], vec![2., 4.])?;
+    let matrix = Plot::bar_heights_matrix(
+        category.clone(),
+        series.clone(),
+        NdArray::new([1, 2], vec![2., 5.])?,
+    )
+    .baseline(Baseline::constant(10.))
+    .y_unit("m")?
+    .y_target_unit("cm")?;
+    assert!(matrix
+        .clone()
+        .matrix_offsets(NdArray::new([2, 1], vec![1., 3.])?, plus.clone())
+        .is_err());
+    matrix
+        .matrix_offsets(minus.clone(), plus.clone())?
+        .recipe(&path)?;
+    let bindings = Bindings::new()
+        .bind("category", &category)?
+        .bind("series_keys", &series)?
+        .bind("heights", NdArray::new([1, 2], vec![-3., 6.])?)?
+        .bind("error_minus", minus)?
+        .bind("error_plus", plus)?;
+    let RecipeFigure::Bar(rebuilt) = Recipe::read(&path)?.build_with(&bindings)? else {
+        panic!("expected matrix bar");
+    };
+    let result = rebuilt.stat_result()?;
+    for (field, expected) in [
+        (SummaryField::Estimate, [700., 1600.]),
+        (SummaryField::Lower, [600., 1300.]),
+        (SummaryField::Upper, [900., 2000.]),
+    ] {
+        let DataPayload::Numeric(values) = result.values(field)? else {
+            panic!("expected numeric matrix result");
+        };
+        assert_eq!(values.iter().collect::<Vec<_>>(), expected.map(Some));
+    }
     Ok(())
 }
 

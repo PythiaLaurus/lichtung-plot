@@ -1771,30 +1771,24 @@ pub(crate) fn independent_secondary_auto_bounds(
         source,
         side,
         index,
-        crate::orchestrator::scientific_overlay::OverlayBounds::Automatic,
+        crate::orchestrator::scientific_overlay::OverlayBounds::automatic(scale),
         facet_cell,
         panel_path,
         scientific_overlay_sets,
     )?;
-    Ok(acc.map(|(lo, hi)| {
+    acc.map(|(lo, hi)| {
         if scale.is_nonlinear() {
-            scale
-                .auto_range((lo, hi), "secondary axis")
-                .unwrap_or_else(|_| {
-                    if (hi - lo).abs() <= 0.0 {
-                        (lo - 0.5, hi + 0.5)
-                    } else {
-                        let pad = (hi - lo) * 0.05;
-                        (lo - pad, hi + pad)
-                    }
-                })
-        } else if (hi - lo).abs() <= 0.0 {
-            (lo - 0.5, hi + 0.5)
+            scale.auto_range((lo, hi), "secondary axis")
         } else {
-            let pad = (hi - lo) * 0.05;
-            (lo - pad, hi + pad)
+            let pad = if (hi - lo).abs() <= 0.0 {
+                0.5
+            } else {
+                (hi - lo) * 0.05
+            };
+            Ok((lo - pad, hi + pad))
         }
-    }))
+    })
+    .transpose()
 }
 
 pub(crate) fn split_mask_for_cols(

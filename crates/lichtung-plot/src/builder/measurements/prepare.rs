@@ -6,7 +6,7 @@ use crate::{
     coordinates::{AxisInterval, AxisRef},
     data::{AxisValues, Bounds},
     layout::RawWindow,
-    spec::BarSource,
+    spec::{BarErrorSpec, BarSource},
     units::Equivalency,
 };
 use std::sync::Arc;
@@ -1130,45 +1130,6 @@ impl PlotDescription {
                         spec.units_mut().source = Some(source.clone());
                     }
                     let rows = payload.measurement_rows[side].as_deref();
-                    if payload.bar_labels.is_some() {
-                        match input {
-                            PlotInput::Bar { input: bar, .. } if logical == 1 => {
-                                match &bar.source {
-                                    BarSource::Estimates { values, .. }
-                                    | BarSource::Intervals { values, .. } => {
-                                        payload.bar_source_values = Some(values.clone());
-                                    }
-                                    BarSource::Spans {
-                                        start: AxisValues::Numeric(s),
-                                        end: AxisValues::Numeric(e),
-                                        ..
-                                    } => {
-                                        payload.bar_source_span_start = Some(s.clone());
-                                        payload.bar_source_span_end = Some(e.clone());
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            PlotInput::HorizontalBar { input: bar, .. } if logical == 0 => {
-                                match &bar.source {
-                                    BarSource::Estimates { values, .. }
-                                    | BarSource::Intervals { values, .. } => {
-                                        payload.bar_source_values = Some(values.clone());
-                                    }
-                                    BarSource::Spans {
-                                        start: AxisValues::Numeric(s),
-                                        end: AxisValues::Numeric(e),
-                                        ..
-                                    } => {
-                                        payload.bar_source_span_start = Some(s.clone());
-                                        payload.bar_source_span_end = Some(e.clone());
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
                     if matches!(input, PlotInput::Stairs { .. }) {
                         convert_stairs_measurement(
                             input,
@@ -1347,7 +1308,7 @@ fn convert_delta(
     value.restrict_measurements(rows)?;
     if relation.is_some() {
         return Err(Error::Data(
-            "signed heights and relative errors require an affine unit conversion".into(),
+            "signed heights require an affine unit conversion".into(),
         ));
     }
     let declared = value.declared_source(Some(source)).unwrap_or(source);
@@ -1417,6 +1378,52 @@ fn convert_stairs_baseline(
         }
     }
     Ok(())
+}
+
+/// A nonlinear relation acts on positions. Apply the offsets at the original
+/// end and check each displayed arm against the converted center.
+fn bar_offset_bounds(
+    end: &NumericValues,
+    displayed: &NumericValues,
+    minus: &mut NumericValues,
+    plus: &mut NumericValues,
+    source: &Unit,
+    position: &crate::units::Converter,
+    rows: Option<&[usize]>,
+) -> Result<Bounds> {
+    let unit = position.source();
+    let endpoint = |offset: &mut NumericValues, subtract: bool| {
+        // Bare offsets inherit the axis source, just as on the affine path.
+        convert_delta(offset, source, unit, None, rows)?;
+        offset.map_measurements(position.target(), |row, distance| {
+            if distance < 0.0 {
+                return Err(Error::Data(
+                    "bar relative errors must be nonnegative".into(),
+                ));
+            }
+            let center = end
+                .get(row)
+                .flatten()
+                .ok_or_else(|| Error::Data("missing bar endpoint for relative error".into()))?;
+            let value = if subtract {
+                center - distance
+            } else {
+                center + distance
+            };
+            let converted = position.convert(value)?;
+            if distance > 0.0 && displayed.get(row).flatten() == Some(converted) {
+                return Err(Error::Data("bar error endpoint collapses to center".into()));
+            }
+            Ok(converted)
+        })
+    };
+    let lower = endpoint(minus, true)?;
+    let upper = endpoint(plus, false)?;
+    Ok(if position.is_decreasing() {
+        Bounds::new(upper, lower)
+    } else {
+        Bounds::new(lower, upper)
+    })
 }
 
 fn convert_bounds(
@@ -1531,10 +1538,7 @@ impl PlotInput {
                     Self::retain_samples(value, source);
                 }
             }
-            Self::EllipseSamples { x, y, .. } => {
-                convert(if side == 0 { x } else { y }, source, target, relation)?;
-            }
-            Self::Regression { x, y } => {
+            Self::EllipseSamples { x, y, .. } | Self::Regression { x, y } => {
                 Self::retain_observations(if side == 0 { x } else { y }, source, target, relation)?;
             }
             Self::Qq { values } => {
@@ -1553,6 +1557,33 @@ impl PlotInput {
                 Self::retain_addends(value, source, target, relation)?;
             }
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
+                let convert_error = |error: &mut Option<BarErrorSpec>| -> Result<()> {
+                    match error {
+                        Some(BarErrorSpec::Bounds(bounds)) => {
+                            convert_bounds(bounds, source, target, relation, rows)
+                        }
+                        Some(BarErrorSpec::Offsets { minus, plus }) => {
+                            convert_delta(minus, source, target, relation, rows)?;
+                            convert_delta(plus, source, target, relation, rows)
+                        }
+                        None => Ok(()),
+                    }
+                };
+                let convert_end = |end: &mut NumericValues, error: &mut Option<BarErrorSpec>| {
+                    let original = end.clone();
+                    convert(end, source, target, relation)?;
+                    if let Some(BarErrorSpec::Offsets { minus, plus }) = error {
+                        let unit = original.declared_source(Some(source)).unwrap_or(source);
+                        let position = unit.converter_in(target, relation)?;
+                        if !position.is_affine() {
+                            *error = Some(BarErrorSpec::Bounds(bar_offset_bounds(
+                                &original, end, minus, plus, source, &position, rows,
+                            )?));
+                            return Ok(());
+                        }
+                    }
+                    convert_error(error)
+                };
                 match &mut input.source {
                     BarSource::Samples {
                         values, statistic, ..
@@ -1566,15 +1597,10 @@ impl PlotInput {
                             _ => Self::retain_samples(values, source),
                         }
                     }
-                    BarSource::Estimates {
-                        values,
-                        bounds: None,
-                    } => convert(values, source, target, relation)?,
-                    BarSource::Estimates {
-                        values,
-                        bounds: Some(bounds),
+                    BarSource::Estimates { values, error } => {
+                        convert_end(values, error)?;
                     }
-                    | BarSource::Intervals { values, bounds } => {
+                    BarSource::Intervals { values, bounds } => {
                         convert(values, source, target, relation)?;
                         convert_bounds(bounds, source, target, relation, rows)?;
                     }
@@ -1582,29 +1608,16 @@ impl PlotInput {
                         if let AxisValues::Numeric(values) = values {
                             convert_delta(values, source, target, relation, rows)?;
                         }
-                        if let Some(crate::spec::BarErrorSpec::Bounds(bounds)) = error {
-                            convert_bounds(bounds, source, target, relation, rows)?;
-                        } else if let Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) =
-                            error
-                        {
-                            convert_delta(minus, source, target, relation, rows)?;
-                            convert_delta(plus, source, target, relation, rows)?;
-                        }
+                        convert_error(error)?;
                     }
                     BarSource::Spans { start, end, error } => {
                         if let AxisValues::Numeric(start) = start {
                             convert(start, source, target, relation)?;
                         }
                         if let AxisValues::Numeric(end) = end {
-                            convert(end, source, target, relation)?;
-                        }
-                        if let Some(crate::spec::BarErrorSpec::Bounds(bounds)) = error {
-                            convert_bounds(bounds, source, target, relation, rows)?;
-                        } else if let Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) =
-                            error
-                        {
-                            convert_delta(minus, source, target, relation, rows)?;
-                            convert_delta(plus, source, target, relation, rows)?;
+                            convert_end(end, error)?;
+                        } else {
+                            convert_error(error)?;
                         }
                     }
                     BarSource::Counts { weights } => {

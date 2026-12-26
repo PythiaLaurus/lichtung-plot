@@ -784,14 +784,14 @@ impl NumericValues {
             return Ok(result);
         }
         let converter = source.converter_in(target, relation)?;
-        self.map_measurements(target, |value| converter.convert(value))
+        self.map_measurements(target, |_, value| converter.convert(value))
     }
 
     /// Map a homogeneous numeric field without changing nulls or source slots.
     pub(crate) fn map_measurements(
         &self,
         target: &crate::units::Unit,
-        mut map: impl FnMut(f64) -> crate::Result<f64>,
+        mut map: impl FnMut(usize, f64) -> crate::Result<f64>,
     ) -> crate::Result<Self> {
         let mut result = self.clone();
         let values = collect_source(self.values.iter().enumerate().map(|(index, &value)| {
@@ -801,7 +801,8 @@ impl NumericValues {
             if !value.is_finite() {
                 return Ok(value);
             }
-            map(value).map_err(|error| error.with_prefix(&format!("{} row {row}", self.name())))
+            map(row, value)
+                .map_err(|error| error.with_prefix(&format!("{} row {row}", self.name())))
         }))?;
         result.values = values.into();
         result.unit = Some(Arc::new(Measurement::Single(target.clone())));

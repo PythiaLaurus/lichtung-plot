@@ -704,7 +704,7 @@ fn label_space(
                     .fit_scope()
                     .child(crate::layout::AddressRole::AxisLeft, 0)?,
             ))?;
-            tick_heights[index] = plan.height() + 2.0 * crate::layout::LABEL_CLEARANCE;
+            tick_heights[index] = crate::layout::panel::TickConstraint::centered_height(&plan)?;
         }
         let span = crate::layout::category_label_span(
             &pair[1]
@@ -797,13 +797,29 @@ fn projected_bands(
         .collect()
 }
 
+fn validate_axes(nonlinear: bool, broken: bool) -> Result<()> {
+    if nonlinear || broken {
+        return Err(Error::Data(
+            "stage_funnel: proportional widths and areas require linear axes without axis breaks"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn measure(
     context: &PlotMeasureContext<'_, '_>,
     theme: &Theme<'_, '_>,
 ) -> Measured<PlotRenderResult> {
     let prepared = retained(Some(context.registered))?;
     let panel = context.assignment.local.body;
-    let top_to_bottom = !context.registered.local_ticks(1).0.reversed;
+    let (x, _) = context.registered.local_ticks(0);
+    let (y, _) = context.registered.local_ticks(1);
+    validate_axes(
+        x.scale.is_nonlinear() || y.scale.is_nonlinear(),
+        !x.breaks.is_empty() || !y.breaks.is_empty(),
+    )?;
+    let top_to_bottom = !y.reversed;
     let windowed = context.registered.raw_windows()[1].is_some();
     let LabelSpace {
         heights,
@@ -836,11 +852,29 @@ pub(crate) fn measure(
             )?,
         }
     };
+    // Area bands can be shorter than their tick labels, including zero
+    // height. Keep the exact mark edges and give the tick its own cell at
+    // the same center, allowing for clearance even on suppressed ticks.
+    let label_cells;
+    let cells = if prepared.encoding == StageFunnelEncoding::Area {
+        label_cells = crate::data::source::collect_source(tracks.iter().zip(&heights).map(
+            |(&(low, high), &height)| {
+                let center = f64::midpoint(low, high);
+                // The label snaps to CSS quanta while the area center remains
+                // continuous. Reserve one quantum for the snapped placement.
+                let half = (height / 2.).max(crate::layout::LABEL_CLEARANCE) + 1. / 1024.;
+                Ok((low.min(center - half), high.max(center + half)))
+            },
+        ))?;
+        &label_cells
+    } else {
+        &tracks
+    };
     let mut result = crate::layout::interior::InteriorRoute::measure_pair(
         context,
         theme,
         projection,
-        Some((&tracks, width)),
+        Some((cells, width)),
     )?;
     let series_colors = if prepared.series.is_empty() {
         None
@@ -1038,6 +1072,10 @@ pub(crate) fn measure_overlay_marks(
     projection: &crate::layout::Projection,
     theme: &Theme<'_, '_>,
 ) -> Measured<Arc<crate::layout::interior::SelectedMarkPlan>> {
+    validate_axes(
+        projection.x_scale().is_nonlinear() || projection.y_scale().is_nonlinear(),
+        !projection.x_breaks().is_empty() || !projection.y_breaks().is_empty(),
+    )?;
     let tracks = match prepared.encoding {
         StageFunnelEncoding::Width => projected_bands(prepared, projection),
         StageFunnelEncoding::Area => compute_area_bands(

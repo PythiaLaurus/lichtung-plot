@@ -19,7 +19,7 @@ use crate::builder::PlotDescription;
 use crate::data::RawKey;
 use crate::decorations::legend::source::{FillRole, GuideSourceKey};
 use crate::input::{WaterfallBase, WaterfallInput};
-use crate::layout::{PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
+use crate::layout::{AxisSide, PhysicalTextAlignment, PixelRect, Projection, ResolvedTextPlan};
 use crate::numeric::binary::{signed_ratio, units};
 use crate::orchestrator::registration::CategoricalBinding;
 use crate::render::backend::{
@@ -44,6 +44,7 @@ pub(crate) struct PreparedWaterfall {
     spans: Vec<WaterfallSpan>,
     show_connectors: bool,
     show_direction_cues: bool,
+    total_axis: totals::TotalAxis,
     total_candidates: Vec<totals::Candidate>,
     total_variants: Vec<(Vec<bool>, totals::TotalVariant)>,
 }
@@ -408,7 +409,8 @@ pub(crate) fn intrinsic_body_minimum(
     let input = registered
         .and_then(|registered| registered.axes.coordinate())
         .ok_or_else(|| Error::Render("Waterfall total axes missing".into()))?;
-    let projection = crate::layout::Projection::new(
+    let projection = crate::layout::interior::tracks::projection(
+        registered.expect("prepared Waterfall occurrence"),
         selected_ranges.map_or_else(
             || {
                 chart
@@ -427,8 +429,8 @@ pub(crate) fn intrinsic_body_minimum(
             },
             |ranges| ranges[1],
         ),
-        (0.0, 1.0, 0.0, 1.0),
-    );
+        PixelRect::new(0.0, 1.0, 0.0, 1.0),
+    )?;
     let totals = &prepared.selected_totals(&projection)?.totals;
     let plans = measure_totals(totals, theme, None, &crate::layout::fit::ROOT_SCOPE)
         .map_err(crate::layout::fit::PlanError::into_error)?;
@@ -477,10 +479,6 @@ pub(crate) fn natural_body_height(
     let axes = registered
         .and_then(|registered| registered.axes.coordinate())
         .ok_or_else(|| Error::Render("natural Waterfall axes missing".into()))?;
-    let labels = &axes
-        .categories(1)
-        .expect("prepared Waterfall categories")
-        .raw;
     let range = selected_ranges.map_or_else(
         || {
             chart
@@ -513,7 +511,6 @@ pub(crate) fn natural_body_height(
         plan_annotations(
             &projection,
             panel,
-            labels.len() as f64,
             &marks.selected_totals(&projection)?.totals,
             theme,
             &crate::layout::fit::ROOT_SCOPE,
@@ -532,7 +529,7 @@ pub(crate) fn natural_body_height(
         .1,
     );
     Ok(hard
-        .max(2.0 * theme.typography.axes.tick_label.font_size * labels.len() as f64)
+        .max(2.0 * theme.typography.axes.tick_label.font_size * marks.stage_count as f64)
         .max(3.0 * width / 4.0)
         + shelf_height)
 }
@@ -934,6 +931,7 @@ fn prepare_deltas(
             spans,
             show_connectors: chart.waterfall_connectors(),
             show_direction_cues: chart.waterfall_direction_cues(),
+            total_axis: totals::TotalAxis::resolve(chart, data)?,
             total_candidates,
             total_variants: Vec::new(),
         },
@@ -1253,6 +1251,7 @@ fn prepare_stages(
             spans,
             show_connectors: chart.waterfall_connectors(),
             show_direction_cues: chart.waterfall_direction_cues(),
+            total_axis: totals::TotalAxis::resolve(chart, data)?,
             total_candidates,
             total_variants: Vec::new(),
         },
@@ -1333,7 +1332,6 @@ pub(crate) fn measure(
         .categories(1)
         .expect("prepared Waterfall categories")
         .raw;
-    let spans = &prepared.spans;
     let x_range = context.axis_range(crate::layout::AxisSide::Bottom)?;
     let panel = context.assignment.local.body;
     let y_range = context.axis_range(crate::layout::AxisSide::Left)?;
@@ -1351,7 +1349,6 @@ pub(crate) fn measure(
         plan_annotations(
             &annotation_projection,
             panel,
-            labels.len() as f64,
             &selected_totals.totals,
             request,
             context.fit_scope,
@@ -1478,144 +1475,14 @@ pub(crate) fn measure(
         let levels = prepared.observed_hue_levels(binding.local_values());
         Some(binding.resolve(levels.into_iter(), theme, context.operation)?)
     };
-    let accent_count = if prepared.is_stages { 3 } else { 2 };
-    let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), accent_count)?;
-    let series_count = prepared.series.len().max(1);
-
-    let mut bars = Vec::new();
-    let mut bar_meta = Vec::new();
-    let mut source_rows = Vec::new();
-    let mut connectors = Vec::new();
-    let mut connector_meta = Vec::new();
-    let mut cues = Vec::new();
-    crate::data::source::reserve_source(&mut bars, spans.len())?;
-    crate::data::source::reserve_source(&mut bar_meta, spans.len())?;
-    crate::data::source::reserve_source(&mut source_rows, spans.len())?;
-
-    let mut body_geom = BodyGeometry::new(theme);
-    if let Some(bw) =
-        crate::elements::primary_emit::resolve_bar_width_override(context.registered.source)
-    {
-        body_geom.apply_bar_width_override(bw)?;
-    }
-
-    let mut last_by_series: Vec<LastSeriesBar> = vec![None; series_count];
-
-    for (index, span) in spans.iter().enumerate() {
-        let y0 = span.stage_index as f64 + body_geom.low;
-        let y1 = span.stage_index as f64 + body_geom.high;
-        let left = layout.projection.project(span.start, y0).0;
-        let right = layout.projection.project(span.end, y1).0;
-        let band = bands[span.stage_index];
-        let (bottom, top) = body_geom.sub_band(band, span.series_index, series_count);
-        layout.projection.validate_span(
-            crate::layout::AxisSide::Bottom,
-            (span.start, span.end),
-            (left, right),
-            (span.end - span.start).abs() > 0.0,
-            "waterfall polygon width",
-        )?;
-        layout.projection.validate_span(
-            crate::layout::AxisSide::Left,
-            (y0, y1),
-            (bottom, top),
-            true,
-            "waterfall polygon height",
-        )?;
-        let color = bar_color_for_span(span, prepared, series_colors.as_deref(), &accents)?;
-        bars.push((
-            [
-                Point2D::new(left, bottom),
-                Point2D::new(right, bottom),
-                Point2D::new(right, top),
-                Point2D::new(left, top),
-            ],
-            fill_style(
-                span.alpha.value,
-                theme
-                    .marks
-                    .get_fills()
-                    .get_bodies()
-                    .get_waterfall_bar()
-                    .backend_style(color),
-            ),
-        ));
-        bar_meta.push(BarMeta {
-            stage_key: span.stage_key.clone(),
-            series_key: span.series_key.clone(),
-            source_row: span.alpha.source_row,
-        });
-        source_rows.push(span.alpha.source_row);
-
-        if prepared.show_direction_cues
-            && !prepared.series.is_empty()
-            && span.measure == WaterfallMeasure::Relative
-        {
-            if let Some(seg) = direction_cue_segment(left, right, bottom, top) {
-                cues.push((
-                    seg,
-                    theme
-                        .marks
-                        .get_strokes()
-                        .get_connectors()
-                        .get_waterfall_connector()
-                        .backend_style(),
-                ));
-            }
-        }
-
-        if prepared.show_connectors {
-            if let Some((prev_idx, prev_end_x, (prev_bottom, prev_top))) =
-                last_by_series[span.series_index]
-            {
-                if span.measure != WaterfallMeasure::Absolute {
-                    let (from_y, to_y) = if bottom < prev_bottom {
-                        (prev_bottom, top)
-                    } else {
-                        (prev_top, bottom)
-                    };
-                    connectors.push((
-                        [
-                            Point2D::new(prev_end_x, from_y),
-                            Point2D::new(prev_end_x, to_y),
-                        ],
-                        theme
-                            .marks
-                            .get_strokes()
-                            .get_connectors()
-                            .get_waterfall_connector()
-                            .backend_style(),
-                    ));
-                    connector_meta.push(ConnectorMeta {
-                        row_index: prev_idx,
-                        stage_key: spans[prev_idx].stage_key.clone(),
-                        series_key: spans[prev_idx].series_key.clone(),
-                        source_row: spans[prev_idx].alpha.source_row,
-                    });
-                }
-            }
-        }
-        last_by_series[span.series_index] = Some((index, right, (bottom, top)));
-    }
-
-    let references = prepared
-        .total_candidates
-        .iter()
-        .map(|item| {
-            let (x, y0) = layout.projection.project(item.value, 0.0);
-            let (_, y1) = layout.projection.project(item.value, labels.len() as f64);
-            (
-                item.target.clone(),
-                [Point2D::new(x, y0), Point2D::new(x, y1)],
-                theme
-                    .marks
-                    .get_strokes()
-                    .get_references()
-                    .get_waterfall_reference()
-                    .backend_style(),
-            )
-        })
-        .collect();
+    let mut payload = project_marks(
+        source,
+        prepared,
+        &layout.projection,
+        theme,
+        Some(&bands),
+        series_colors.as_deref(),
+    )?;
 
     let AnnotationPlan {
         items, baselines, ..
@@ -1640,32 +1507,9 @@ pub(crate) fn measure(
             },
         ));
     }
-    let mut payload = WaterfallPayload {
-        clip: layout.projection.panel_box(),
-        bars,
-        bar_meta,
-        source_rows,
-        connectors,
-        connector_meta,
-        cues,
-        references,
-        text,
-        domain_expansions: [None; 2],
-    };
-    let mut geometry = crate::render::geometry::GeometrySnapshot::new();
-    let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
-    for (points, style) in &payload.bars {
-        geometry.polygon(points, style, Some(clip))?;
-    }
-    for (points, style) in &payload.connectors {
-        geometry.line(points, style, Some(clip))?;
-    }
-    for (points, style) in &payload.cues {
-        geometry.line(points, style, Some(clip))?;
-    }
-    for (_, points, style) in &payload.references {
-        geometry.line(points, style, Some(clip))?;
-    }
+    payload.text = text;
+    let mut geometry = payload.geometry()?;
+    let clip = payload.clip;
     let mut label_ink = crate::render::geometry::GeometrySnapshot::new();
 
     let raw_windows = context.registered.raw_windows();
@@ -1699,13 +1543,10 @@ pub(crate) fn measure(
         geometry.text(text.placement, &text.plan, None)?;
     }
     let mut full = crate::render::geometry::GeometrySnapshot::new();
-    for (points, style) in &payload.bars {
+    for (points, style, _) in &payload.bars {
         full.polygon(points, style, None)?;
     }
-    for (points, style) in &payload.connectors {
-        full.line(points, style, None)?;
-    }
-    for (points, style) in &payload.cues {
+    for (points, style, _) in payload.connectors.iter().chain(&payload.cues) {
         full.line(points, style, None)?;
     }
     if let Some(bounds) = full
@@ -1800,154 +1641,8 @@ pub(crate) fn measure_overlay_marks(
     request: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<std::sync::Arc<crate::layout::interior::SelectedMarkPlan>, crate::layout::fit::PlanError>
 {
-    let theme = request;
-    let panel = projection.panel_box();
-    let spans = &prepared.spans;
-    let series_count = prepared.series.len().max(1);
-    let accent_count = if prepared.is_stages { 3 } else { 2 };
-    let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), accent_count)?;
-    let mut bars = Vec::new();
-    let mut bar_meta = Vec::new();
-    let mut source_rows = Vec::new();
-    let mut connectors = Vec::new();
-    let mut connector_meta = Vec::new();
-    let mut cues = Vec::new();
-    crate::data::source::reserve_source(&mut bars, spans.len())?;
-    crate::data::source::reserve_source(&mut bar_meta, spans.len())?;
-    crate::data::source::reserve_source(&mut source_rows, spans.len())?;
-    let mut body = BodyGeometry::new(theme);
-    if let Some(bw) = crate::elements::primary_emit::resolve_bar_width_override(chart) {
-        body.apply_bar_width_override(bw)?;
-    }
-    let ref_x = spans.first().map_or(0.0, |s| s.base);
-    let y_span = |stage_index: usize, series_index: usize| -> (f64, f64) {
-        let base_y = stage_index as f64;
-        let py0 = projection.project(ref_x, base_y).1;
-        let py1 = projection.project(ref_x, base_y + 1.0).1;
-        body.sub_band((py0.min(py1), py0.max(py1)), series_index, series_count)
-    };
-    let mut last_by_series: Vec<LastSeriesBar> = vec![None; series_count];
-    for (index, span) in spans.iter().enumerate() {
-        let mid_y = span.stage_index as f64 + 0.5;
-        let left = projection.project(span.start, mid_y).0;
-        let right = projection.project(span.end, mid_y).0;
-        let (bottom, top) = y_span(span.stage_index, span.series_index);
-        let color = bar_color_for_span(span, prepared, None, &accents)?;
-        bars.push((
-            [
-                Point2D::new(left, bottom),
-                Point2D::new(right, bottom),
-                Point2D::new(right, top),
-                Point2D::new(left, top),
-            ],
-            fill_style(
-                span.alpha.value,
-                theme
-                    .marks
-                    .get_fills()
-                    .get_bodies()
-                    .get_waterfall_bar()
-                    .backend_style(color),
-            ),
-        ));
-        bar_meta.push(BarMeta {
-            stage_key: span.stage_key.clone(),
-            series_key: span.series_key.clone(),
-            source_row: span.alpha.source_row,
-        });
-        source_rows.push(span.alpha.source_row);
-        if prepared.show_direction_cues
-            && !prepared.series.is_empty()
-            && span.measure == WaterfallMeasure::Relative
-        {
-            if let Some(seg) = direction_cue_segment(left, right, bottom, top) {
-                cues.push((
-                    seg,
-                    theme
-                        .marks
-                        .get_strokes()
-                        .get_connectors()
-                        .get_waterfall_connector()
-                        .backend_style(),
-                ));
-            }
-        }
-        if prepared.show_connectors {
-            if let Some((prev_idx, prev_end_x, (prev_bottom, prev_top))) =
-                last_by_series[span.series_index]
-            {
-                if span.measure != WaterfallMeasure::Absolute {
-                    let (from_y, to_y) = if bottom < prev_bottom {
-                        (prev_bottom, top)
-                    } else {
-                        (prev_top, bottom)
-                    };
-                    connectors.push((
-                        [
-                            Point2D::new(prev_end_x, from_y),
-                            Point2D::new(prev_end_x, to_y),
-                        ],
-                        theme
-                            .marks
-                            .get_strokes()
-                            .get_connectors()
-                            .get_waterfall_connector()
-                            .backend_style(),
-                    ));
-                    connector_meta.push(ConnectorMeta {
-                        row_index: prev_idx,
-                        stage_key: spans[prev_idx].stage_key.clone(),
-                        series_key: spans[prev_idx].series_key.clone(),
-                        source_row: spans[prev_idx].alpha.source_row,
-                    });
-                }
-            }
-        }
-        last_by_series[span.series_index] = Some((index, right, (bottom, top)));
-    }
-    let references = prepared
-        .total_candidates
-        .iter()
-        .map(|item| {
-            let (x, _) = projection.project(item.value, 0.5);
-            (
-                item.target.clone(),
-                [Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)],
-                theme
-                    .marks
-                    .get_strokes()
-                    .get_references()
-                    .get_waterfall_reference()
-                    .backend_style(),
-            )
-        })
-        .collect();
-    let payload = WaterfallPayload {
-        clip: panel,
-        bars,
-        bar_meta,
-        source_rows,
-        connectors,
-        connector_meta,
-        cues,
-        references,
-        text: Vec::new(),
-        domain_expansions: [None; 2],
-    };
-    let mut geometry = crate::render::geometry::GeometrySnapshot::new();
-    let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
-    for (points, style) in &payload.bars {
-        geometry.polygon(points, style, Some(clip))?;
-    }
-    for (points, style) in &payload.connectors {
-        geometry.line(points, style, Some(clip))?;
-    }
-    for (points, style) in &payload.cues {
-        geometry.line(points, style, Some(clip))?;
-    }
-    for (_, points, style) in &payload.references {
-        geometry.line(points, style, Some(clip))?;
-    }
+    let payload = project_marks(chart, prepared, projection, request, None, None)?;
+    let geometry = payload.geometry()?;
     Ok(crate::data::source::source_arc(
         crate::layout::interior::SelectedMarkPlan {
             payload: crate::layout::interior::MarkPayload::Waterfall(payload),
@@ -1956,43 +1651,251 @@ pub(crate) fn measure_overlay_marks(
     )?)
 }
 
-#[derive(Debug, Clone)]
-struct BarMeta {
+/// Resolve measured tracks and host-projected overlays through the same
+/// cumulative spans. Only the paint is split; the balance and source slot
+/// always belong to the original contribution.
+fn project_marks(
+    chart: &PlotDescription,
+    prepared: &PreparedWaterfall,
+    projection: &Projection,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    bands: Option<&[(f64, f64)]>,
+    series_colors: Option<&crate::theme::CategoryColors>,
+) -> crate::Result<WaterfallPayload> {
+    use crate::data::source::push_source;
+
+    let panel = projection.panel_box();
+    let series_count = prepared.series.len().max(1);
+    let accent_count = if prepared.is_stages { 3 } else { 2 };
+    let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), accent_count)?;
+    let mut bars = Vec::new();
+    let mut connectors = Vec::new();
+    let mut cues = Vec::new();
+    crate::data::source::reserve_source(&mut bars, prepared.spans.len())?;
+    let mut body = BodyGeometry::new(theme);
+    if let Some(bw) = crate::elements::primary_emit::resolve_bar_width_override(chart) {
+        body.apply_bar_width_override(bw)?;
+    }
+    let connector_style = theme
+        .marks
+        .get_strokes()
+        .get_connectors()
+        .get_waterfall_connector()
+        .backend_style();
+    let project = |value| projection.try_project_axis(AxisSide::Bottom, value);
+    let hidden = |value| {
+        projection
+            .x_breaks()
+            .iter()
+            .any(|gap| gap.contains_open(value))
+    };
+    let mut last_by_series: Vec<LastSeriesBar> = vec![None; series_count];
+    for (index, span) in prepared.spans.iter().enumerate() {
+        crate::operation::check()?;
+        let y = span.stage_index as f64;
+        let band = if let Some(bands) = bands {
+            bands[span.stage_index]
+        } else {
+            let a = projection.try_project_axis(AxisSide::Left, y)?;
+            let b = projection.try_project_axis(AxisSide::Left, y + 1.0)?;
+            (a.min(b), a.max(b))
+        };
+        let (bottom, top) = body.sub_band(band, span.series_index, series_count);
+        projection.validate_span(
+            AxisSide::Left,
+            (y + body.low, y + body.high),
+            (bottom, top),
+            true,
+            "waterfall polygon height",
+        )?;
+        let color = bar_color_for_span(span, prepared, series_colors, &accents)?;
+        let fill = fill_style(
+            span.alpha.value,
+            theme
+                .marks
+                .get_fills()
+                .get_bodies()
+                .get_waterfall_bar()
+                .backend_style(color),
+        );
+        let mut endpoint = None;
+        for piece in crate::coordinates::scale::split_segment_by_breaks(
+            (span.start, 0.0),
+            (span.end, 0.0),
+            projection.x_breaks(),
+            &[],
+        )? {
+            let [(start, _), (end, _)] = piece.points;
+            let left = project(start)?;
+            let right = project(end)?;
+            projection.validate_span(
+                AxisSide::Bottom,
+                (start, end),
+                (left, right),
+                (end - start).abs() > 0.0,
+                "waterfall polygon width",
+            )?;
+            push_source(
+                &mut bars,
+                (
+                    [
+                        Point2D::new(left, bottom),
+                        Point2D::new(right, bottom),
+                        Point2D::new(right, top),
+                        Point2D::new(left, top),
+                    ],
+                    fill.clone(),
+                    MarkMeta::new(span),
+                ),
+            )?;
+            if piece.to_end {
+                endpoint = Some(right);
+                if prepared.show_direction_cues
+                    && !prepared.series.is_empty()
+                    && span.measure == WaterfallMeasure::Relative
+                {
+                    if let Some(seg) = direction_cue_segment(left, right, bottom, top) {
+                        push_source(
+                            &mut cues,
+                            (seg, connector_style.clone(), MarkMeta::new(span)),
+                        )?;
+                    }
+                }
+            }
+        }
+        if prepared.show_connectors {
+            if let Some((prev_idx, x, (prev_bottom, prev_top))) = last_by_series[span.series_index]
+            {
+                if span.measure != WaterfallMeasure::Absolute {
+                    let (from_y, to_y) = if bottom < prev_bottom {
+                        (prev_bottom, top)
+                    } else {
+                        (prev_top, bottom)
+                    };
+                    push_source(
+                        &mut connectors,
+                        (
+                            [Point2D::new(x, from_y), Point2D::new(x, to_y)],
+                            connector_style.clone(),
+                            MarkMeta::new(&prepared.spans[prev_idx]),
+                        ),
+                    )?;
+                }
+            }
+            // A span can end exactly on a break boundary without a final
+            // positive-width piece. That real endpoint still owns a connector.
+            last_by_series[span.series_index] = if hidden(span.end) {
+                None
+            } else {
+                let x = match endpoint {
+                    Some(x) => x,
+                    None => project(span.end)?,
+                };
+                Some((index, x, (bottom, top)))
+            };
+        }
+    }
+    let references = crate::data::source::collect_source(
+        prepared
+            .total_candidates
+            .iter()
+            .filter(|item| !hidden(item.value))
+            .map(|item| {
+                let x = project(item.value)?;
+                let (y0, y1) = if bands.is_some() && projection.y_reversed() {
+                    (panel.y1, panel.y0)
+                } else {
+                    (panel.y0, panel.y1)
+                };
+                Ok((
+                    item.target.clone(),
+                    [Point2D::new(x, y0), Point2D::new(x, y1)],
+                    theme
+                        .marks
+                        .get_strokes()
+                        .get_references()
+                        .get_waterfall_reference()
+                        .backend_style(),
+                ))
+            }),
+    )?;
+    Ok(WaterfallPayload {
+        clip: panel,
+        bars,
+        connectors,
+        cues,
+        references,
+        text: Vec::new(),
+        domain_expansions: [None; 2],
+    })
+}
+
+#[derive(Debug)]
+struct MarkMeta {
+    row_slot: usize,
     stage_key: RawKey,
     series_key: Option<RawKey>,
     source_row: usize,
 }
 
-#[derive(Debug, Clone)]
-struct ConnectorMeta {
-    row_index: usize,
-    stage_key: RawKey,
-    series_key: Option<RawKey>,
-    source_row: usize,
+impl MarkMeta {
+    fn new(span: &WaterfallSpan) -> Self {
+        Self {
+            row_slot: span.alpha.slot,
+            stage_key: span.stage_key.clone(),
+            series_key: span.series_key.clone(),
+            source_row: span.alpha.source_row,
+        }
+    }
+
+    fn tag(
+        &self,
+        role: crate::elements::ElementRole,
+    ) -> crate::Result<crate::elements::primary_emit::PrimaryMarkTag> {
+        let mut tag = crate::elements::primary_emit::PrimaryMarkTag::role(role)
+            .with_row(self.row_slot, Some(self.source_row))
+            .with_member(crate::elements::MemberKey::stage(self.stage_key.clone())?);
+        if let Some(key) = &self.series_key {
+            tag = tag.with_group(Some(crate::data::GroupKey::single(key.clone())));
+        }
+        Ok(tag)
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct WaterfallPayload {
     clip: PixelRect,
-    bars: Vec<([Point2D; 4], FillStyle)>,
-    bar_meta: Vec<BarMeta>,
-    source_rows: Vec<usize>,
-    connectors: Vec<([Point2D; 2], LineStyle)>,
-    connector_meta: Vec<ConnectorMeta>,
-    cues: Vec<([Point2D; 2], LineStyle)>,
+    bars: Vec<([Point2D; 4], FillStyle, MarkMeta)>,
+    connectors: Vec<([Point2D; 2], LineStyle, MarkMeta)>,
+    cues: Vec<([Point2D; 2], LineStyle, MarkMeta)>,
     references: Vec<(totals::Target, [Point2D; 2], LineStyle)>,
     text: Vec<(totals::Target, PlacedText)>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
 
 impl WaterfallPayload {
+    fn geometry(&self) -> crate::Result<crate::render::geometry::GeometrySnapshot> {
+        let mut geometry = crate::render::geometry::GeometrySnapshot::new();
+        let clip = crate::render::backend::validate_clip_region(self.clip)?.panel();
+        for (points, style, _) in &self.bars {
+            geometry.polygon(points, style, Some(clip))?;
+        }
+        for (points, style, _) in self.connectors.iter().chain(&self.cues) {
+            geometry.line(points, style, Some(clip))?;
+        }
+        for (_, points, style) in &self.references {
+            geometry.line(points, style, Some(clip))?;
+        }
+        Ok(geometry)
+    }
+
     pub(crate) fn observe_sources(
         &self,
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<(), Error> {
-        round.observe_count(self.source_rows.len())?;
-        for &row in &self.source_rows {
-            round.observe_count(row)?;
+        round.observe_count(self.bars.len())?;
+        for (_, _, meta) in &self.bars {
+            round.observe_count(meta.source_row)?;
         }
         Ok(())
     }
@@ -2002,35 +1905,18 @@ impl WaterfallPayload {
         _source: &PlotDescription,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
-        use crate::data::GroupKey;
         use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
         use crate::elements::{ElementRole, MemberKey};
         with_clip(backend, self.clip, |backend| {
-            for (index, ((points, style), meta)) in self.bars.iter().zip(&self.bar_meta).enumerate()
-            {
-                let mut bar_tag = PrimaryMarkTag::role(ElementRole::Bar)
-                    .with_row(index, Some(meta.source_row))
-                    .with_member(MemberKey::stage(meta.stage_key.clone())?);
-                if let Some(sk) = meta.series_key.as_ref() {
-                    bar_tag = bar_tag.with_group(Some(GroupKey::single(sk.clone())));
-                }
-                with_mark_tag(backend, &bar_tag, |b| b.draw_polygon(points, style))?;
+            for (points, style, meta) in &self.bars {
+                with_mark_tag(backend, &meta.tag(ElementRole::Bar)?, |b| {
+                    b.draw_polygon(points, style)
+                })?;
             }
-            for ((points, style), meta) in self.connectors.iter().zip(&self.connector_meta) {
-                let mut conn_tag = PrimaryMarkTag::role(ElementRole::Connector)
-                    .with_row(meta.row_index, Some(meta.source_row))
-                    .with_member(MemberKey::stage(meta.stage_key.clone())?);
-                if let Some(sk) = meta.series_key.as_ref() {
-                    conn_tag = conn_tag.with_group(Some(GroupKey::single(sk.clone())));
-                }
-                with_mark_tag(backend, &conn_tag, |b| b.draw_line(points, style))?;
-            }
-            for (index, (points, style)) in self.cues.iter().enumerate() {
-                with_mark_tag(
-                    backend,
-                    &PrimaryMarkTag::role(ElementRole::Connector).with_row(index, None),
-                    |b| b.draw_line(points, style),
-                )?;
+            for (points, style, meta) in self.connectors.iter().chain(&self.cues) {
+                with_mark_tag(backend, &meta.tag(ElementRole::Connector)?, |b| {
+                    b.draw_line(points, style)
+                })?;
             }
             for (target, points, style) in &self.references {
                 with_mark_tag(
@@ -2149,7 +2035,6 @@ fn total_shelf_size(
 fn plan_annotations(
     projection: &crate::layout::Projection,
     panel: PixelRect,
-    source_y: f64,
     candidates: &[totals::Label],
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
@@ -2200,7 +2085,7 @@ fn plan_annotations(
             )));
             continue;
         }
-        let (projected_x, _) = projection.project(value, source_y);
+        let projected_x = projection.try_project_axis(AxisSide::Bottom, value)?;
         let x_quanta = crate::layout::kernel::nearest_spatial_quanta(projected_x)?;
         let half = crate::render::backend::nearest_even_text_half(text_plan.width_quanta)
             .ok_or_else(|| Error::Render("Waterfall text half width overflow".into()))?;

@@ -349,15 +349,48 @@ pub(crate) fn append_dot(
     point: Point,
     stroke: &super::vector::CanonicalSvgStroke,
 ) {
-    use kurbo::Shape;
-    let ink = match stroke.cap {
-        LineCap::Butt => return,
-        LineCap::Round => kurbo::Circle::new(point, stroke.width / 2.).to_path(0.0001),
-        LineCap::Square => {
-            kurbo::Rect::from_center_size(point, (stroke.width, stroke.width)).to_path(0.0001)
-        }
+    out.extend_bez(&dot_outline(point, stroke.width, stroke.cap));
+}
+
+pub(crate) fn stationary_cap(contour: &[PathEl]) -> Option<Point> {
+    let [PathEl::MoveTo(start), rest @ ..] = contour else {
+        return None;
     };
-    out.extend_bez(&ink);
+    // Coincident endpoints alone do not imply a stationary curve.
+    let stationary = !rest.is_empty()
+        && rest.iter().all(|el| match el {
+            PathEl::MoveTo(_) => false,
+            PathEl::LineTo(p) => p == start,
+            PathEl::QuadTo(p, q) => p == start && q == start,
+            PathEl::CurveTo(p, q, r) => p == start && q == start && r == start,
+            PathEl::ClosePath => true,
+        });
+    stationary.then_some(*start)
+}
+
+pub(crate) fn dot_outline(point: Point, width: f64, cap: LineCap) -> BezPath {
+    use kurbo::Shape;
+    match cap {
+        LineCap::Butt => BezPath::new(),
+        LineCap::Round => kurbo::Circle::new(point, width / 2.).to_path(0.0001),
+        LineCap::Square => kurbo::Rect::from_center_size(point, (width, width)).to_path(0.0001),
+    }
+}
+
+pub(crate) fn dash_phase_is_on<T: Copy + Into<f64>>(dashes: &[T], dashoffset: f64) -> bool {
+    let period: f64 = dashes.iter().copied().map(Into::into).sum();
+    if period <= 0.0 {
+        return true;
+    }
+    let mut phase = dashoffset.rem_euclid(period);
+    for (i, &len) in dashes.iter().enumerate() {
+        let len = len.into();
+        if phase < len || (phase == 0.0 && len == 0.0 && i.is_multiple_of(2)) {
+            return i.is_multiple_of(2);
+        }
+        phase -= len;
+    }
+    true
 }
 
 /// A dashed curve can leave the clip entirely in a blank
@@ -409,6 +442,40 @@ fn dashed_runs(
     dash_ink(path, stroke.dashoffset, &cycle, measure)
 }
 
+/// Kurbo's dash iterator can emit a stray close after a lone move, and
+/// measures a quadratic at a single point as NaN. Use equivalent zero-length
+/// lines for both, preserving real closing joins and returning curves.
+pub(crate) fn dash_elements(path: &[PathEl]) -> impl Iterator<Item = PathEl> + '_ {
+    let mut start = Point::ZERO;
+    let mut current = Point::ZERO;
+    let mut previous = None;
+    path.iter().copied().filter_map(move |mut el| {
+        let prev = previous.replace(el);
+        match el {
+            PathEl::MoveTo(point) => {
+                start = point;
+                current = point;
+            }
+            PathEl::ClosePath => {
+                if matches!(prev, Some(PathEl::ClosePath)) {
+                    return None;
+                }
+                current = start;
+                if matches!(prev, Some(PathEl::MoveTo(_))) {
+                    el = PathEl::LineTo(start);
+                }
+            }
+            PathEl::QuadTo(ctrl, end) if current == ctrl && ctrl == end => {
+                el = PathEl::LineTo(end);
+            }
+            PathEl::LineTo(end) | PathEl::QuadTo(_, end) | PathEl::CurveTo(_, _, end) => {
+                current = end;
+            }
+        }
+        Some(el)
+    })
+}
+
 pub(crate) fn dash_ink(
     path: &BezPath,
     offset: f64,
@@ -419,9 +486,12 @@ pub(crate) fn dash_ink(
     // Compact patterns may encode arbitrarily many subpixel dashes.
     // One-pass sequences are already bounded by the supplied array.
     let mut length = 0.;
-    for seg in path.segments() {
+    for seg in kurbo::segments(dash_elements(path.elements())) {
         crate::operation::check()?;
         length += seg.arclen(1e-6);
+        if !length.is_finite() {
+            return Ok(InkExtent::Unknown);
+        }
     }
     if length > cycle.iter().sum::<f64>()
         && super::vector::dash_demand(length, cycle) > f64::from(super::vector::MAX_RASTER_DASHES)
@@ -430,7 +500,7 @@ pub(crate) fn dash_ink(
     }
     let mut ink = InkExtent::Empty;
     let mut run = BezPath::new();
-    for el in kurbo::dash(path.iter(), offset, cycle) {
+    for el in kurbo::dash(dash_elements(path.elements()), offset, cycle) {
         crate::operation::check()?;
         if matches!(el, PathEl::MoveTo(_)) && !run.is_empty() {
             ink = ink.union(measure(&run)?);
@@ -716,7 +786,7 @@ fn stroke_ink(
     } else {
         // Do not expand arbitrarily many subpixel dashes for an extent.
         // An unresolved extent falls back to the conservative stroke box.
-        let mut runs = kurbo::dash(path.iter(), stroke.dashoffset, &dashes);
+        let mut runs = kurbo::dash(dash_elements(path.elements()), stroke.dashoffset, &dashes);
         let extent = linear_path_stroke(runs.by_ref().take(1_000_000), &pen, frame)?;
         Ok(if runs.next().is_none() {
             extent

@@ -1,6 +1,26 @@
 use lichtung_plot::{output::Format, NumericValues, Plot};
 
 #[test]
+fn ellipse_subdivision_preserves_sub_ulp_displacements() -> lichtung_plot::Result<()> {
+    // The circle's radius is not a multiple of the spacing at its center.
+    let radius = 1.55;
+    for center in [1e14, 1e15] {
+        let frame =
+            Plot::covariance_ellipse_from_covariance([center; 2], [[1., 0.], [0., 1.]], radius)
+                .x_limits(center - 2., center + 2.)
+                .y_limits(center - 2., center + 2.)
+                .size(640, 480)
+                .render_for_picking()?;
+        let (x, y) = frame.project((center, center))?.unwrap();
+        let unit = frame.project((center + 1., center))?.unwrap().0 - x;
+        let edge = x + radius * unit;
+        assert!(!frame.hit_test((edge - 1., y))?.is_empty());
+        assert!(frame.hit_test((edge + 1., y))?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn reversed_axis_break_preserves_both_endpoint_ticks_and_grid_lines() -> lichtung_plot::Result<()> {
     use lichtung_plot::coordinates::{AxisInterval, TickGeneration, TickRequirement, TickSpace};
     let chart = Plot::scatter(

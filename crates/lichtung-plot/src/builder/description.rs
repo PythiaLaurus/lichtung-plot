@@ -1907,9 +1907,6 @@ pub(crate) struct SharedPayload {
     pub(crate) bar_baseline: Option<crate::plots::Baseline>,
     pub(crate) bar_labels: Option<crate::plots::BarLabels>,
     pub(super) bar_label_format: Option<Arc<NumericFormat>>,
-    pub(crate) bar_source_values: Option<crate::NumericValues>,
-    pub(crate) bar_source_span_start: Option<crate::NumericValues>,
-    pub(crate) bar_source_span_end: Option<crate::NumericValues>,
     pub(crate) stairs_orientation: crate::coordinates::Orientation,
     pub(crate) stairs_fill: bool,
     pub(crate) stairs_close_chord: bool,
@@ -2080,10 +2077,27 @@ impl Drop for SharedPayload {
 
 impl SharedPayload {
     /// Capture before measurement filtering. Relative slots need the full
-    /// declaration; position callbacks need the original observations.
+    /// declaration; bar labels and offset members need the source positions.
     pub(super) fn retain_slot_coordinates(&mut self) {
-        if self.position_input.is_none() && self.position.needs_original_coordinates() {
+        let bar = match self.input.as_ref() {
+            PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
+                self.bar_labels.is_some()
+                    || matches!(
+                        input.error_spec(),
+                        Some(crate::spec::BarErrorSpec::Offsets { .. })
+                    )
+            }
+            _ => false,
+        };
+        if self.position_input.is_none() && (bar || self.position.needs_original_coordinates()) {
             self.position_input = Some(Arc::clone(&self.input));
+        }
+    }
+
+    pub(crate) fn original_bar_input(&self) -> Option<&crate::plots::BarInput> {
+        match self.position_input.as_deref()? {
+            PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => Some(input),
+            _ => None,
         }
     }
 
@@ -2466,9 +2480,6 @@ impl PlotDescription {
                 bar_baseline: None,
                 bar_labels: None,
                 bar_label_format: None,
-                bar_source_values: None,
-                bar_source_span_start: None,
-                bar_source_span_end: None,
                 stairs_orientation: crate::coordinates::Orientation::Vertical,
                 stairs_fill: false,
                 stairs_close_chord: false,

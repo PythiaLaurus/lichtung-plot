@@ -178,6 +178,117 @@ fn transposed_right_strip_uses_the_shared_measurement_before_deriving_density() 
 }
 
 #[test]
+fn marginal_dots_share_the_joint_measurements_and_keep_sample_members() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::Orientation,
+        data::PanelData,
+        elements::ElementRole,
+        layout::{MarginalRegion, PanelPath},
+    };
+    let plot = Plot::marginal(
+        NumericValues::new("time", [1., f64::NAN, 2., 4., 8., 16.]),
+        NumericValues::new("length", [100., 999., 300., 120., 400., 800.]).unit("mm")?,
+    )
+    .source_rows(SourceRows::new([10, 11, 12, 13, 14, 15])?)
+    .y_target_unit("cm")?
+    .right(|p: &PanelData| Plot::dotplot(p.value()?).quantiles(4))?
+    .top(|p: &PanelData| {
+        Plot::dotplot(p.value()?)
+            .orientation(Orientation::Vertical)
+            .quantiles(4)
+    })?
+    .size(840, 660);
+    let joint = PanelPath::root().marginal(MarginalRegion::Joint);
+    let right = PanelPath::root().marginal(MarginalRegion::Right);
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let frame = plot.render_for_picking()?;
+    let dots = |path: &PanelPath| {
+        frame
+            .elements()
+            .iter()
+            .filter(|e| e.panel() == path && e.role() == ElementRole::Point)
+            .collect::<Vec<_>>()
+    };
+    let (xs, ys) = (dots(&top), dots(&right));
+    assert_eq!((xs.len(), ys.len()), (4, 4));
+    let values = [11., 21., 35., 60.];
+    for (i, x) in [1.5, 3., 6., 12.].into_iter().enumerate() {
+        let (px, py) = frame.project_in(&joint, (x, values[i]))?.unwrap();
+        let a = xs[i].ink_bounds().unwrap();
+        let b = ys[i].ink_bounds().unwrap();
+        // Allow subpixel rounding in the marker path.
+        assert!((a.left() + a.width() / 2. - px).abs() < 1e-6);
+        assert!((b.top() + b.height() / 2. - py).abs() < 1e-6);
+        let point = ys[i].data_position().unwrap();
+        close(point.get_y().get_numeric_value().unwrap(), values[i]);
+        assert!(point
+            .get_y()
+            .get_unit()
+            .unwrap()
+            .same_representation(&Unit::parse("cm")?));
+        assert!(point.get_x().get_unit().is_none());
+    }
+    let run = plot.render_with_results()?;
+    let entry = run.results().iter().find(|e| e.panel() == &right).unwrap();
+    let ScientificResult::QuantileDots(result) = entry.value() else {
+        panic!("expected quantile dots")
+    };
+    check(result.values(), &values, "cm");
+    let members = result.members(0)?.unwrap();
+    let rows = members.entries()[0].members().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(lichtung_plot::data::SourceMember::row_id)
+            .collect::<Vec<_>>(),
+        [Some(10), Some(12), Some(13), Some(14), Some(15)]
+    );
+    Ok(())
+}
+
+#[test]
+fn marginal_rugs_follow_the_paired_rows_on_both_edges() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisSide,
+        data::PanelData,
+        elements::ElementRole,
+        layout::{MarginalRegion, PanelPath},
+    };
+    let frame = Plot::marginal(
+        NumericValues::new("time", [2., f64::NAN, 5., 19.]),
+        NumericValues::new("length", [80., 500., 10., 30.]).unit("mm")?,
+    )
+    .source_rows(SourceRows::new([10, 11, 12, 13])?)
+    .y_target_unit("cm")?
+    .top(|p: &PanelData| Ok(Plot::rugplot(p.value()?).side(AxisSide::Left)))?
+    .right(|p: &PanelData| Ok(Plot::rugplot(p.value()?)))?
+    .size(840, 660)
+    .render_for_picking()?;
+    let joint = PanelPath::root().marginal(MarginalRegion::Joint);
+    for region in [MarginalRegion::Top, MarginalRegion::Right] {
+        let path = PanelPath::root().marginal(region);
+        let mut ticks = frame
+            .elements()
+            .iter()
+            .filter(|e| e.panel() == &path && e.role() == ElementRole::Rug);
+        for (id, x, y) in [(10, 2., 8.), (12, 5., 1.), (13, 19., 3.)] {
+            let tick = ticks.next().unwrap();
+            let b = tick.ink_bounds().unwrap();
+            let (px, py) = frame.project_in(&joint, (x, y))?.unwrap();
+            if region == MarginalRegion::Top {
+                assert!(b.height() > b.width());
+                close(b.left() + b.width() / 2., px);
+            } else {
+                assert!(b.width() > b.height());
+                close(b.top() + b.height() / 2., py);
+            }
+            assert_eq!(tick.source_rows().unwrap().as_slice(), [id]);
+        }
+        assert!(ticks.next().is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn a_density_limit_follows_changes_to_the_measurement_unit() -> Result<()> {
     use lichtung_plot::layout::LayoutNode;
     fn upper(nodes: &[LayoutNode]) -> Option<f64> {

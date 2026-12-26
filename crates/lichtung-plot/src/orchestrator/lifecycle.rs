@@ -252,7 +252,12 @@ fn replay_scene(
     let frozen_fonts = scene.native_frozen_fonts();
     scene = scene.with_drawn_registry(drawn.finish(frozen_fonts.clone()));
     if let Some(col) = collector.as_mut() {
-        col.set_scene(frozen.plan().replay_picks(width, height, frozen_fonts)?);
+        let axes = std::mem::take(&mut col.placed_axes);
+        col.set_scene(
+            frozen
+                .plan()
+                .replay_picks(width, height, frozen_fonts, axes)?,
+        );
     }
     crate::operation::phase(crate::errors::OperationPhase::Publish)?;
     Ok((scene, results, collector))

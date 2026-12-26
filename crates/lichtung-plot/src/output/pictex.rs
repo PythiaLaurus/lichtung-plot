@@ -11,8 +11,8 @@ use super::{
 use crate::{
     layout::InkExtent,
     operation,
-    render::ink::{dash_ink, stroke_outline},
-    style::{BlendMode, FillRule},
+    render::ink::{dash_ink, dash_phase_is_on, dot_outline, stationary_cap, stroke_outline},
+    style::{BlendMode, FillRule, LineCap},
     Color, Error, Output, Result,
 };
 use kurbo::{Affine, BezPath, Point, Rect, Shape};
@@ -188,9 +188,34 @@ impl Writer<'_> {
         paint: &Paint,
         pen: &PublicationStroke,
     ) -> Result<()> {
+        // Isolate explicitly stationary contours before stroke expansion.
+        // Depending on the Kurbo version, stroking can drop them or paint
+        // them a second time. Preserve the original path in the common case.
+        let mut travelling = None;
+        if pen.cap != LineCap::Butt {
+            let on = dash_phase_is_on(&pen.dashes, pen.dash_offset);
+            let mut offset = 0;
+            for contour in path.subpaths() {
+                operation::check()?;
+                let cap = stationary_cap(contour);
+                if contour.len() == 1 || cap.is_some() {
+                    travelling.get_or_insert_with(|| {
+                        BezPath::from_vec(path.elements()[..offset].to_vec())
+                    });
+                    if let Some(point) = cap.filter(|_| on) {
+                        let cap = dot_outline(point, pen.width, pen.cap);
+                        self.fill(state, &(state.map * cap), paint, FillRule::NonZero)?;
+                    }
+                } else if let Some(other) = &mut travelling {
+                    other.extend(contour.iter().copied());
+                }
+                offset += contour.len();
+            }
+        }
+        let path = travelling.as_ref().unwrap_or(path);
         let mut draw = |run: &BezPath| {
             let outline = stroke_outline(run.iter(), pen.width, pen.cap, pen.join, pen.miter_limit);
-            if outline.is_empty() && !run.is_empty() && pen.cap != crate::style::LineCap::Butt {
+            if outline.is_empty() && !run.is_empty() && pen.cap != LineCap::Butt {
                 return Err(unsupported("degenerate stroke cap"));
             }
             self.fill(state, &(state.map * outline), paint, FillRule::NonZero)?;

@@ -240,7 +240,32 @@ pub(crate) fn bar_matrix_inputs(
     series: AxisValues,
     values: crate::data::NdArray<f64, 2>,
     heights: bool,
-) -> (AxisValues, crate::CategoryValues, BarInput) {
+) -> (AxisValues, BarInput) {
+    let flat = crate::NumericValues::nullable(
+        if heights { "height" } else { "estimate" },
+        values.iter().map(Option::<&f64>::copied),
+    );
+    matrix_inputs(categories, series, values, flat, heights)
+}
+
+pub(crate) fn captured_bar_matrix(
+    categories: AxisValues,
+    series: AxisValues,
+    flat: NumericValues,
+    heights: bool,
+) -> crate::Result<(AxisValues, BarInput)> {
+    let values = crate::spec::BarMatrix::captured(&flat)?;
+    let flat = flat.with_value_name(if heights { "height" } else { "estimate" });
+    Ok(matrix_inputs(categories, series, values, flat, heights))
+}
+
+fn matrix_inputs(
+    categories: AxisValues,
+    series: AxisValues,
+    values: crate::data::NdArray<f64, 2>,
+    flat: NumericValues,
+    heights: bool,
+) -> (AxisValues, BarInput) {
     let category_count = categories.len();
     let series_count = series.len();
     let expanded_series_values = Positions::new(series.clone())
@@ -264,10 +289,6 @@ pub(crate) fn bar_matrix_inputs(
     let expanded_series = expanded_series_values
         .select(&series_indices)
         .unwrap_or_else(|_| expanded_series_values.clone());
-    let flat = crate::NumericValues::nullable(
-        if heights { "height" } else { "estimate" },
-        values.iter().map(Option::<&f64>::copied),
-    );
     let source = if heights {
         crate::spec::BarSource::Heights {
             values: AxisValues::Numeric(flat),
@@ -276,7 +297,7 @@ pub(crate) fn bar_matrix_inputs(
     } else {
         crate::spec::BarSource::Estimates {
             values: flat,
-            bounds: None,
+            error: None,
         }
     };
     let input = BarInput {
@@ -286,10 +307,11 @@ pub(crate) fn bar_matrix_inputs(
             series,
             values,
             heights,
-            expanded_series: expanded_series.clone(),
+            errors: None,
+            expanded_series,
         }),
     };
-    (expanded_categories, expanded_series, input)
+    (expanded_categories, input)
 }
 
 /// Native values accepted by continuous, categorical or temporal plot axes.

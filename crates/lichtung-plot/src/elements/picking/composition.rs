@@ -4,6 +4,47 @@ use crate::layout::fit::reserve_growth;
 use crate::{Error, Output, Result};
 
 impl PickCollector {
+    fn reserve_owners(&mut self, count: usize) -> Result<u32> {
+        let offset = u32::try_from(self.owners.len())
+            .map_err(|_| Error::Render("composition pick owner offset overflow".into()))?;
+        let extra = u32::try_from(count)
+            .map_err(|_| Error::Render("composition pick owner count overflow".into()))?;
+        offset
+            .checked_add(extra)
+            .ok_or_else(|| Error::Render("composition pick owner overflow".into()))?;
+        reserve_growth(&mut self.owners, count, "composition pick owners")?;
+        Ok(offset)
+    }
+
+    // Standalone axes have only guide and context-text owners at their root.
+    // Keep their original tick metadata, with the actual free-panel identity.
+    pub(crate) fn mount_axis(
+        &mut self,
+        token: usize,
+        panel: &crate::layout::PanelPath,
+        local: Self,
+    ) -> Result<()> {
+        let scene = local
+            .scene
+            .ok_or_else(|| Error::Render("missing axis pick scene".into()))?;
+        let offset = self.reserve_owners(local.owners.len())?;
+        self.placed_axes
+            .try_reserve(1)
+            .map_err(|e| Error::Render(format!("axis pick placements: {e}").into()))?;
+        if self.placed_axes.insert(token, (offset, scene)).is_some() {
+            return Err(Error::Render("duplicate axis pick placement".into()));
+        }
+        for mut owner in local.owners {
+            crate::operation::check()?;
+            match &mut owner {
+                PickOwner::Element(element) => element.panel.clone_from(panel),
+                PickOwner::Layout(layout) => layout.panel.clone_from(panel),
+            }
+            self.owners.push(owner);
+        }
+        Ok(())
+    }
+
     pub(crate) fn register_prose(&mut self) -> Result<u32> {
         let panel = crate::layout::PanelPath::root();
         self.register_authored_owner(
@@ -47,20 +88,9 @@ impl CompositionPicks {
 
     pub(crate) fn push(&mut self, local: PickCollector) -> Result<()> {
         let index = self.placements.len();
-        let offset = u32::try_from(self.base.owners.len())
-            .map_err(|_| Error::Render("composition pick owner offset overflow".into()))?;
-        let count = u32::try_from(local.owners.len())
-            .map_err(|_| Error::Render("composition pick owner count overflow".into()))?;
-        offset
-            .checked_add(count)
-            .ok_or_else(|| Error::Render("composition pick owner overflow".into()))?;
+        let offset = self.base.reserve_owners(local.owners.len())?;
         reserve_growth(&mut self.placements, 1, "composition pick placements")?;
         self.placements.push((offset, local.scene));
-        reserve_growth(
-            &mut self.base.owners,
-            local.owners.len(),
-            "composition pick owners",
-        )?;
         for mut owner in local.owners {
             crate::operation::check()?;
             match &mut owner {

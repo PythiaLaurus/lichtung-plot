@@ -17,7 +17,8 @@ use crate::{
             AxisIntentRef, AxisSpace, DisplayExtent, PreparedAxesOwner, PreparedFamily, SharedUnit,
         },
     },
-    plots::matrix::Link,
+    plots::matrix::{Link, TrackIntrinsics},
+    theme::composition::hard,
     Error, Result,
 };
 
@@ -183,26 +184,49 @@ impl Target {
         ))
     }
 
-    fn minimum(
+    fn intrinsics(
         child: &PlotRegistration<'_>,
         intrinsic: &crate::orchestrator::root::PlotIntrinsics,
         title: RootTitleBlockIntrinsics,
         request: &TextRequestContext<'_, '_>,
         operation: &crate::font::canonical::OperationContext,
-    ) -> Result<[f64; 2]> {
+    ) -> Result<TrackIntrinsics> {
         let (width, height) =
             sizing::combined_body_minimum(child, intrinsic, operation, request, None)?;
         let padding = request.root_padding_lengths()?;
-        let width = crate::theme::composition::hard(
+        let width = hard(
             &padding
                 .horizontal()
                 .add_pixels(width.max(title.widths().0))?,
         )?;
         let height = RootTitleBlockPlan::minimum_height(request, child.source.prose(), height)?
-            .max(crate::theme::composition::hard(
-                &padding.vertical().add_pixels(height)?,
-            )?);
-        Ok([width, height])
+            .max(hard(&padding.vertical().add_pixels(height)?)?);
+        // A shared measurement normally has no local ruler text. Count
+        // only its edge clearance unless the child actually owns that text.
+        let edge = request.panel_edge_lengths()?;
+        let text = &child.policy.axis_text;
+        let has_text = |side: usize| {
+            child.component_axis_declared(side) && (text.tick_labels[side] || text.titles[side])
+        };
+        let (left, right) = if has_text(1) {
+            sizing::horizontal_gutter_preference(child.source, Some(child), operation, request)?
+        } else {
+            (hard(&edge.left)?, hard(&edge.right)?)
+        };
+        let bottom = if has_text(0) {
+            sizing::bottom_gutter_preference(child, request)?
+        } else {
+            hard(&edge.bottom)?
+        };
+        Ok(TrackIntrinsics {
+            minimum: [width, height],
+            bands: [
+                hard(&padding.left.add_pixels(left.ceil())?)?,
+                hard(&padding.right.add_pixels(right.ceil())?)?,
+                hard(&padding.bottom.add_pixels(bottom.ceil())?)?,
+                hard(&padding.top.add_length(&edge.top))?,
+            ],
+        })
     }
 
     fn area(self, parent: &MeasuredPlotPlan) -> Result<PixelRect> {
@@ -353,7 +377,7 @@ pub(super) fn finish(
 }
 
 /// Aggregate once per registered Matrix, before tracks are probed by layout.
-pub(super) fn prepare_minima(
+pub(super) fn prepare_intrinsics(
     insets: &super::PreparedInsets,
     plots: &[PlotRegistration<'_>],
     intrinsics: &[(
@@ -371,8 +395,9 @@ pub(super) fn prepare_minima(
             continue;
         }
         let variables = parent.axes.matrix().expect("Matrix");
-        let mut minima =
-            crate::data::source::collect_source(variables.iter().map(|_| Ok([0.0_f64; 2])))?;
+        let mut tracks = crate::data::source::collect_source(
+            variables.iter().map(|_| Ok(TrackIntrinsics::default())),
+        )?;
         for &index in insets.roots_for(&parent.scope.id) {
             let level = &insets.levels[index];
             let super::ChildArea::Matrix(target) = level.area else {
@@ -381,7 +406,7 @@ pub(super) fn prepare_minima(
             let slot = level.single_id().slot;
             let child = &plots[slot];
             let request = TextRequestContext::new(&child.appearance, text);
-            let sizes = Target::minimum(
+            let sizes = Target::intrinsics(
                 child,
                 &intrinsics[slot].1,
                 level.root_text,
@@ -389,12 +414,16 @@ pub(super) fn prepare_minima(
                 operation,
             )?;
             for (side, &variable) in target.slots.iter().enumerate() {
-                minima[variable][side] = minima[variable][side].max(sizes[side]);
+                let track = &mut tracks[variable];
+                track.minimum[side] = track.minimum[side].max(sizes.minimum[side]);
+                for index in [side * 2, side * 2 + 1] {
+                    track.bands[index] = track.bands[index].max(sizes.bands[index]);
+                }
             }
         }
         marks
-            .track_minima
-            .set(minima)
+            .track_intrinsics
+            .set(tracks)
             .map_err(|_| Error::Render("duplicate Matrix intrinsics".into()))?;
     }
     Ok(())

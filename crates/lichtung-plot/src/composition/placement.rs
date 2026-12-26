@@ -1967,6 +1967,10 @@ impl Placement {
         Ok(())
     }
 
+    pub(crate) fn is_standalone_axis(&self) -> bool {
+        self.source.is_standalone_axis()
+    }
+
     pub(crate) fn legend_route(&self) -> Option<&crate::guides::Legend> {
         match &self.source.0 {
             Source::Guide(super::guide::Source::Legend(legend))

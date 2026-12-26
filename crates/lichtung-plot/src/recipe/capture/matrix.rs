@@ -114,9 +114,7 @@ impl Capture {
         super::observed_columns(reference, Some(source), columns.iter())
     }
 
-    /// Capture bar-matrix values as an ordered collection. Independent
-    /// matrices use the whole supplied table so list rows and unnamed arrays
-    /// remain valid; the series axis owns their original keys separately.
+    /// Capture ordered variables independently of their keyed axes.
     pub(crate) fn matrix_values_reference(
         &mut self,
         grid: &VariableValues,

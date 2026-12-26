@@ -118,6 +118,15 @@ pub(crate) struct TickConstraint {
 }
 
 impl TickConstraint {
+    /// A centered tick can have asymmetric logical bounds after ink centering.
+    /// Round each half outward so either edge fits after snapping the center.
+    pub(crate) fn centered_height(plan: &ResolvedTextPlan) -> Result<f64, Error> {
+        let local = LabelCell::local(plan, AxisSide::Left)?;
+        let bounds = crate::layout::text::placement::footprint(local, plan)?;
+        let half = crate::layout::kernel::required_length(bounds.y1.max(-bounds.y0))?;
+        Ok(2. * (half + LABEL_CLEARANCE))
+    }
+
     pub(crate) fn fits(self, plan: &ResolvedTextPlan) -> Result<bool, Error> {
         let cell = LabelCell {
             center: 0.,

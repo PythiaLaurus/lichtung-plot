@@ -566,6 +566,37 @@ macro_rules! bar_modes {
 bar_modes!(Bar, bar);
 bar_modes!(HorizontalBar, horizontal_bar);
 
+fn bar_array(
+    columns: &[Column],
+    source: DataSourceInfo,
+    units: crate::unit_input::ColumnUnits,
+    role: &'static str,
+) -> BindingResult<NumericValues> {
+    let rows = columns.first().map_or(0, Column::len);
+    let values = columns
+        .iter()
+        .map(|column| {
+            length(role, column.name().as_str(), rows, column.len())?;
+            crate::numeric::values(column)
+        })
+        .collect::<BindingResult<Vec<_>>>()?;
+    let mut flat = Vec::with_capacity(rows.saturating_mul(columns.len()));
+    for row in 0..rows {
+        for (column, values) in columns.iter().zip(&values) {
+            flat.push(values[row].filter(|v| v.is_finite()).ok_or_else(|| {
+                binding(
+                    role,
+                    format!(
+                        "column {:?} requires a finite value at row {row}",
+                        column.name()
+                    ),
+                )
+            })?);
+        }
+    }
+    crate::unit_input::wide(NumericValues::new(role, flat).with_source(source)?, units)
+}
+
 impl<'source> PlotAdapter<'source, kind::Bar> {
     fn matrix_input(
         source: Option<&'source DataFrame>,
@@ -580,40 +611,11 @@ impl<'source> PlotAdapter<'source, kind::Bar> {
         category
             .validate_unique_keys("categories (category)")
             .map_err(|error| binding("categories", error.to_string()))?;
-        let columns = series.bind_columns(source)?;
-        length(
-            "category",
-            category.name(),
-            columns.first().map_or(0, Column::len),
-            category.len(),
-        )?;
-        let rows = category.len();
-        let width = columns.len();
-        let mut flat = Vec::with_capacity(rows.saturating_mul(width));
-        for row in 0..rows {
-            for column in &columns {
-                let values = crate::numeric::values(column)?;
-                let value = values.get(row).copied().flatten().ok_or_else(|| {
-                    binding(
-                        "heights_matrix",
-                        format!(
-                            "column {:?} has a missing value at row {row}",
-                            column.name()
-                        ),
-                    )
-                })?;
-                if !value.is_finite() {
-                    return Err(binding(
-                        "heights_matrix",
-                        format!(
-                            "column {:?} has a non-finite value at row {row}",
-                            column.name()
-                        ),
-                    ));
-                }
-                flat.push(value);
-            }
-        }
+        let role = if heights { "heights" } else { "estimates" };
+        let (columns, source_info, units) = capture.columns(series)?;
+        let matrix = bar_array(&columns, source_info, units, role)?;
+        let (rows, width) = (columns[0].len(), columns.len());
+        length("category", category.name(), rows, category.len())?;
         let series_keys = CategoryValues::new(
             "series_keys",
             columns
@@ -623,18 +625,46 @@ impl<'source> PlotAdapter<'source, kind::Bar> {
         AxisValues::Category(series_keys.clone())
             .validate_unique_keys("series_keys (series)")
             .map_err(|error| binding("series_keys", error.to_string()))?;
-        let matrix = lichtung_plot::data::NdArray::new([rows, width], flat)?;
-        let plot = if heights {
-            Plot::bar_heights_matrix(category, series_keys, matrix)
-        } else {
-            Plot::bar_estimates_matrix(category, series_keys, matrix)
-        };
+        let plot = Plot::captured_bar_matrix(category, series_keys, matrix, heights)?;
         Ok(Self::bound(
             plot,
             source,
             Some(rows.saturating_mul(width)),
             capture.reference(),
         ))
+    }
+
+    fn error_matrix(
+        &self,
+        input: impl ColumnsInput,
+        role: &'static str,
+    ) -> BindingResult<NumericValues> {
+        let (columns, source, units) = self.capture().columns(input)?;
+        bar_array(&columns, source, units, role)
+    }
+
+    /// Bind lower and upper columns in the original series order.
+    pub fn matrix_bounds(
+        mut self,
+        lower: impl ColumnsInput,
+        upper: impl ColumnsInput,
+    ) -> BindingResult<Self> {
+        let lower = self.error_matrix(lower, "lower")?;
+        let upper = self.error_matrix(upper, "upper")?;
+        self.plot = self.plot.captured_matrix_errors([lower, upper], false)?;
+        Ok(self)
+    }
+
+    /// Bind minus and plus distances from each end in the original series order.
+    pub fn matrix_offsets(
+        mut self,
+        minus: impl ColumnsInput,
+        plus: impl ColumnsInput,
+    ) -> BindingResult<Self> {
+        let minus = self.error_matrix(minus, "minus")?;
+        let plus = self.error_matrix(plus, "plus")?;
+        self.plot = self.plot.captured_matrix_errors([minus, plus], true)?;
+        Ok(self)
     }
 
     /// Bind direct matrix heights from ordered columns.

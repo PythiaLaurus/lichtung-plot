@@ -1,7 +1,8 @@
 use super::{panel_tick_hit, rulers};
 use lichtung_plot::{
     coordinates::{
-        Axis, AxisOptions, AxisRef, AxisSide, AxisTick, AxisValue, MajorTicks, SecondaryAxis,
+        Axis, AxisInterval, AxisOptions, AxisRef, AxisScale, AxisSide, AxisTick, AxisValue,
+        MajorTicks, SecondaryAxis,
     },
     data::SourceRows,
     elements::{ElementRole, MemberKey, ViewTarget},
@@ -53,10 +54,12 @@ fn the_second_identical_stage_keeps_its_own_tick_and_observation() -> Result<()>
 #[test]
 fn packing_in_value_order_keeps_the_correct_source_id() -> Result<()> {
     let frame = Plot::beeswarm(
-        CategoryValues::new("family", ["A", "A"])?,
-        NumericValues::new("v", [3., 1.]),
+        CategoryValues::new("family", ["A"; 4])?,
+        NumericValues::new("v", [100., 5., 1., 10.]),
     )
-    .source_rows(SourceRows::new([98, 3])?)
+    .source_rows(SourceRows::new([98, 2, 3, 41])?)
+    .x_limits(0.8, 126.)
+    .x_scale(AxisScale::Log10)
     .x_reversed(true)
     .render_for_picking()?;
     let left = |id| {
@@ -73,6 +76,39 @@ fn packing_in_value_order_keeps_the_correct_source_id() -> Result<()> {
             .left()
     };
     assert!(left(98) < left(3));
+    assert!((left(41) - f64::midpoint(left(98), left(3))).abs() <= 1. / 1024.);
+    Ok(())
+}
+
+#[test]
+fn hidden_observations_do_not_expand_the_swarm_or_shift_source_slots() -> Result<()> {
+    let plot = |values: Vec<f64>, rows: Vec<usize>| -> Result<_> {
+        Plot::beeswarm(
+            CategoryValues::new("family", vec!["A"; values.len()])?,
+            NumericValues::new("v", values),
+        )
+        .source_rows(SourceRows::new(rows)?)
+        .x_limits(0.8, 126.)
+        .x_scale(AxisScale::Log10)
+        .x_breaks([AxisInterval::open(4., 6.)?])?
+        .width(400)
+        .render_for_picking()
+    };
+    let reference = plot(vec![4., 6.], vec![105, 104])?;
+    let mut observations = vec![5.; 100];
+    observations.extend([4., 6.]);
+    let frame = plot(observations, (0..100).chain([105, 104]).collect())?;
+    assert_eq!(
+        frame.output().height().to_bits(),
+        reference.output().height().to_bits()
+    );
+    let rows = frame
+        .elements()
+        .iter()
+        .filter(|e| e.role() == ElementRole::Point)
+        .flat_map(|e| e.source_rows().unwrap().as_slice().iter().copied())
+        .collect::<Vec<_>>();
+    assert_eq!(rows, [104, 105]);
     Ok(())
 }
 

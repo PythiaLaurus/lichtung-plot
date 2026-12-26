@@ -294,8 +294,11 @@ external pair nor an outer tick edge; its axes remain variable-specific.
 Within Matrix the outer variable ruler and all its mounted measurement
 axes share this check across both directions. The other axis of a
 univariate drawing measures its own statistic.
-Explicit Canvas groups, facet axis overrides, guides and span sizing that
-require a unique Matrix axis fail at the addressed child.
+Indicators and waffle plots have no scientific axes. They keep their tracks
+in fixed and free facet layouts and contribute neither shared domains nor
+outer tick edges. An explicit Canvas range group, facet axis override, guide
+or span sizing that requires an axis fails at a child without that axis.
+Address a specific Matrix region for edits that need its variable axes.
 
 An explicit `Faceted::axis_in` or `theme_in` path can continue from an
 occupied facet to a mounted Matrix drawing or Marginal strip. Use the
@@ -422,6 +425,12 @@ shared alignment, owned ink, automatic domain and content height can make a miss
 provisional. Unbreakable oversized text, insufficient exact hard total or collision
 without a named remedy is terminal. Arithmetic, allocation, I/O, font and invariant
 failures are fatal, never fit alternatives.
+
+An automatic nonlinear measurement window expands the actual mark extent
+in scale coordinates. Include authored baselines and interval endpoints.
+Linear padding and an artificial zero anchor do not belong to the data.
+The same rule applies to a standalone plot, a shared domain and a facet.
+An explicit window takes precedence over automatic margins.
 
 Automatic mark clearance is computed in the scale coordinates used by
 the projection, including on reversed axes. Domain feedback carries raw
@@ -3093,6 +3102,12 @@ axis remains independent. Allocate the child's measured title, axes, guides
 and decoration bands around its plot area. Match both endpoints of Joint's
 measurement span. Scientific results, clipping, layout reports, projection
 and picking use the actual occurrence, including Canvas prefixes.
+
+When a scientific overlay trains a nonlinear primary or independent secondary
+axis, combine the retained measurements in the destination domain. Exclude
+the donor's linear display margins. Validate genuine endpoints and baselines
+against the scale, including on a shared axis. An excluded layer contributes
+no bounds.
 
 Beeswarm visits categories semantically and points by original source order. Use
 radius containing full stroked glyph. Try zero, then same-category prior-point
@@ -5937,6 +5952,11 @@ anchor from `Hit::panel()` and `guides::GuideHit::AxisTick(AxisTickHit)` from
 `Hit::guide()` through that same frozen paint batch, without indexing during
 ordinary publication or width/height sizing, without calling formatters for
 hidden labels, and without re-running locators.
+For an axis or tick band mounted by a Canvas placement, the anchor is
+the occurrence's free panel path, including any enclosing panels. Apply the
+final fit, clip and paint order to its hits. Only an enclosing composition
+placement supplies a `placement_index`; a Canvas placement alone leaves it
+unset.
 `AxisTickHit` exposes `axis()`, `is_minor()`, `source_index()` (preserving
 source order across reversal, original callback indices for
 `TickGeneration::function`, original declared slots for

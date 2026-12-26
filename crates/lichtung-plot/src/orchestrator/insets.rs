@@ -922,7 +922,7 @@ pub(crate) fn prepare_root_text_intrinsics(
             )?;
         }
     }
-    matrix::prepare_minima(insets, plots, plot_intrinsics, text, operation)
+    matrix::prepare_intrinsics(insets, plots, plot_intrinsics, text, operation)
 }
 
 pub(crate) fn prepare_plot_intrinsics_for_insets(

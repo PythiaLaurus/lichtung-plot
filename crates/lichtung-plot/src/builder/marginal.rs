@@ -45,8 +45,9 @@ impl<K: MarginalFamily> Plot<K> {
 
     /// Replace the right density with a scientific drawing of the paired y values.
     ///
-    /// The factory receives y as `Value`. Q-Q places the observations on its
-    /// logical y axis; other drawings use (value, statistic) order.
+    /// The factory receives y as `Value`. Q-Q, vertical dotplots and rugs
+    /// on the left or right edge already place observations on logical y.
+    /// Other strip drawings use (value, statistic) order.
     /// The mounted child has physical (statistic, value) axes, including for
     /// panel-local axis edits, overlays, projection and picking.
     pub fn right(self, draw: impl IntoPanelDraw) -> Result<Plot<MappedMarginal>> {

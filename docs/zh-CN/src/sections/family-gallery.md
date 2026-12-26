@@ -3,7 +3,7 @@
 
 [English](../en/index.html#family-walkthroughs)
 
-下面六篇讲解用合成或调用者给定的数值介绍其余图族。每节先说明要回答的问题，再解释
+下面六篇讲解用合成或调用者给定的数值探讨具体的科学问题。每节先说明要回答的问题，再解释
 各面板怎样阅读、该替换哪些输入，并附上每张图的完整可运行程序。
 
 <a id="distribution-diagnostics"></a>
@@ -35,8 +35,9 @@ Q-Q 面板替换 Warm hold 样本。
 一维经验累计分布使用 `Plot::ecdf(samples)`，可带有限非负权重，并选择
 `EcdfTail::{AtOrBelow, Above, AtOrAbove}`、`EcdfStat::{Proportion, Count, Percent}`
 和明确的 `DistributionNormalization` 总体。相同值合并为一次跳跃并保留全部来源成员；
-共享分母的互补值始终按本组总量 `W` 用 `(W - C) / D` 计算。对应选项和结果字段见
-[Python 一节](#python)。
+严格上尾 `X > x` 的比例为 `(W - C(x)) / D`，其中 `W` 为本组总质量，
+`C(x)` 为本组小于或等于 `x` 的质量，`D` 为所选分母。其他尾部选项与结果字段见
+[Python 的 ECDF 用法](#py-ecdf)。
 
 运行 `cargo run --locked --offline -p lichtung-plot --example 18_distribution_diagnostics`。
 [完整源码](examples/lichtung-plot/18_distribution_diagnostics.rs) ·

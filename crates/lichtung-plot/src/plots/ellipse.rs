@@ -8,7 +8,7 @@ use crate::{
     builder::PlotDescription,
     data::{source::push_source, DataRole, GroupKey, PlotData},
     input::PlotInput,
-    units::Unit,
+    units::{Converter, Unit},
     Error, Result,
 };
 
@@ -139,7 +139,7 @@ fn invalid(msg: &str) -> Error {
 }
 
 use crate::numeric::binary::{signed_ratio, units as dyadic};
-use num_bigint::BigInt;
+use num_bigint::{BigInt, BigUint};
 
 type Matrix = [[f64; 2]; 2];
 type Axes = ([f64; 2], [f64; 2]);
@@ -227,11 +227,62 @@ struct Sample {
     rows: Vec<usize>,
 }
 
+// An affine map acts on the finished moments. Keep the numerators until
+// then: the displayed covariance can be representable even if the squared
+// source coordinate would overflow or underflow binary64.
+#[derive(Clone, Copy, Default)]
+struct DisplayMaps<'a>([Option<&'a Converter>; 2]);
+
+impl DisplayMaps<'_> {
+    fn center(self, [x, y]: [BigInt; 2], denominator: &BigUint) -> Result<[f64; 2]> {
+        let position = |axis: usize, value| match self.0[axis] {
+            Some(map) => map.model_value(value, denominator, false),
+            None => signed_ratio(value, denominator.clone()),
+        };
+        Ok([position(0, x)?, position(1, y)?])
+    }
+
+    fn covariance(self, [xx, xy, yy]: [BigInt; 3], denominator: BigUint) -> Result<Matrix> {
+        let [x, y] = self.0;
+        let xx = Converter::covariance(x, x, xx, denominator.clone())?;
+        let xy = Converter::covariance(x, y, xy, denominator.clone())?;
+        let yy = Converter::covariance(y, y, yy, denominator)?;
+        Ok([[xx, xy], [xy, yy]])
+    }
+
+    fn point(self, mut pair: [f64; 2]) -> Result<[f64; 2]> {
+        for (value, map) in pair.iter_mut().zip(self.0) {
+            if let Some(map) = map {
+                *value = map.convert(*value)?;
+            }
+        }
+        Ok(pair)
+    }
+}
+
+struct Moments {
+    first: [BigInt; 2],
+    mass: BigUint,
+    second: [BigInt; 3],
+    denominator: BigUint,
+    relative_det: f64,
+}
+
+impl Moments {
+    fn display(self, maps: DisplayMaps<'_>) -> Result<Shape> {
+        Ok(Shape {
+            center: maps.center(self.first, &self.mass)?,
+            matrix: maps.covariance(self.second, self.denominator)?,
+            relative_det: self.relative_det,
+        })
+    }
+}
+
 impl Sample {
     // Coordinates and weights are exact multiples of 2^-1074. Form
     // W sum(w xy) - sum(w x) sum(w y) in that integer basis. The
     // reliability denominator W²-sum(w²) also works for equal weights.
-    fn moments(&self, group: Option<&GroupKey>) -> Result<Shape> {
+    fn moments(&self, group: Option<&GroupKey>) -> Result<Moments> {
         let [mut mass, mut squares, mut first_x, mut first_y, mut second_x, mut cross, mut second_y] =
             [const { BigInt::ZERO }; 7];
         for (i, &[x, y]) in self.pairs.iter().enumerate() {
@@ -265,16 +316,16 @@ impl Sample {
         let xy = &mass * cross - &first_x * &first_y;
         let yy = &mass * second_y - &first_y * &first_y;
         let relative_det = relative_determinant(&xx, &xy, &yy)?;
-        let mean = |value| signed_ratio(value, mass.magnitude() << 1074_usize);
-        let variance = |value| signed_ratio(value, denominator.magnitude() << 2148_usize);
-        let xy = variance(xy)?;
-        Ok(Shape {
-            center: [mean(first_x)?, mean(first_y)?],
-            matrix: [[variance(xx)?, xy], [xy, variance(yy)?]],
+        Ok(Moments {
+            first: [first_x, first_y],
+            mass: mass.magnitude() << 1074_usize,
+            second: [xx, xy, yy],
+            denominator: denominator.magnitude() << 2148_usize,
             relative_det,
         })
     }
 }
+
 impl PreparedEllipse {
     fn append(
         &mut self,
@@ -437,6 +488,11 @@ pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result
     };
     let axes = [chart.x_axis_spec(), chart.y_axis_spec()];
     let mut units = axes.map(|a| a.effective_unit().cloned());
+    let maps = [chart.estimate_converter(0)?, chart.estimate_converter(1)?];
+    if maps.iter().flatten().any(|map| !map.is_affine()) {
+        return Err(invalid("ellipse coordinates require affine units"));
+    }
+    let maps = DisplayMaps(maps.each_ref().map(Option::as_ref));
     let group = chart.legend_group_values();
     match chart.input_ref() {
         PlotInput::SuppliedEllipse {
@@ -451,24 +507,13 @@ pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result
                 ));
             }
             let mut supplied = Shape::supplied(*center, *covariance)?;
-            let center = &mut supplied.center;
-            let shape = &mut supplied.matrix;
-            for i in 0..2 {
-                if let Some((src, dst)) = axes[i]
-                    .units
-                    .as_deref()
-                    .and_then(|a| a.source.as_ref())
-                    .zip(units[i].as_ref())
-                {
-                    let map = src.converter_in(dst, chart.axis_equivalency(i))?;
-                    if !map.is_affine() {
-                        return Err(invalid("supplied covariance requires affine units"));
-                    }
-                    center[i] = map.convert(center[i])?;
-                    shape[i][i] = map.signed_difference(map.signed_difference(shape[i][i])?)?;
-                    shape[0][1] = map.signed_difference(shape[0][1])?;
-                    shape[1][0] = shape[0][1];
-                }
+            if maps.0.iter().any(Option::is_some) {
+                supplied.center = maps.point(*center)?;
+                let [[xx, xy], [_, yy]] = *covariance;
+                supplied.matrix = maps.covariance(
+                    [dyadic(xx)?, dyadic(xy)?, dyadic(yy)?],
+                    BigUint::from(1u8) << 1074_usize,
+                )?;
             }
             out.append(
                 None,
@@ -489,9 +534,17 @@ pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result
                 }
             }
             let groups = paired_samples(data, x, y, weights.as_ref(), group)?;
-            for (key, sample) in groups {
+            for (key, mut sample) in groups {
                 let source = axes.map(|axis| axis.units.as_deref().and_then(|u| u.source.as_ref()));
-                let contour = model::fit(&sample, key.as_ref(), mode, source, &units)?;
+                let contour = model::fit(&sample, key.as_ref(), mode, source, &units, maps)?;
+                if maps.0.iter().any(Option::is_some) {
+                    for (i, pair) in sample.pairs.iter_mut().enumerate() {
+                        if i.is_multiple_of(256) {
+                            crate::operation::checkpoint()?;
+                        }
+                        *pair = maps.point(*pair)?;
+                    }
+                }
                 out.append(key, sample, contour, units.clone())?;
             }
         }
@@ -663,9 +716,9 @@ impl EllipseGeometry {
     ) -> Result<Vec<(Vec<Point2D>, Ink)>> {
         use crate::plots::connection::{clipped_edges, parametric_path};
         let [a, b] = self.semi_axes;
-        let [x, y] = self.center;
         let mut out = Vec::new();
         if a == 0. {
+            let [x, y] = self.center;
             if let Some(point) = parametric_path(projection, |_| Ok((x, y)), 1)?[0].visible {
                 push_source(
                     &mut out,
@@ -677,6 +730,13 @@ impl EllipseGeometry {
             }
             return Ok(out);
         }
+        // Keep both adaptive samples and polygon vertices in the same frame.
+        // Break clipping and nonlinear maps still require absolute coordinates.
+        let local = projection.linear_offsets(self.center);
+        let (projection, [x, y]) = match &local {
+            Some(offsets) => (offsets, [0., 0.]),
+            None => (projection, self.center),
+        };
         let [c, s] = self.direction;
         let line = b == 0.;
         let path = parametric_path(

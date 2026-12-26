@@ -512,6 +512,7 @@ fn guide_material_channel(
         ),
         AestheticProperty::StrokePaint => match element.kind {
             ElementKind::Line { .. }
+            | ElementKind::Segment { .. }
             | ElementKind::Ribbon { .. }
             | ElementKind::Crossbar { .. } => (
                 PaintGuideMaterial::Line,

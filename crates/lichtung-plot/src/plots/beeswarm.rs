@@ -9,7 +9,7 @@
 
 use crate::alpha::{marks::ObservationAlpha, AlphaTarget, AlphaUnitKind};
 use crate::builder::PlotDescription;
-use crate::layout::{PhysicalTextAlignment, PixelRect};
+use crate::layout::{AxisSide, PhysicalTextAlignment, PixelRect};
 use crate::render::backend::{with_clip, Backend, LineStyle, Point2D, PointStyle};
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
 use crate::Error;
@@ -391,17 +391,12 @@ pub(crate) fn prepare(
 }
 
 impl PreparedBeeswarm {
-    fn observation_style(
-        &self,
-        base: &PointStyle,
-        index: usize,
-        alpha: ObservationAlpha,
-    ) -> PointStyle {
+    fn observation_style(&self, base: &PointStyle, index: usize) -> PointStyle {
         let mut style = base.clone();
         if let Some(mapped) = &self.mapped {
             style.color = mapped.colors[index];
         }
-        alpha.point(style)
+        self.rows[index].3.point(style)
     }
 
     pub(crate) fn alpha_guide(
@@ -500,6 +495,48 @@ impl PreparedBeeswarm {
     }
 }
 
+fn zero_reference(
+    chart: &PlotDescription,
+    projection: &crate::layout::Projection,
+    theme: &crate::theme::ResolvedTheme,
+) -> crate::Result<Vec<([Point2D; 2], LineStyle)>> {
+    let (lo, hi) = projection.x_range();
+    if !chart.zero_line_visible()
+        || lo > 0.0
+        || hi < 0.0
+        || projection
+            .x_breaks()
+            .iter()
+            .any(|gap| gap.contains_open(0.0))
+    {
+        return Ok(Vec::new());
+    }
+    let x = projection.try_project_axis(AxisSide::Bottom, 0.0)?;
+    let style = theme
+        .marks
+        .get_strokes()
+        .get_references()
+        .get_beeswarm_reference()
+        .backend_style();
+    let mut lines = Vec::new();
+    let (low, high) = projection.y_range();
+    for piece in crate::coordinates::scale::split_segment_by_breaks(
+        (0., low),
+        (0., high),
+        &[],
+        projection.y_breaks(),
+    )? {
+        let [(_, a), (_, b)] = piece.points;
+        let y0 = projection.try_project_physical_axis(AxisSide::Left, a)?;
+        let y1 = projection.try_project_physical_axis(AxisSide::Left, b)?;
+        crate::data::source::push_source(
+            &mut lines,
+            ([Point2D::new(x, y0), Point2D::new(x, y1)], style.clone()),
+        )?;
+    }
+    Ok(lines)
+}
+
 pub(crate) fn natural_body_height(
     chart: &PlotDescription,
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
@@ -526,14 +563,26 @@ pub(crate) fn natural_body_height(
             .window
             .map_or(axes.ranges()[0], crate::layout::RawWindow::pair)
     });
-    let projection = crate::layout::Projection::new(range, (0.0, 1.0), (0.0, width, 0.0, 1.0));
+    let owner = registered.expect("prepared Beeswarm occurrence");
+    let panel = PixelRect::new(0.0, width, 0.0, 1.0);
+    let projection = if axes.sources()[1].positions.is_some() {
+        crate::layout::interior::coordinate::projection_for_panel(
+            owner,
+            panel,
+            [range, axes.ranges()[1]],
+            [None; 2],
+        )?
+    } else {
+        crate::layout::interior::tracks::projection(owner, range, (0., 1.), panel)?
+    };
+    let placed = axes.mark_projection(&projection);
     let radius = packing_radius(chart, theme)?;
     let packed = packing::pack(
         marks
             .rows
             .iter()
             .map(|&(category, value, _, alpha)| (category, value, alpha.source_row)),
-        &projection,
+        placed.as_ref().unwrap_or(&projection),
         radius,
     )?;
     let hard = intrinsic_body_minimum(chart, registered, intrinsic, operation, theme)?;
@@ -620,22 +669,25 @@ pub(crate) fn measure(
     };
     let source = context.registered.source;
     let pair = [axes.axis(source, 0), axes.axis(source, 1)];
+    let placed = axes.mark_projection(&projection);
     let radius = packing_radius(chart, theme)?;
     let packed = packing::pack(
         prepared
             .rows
             .iter()
             .map(|&(category, value, _, alpha)| (category, value, alpha.source_row)),
-        &projection,
+        placed.as_ref().unwrap_or(&projection),
         radius,
     )?;
     let width = context.assignment.local.axis_label_width.max(1.0 / 1024.0);
-    let bands = if let Some(placed) = axes.mark_projection(&projection) {
-        let centers = crate::data::source::collect_source(
-            (0..levels.len())
-                .map(|i| placed.try_project_axis(crate::layout::AxisSide::Left, i as f64 + 0.5)),
+    let bands = if let Some(placed) = placed {
+        let bands = projected_bands(&packed, levels, &placed)?;
+        let mut sorted = crate::data::source::collect_source(
+            packed
+                .points
+                .chunk_by(|a, b| a.category == b.category)
+                .map(|group| Ok(bands[group[0].category].0)),
         )?;
-        let mut sorted = centers.clone();
         crate::data::source::sort_source_by(&mut sorted, f64::total_cmp)?;
         if sorted
             .windows(2)
@@ -649,7 +701,7 @@ pub(crate) fn measure(
                 )
                 .into());
         }
-        crate::data::source::collect_source(centers.into_iter().map(|center| Ok((center, center))))?
+        bands
     } else {
         let labels = &axes
             .groups(1)
@@ -729,72 +781,22 @@ pub(crate) fn measure(
         (!native).then_some((&bands, width)),
     )?;
     let layout = &result.layout;
-    let x_range = layout.projection.x_range();
-    let zero = if chart.zero_line_visible() && x_range.0 <= 0.0 && x_range.1 >= 0.0 {
-        let (lo, hi) = layout.projection.y_range();
-        let (x, y0) = layout.projection.project(0.0, lo);
-        let (_, y1) = layout.projection.project(0.0, hi);
-        Some((
-            [Point2D::new(x, y0), Point2D::new(x, y1)],
-            theme
-                .marks
-                .get_strokes()
-                .get_references()
-                .get_beeswarm_reference()
-                .backend_style(),
-        ))
-    } else {
-        None
-    };
-    let default_rgb = if prepared.mapped.is_none() && chart.beeswarm_fixed_color().is_none() {
-        crate::theme::AccentColors::resolve(theme.marks.get_accents(), 1)?.color(0)?
-    } else {
-        (0, 0, 0)
-    };
-    let mut base_style = point_style(chart, theme, default_rgb);
     let bare_surface = chart
         .is_first_paint_layer(crate::elements::LayerSlot::Primary)
         .then_some(&**theme);
-    if should_omit_numeric_outline(chart, prepared, theme, bare_surface)? {
-        base_style.outline = None;
-    }
-    let points = crate::data::source::collect_source(
-        packed
-            .points
-            .iter()
-            .zip(&prepared.rows)
-            .enumerate()
-            .map(|(index, (point, row))| {
-                let band = bands[point.category];
-                let middle =
-                    crate::layout::kernel::nearest_spatial_quanta(f64::midpoint(band.0, band.1))?;
-                let y = middle
-                    .checked_add(point.offset)
-                    .ok_or_else(|| Error::Render("Beeswarm arranged point overflow".into()))?;
-                let style = prepared.observation_style(&base_style, index, row.3);
-                Ok((
-                    Point2D::new(quanta_pixels(point.x), quanta_pixels(y)),
-                    style,
-                ))
-            }),
+    let mut payload = project_marks(
+        chart,
+        prepared,
+        &layout.projection,
+        theme,
+        bare_surface,
+        &packed,
+        &bands,
     )?;
-    let mut payload = BeeswarmPayload {
-        clip: layout.projection.panel_box(),
-        zero,
-        points,
-        source_rows: crate::data::source::collect_source(
-            packed
-                .points
-                .iter()
-                .zip(&prepared.rows)
-                .map(|(point, row)| Ok((point.category, point.source_row, row.3.slot))),
-        )?,
-        domain_expansions: [None; 2],
-        colorbar: colorbar
-            .as_ref()
-            .map(|guide| select_colorbar(guide, panel))
-            .transpose()?,
-    };
+    payload.colorbar = colorbar
+        .as_ref()
+        .map(|guide| select_colorbar(guide, panel))
+        .transpose()?;
     let geometry = payload.geometry()?;
     let mut full = crate::render::geometry::GeometrySnapshot::new();
 
@@ -822,7 +824,7 @@ pub(crate) fn measure(
     }
     // A structural zero reference intentionally terminates at the frame;
     // its caps do not impose category-track overflow on data points.
-    if let Some((line, style)) = &payload.zero {
+    for (line, style) in &payload.zero {
         full.line(line, style, None)?;
     }
     if let Some(bounds) = full
@@ -874,7 +876,6 @@ pub(crate) fn measure_overlay_marks(
 ) -> Result<std::sync::Arc<crate::layout::interior::SelectedMarkPlan>, crate::layout::fit::PlanError>
 {
     let theme = request;
-    let panel = projection.panel_box();
     let radius = packing_radius(chart, theme)?;
     let packed = packing::pack(
         prepared
@@ -884,71 +885,16 @@ pub(crate) fn measure_overlay_marks(
         projection,
         radius,
     )?;
-    let x_range = projection.x_range();
-    let zero = if chart.zero_line_visible() && x_range.0 <= 0.0 && x_range.1 >= 0.0 {
-        let (x, _) = projection.project(0.0, 0.5);
-        Some((
-            [Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)],
-            theme
-                .marks
-                .get_strokes()
-                .get_references()
-                .get_beeswarm_reference()
-                .backend_style(),
-        ))
-    } else {
-        None
-    };
-    let default_rgb = if prepared.mapped.is_none() && chart.beeswarm_fixed_color().is_none() {
-        crate::theme::AccentColors::resolve(theme.marks.get_accents(), 1)?.color(0)?
-    } else {
-        (0, 0, 0)
-    };
-    let mut base_style = point_style(chart, theme, default_rgb);
-    if should_omit_numeric_outline(chart, prepared, theme, bare_surface)? {
-        base_style.outline = None;
-    }
-    let ref_x = x_range.0;
-    let centers: Vec<f64> = (0..levels.len())
-        .map(|k| {
-            #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-            let slot_mid = k as f64 + 0.5;
-            projection.project(ref_x, slot_mid).1
-        })
-        .collect();
-    let points = crate::data::source::collect_source(
-        packed
-            .points
-            .iter()
-            .zip(&prepared.rows)
-            .enumerate()
-            .map(|(index, (point, row))| {
-                let center_y = centers.get(point.category).copied().unwrap_or(panel.y0);
-                let middle = crate::layout::kernel::nearest_spatial_quanta(center_y)?;
-                let y = middle
-                    .checked_add(point.offset)
-                    .ok_or_else(|| Error::Render("Beeswarm arranged point overflow".into()))?;
-                let style = prepared.observation_style(&base_style, index, row.3);
-                Ok((
-                    Point2D::new(quanta_pixels(point.x), quanta_pixels(y)),
-                    style,
-                ))
-            }),
+    let bands = projected_bands(&packed, levels, projection)?;
+    let payload = project_marks(
+        chart,
+        prepared,
+        projection,
+        theme,
+        bare_surface,
+        &packed,
+        &bands,
     )?;
-    let payload = BeeswarmPayload {
-        clip: panel,
-        zero,
-        points,
-        source_rows: crate::data::source::collect_source(
-            packed
-                .points
-                .iter()
-                .zip(&prepared.rows)
-                .map(|(point, row)| Ok((point.category, point.source_row, row.3.slot))),
-        )?,
-        domain_expansions: [None; 2],
-        colorbar: None,
-    };
     let geometry = payload.geometry()?;
     Ok(crate::data::source::source_arc(
         crate::layout::interior::SelectedMarkPlan {
@@ -958,10 +904,70 @@ pub(crate) fn measure_overlay_marks(
     )?)
 }
 
+/// Empty groups retain their slot but have no center to project: the
+/// position itself may fall in an open break on a native group axis.
+fn projected_bands(
+    packed: &packing::Swarm,
+    levels: &[String],
+    projection: &crate::layout::Projection,
+) -> crate::Result<Vec<(f64, f64)>> {
+    let mut bands = crate::data::source::collect_source(levels.iter().map(|_| Ok((0., 0.))))?;
+    for group in packed.points.chunk_by(|a, b| a.category == b.category) {
+        let index = group[0].category;
+        let center = projection.try_project_axis(AxisSide::Left, index as f64 + 0.5)?;
+        bands[index] = (center, center);
+    }
+    Ok(bands)
+}
+
+fn project_marks(
+    chart: &PlotDescription,
+    prepared: &PreparedBeeswarm,
+    projection: &crate::layout::Projection,
+    theme: &crate::theme::ResolvedTheme,
+    bare_surface: Option<&crate::theme::ResolvedTheme>,
+    packed: &packing::Swarm,
+    bands: &[(f64, f64)],
+) -> crate::Result<BeeswarmPayload> {
+    let zero = zero_reference(chart, projection, theme)?;
+    let default_rgb = if prepared.mapped.is_none() && chart.beeswarm_fixed_color().is_none() {
+        crate::theme::AccentColors::resolve(theme.marks.get_accents(), 1)?.color(0)?
+    } else {
+        (0, 0, 0)
+    };
+    let mut base_style = point_style(chart, theme, default_rgb);
+    if should_omit_numeric_outline(chart, prepared, theme, bare_surface)? {
+        base_style.outline = None;
+    }
+    let points = crate::data::source::collect_source(packed.points.iter().map(|point| {
+        let band = bands[point.category];
+        let middle = crate::layout::kernel::nearest_spatial_quanta(f64::midpoint(band.0, band.1))?;
+        let y = middle
+            .checked_add(point.offset)
+            .ok_or_else(|| Error::Render("Beeswarm arranged point overflow".into()))?;
+        let style = prepared.observation_style(&base_style, point.row_index);
+        Ok((
+            Point2D::new(quanta_pixels(point.x), quanta_pixels(y)),
+            style,
+        ))
+    }))?;
+    Ok(BeeswarmPayload {
+        clip: projection.panel_box(),
+        zero,
+        points,
+        source_rows: crate::data::source::collect_source(packed.points.iter().map(|point| {
+            let alpha = prepared.rows[point.row_index].3;
+            Ok((point.category, alpha.source_row, alpha.slot))
+        }))?,
+        domain_expansions: [None; 2],
+        colorbar: None,
+    })
+}
+
 #[derive(Debug)]
 pub(crate) struct BeeswarmPayload {
     clip: PixelRect,
-    zero: Option<([Point2D; 2], LineStyle)>,
+    zero: Vec<([Point2D; 2], LineStyle)>,
     points: Vec<(Point2D, crate::render::backend::PointStyle)>,
     source_rows: Vec<(usize, usize, usize)>,
     colorbar: Option<crate::decorations::legend::LegendDrawPlan>,
@@ -1003,7 +1009,7 @@ impl BeeswarmPayload {
             Some(LayerSlot::Primary),
             |backend| {
                 with_clip(backend, self.clip, |backend| {
-                    if let Some((line, style)) = &self.zero {
+                    for (line, style) in &self.zero {
                         with_mark_tag(
                             backend,
                             &PrimaryMarkTag::role(ElementRole::ReferenceLine),
@@ -1054,7 +1060,7 @@ impl BeeswarmPayload {
     fn geometry(&self) -> Result<crate::render::geometry::GeometrySnapshot, Error> {
         let mut geometry = crate::render::geometry::GeometrySnapshot::new();
         let clip = crate::render::backend::validate_clip_region(self.clip)?.panel();
-        if let Some((line, style)) = &self.zero {
+        for (line, style) in &self.zero {
             geometry.line(line, style, Some(clip))?;
         }
         for (point, style) in &self.points {

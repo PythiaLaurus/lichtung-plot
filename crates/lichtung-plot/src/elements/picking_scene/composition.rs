@@ -123,7 +123,35 @@ fn place(
     if content.is_empty() || (clip.is_none() && scene.is_none()) {
         return Ok(());
     }
-    let (nodes, transform) = if let Some(scene) = scene {
+    if let Some(scene) = scene {
+        return scene.place_native(roots, content, clip, offset, translate);
+    }
+    let mut builder = PickSceneBuilder::new(None);
+    builder.draw_fixed_content(content)?;
+    append(roots, builder.body, clip, translate, offset, translate)
+}
+
+impl PickSceneBuilder {
+    pub(crate) fn draw_placed_scene(
+        &mut self,
+        content: &crate::composition::PlacedContent,
+        scene: PickScene,
+        offset: u32,
+    ) -> Result<()> {
+        let clip = content.frame.intersection(content.object);
+        scene.place_native(self.active_nodes(), content, clip, offset, Affine::IDENTITY)
+    }
+}
+
+impl PickScene {
+    fn place_native(
+        self,
+        roots: &mut Vec<PickNode>,
+        content: &crate::composition::PlacedContent,
+        clip: Option<Rect>,
+        offset: u32,
+        translate: Affine,
+    ) -> Result<()> {
         let output = content
             .native_output()
             .ok_or_else(|| Error::Render("placed pick scene lacks viewport".into()))?;
@@ -136,13 +164,15 @@ fn place(
             obj.left(),
             obj.top(),
         ]);
-        (scene.into_parts()?.roots, translate * transform)
-    } else {
-        let mut builder = PickSceneBuilder::new(None);
-        builder.draw_fixed_content(content)?;
-        (builder.body, translate)
-    };
-    append(roots, nodes, clip, transform, offset, translate)
+        append(
+            roots,
+            self.into_parts()?.roots,
+            clip,
+            translate * transform,
+            offset,
+            translate,
+        )
+    }
 }
 
 fn append(

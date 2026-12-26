@@ -191,7 +191,8 @@ still gives each series' original heights and units.
 
 For a grid of sites by period, `.bin_scope(DistributionScope::by(["site"])?)`
 trains one set of edges per site. Add `.normalization(DistributionNormalization::Pooled)`
-to report each bin's share of the whole sample with `HistogramStat::Probability`.
+to report each bin's share of the total mass admitted to bins across the plot
+with `HistogramStat::Probability`.
 The same declarations work with ndarray and Polars. Select
 `GroupDimension::FacetRow` to refer to the row variable by role.
 

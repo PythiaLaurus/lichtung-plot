@@ -187,12 +187,18 @@ when groups share a denominator, each contributes only observations inside
 its own edges. `get_bins()` returns the callable. To save a full recipe,
 replace the function with a fixed rule.
 
-Add `weights=[100., 1., 2., 1., 2., 100.]` to that sample histogram.
+Return to the original left-closed bins `[0, 1)` and `[1, 4]` and add
+`weights=[100., 1., 2., 1., 2., 100.]` to the six samples above.
 The two bins now have masses 1 and 5. `.stat("density")` gives heights
 1/6 and 5/18, with areas summing to one. `.stat("frequency")` gives the
 mass per unit of the measurement, 1 and 5/3. Use `.stat("percent")`
 to report the shares as percentages. `BinField.COUNT` still returns 1 and 3;
 `BinField.MASS` returns 1 and 5.
+
+With these bin masses of 1 and 5, `.stat("density").cumulative("reverse")`
+gives `[1., 5/6]`. The rightmost bin includes its own mass. With
+`.cumulative(True)` the heights are `[1/6, 1.]`. Both directions integrate
+over the actual bin widths. `.cumulative(False)` restores the density heights.
 
 To compare the contributions of different treatments, call
 `histogram(data, samples="rain", hue="arm").stat("probability").normalization("within_panel")`.
@@ -226,11 +232,6 @@ default `.bin_scope("panel")` estimates them separately in each panel.
 periods on each site's bins while reporting shares of the total mass for
 each period. The two choices are independent.
 
-With the same weights, `.stat("density").cumulative("reverse")` gives
-`[1., 5/6]`: the rightmost bin includes its own mass. With
-`.cumulative(True)`, the heights are `[1/6, 1.]`. Both use the actual bin
-widths. `.cumulative(False)` restores the density heights.
-
 To group positive values by powers of ten, use
 `.bin_space("log10", reference=1.).bins(width=1., boundary=0.)`.
 The reference is in the sample unit. Add `.stat("density").bin_measure("transformed")`
@@ -248,18 +249,21 @@ supplied auxiliary components.
 
 Use `kde_overlay="match_area"` or `kde_overlay="expected_bin_mass"` to give a
 histogram a same-dimension KDE overlay. For a sample histogram the internal KDE
-is fitted on the admitted positive-mass observations; `composite="kde_and_rug"`
-keeps the legacy unscaled density-and-rug triple plot. For supplied geometry
-with `kde_x`/`kde_y` the supplied curve is used as given and never re-estimated.
+is fitted on the admitted positive-mass observations. For an unscaled
+density curve with a rug, omit the overlay and use
+`.stat("density").composite("kde_and_rug")`. Supplied `kde_x` and `kde_y`
+define the curve directly.
 `match_area` multiplies the non-cumulative curve by `sum(height * width)` (or
 scales the cumulative curve by the highest cumulative height); for example
-count bars of equal width 2 and total 10 give `20 f(x)`. `expected_bin_mass`
-integrates each bin and multiplies by the population, so unequal widths and
-cumulative or reverse scans remain per-bin expected mass. Supplied
+count bars of equal width 2 and total 10 give `20 f(x)`.
+
+`expected_bin_mass` integrates the KDE over each bin and scales the
+probability by the population. The overlay uses the same statistic, denominator
+and units as the bars. For a cumulative histogram, it sums the expected
+increments in the chosen direction, including the current bin. Supplied
 piecewise-linear integrals, expected-bin scaling and match-area products retain
-exact precision until the final displayed value, while `.kde_raw` stays
-unscaled. `get_kde_overlay()`
-reads the rule, `.kde_overlay(None)` clears it; results expose `.kde_overlay`,
+exact precision until the final displayed value. `get_kde_overlay()`
+reads the rule and `.kde_overlay(None)` clears it. Results expose `.kde_overlay`,
 `.kde_scale` and the unscaled `.kde_raw` pair, while `.geometry.get_kde()`
 contains the actual displayed overlay curve. That result geometry is display
 readback, not raw density input, and passing it directly as `geometry=...` is
@@ -269,7 +273,11 @@ geometry from the bins and `.kde_raw`:
 ```python
 import lichtung_plot as lp
 
+plot = lp.histogram(
+    samples=[0., 1., 2., 3.], kde_overlay="match_area",
+).bins(edges=[0., 1., 3.])
 result = plot.stat_result()
+assert result.kde_raw is not None
 bins = result.geometry.get_bins()
 x, raw_density = result.kde_raw
 raw_plot = lp.histogram(
@@ -283,6 +291,7 @@ raw_plot = lp.histogram(
     kde_y=raw_density,
     kde_overlay="match_area",
 )
+raw_plot.render()
 ```
 
 Use `element="bars"` (default), `"step"`, or `"frequency_polygon"` on
@@ -376,6 +385,8 @@ curve by its site and arm population across time. Inspect the rules with
 `.get_grid_scope()` and `.get_normalization()`. For the mass of the entire
 sample declaration use `.normalization("pooled")`.
 
+<a id="py-ecdf"></a>
+
 `ecdf(samples=v)` draws the empirical cumulative distribution. Equal values
 are merged into one jump in a stable sort; `tail="at_or_below"` (the default)
 is `X <= x`, `tail="above"` or `complementary=True` is `X > x`, and
@@ -383,8 +394,14 @@ is `X <= x`, `tail="above"` or `complementary=True` is `X > x`, and
 and `"percent"` select the vertical statistic; `count` keeps exact integer
 counts without weights. Use `.weights(w)` for nonnegative masses and
 `.normalization("within_group" | "within_panel" | "pooled")` to choose the
-denominator explicitly. Shared denominators always compute `(W - C) / D`
-from the group's own total `W`; never derive the complement as `1 - F`.
+denominator explicitly.
+
+For proportions, let `W` be the group's mass, `D` the selected denominator
+and `C(x)` the group's mass at or below `x`. The three tails give `C(x) / D`,
+`(W - C(x)) / D` and `(W - C(x⁻)) / D`, respectively, where `C(x⁻)` counts
+only mass strictly below `x`. With a shared denominator, subtracting the
+group's cumulative proportion from one would include other groups.
+
 `result.x`, `result.mass`, `result.values`, `result.tail`, `result.stat`,
 `result.denominator`, `result.members(...)` and `result.fields` expose the
 actual jumps and original members. `EcdfField` names `X`, `MASS` and `VALUES`,
@@ -392,11 +409,15 @@ plus `GROUP` and `HUE` for grouped and colored curves.
 The line uses the original x unit and converts display targets; `y_unit` and
 `y_target_unit` follow the count or probability unit. Target-unit conversion
 rounds the exact mass ratio only at the final binary64 value, including the
-strict-tail baseline and weighted counts. The ordinary and strict reverse tails
-are right-continuous, while `at_or_above` is left-continuous;
-no jitter is added. `complementary` and `tail` cannot both be declared. A
+strict-tail baseline and weighted counts. In increasing source order,
+`at_or_below` and `above` are right-continuous; `at_or_above` is left-continuous.
+A strictly decreasing unit conversion reverses the displayed jump order and
+swaps left and right continuity, preserving the original comparison and members.
+No jitter is added. `complementary` and `tail` are mutually exclusive. A
 non-default normalization scope is named on the automatic statistic axis unless
 an explicit `y_label` is supplied.
+
+<a id="py-rugplot"></a>
 
 `rugplot(data=None, *, value=..., side="bottom", length=None, baseline="edge", hue=None, group=None)`
 draws one marginal tick (`ElementRole.RUG`) per observation at its original
@@ -409,6 +430,8 @@ or a finite perpendicular coordinate. Use `.get_side()`, `.get_length()`, and
 `.get_baseline()` for readback. Overlaying `lp.rugplot(value=x)` on a scatter
 plot leaves the y range unchanged. A numeric baseline shares the y units
 and scale when the ticks are on the bottom or top edge.
+
+<a id="py-eventplot"></a>
 
 `eventplot(data=None, *, time=None, lane=None, event_sets=None, line_offsets=None, line_lengths=None, orientation="horizontal", length=None, hue=None, group=None)`
 draws event ticks (`ElementRole.EVENT`) at original observed times across one
@@ -432,8 +455,20 @@ equal-probability quantile dotplots (`value=..., quantiles=k`, mutually
 exclusive with binning options, supporting unweighted type-7 or weighted mass
 quantiles and `layout="stack" | "weave" | "swarm"` with `MemberKey.level(p)`),
 or supplied equal-probability quantile dots (`quantile_values=...,
-quantile_probabilities=...`). `render_with_results()` returns `DotplotResult`
-or `QuantileDotResult`.
+quantile_probabilities=...`). For a single result, read
+`p.render_with_results().results[0].value` to obtain a `DotplotResult` or
+`QuantileDotResult`. With multiple entries, select by `panel` and `group`
+before reading `value`.
+
+```python
+import lichtung_plot as lp
+
+p = lp.dotplot(value=[0.2, 0.9, 1.1], bin_width=1.0)
+result = p.render_with_results().results[0].value
+assert list(result.counts) == [3]
+```
+
+<a id="py-timeline"></a>
 
 `timeline(data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None)`
 draws horizontal interval spans (`ElementRole.TIMELINE_SPAN`) from mutually
@@ -476,6 +511,8 @@ Choose `mode="venn"` for schematic areas and a label even for zero
 quantities. Use up to three circles or four ellipses, or supply complete
 boundaries. `region_labels=False` hides the quantities.
 
+<a id="py-upset"></a>
+
 `upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
 renders coordinated UpSet intersection bars, leftward marginal set bars, a
 membership dot-and-connector matrix, and optional stacked attribute sub-panels
@@ -491,6 +528,8 @@ what is shown without altering full-domain marginals, union, or population in
 `PanelDraw.recipe` on indicator data (projecting `s.category("intersection")`),
 or an independent `Plot` on supplied counts/mass.
 
+<a id="py-ohlc"></a>
+
 `ohlc(data=None, *, time, open, high, low, close, style="candle", bar_width=None)`
 draws candlesticks (`style="candle"`, `ElementRole.WICK` and
 `ElementRole.CANDLE_BODY`) or traditional tick bars (`style="ticks"`,
@@ -504,6 +543,8 @@ remain visible as a horizontal crossbar, and clipped or broken edges never
 fabricate end-caps. Use `.style(...)`, `.get_style()`, `.clear_style()`,
 `.bar_width(px=...|duration=...|data=...)`, `.get_bar_width()`, and
 `.clear_bar_width()` on the returned `Ohlc` owner.
+
+<a id="py-calendar-heatmap"></a>
 
 `calendar_heatmap(data=None, *, dates, values, week_start="monday", month_borders=True, aggregate=None, timezone=None, locale=None, show_values=False)`
 draws a proleptic Gregorian year-by-week calendar heatmap
@@ -521,7 +562,8 @@ A day with only missing readings has count zero; a day without rows has no
 value. Color conversion follows aggregation. Cells (`ElementRole.CELL`) and
 value labels (`ElementRole.DATA_LABEL`) keep their `(year, date)` keys when
 `week_start` changes. Stepped month borders (`ElementRole.PATH`) follow the
-new cell edges. Read `CalendarResult` via `render_with_results()` or `stat_result()`.
+new cell edges. Read `CalendarResult` with `stat_result()` or from the corresponding
+entry’s `value` in `render_with_results().results`.
 
 `stage_funnel(data=None, *, stage, value, series=None, encoding="width", connectors=False, show_values=False, percent_labels=None)`
 draws a standalone ordered stage retention/volume funnel (`plots.StageFunnel`,
@@ -536,7 +578,9 @@ large-magnitude normalization). Configure `.series(...)`, `.encoding(...)`,
 `"previous"`, `"total"` per series; `"previous"` is omitted at the first stage
 or after a zero stage), `.value_format(...)` (`"stage_value"`), and
 `.percent_format(...)` (`"stage_percent"`), and read `StageFunnelResult` from
-`.stat_result()` or `render_with_results()`.
+`.stat_result()` or the corresponding entry’s `value` in `render_with_results().results`.
+
+<a id="py-stem"></a>
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
@@ -549,6 +593,8 @@ nonlinear value axes (such as `log10`) require an explicit in-domain baseline.
 `head="none"` draws stem segments only (`ElementRole.STEM`) without emitting
 `ElementRole.STEM_HEAD`; `orientation="horizontal"` swaps the displayed axes.
 Use `.get_baseline()`, `.get_head()`, and `.get_orientation()` for readback.
+
+<a id="py-errorbar"></a>
 
 `errorbar(data=None, *, x=..., y=..., arms=None, xerr=None, x_minus=None, x_plus=None, x_lower=None, x_upper=None, x_lower_only=None, x_upper_only=None, x_error_unit=None, yerr=None, y_minus=None, y_plus=None, y_lower=None, y_upper=None, y_lower_only=None, y_upper_only=None, y_error_unit=None, hue=None, group=None, center="point", caps="theme", arm_order="below_center", arm_color=None, arm_width=None, arm_pattern=None, cap_width=None)`
 draws a standalone two-dimensional Cartesian errorbar plot with `DataRole.X`,
@@ -570,6 +616,8 @@ lower/upper side identity for inspection, editing, and picking.
 A shared `center` or `intersects` range applies only to axes with error arms.
 Each axis keeps its own source unit when a recipe binds replacement columns.
 
+<a id="py-strip"></a>
+
 `strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
 draws individual observations on a categorical or `native_scale` axis with real
 `DataRole.CATEGORY` and `DataRole.VALUE` roles and original row IDs
@@ -581,6 +629,8 @@ size, label, editing (`ElementRole.POINT`), and picking pipelines.
 changing data meaning, with default jitter and dodge displacing along the
 category axis. Use `.get_position()`, `.get_orientation()`, and
 `.get_native_scale()` for readback.
+
+<a id="py-ridgeline"></a>
 
 `ridgeline(category=..., value=...)` draws each density along the x-axis.
 With `native_scale=True`, a series of doses at 2, 4 and 10 has baseline
@@ -612,6 +662,24 @@ in its own domain. A recipe stores the original category dimension in
 dimensions and their column types. For example, `dimension="hue"` names
 a variable, and `dimension={role="hue"}` selects the grouping role.
 
+<a id="step-and-stairs"></a>
+
+Use `step` for observations and `stairs` for interval heights. With the
+default `where="post"`, the first reading of 3 holds from time 0 until
+time 2. The final reading of 4 is at time 5. For `stairs`, the three edges
+bound two intervals with heights 3 and 7. The default is `fill=False`.
+
+```python
+import lichtung_plot as lp
+
+readings = lp.step(x=[0, 2, 5], y=[3, 7, 4])
+intervals = lp.stairs(edges=[0, 2, 5], values=[3, 7])
+readings.render()
+intervals.render()
+```
+
+<a id="py-filled-regions"></a>
+
 `area(data=None, *, x=..., value=..., baseline=None, interpolate="linear", orientation="vertical", hue=None, group=None)`,
 `ribbon(data=None, *, x=..., lower=..., upper=..., where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`,
 and `fill_between(data=None, *, x=..., first=..., second=..., condition=None, where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
@@ -629,6 +697,8 @@ rejects categorical `x`, nonfinite `±inf` is rejected, missing values break
 runs, and `.get_baseline()`, `.get_where()`, `.get_condition()`,
 `.get_interpolate()`, and `.get_orientation()` provide configuration readback.
 
+<a id="py-summary-line"></a>
+
 `summary_line(data, x=..., value=...)` summarizes repeated observations per
 actual `(group, hue, x)` cell using the same engine as `Stat.summary`, without
 changing ordinary `line`'s unique-x contract. It defaults to `statistic="mean"`
@@ -637,19 +707,29 @@ and no interval band; pass `interval=DisplayInterval.levels([0.5, 0.8, 0.95], me
 with non-nested HDI bounds preserved and individual bands addressable by
 `MemberKey.level(...)`. Optional `weights` (case or exact integer
 `weight_kind="frequency"`), `units` (independent sampling units), `missing`,
-and `output_unit` follow `Stat.summary`; `stat_result()` and
-`render_with_results()` expose the center (`SummaryField`) and multi-level
-(`IntervalField`) domains directly:
+and `output_unit` follow `Stat.summary`. For one group, `plot.stat_result()`
+returns a `StatResult` with center fields (`SummaryField`) and multi-level
+bounds (`IntervalField`). To use the results from the displayed figure,
+select the entry for the desired panel and group and read its `value`:
 
 ```python
+import pandas as pd
 from lichtung_plot import summary_line
-from lichtung_plot.stats import DisplayInterval
+from lichtung_plot.stats import DisplayInterval, SummaryField
 
+draws = pd.DataFrame({
+    "day": [1, 1, 1, 2, 2, 2, 3, 3, 3],
+    "pred": [1., 2., 3., 2., 4., 6., 3., 5., 7.],
+    "arm": ["A"] * 9,
+})
 plot = summary_line(
     draws, x="day", value="pred", hue="arm",
     statistic="median",
     interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile"),
 )
+run = plot.render_with_results()
+result = run.results[0].value
+assert list(result.values(SummaryField.ESTIMATE)) == [2., 4., 5.]
 ```
 
 For precomputed intervals, pass unique probabilities in `(0, 1]` to
@@ -759,6 +839,33 @@ half-gap padding on both sides around the original anchor. Bound vectors,
 matrices and `CellValues.keyed` tables follow original entity keys. The same
 prepared centers and endpoints drive error arms, attached significance labels,
 supplemental bar points, picking and recipe readback.
+
+Each matrix has one row per category and one column per series, in the order
+of `categories` and `series_keys`. Use `minus` and `plus` for nonnegative
+distances from each bar end. The first bar below ends at 7, so its error
+limits are 6 and 9.
+
+```python
+import lichtung_plot as lp
+
+plot = lp.bar(
+    categories=["Control", "Treated"], series_keys=["A", "B"], baseline=10.,
+    heights=[[-3., 2.], [4., 5.]],
+    minus=[[1., 1.], [2., 3.]], plus=[[2., 1.], [1., 4.]],
+)
+plot.encode("svg")
+```
+
+To specify absolute limits, replace the two distance matrices with `lower`
+and `upper` matrices of the same shape. Each pair must enclose its bar end.
+With `estimates` the matrix already gives the end, even with a nonzero baseline.
+
+For `start`/`end` records or matrix `estimates`, apply `minus` and `plus` at
+the original end before converting the two limits. For example, a period of
+3 s with distances of 1 s and 3 s spans 2–6 s. Displayed as frequency, the
+limits are 1/6 and 1/2 Hz. A distance without a unit inherits the source
+axis unit, even if the end column is in milliseconds. Signed heights require
+an affine conversion.
 
 ### Alpha, series keys and numeric policies
 

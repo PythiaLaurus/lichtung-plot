@@ -1539,21 +1539,32 @@ Line. `get_series_key()` reads the setting back. `host.overlay(model)` inherits
 it; `host.overlay_with(model, Overlay::default().key(LayerKey::Auto))` resets
 it for that attachment. `LayerKey` and `Overlay` live in `elements`.
 
-#### Supplied crossbars
-
-`Element::crossbar(x, lower, middle, upper)` (Python `Element.crossbar(...)`)
-renders supplied box bounds (`BoxBody`) and a supplied middle line
-(`MiddleLine`) as an ordinary 2D layer element—never estimating a median,
-whiskers, or outliers. Supply direct values, select columns with
-`area.add([Element.crossbar(x="x", lower="lo", middle="mid", upper="hi")], data=d)`
-(or `LayerAdapter::x/lower/middle/upper/notches` in ndarray and Polars), or
-bind `after_stat(...)` fields from a statistical layer. Optional paired
-notches (`.notches(nlo, nhi)`, `notch_width_ratio`, `notches_enabled`),
-explicit `body_width(MarkWidth)`, `Position::dodge()`, and horizontal
-orientation preserve original units and row keys, round-trip through recipes,
-and omit `MiddleLine` cleanly when clipped outside the axis window.
-
 For example, place `Element::text(Text::math(r"\frac{11}{23}"))` to lay out a
 new fraction at the destination. To reuse the exact fraction you already
 rendered, pass its `DrawnElement` to `Element::frozen`. The fragment keeps the
 original glyphs and fraction bar even after you edit the source element.
+
+#### Supplied crossbars
+
+`Element::crossbar(x, lower, middle, upper)` draws supplied box bounds
+(`BoxBody`) and a middle line (`MiddleLine`) without estimating a median,
+whiskers or outliers. Supply values directly or select columns as in this
+Python example:
+
+```python
+import pandas as pd
+from lichtung_plot import Drawing, Element
+
+d = pd.DataFrame({"x": [1, 2], "lo": [2, 4], "mid": [3, 6], "hi": [5, 7]})
+area = Drawing(axes=("x", "y"))
+area.add([Element.crossbar(x="x", lower="lo", middle="mid", upper="hi")], data=d)
+area.render()
+```
+
+In ndarray and Polars, select columns with the `x`, `lower`, `middle`,
+`upper` and `notches` methods on `LayerAdapter`. A statistical layer can
+also supply `after_stat(...)` fields. Add paired notches with `.notches(nlo, nhi)`
+and set `notch_width_ratio`. Disabling them with `notches_enabled` leaves
+the middle line in place. Recipes preserve the original units and row keys,
+`body_width(MarkWidth)`, `Position::dodge()` and horizontal orientation.
+If the middle line falls outside the axis window, it is omitted.

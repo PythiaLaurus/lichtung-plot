@@ -107,6 +107,7 @@ fn bindings(text: &mut String, mode: Mode) {
 fn scalar_fields(text: &mut String, fields: &[Field], prefix: &str) -> Result<()> {
     for field in fields {
         let name = field.name;
+        let optional = if field.needed { "" } else { "# " };
         match field.example {
             Some(Example::Column(description)) => {
                 writeln!(
@@ -118,7 +119,6 @@ fn scalar_fields(text: &mut String, fields: &[Field], prefix: &str) -> Result<()
                 if field.needed && prefix.is_empty() {
                     writeln!(text, "{name} = {{ key = {{}} }}").expect("write to String");
                 } else {
-                    let optional = if field.needed { "" } else { "# " };
                     writeln!(text, "{prefix}{optional}{name} = {name:?}").expect("write to String");
                 }
             }
@@ -127,7 +127,11 @@ fn scalar_fields(text: &mut String, fields: &[Field], prefix: &str) -> Result<()
                     .expect("write to String");
             }
             Some(Example::Variables) => {
-                writeln!(text,"{prefix}# Select ordered numeric columns: {{ keys = [\"a\", \"b\"] }}, {{ indices = [0, 1] }}\n{prefix}# or discover the current numeric columns with {{ numeric_only = true }}.\n{prefix}{name} = {{ keys = [{{}}] }}")
+                if field.needed {
+                    writeln!(text, "{prefix}# Select ordered numeric columns: {{ keys = [\"a\", \"b\"] }}, {{ indices = [0, 1] }}\n{prefix}# or discover the current numeric columns with {{ numeric_only = true }}.")
+                        .expect("write to String");
+                }
+                writeln!(text, "{prefix}{optional}{name} = {{ keys = [{{}}] }}")
                     .expect("write to String");
             }
             Some(Example::Grid) => {
@@ -198,6 +202,13 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
             "empty" => text.push_str("rows = 2\ncolumns = 2\n"),
             _ => {}
         }
+    }
+    if matches!(mode.name, "heights_matrix" | "estimates_matrix") {
+        text.push_str(
+            "# For text series keys, uncomment the next line.\n\
+             # series_keys_type = \"category\"\n\
+             # For error bars, supply either lower and upper or error_minus and error_plus.\n",
+        );
     }
     scalar_fields(text, mode.fields, "")?;
     if kind == PlotKind::Errorbar {
@@ -410,6 +421,18 @@ impl Recipe {
 mod tests {
     use super::*;
     use crate::recipe::RecipeFigure;
+
+    #[test]
+    fn matrix_bar_template_leaves_error_pairs_optional() -> Result<()> {
+        let text = Recipe::template_for("bar", "heights_matrix")?;
+        let document = text.parse::<toml_edit::DocumentMut>().unwrap();
+        let input = &document["plot"]["input"]["heights_matrix"];
+        assert!(input.get("heights").is_some());
+        for field in ["lower", "upper", "error_minus", "error_plus"] {
+            assert!(input.get(field).is_none());
+        }
+        Ok(())
+    }
 
     #[test]
     fn the_parametric_template_builds_a_closed_curve_without_a_table() -> Result<()> {
