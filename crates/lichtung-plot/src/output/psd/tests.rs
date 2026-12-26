@@ -24,7 +24,9 @@ fn straight_layer_and_white_matted_preview_are_distinct() -> Result<()> {
     let record = section + 10;
     let first = record + 58 + long(&data, record + 54) + 2;
     let preview = section + 4 + long(&data, section) + 2;
-    assert_eq!((data[first], data[preview]), (200, 227));
+    let layer: [u8; 4] = std::array::from_fn(|index| data[first + 3 * index]);
+    assert_eq!(layer, [200, 100, 50, 128]);
+    assert_eq!(&data[preview..preview + 4], &[227, 177, 152, 128]);
     Ok(())
 }
 
@@ -54,7 +56,10 @@ fn clipped_group_opacity_applies_once_over_independent_backdrop() -> Result<()> 
     // Red channel halfway down the page: outside the clip, then where
     // both red children overlap. Applying opacity to each would give 170.
     let row = &data[preview + 64..][..16];
-    assert_eq!((row[1], row[7]), (20, 120));
+    assert_eq!(
+        [row[1], row[4], row[7], row[10], row[12]],
+        [20, 120, 120, 120, 20]
+    );
     Ok(())
 }
 
