@@ -25,12 +25,12 @@ Use standard CPython 3.10 or newer with the GIL enabled. Lists and tuples work
 with the base installation.
 
 ```sh
-python -m pip install lichtung-plot==0.7.0
+python -m pip install lichtung-plot==0.8.0
 ```
 
-In a uv project, use `uv add lichtung-plot==0.7.0`. Both installations include
+In a uv project, use `uv add lichtung-plot==0.8.0`. Both installations include
 the `lichtung-plot` command; run `uv run lichtung-plot --help` in the project.
-For the command alone, use `uv tool install lichtung-plot==0.7.0` in isolation.
+For the command alone, use `uv tool install lichtung-plot==0.8.0` in isolation.
 A compatible wheel needs no Rust compiler; if no wheel matches your platform,
 pip may try a source build. Source builds need Rust 1.96+, C11 and C++17
 compilers, CMake 3.24+, a build tool such as Make or Ninja, and Perl 5. Video

@@ -64,6 +64,28 @@ def test_legend_entries_capture_order_and_freeze_at_the_named_anchor():
     assert default.left + default.width / 2 == pytest.approx((left + right) / 2, abs=.002)
 
 
+def test_canvas_label_policy_retains_actual_captured_field_projections() -> None:
+    import lichtung_plot as lp
+    from lichtung_plot.formatting import Labels
+
+    pd = pytest.importorskip("pandas")
+    large, pair = 2**80 + 1, ("measurement", 2)
+    frame = pd.DataFrame({"time_stamp": [0., 1.], large: [1., 2.], pair: [3., 4.]})
+    plot = lp.line(frame, x="time_stamp", y=lp.cols[large, pair])
+    plot.labels(Labels(mode="raw", aliases=[("time_stamp", "Old author title")]))
+    policy = Labels(mode="raw", aliases=[("time_stamp", "Recorded time")])
+
+    def words(canvas):
+        root = ElementTree.fromstring(canvas.encode("svg", preserve_text=True))
+        return ["".join(node.itertext()) for node in root.findall(".//{*}text")]
+
+    canvas = Canvas.grid(1, 2).labels(policy).panel(0, 0, plot).panel(0, 1, plot.copy())
+    original = words(canvas.legend_policy("shared"))
+    assert original.count("Recorded time") == 2
+    assert original.count(str(large)) == original.count(str(pair)) == 1
+    assert not any("__lichtung" in text or "Old author title" in text for text in original)
+
+
 def test_colorbar_retains_scale_and_format_callbacks_per_placement():
     cells = []
     calls = []

@@ -575,23 +575,33 @@ fn validate_axis_text(
 #[cfg(test)]
 #[test]
 fn later_axis_font_failure_wins_over_an_earlier_text_fit() {
+    use crate::font::canonical::{test_sans_stack, PreparedFontEnvironment};
     use crate::layout::fit::{FitScope, PlanError};
-    let theme = crate::Theme::publication().resolve().unwrap();
+    let theme = crate::Theme::publication()
+        .customize()
+        .font_stack(test_sans_stack().clone())
+        .unwrap()
+        .build()
+        .unwrap()
+        .resolve()
+        .unwrap();
     let text = crate::text::TextService::default();
+    text.fonts
+        .set(PreparedFontEnvironment::synthetic())
+        .unwrap();
     let theme = crate::text::TextRequestContext::new(&theme, &text);
-    theme.text.prepare_font_environment().unwrap();
     let mut layout =
         crate::layout::Layout::envelope(crate::layout::PixelRect::new(80.0, 610.0, 60.0, 450.0));
-    layout.x_axis.label = Some("W".repeat(200).into());
+    layout.x_axis.label = Some("A".repeat(200).into());
     let scope = FitScope::root();
     assert!(matches!(
         validate_axis_text(&layout, &theme, &scope),
         Err(PlanError::Fit(_))
     ));
-    layout.y_axis.label = Some("\u{10ffff}".into());
+    layout.y_axis.label = Some("B".into());
     assert!(matches!(
         validate_axis_text(&layout, &theme, &scope),
-        Err(PlanError::Fatal(_))
+        Err(PlanError::Fatal(error)) if error.to_string().contains("U+0042")
     ));
 }
 

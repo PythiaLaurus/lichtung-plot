@@ -2,17 +2,12 @@
 
 import asyncio
 from contextlib import ExitStack
-import xml.etree.ElementTree as ET
 
 import pytest
-
 from lichtung_plot import Canvas, DataError, Text, Theme, scatter
 from lichtung_plot.data import DataRole
 from lichtung_plot.layout import PositionComponent
 from lichtung_plot.plots import Scatter
-
-
-SVG = "{http://www.w3.org/2000/svg}"
 
 
 def test_mutation_alias_copy_and_rejected_edits() -> None:
@@ -117,24 +112,3 @@ def test_boolean_dpi_cannot_write_a_one_dpi_figure(tmp_path):
     with pytest.raises(TypeError, match="[Bb]oolean"):
         _context_plot().png(tmp_path / "boolean", dpi=True)
     assert not (tmp_path / "boolean.png").exists()
-
-
-def test_canvas_label_policy_retains_actual_captured_field_projections() -> None:
-    import lichtung_plot as lp
-    from lichtung_plot.formatting import Labels
-    pd = pytest.importorskip("pandas")
-    large, pair = 2**80 + 1, ("measurement", 2)
-    frame = pd.DataFrame({"time_stamp": [0., 1.], large: [1., 2.], pair: [3., 4.]})
-    plot = lp.line(frame, x="time_stamp", y=lp.cols[large, pair])
-    plot.labels(Labels(mode="raw", aliases=[("time_stamp", "Old author title")]))
-    policy = Labels(mode="raw", aliases=[("time_stamp", "Recorded time")])
-
-    def words(canvas):
-        root = ET.fromstring(canvas.encode("svg", preserve_text=True))
-        return ["".join(node.itertext()) for node in root.iter(f"{SVG}text")]
-
-    canvas = Canvas.grid(1, 2).labels(policy).panel(0, 0, plot).panel(0, 1, plot.copy())
-    original = words(canvas.legend_policy("shared"))
-    assert original.count("Recorded time") == 2
-    assert original.count(str(large)) == original.count(str(pair)) == 1
-    assert not any("__lichtung" in text or "Old author title" in text for text in original)

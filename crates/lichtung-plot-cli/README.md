@@ -26,11 +26,11 @@ Choose a route:
 - Download a [standalone archive](https://github.com/PythiaLaurus/lichtung-plot/releases)
   for your platform, extract it and run `lichtung-plot`. On x86-64 Linux, use
   glibc 2.28 or newer with the system `libstdc++.so.6` runtime.
-- Build with Rust: `cargo install lichtung-plot-cli --version 0.7.0 --locked`.
-- Install an isolated command with `uv tool install lichtung-plot==0.7.0`. For
+- Build with Rust: `cargo install lichtung-plot-cli --version 0.8.0 --locked`.
+- Install an isolated command with `uv tool install lichtung-plot==0.8.0`. For
   the Python package and command together, use
-  `python -m pip install lichtung-plot==0.7.0` or
-  `uv add lichtung-plot==0.7.0`; inside a uv project, run
+  `python -m pip install lichtung-plot==0.8.0` or
+  `uv add lichtung-plot==0.8.0`; inside a uv project, run
   `uv run lichtung-plot --help`.
 
 Source builds need Rust 1.96+, C11 and C++17 compilers, CMake 3.24+, a build tool

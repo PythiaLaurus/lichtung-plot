@@ -4,10 +4,9 @@
 [简体中文](../zh-CN/index.html#families)
 
 Every plot belongs to one exact family with its own constructors and options.
-The [Plot API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Plot.html)
-lists signatures for the published release. For the development checkout,
-run `cargo doc -p lichtung-plot --no-deps` locally. Choose a family based on
-your data and the comparison you want to show. Each family rejects unsupported options.
+The Choose a family based on your data and the comparison you want to show.
+The [Plot API](https://docs.rs/lichtung-plot/0.8.0/lichtung_plot/struct.Plot.html)
+lists the signatures. Each family rejects unsupported options.
 
 The table lists all 54 families with links to examples and usage notes:
 

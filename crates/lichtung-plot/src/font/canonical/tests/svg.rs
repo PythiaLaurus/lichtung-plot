@@ -70,7 +70,7 @@ fn missing_visible_asset_glyph_refuses_only_outline_devices() {
     // noncharacters. Use an actual finite cmap rather than guessing which
     // scalar the host cannot supply.
     let font = build_test_font_with_coverage("Asset fixture", &['A']);
-    super::super::svg::with_fixture_fonts(vec![font], || {
+    with_fixture_fonts(vec![font], || {
         let render = |scalar| {
             let source = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"32\"><text x=\"1\" y=\"22\" font-family=\"Asset fixture\" font-size=\"20\">{scalar}</text></svg>");
             let asset = ImageAsset::from_svg_bytes(source.as_bytes()).unwrap();

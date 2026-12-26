@@ -31,6 +31,25 @@ pub(crate) use svg::{svg_family_name, SvgFontCatalog};
 
 #[cfg(test)]
 thread_local! {
+    static FIXTURE_FONTS: std::cell::RefCell<Option<Vec<Vec<u8>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Use a finite, thread-local font inventory for native and SVG text tests.
+#[cfg(test)]
+pub(crate) fn with_fixture_fonts<T>(fonts: Vec<Vec<u8>>, test: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Vec<Vec<u8>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FIXTURE_FONTS.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(FIXTURE_FONTS.replace(Some(fonts)));
+    test()
+}
+
+#[cfg(test)]
+thread_local! {
     pub(crate) static FONT_DISCOVERY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static FONT_PAIR_RESOLUTION_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static FONT_SELECTION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1322,6 +1341,7 @@ struct DiscoveryFontHandle {
 thread_local! {
     // Live handles, peak handles, opens (metadata and materialization).
     static DISCOVERY_HANDLES: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+    static DENIED_FONT_OPENS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
     static DISCOVERY_AFTER_ADMISSION: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
 }
 
@@ -2169,6 +2189,15 @@ impl CanonicalFontCore {
         scalar_presence: Vec<u64>,
         mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
     ) -> Result<Self, FontError> {
+        #[cfg(test)]
+        if let Some(fonts) = FIXTURE_FONTS.with_borrow(Clone::clone) {
+            return Self::from_generated(
+                fonts,
+                &HostGenericNames::default(),
+                preparation,
+                scalar_presence,
+            );
+        }
         let sources = platform_sources(prepared_stage.as_deref_mut())?;
         let files = discover_indexed_files(&sources.roots, prepared_stage)?;
         Self::from_index(files, &sources.generics, preparation, scalar_presence)

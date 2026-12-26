@@ -4,9 +4,9 @@
 [English](../en/index.html#families)
 
 每张图都属于一个确定的图族，各有自己的构造函数和选项。
-[Plot API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Plot.html)
-列出已发布版本的签名。开发树的接口文档可在本地运行 `cargo doc -p lichtung-plot --no-deps`
-生成。请根据已有数据和要表达的比较选择图族。各图族会拒绝不支持的选项。
+请根据已有数据和要表达的比较选择图族。
+[Plot API](https://docs.rs/lichtung-plot/0.8.0/lichtung_plot/struct.Plot.html)
+列出各方法的签名。各图族会拒绝不支持的选项。
 
 下表列出全部 54 个图族及相应的示例和用法：
 

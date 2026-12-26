@@ -27,7 +27,7 @@ renderer from source and needs its
 [native build tools](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md#building-from-source).
 
 ```sh
-cargo add lichtung-plot-polars@0.7.0 polars-core@0.55
+cargo add lichtung-plot-polars@0.8.0 polars-core@0.55
 ```
 
 ```rust
