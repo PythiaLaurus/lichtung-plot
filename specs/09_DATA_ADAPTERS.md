@@ -191,8 +191,13 @@ stacked bar families. Binding forms take native `MarkWidth`/`Baseline`/
 `BarSpacing` values or an explicit `(WidthUnit, binding)`/`(GapUnit, binding)`
 pair resolved against the retained source; logical indices remain indices and do
 not masquerade as scalar widths. Matrix constructors retain `[category, series]`
-orientation and bind ordered series keys/columns. Both matrix axes preserve
-exact original keys and types (including exact integers, temporal values and
+orientation and bind ordered series keys/columns. On either matrix mode,
+core and adapter builders accept `.matrix_bounds(lower, upper)` or
+`.matrix_offsets(minus, plus)`. Supply two rank-two arrays (ndarray views)
+or two ordered Polars column selections in the original series order.
+Python `bar` accepts either `lower` and `upper` or `minus` and `plus` alongside
+`heights` or `estimates`. Each matrix must match both axes. Both axes
+preserve exact original keys and types (including exact integers, temporal values and
 explicit raw keys) through source capture, rebinding, recipes, results, legend,
 positioning and picking; series keys remain grouping keys rather than being
 unconditionally numericized. Each matrix axis rejects duplicate keys by exact

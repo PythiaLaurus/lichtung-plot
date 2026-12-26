@@ -14930,6 +14930,7 @@ class _PlotOwner:
     def bar_matrix(
         data: object = None, *, categories: _PositionColumn, series_keys: _PositionColumn,
         values: _BarMatrixInput, estimates: bool = False, unset: object,
+        lower: object, upper: object, minus: object, plus: object,
     ) -> _PlotOwner: ...
     @staticmethod
     def horizontal_bar(

@@ -239,6 +239,25 @@ def test_supplied_bar_intervals_are_independent_of_the_estimate():
     with pytest.raises(ValueError, match="lower <= value <= upper"):
         lp.bar(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
 
+    axes = dict(categories=["z", "a"], series_keys=[3, 1, 2], baseline=10.)
+    values = [[-3., 2., 3.], [4., 5., 6.]]
+    lower, upper = [[5., 11., 12.], [13., 12., 15.]], [[8., 13., 14.], [15., 19., 17.]]
+    with pytest.raises(ValueError, match="categories, series"):
+        lp.bar(**axes, heights=values, lower=lower, upper=[list(row) for row in zip(*upper)])
+    result = lp.bar(**axes, heights=values, lower=lower, upper=upper).stat_result()
+    assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [7., 5., 8.]
+    result = lp.bar(
+        **axes, estimates=values,
+        minus=[[1.] * 3, [1., 3., 1.]], plus=[[2.] * 3, [2., 4., 2.]],
+    ).stat_result()
+    assert [result.values(f)[4] for f in (F.X, F.GROUP, F.ESTIMATE, F.LOWER, F.UPPER)] == [
+        "a", 1, 5., 2., 9.,
+    ]
+    members = result.members(F.LOWER)[5].entries
+    addresses = [entry.members[0].address.value for entry in members]
+    assert addresses.count((1, 2)) == 3
+    assert 1 in addresses and 2 in addresses
+
 
 def test_constant_ols_retains_fit_with_undefined_r_squared():
     plot = lp.regression(x=[0., 1., 2.], y=[5., 5., 5.])

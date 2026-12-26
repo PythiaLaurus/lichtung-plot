@@ -3065,6 +3065,10 @@ pub(crate) struct BarMatrixArgs<'a, 'py> {
     pub(crate) series_keys: &'a Bound<'py, PyAny>,
     pub(crate) values: &'a Bound<'py, PyAny>,
     pub(crate) estimates: bool,
+    pub(crate) lower: &'a Bound<'py, PyAny>,
+    pub(crate) upper: &'a Bound<'py, PyAny>,
+    pub(crate) minus: &'a Bound<'py, PyAny>,
+    pub(crate) plus: &'a Bound<'py, PyAny>,
     pub(crate) unset: &'a Bound<'py, PyAny>,
 }
 
@@ -3073,20 +3077,13 @@ struct BarErrors {
     offsets: Option<(core::NumericValues, core::NumericValues)>,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "lower/upper and minus/plus alternatives share one optional error input pass"
-)]
-fn optional_error_inputs(
-    source: Option<&Source<'_>>,
+fn error_pairs(
     lower: &Bound<'_, PyAny>,
     upper: &Bound<'_, PyAny>,
     minus: &Bound<'_, PyAny>,
     plus: &Bound<'_, PyAny>,
     unset: &Bound<'_, PyAny>,
-    roots: &mut InputRoots,
-    aliases: &mut Vec<(String, String)>,
-) -> PyResult<BarErrors> {
+) -> PyResult<(bool, bool)> {
     let has_bounds = present(lower, unset) || present(upper, unset);
     let has_offsets = present(minus, unset) || present(plus, unset);
     if present(lower, unset) != present(upper, unset) {
@@ -3104,6 +3101,24 @@ fn optional_error_inputs(
             "bar errors cannot be both lower/upper and minus/plus",
         ));
     }
+    Ok((has_bounds, has_offsets))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "lower/upper and minus/plus alternatives share one optional error input pass"
+)]
+fn optional_error_inputs(
+    source: Option<&Source<'_>>,
+    lower: &Bound<'_, PyAny>,
+    upper: &Bound<'_, PyAny>,
+    minus: &Bound<'_, PyAny>,
+    plus: &Bound<'_, PyAny>,
+    unset: &Bound<'_, PyAny>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<BarErrors> {
+    let (has_bounds, has_offsets) = error_pairs(lower, upper, minus, plus, unset)?;
     let bounds = if has_bounds {
         Some((
             Scalar::prepare(
@@ -3464,7 +3479,7 @@ pub(crate) fn bar_matrix(
         ("series_keys", args.series_keys),
         ("heights/estimates", args.values),
     ])?;
-    let _ = args.unset;
+    let (bounds, offsets) = error_pairs(args.lower, args.upper, args.minus, args.plus, args.unset)?;
     let (source, mut roots) = context(data)?;
     let mut aliases = Vec::new();
     let categories = columns::key_axis(
@@ -3489,11 +3504,33 @@ pub(crate) fn bar_matrix(
     series_keys
         .validate_unique_keys("series_keys (series)")
         .map_err(crate::native_error)?;
-    let values = crate::input::bar_controls::capture_matrix(args.values, &mut roots, &mut aliases)?;
-    let plot = if args.estimates {
-        Plot::bar_estimates_matrix(categories, series_keys, values)
+    let mut capture = |value: &Bound<'_, PyAny>, name| {
+        super::bar_controls::capture_matrix(source.as_ref(), value, name, &mut roots, &mut aliases)
+    };
+    let values = capture(
+        args.values,
+        if args.estimates {
+            "estimates"
+        } else {
+            "heights"
+        },
+    )?;
+    let plot = Plot::captured_bar_matrix(categories, series_keys, values, !args.estimates)
+        .map_err(crate::native_error)?;
+    let plot = if bounds {
+        plot.captured_matrix_errors(
+            [capture(args.lower, "lower")?, capture(args.upper, "upper")?],
+            false,
+        )
+        .map_err(crate::native_error)?
+    } else if offsets {
+        plot.captured_matrix_errors(
+            [capture(args.minus, "minus")?, capture(args.plus, "plus")?],
+            true,
+        )
+        .map_err(crate::native_error)?
     } else {
-        Plot::bar_heights_matrix(categories, series_keys, values)
+        plot
     };
     let config = Config {
         native: plot,
