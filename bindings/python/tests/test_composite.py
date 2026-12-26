@@ -15,10 +15,10 @@ from lichtung_plot.layout import PanelPath, PlacePoint
 from lichtung_plot.text import TextCoordinate, TextPosition
 
 
-def square():
+def square(size=8):
     return ImageAsset.from_svg_bytes(
-        b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">'
-        b'<rect width="8" height="8" fill="red"/></svg>'
+        (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}">'
+         '<rect width="100%" height="100%" fill="red"/></svg>').encode()
     )
 
 
@@ -29,14 +29,19 @@ def test_flat_composite_and_native_output_select_different_png_sampling():
 
 
 def test_numpy_boolean_is_not_a_pixel_coordinate():
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="Boolean"):
         PlacePoint.axes(np.bool_(True), 2.)
 
 
 def test_projected_datetime_retains_the_second_occurrence_in_a_fold():
     later = datetime(2024, 11, 3, 1, 30, tzinfo=ZoneInfo("America/New_York"), fold=1)
-    position, _ = PlacePoint.project((later, 1.)).projected_target
+    earlier = later.replace(fold=0)
+    frame = scatter(x=[earlier, later], y=[1., 3.]).render_for_picking()
+    pin = PlacePoint.project((later, 2.))
+    position, _ = pin.projected_target
     assert (position.x.value.fold, position.x.value.offset_seconds) == (1, -18000)
+    assert frame.project(earlier, 2.)[0] < frame.project(later, 2.)[0]
+    _assert_mark(frame.output, pin, frame.project(later, 2.))
 
 
 def test_projected_text_position_preserves_its_mixed_reference():
@@ -46,8 +51,17 @@ def test_projected_text_position_preserves_its_mixed_reference():
         x=TextCoordinate.data(DataCoordinate.numeric(10.)),
         y=TextCoordinate.figure_fraction(.75),
     )
-    target, _ = PlacePoint.project(position).projected_target
+    pin = PlacePoint.project(position)
+    target, _ = pin.projected_target
     assert target == position
+    frame = scatter(x=[1., 11.], y=[1., 9.]).render_for_picking()
+    _assert_mark(frame.output, pin, (frame.project(10., 1.)[0], frame.output.height * .25))
+
+
+def _assert_mark(output, pin, expected):
+    pixels = np.asarray(output.compose(square(), at=pin).pixels().view)
+    x, y = (round(v) + 4 for v in expected)
+    assert pixels[y, x].tolist() == [255, 0, 0, 255]
 
 
 def scale():
@@ -107,12 +121,14 @@ def test_frozen_secondary_pin_keeps_the_inverse_callable_alive():
     calls = []
     ref = weakref.ref(inverse)
     axis = SecondaryAxis.converted("top", UnitTransform.function(lambda v: v * 3 + 7, inverse))
-    out = scatter(x=[1., 11.], y=[1., 9.]).secondary_axis(axis).render()
+    frame = scatter(x=[1., 11.], y=[1., 9.]).secondary_axis(axis).render_for_picking()
+    out, expected = frame.output, frame.project(4., 5.)
+    del frame
     del axis, inverse
     gc.collect()
     calls.clear()
     pin = PlacePoint.project((19., 5.), x_axis=AxisRef.secondary("top", 0))
-    out.compose(square(), at=pin)
+    _assert_mark(out, pin, expected)
     assert calls == [19.]
     del out
     gc.collect()
@@ -126,16 +142,16 @@ def test_external_supplier_keeps_only_the_selected_panel_transform():
               .panel(0, 0, scatter(x=[1., 2.], y=[1., 2.]).x_scale(chosen))
               .panel(0, 1, scatter(x=[1., 2.], y=[1., 2.]).x_scale(other)).render())
     layer = Layer(Element.point(), x=[1.5], y=[1.5])
-    placed = Placement(layer, box=(0., 0., 8., 8.),
+    placed = Placement(layer, box=(0., 0., 160., 160.),
                        projection_from=(source, PanelPath.root().panel(0, 0)))
     del chosen, other, source
     gc.collect()
     assert chosen_ref() is not None and other_ref() is None
-    out = square().compose([placed])
+    out = square(160).compose([placed])
     del placed
     gc.collect()
     assert chosen_ref() is None
-    del out
+    assert np.asarray(out.pixels().view)[80, 80].tolist() != [255, 0, 0, 255]
 
 
 def test_pick_frame_retains_base_transform_but_releases_the_placed_transform():
@@ -147,6 +163,8 @@ def test_pick_frame_retains_base_transform_but_releases_the_placed_transform():
     del base, placed, primary, overlay
     gc.collect()
     assert placed_ref() is None and base_ref() is not None
+    (hit,) = frame.hit_test(*frame.project(2., 2.))
+    assert (hit.data_position.x.value, hit.data_position.y.value) == (2., 2.)
     del frame
     gc.collect()
     assert base_ref() is None
