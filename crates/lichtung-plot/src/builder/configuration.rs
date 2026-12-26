@@ -1571,7 +1571,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.legend_content_spec()
     }
 
-    /// Borrow the legend and component declarations at one callback ownership path.
+    /// Borrow the legend and plot style at one callback ownership path.
     #[doc(hidden)]
     #[must_use]
     pub fn mounted_guides(
@@ -1579,13 +1579,16 @@ impl<K: crate::kind::Marker> Plot<K> {
         path: &crate::layout::PanelPath,
     ) -> Option<(
         &crate::guides::LegendContent,
-        crate::layout::PlotComponents<'_>,
+        crate::layout::MountedPlotStyle<'_>,
     )>
     where
         K: crate::kind::Legend,
     {
         let plot = self.description.mounted_plot(path.steps())?;
-        Some((plot.legend_content_spec(), plot.component_views()))
+        Some((
+            plot.legend_content_spec(),
+            crate::layout::MountedPlotStyle(plot),
+        ))
     }
 
     /// Select a centered or deterministic source-row-displaced raw-observation

@@ -87,6 +87,16 @@ impl PanelStore {
                     retired,
                     &mut callbacks,
                 );
+            } else if let ElementRootSlot::PrimaryMark(index) = key.slot {
+                if !entry.roots.is_empty()
+                    && after.mounted_guides(&key.panel).is_some_and(|(_, style)| {
+                        style.is_some_and(|s| {
+                            crate::owner::CallbackSlot::replaced_by_style(index, s)
+                        })
+                    })
+                {
+                    callbacks.push(std::mem::take(&mut entry.roots));
+                }
             } else if key.slot == ElementRootSlot::CanvasLegend
                 && !entry.roots.is_empty()
                 && views(&key.panel).is_some_and(|((a, _), (b, _))| a != b)

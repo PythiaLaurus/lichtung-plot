@@ -355,8 +355,8 @@ impl Canvas {
             .map(Plot::from_recipe_description)
     }
 
-    /// Borrow both guide declarations at a callback ownership path, including
-    /// inset templates. A Canvas itself has no Plot component list.
+    /// Borrow the legend and plot style at a callback ownership path, including
+    /// inset templates. A Canvas itself has no plot style.
     #[doc(hidden)]
     #[must_use]
     pub fn mounted_guides(
@@ -364,7 +364,7 @@ impl Canvas {
         path: &PanelPath,
     ) -> Option<(
         &crate::guides::LegendContent,
-        Option<crate::layout::PlotComponents<'_>>,
+        Option<crate::layout::MountedPlotStyle<'_>>,
     )> {
         use super::placement::Payload;
         let mut canvas = self;
@@ -374,7 +374,10 @@ impl Canvas {
                 Payload::Canvas(child) => canvas = child,
                 Payload::Plot(plot) => {
                     let plot = plot.mounted_plot(&path.steps()[i + 1..])?;
-                    return Some((plot.legend_content_spec(), Some(plot.component_views())));
+                    return Some((
+                        plot.legend_content_spec(),
+                        Some(crate::layout::MountedPlotStyle(plot)),
+                    ));
                 }
                 _ => return None,
             }

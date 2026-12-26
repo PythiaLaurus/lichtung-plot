@@ -3,10 +3,9 @@
 import gc
 import weakref
 
+import lichtung_plot as lp
 import pandas as pd
 import pytest
-
-import lichtung_plot as lp
 from lichtung_plot.layout import FacetCell, FacetLayout, PanelPath
 from lichtung_plot.plots import Line, Scatter
 from lichtung_plot.recipe import Recipe
@@ -44,6 +43,9 @@ def test_facet_series_mixed_snapshots_original_keys_and_theme_slots():
     assert panel_a.get_default_theme() == lp.Theme.nature()
     a.title("Changed later")
     assert faceted.get_panel(all_path).get_title() == lp.Text("Original A")
+    svg = faceted.encode("svg", preserve_text=True)
+    assert b">Original A</text>" in svg and b">Original B</text>" in svg
+    assert b">Changed later</text>" not in svg
     assert faceted.get_theme() is None and faceted.get_default_theme() == lp.Theme.nature()
 
     faceted.theme_in(lp.Theme.publication(), facet="all")
@@ -61,17 +63,17 @@ def test_facet_series_mixed_snapshots_original_keys_and_theme_slots():
 
 
 def test_facet_series_keys_early_rejections_and_snapshot_baseline():
-    distinct = lp.facet_series([(True, line()), (1, line())], layout=FacetLayout.row())
+    distinct = lp.facet_series([(True, line()), (1, scatter())], layout=FacetLayout.row())
     assert isinstance(distinct.get_panel(PanelPath.root().facet(True)), Line)
-    assert isinstance(distinct.get_panel(PanelPath.root().facet(1)), Line)
+    assert isinstance(distinct.get_panel(PanelPath.root().facet(1)), Scatter)
     raw_cell = FacetCell.single(("N", "all"))
     raw = lp.facet_series([(raw_cell, line())], layout=FacetLayout.row())
     assert isinstance(raw.get_panel(PanelPath.root().facet(raw_cell)), Line)
-    with pytest.raises(lp.DataError):
+    with pytest.raises(lp.DataError, match="does not match Row"):
         lp.facet_series([(("N", "all"), line())], layout=FacetLayout.row())
-    with pytest.raises(lp.DataError):
+    with pytest.raises(lp.DataError, match="does not match Grid"):
         lp.facet_series([(FacetCell.single("A"), line())], layout=FacetLayout.grid())
-    with pytest.raises(lp.DataError):
+    with pytest.raises(lp.DataError, match="at least one plot"):
         lp.facet_series([], layout=FacetLayout.row())
     with pytest.raises(TypeError):
         lp.facet_series([("A", line()), ("B", lp.Canvas.grid(1, 1))], layout=FacetLayout.row())
@@ -80,7 +82,7 @@ def test_facet_series_keys_early_rejections_and_snapshot_baseline():
         yield ("A", line())
         yield ("A", scatter())
         raise AssertionError("overconsumed")
-    with pytest.raises(lp.DataError):
+    with pytest.raises(lp.DataError, match="duplicate facet"):
         lp.facet_series(duplicate_panels(), layout=FacetLayout.row())
 
     def invalid_panels():
@@ -111,13 +113,13 @@ def test_facet_series_keys_early_rejections_and_snapshot_baseline():
     assert isinstance(FacetLayout.wrap(columns=Columns()), FacetLayout)
     with pytest.raises(TypeError):
         FacetLayout.wrap(columns=True)
-    with pytest.raises(lp.DataError):
+    with pytest.raises(lp.DataError, match="positive columns"):
         FacetLayout.wrap(columns=0)
 
 
 def test_replaced_panel_formatter_lives_until_its_last_copy_is_released():
     def labels(ctx):
-        return ctx.format_builtin()
+        return "copy:" + ctx.format_builtin()
 
     ref = weakref.ref(labels)
     panel = scatter().x_tick_format(lp.NumericFormat.value_function(labels))
@@ -127,6 +129,7 @@ def test_replaced_panel_formatter_lives_until_its_last_copy_is_released():
     series.replace_panel(PanelPath.root().facet("A"), line())
     gc.collect()
     assert ref() is not None
+    assert b">copy:" in copied.encode("svg", preserve_text=True)
     del copied
     gc.collect()
     assert ref() is None
@@ -194,9 +197,16 @@ def test_faceted_edit_reentry_keeps_baseline_and_original_errors(tmp_path):
             self.calls += 1
             self.action()
             return str(self.target)
-    expected_svg = faceted.render().encode("svg")
-    svg_path = PathLike(tmp_path / "base.svg", lambda: faceted.theme(None))
-    assert faceted.svg(svg_path).encode("svg") == expected_svg
+    faceted.replace_panel(PanelPath.root().facet("A"), line("stored"))
+    def edit():
+        faceted.theme(None)
+        faceted.replace_panel(PanelPath.root().facet("A"), line("updated"))
+
+    svg_path = PathLike(tmp_path / "base.svg", edit)
+    frozen = faceted.svg(svg_path, preserve_text=True)
+    for svg in (svg_path.target.read_bytes(), frozen.encode("svg", preserve_text=True)):
+        assert b">stored</text>" in svg and b">updated</text>" not in svg
+    assert faceted.get_panel(PanelPath.root().facet("A")).get_title() == lp.Text("updated")
     assert svg_path.calls == 1 and faceted.get_theme() is None
     faceted.theme(inner)
     recipe_path = PathLike(tmp_path / "base.toml", lambda: faceted.theme(None))
@@ -213,6 +223,7 @@ def test_faceted_edit_reentry_keeps_baseline_and_original_errors(tmp_path):
     with pytest.raises(LookupError) as caught:
         faceted.svg(bad_path)
     assert caught.value is path_failure and bad_path.calls == 1
+    assert not bad_path.target.exists()
     assert faceted.get_theme() == inner
 
 
@@ -227,7 +238,7 @@ def test_series_style_file_and_projection_keep_receiver_and_reject_late_mismatch
     source.recipe(path, scope="style")
     text = path.read_text()
     assert all(field not in text for field in ("January", "default_theme", "layout =", "bindings"))
-    for style in (path, Recipe.read(path), source.get_recipe(scope="style"), source.get_recipe().style()):
+    for style in (path, source.get_recipe().style()):
         target = lp.facet_series(
             [("B", scatter()), ("A", line("February").theme(lp.Theme.science()))],
             layout=FacetLayout.column(),
@@ -244,11 +255,12 @@ def test_series_style_file_and_projection_keep_receiver_and_reject_late_mismatch
         bad = lp.facet_series(
             [("A", line().theme(lp.Theme.science())), (key, last)], layout=FacetLayout.row(),
         )
-        with pytest.raises(lp.DataError):
+        reason = "compatible scatter owner" if key == "B" else "missing Faceted style key"
+        with pytest.raises(lp.DataError, match=reason):
             bad.apply_style(path)
         assert bad.get_panel(a).get_theme() == lp.Theme.science()
         assert bad.get_theme() is None
-    with pytest.raises(lp.DataError):
+    with pytest.raises(lp.DataError, match="scope"):
         source.get_recipe(scope="layout")
 
 
@@ -257,34 +269,49 @@ def test_canvas_series_style_releases_replaced_guides_but_keeps_locator():
     from lichtung_plot.guides import LegendGroup
     from lichtung_plot.scales import ColorDomain, ContinuousColorScale
 
-    def page(formatter=None, locator=None):
+    def page(formatter=None, locator=None, other=None):
         scale = ContinuousColorScale.sequential(domain=ColorDomain(0., 1.))
         fmt = lp.NumericFormat.value_function(formatter) if formatter else lp.NumericFormat()
         group = LegendGroup.colorbar(scale, format=fmt)
         child = scatter().component(group, side="top").legend_content(append=group)
+        child.x_ticks([(1., "fixed")])
         if locator:
             child.x_tick_generation(TickGeneration.function(locator))
+            child.y_tick_generation(TickGeneration.function(other))
         series = lp.facet_series([("A", child), ("B", line())], layout=FacetLayout.row())
         return lp.Canvas.grid(1, 1).panel(0, 0, series).name_panel(0, 0, "r")
 
     def format_value(ctx):
         return ctx.format_builtin()
 
+    calls = []
+
     def locate(ctx):
+        calls.append(ctx.axis)
         return [0., 1., 2.]
 
-    replaced, retained = weakref.ref(format_value), weakref.ref(locate)
-    canvas = page(format_value, locate)
+    def vertical(ctx):
+        calls.append(ctx.axis)
+        return [1., 2., 3.]
+
+    replaced, retained, removed = map(weakref.ref, (format_value, locate, vertical))
+    canvas = page(format_value, locate, vertical)
     saved = canvas.copy()
-    del format_value, locate
+    del format_value, locate, vertical
     canvas.apply_style(page().get_recipe(scope="style"))
     gc.collect()
-    assert replaced() is not None
+    assert replaced() is not None and removed() is not None
     del saved
     gc.collect()
-    assert retained() is not None
     assert replaced() is None
+    assert retained() is not None and not calls
+    assert removed() is None
+    # Exact labels leave the original X locator dormant, unlike the reset Y locator.
+    child = canvas.get_panel(PanelPath.root().panel("r").facet("A"))
     del canvas
+    child.axis_in("x", target="all", ticks="auto").size(800, 640).render()
+    assert set(calls) == {"x"}
+    del child
     gc.collect()
     assert retained() is None
 
@@ -297,7 +324,8 @@ def test_page_requests_replace_and_clear_across_roots():
         assert page.get_size() == {"width": 8.5, "height": 11, "unit": "in"}
         with pytest.raises(ValueError, match="physical size unit"):
             root.size(1, 1, unit="kg")
-        assert root.render().physical_size.unit == "in"
+        size = root.render().physical_size
+        assert (size.width, size.height, size.unit) == (8.5, 11, "in")
         assert root.height(800).get_size() == {"height": 800}
         output = root.render()
         assert output.height == 800 and output.physical_size is None

@@ -426,7 +426,7 @@ pub(crate) fn select(item: &Item, key: &FacetCell, parent: Option<&Theme>) -> Re
 }
 
 impl Faceted {
-    /// Borrow installed legend and rail declarations for binding callback ownership.
+    /// Borrow the legend and plot style at a binding callback ownership path.
     #[doc(hidden)]
     #[must_use]
     pub fn mounted_guides(
@@ -434,10 +434,10 @@ impl Faceted {
         path: &crate::layout::PanelPath,
     ) -> Option<(
         &crate::guides::LegendContent,
-        crate::layout::PlotComponents<'_>,
+        crate::layout::MountedPlotStyle<'_>,
     )> {
-        let (content, components) = self.canvas.mounted_guides(path)?;
-        Some((content, components?))
+        let (content, style) = self.canvas.mounted_guides(path)?;
+        Some((content, style?))
     }
 
     /// Apply compatible drawing and occurrence styles by role and original key.

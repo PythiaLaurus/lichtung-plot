@@ -717,6 +717,52 @@ impl PlotComponentRef<'_> {
     }
 }
 
+/// Borrow the declarations which may retain a callback after applying a style.
+/// A portable style can replace callbacks, but cannot introduce new ones.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct MountedPlotStyle<'a>(pub(crate) &'a PlotDescription);
+
+impl<'a> MountedPlotStyle<'a> {
+    #[must_use]
+    pub fn components(self) -> PlotComponents<'a> {
+        self.0.component_views()
+    }
+
+    #[must_use]
+    pub fn has_formatter(self, target: &crate::formatting::NumericTarget) -> bool {
+        self.0
+            .numeric_format_spec(target)
+            .is_some_and(|f| !f.is_declarative())
+    }
+
+    #[must_use]
+    pub fn has_matrix_formatter(self, key: &crate::data::RawKey) -> bool {
+        self.0
+            .matrix_tick_formats()
+            .get(key)
+            .is_some_and(|f| !f.is_declarative())
+    }
+
+    #[must_use]
+    pub fn has_color_callback(self) -> bool {
+        self.0
+            .continuous_color_scale_spec()
+            .is_some_and(|s| !s.is_portable())
+    }
+
+    /// Inspect the authored X and Y policies even when exact labels mask them.
+    #[must_use]
+    pub fn locator_callbacks(self) -> [bool; 2] {
+        [self.0.x_axis_spec(), self.0.y_axis_spec()].map(|axis| {
+            axis.time_generation.as_ref().map_or_else(
+                || axis.generation.is_function(),
+                crate::coordinates::TimeTicks::is_function,
+            )
+        })
+    }
+}
+
 /// Borrowed ordered O(1) view of all Plot components in attachment order.
 ///
 /// The view retains only a borrow of the unique stored declarations and their

@@ -8834,7 +8834,7 @@ owner_api! {
             if !Arc::ptr_eq(&current,&expected){
                 return Err(PyRuntimeError::new_err("plot changed during style preparation; the stale edit was not committed"));
             }
-            let mut retired_roots = owner.roots.take_style_replaced(&expected, &prepared);
+            let mut retired_roots = Vec::new();
             let mut legend = Vec::new();
             owner.roots.retire_styled_guides(
                 &core::layout::PanelPath::root(),

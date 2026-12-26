@@ -6,12 +6,11 @@ use std::{
 };
 
 use lichtung_plot::{
-    coordinates::AxisTickPolicy,
     data::RawKey,
     elements::{LayerSlot, ViewTarget},
     formatting::NumericTarget,
     kind,
-    layout::PanelPath,
+    layout::{MountedPlotStyle, PanelPath},
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError};
 use pyo3::prelude::*;
@@ -87,7 +86,7 @@ pub(crate) use policy::category_labels;
 
 type MountedGuides<'a> = (
     &'a lichtung_plot::guides::LegendContent,
-    lichtung_plot::layout::PlotComponents<'a>,
+    MountedPlotStyle<'a>,
 );
 
 impl NativePlot {
@@ -221,6 +220,45 @@ enum CallbackSlot {
 }
 
 impl CallbackSlot {
+    // Primary-mark callbacks move to the Canvas index on attachment.
+    // They use the same ownership rule there as in a standalone plot.
+    fn replaced_by_style(index: usize, style: MountedPlotStyle<'_>) -> bool {
+        const FORMATS: &[(CallbackSlot, NumericTarget)] = &[
+            (CallbackSlot::XFormat, NumericTarget::X_TICK),
+            (CallbackSlot::YFormat, NumericTarget::Y_TICK),
+            (CallbackSlot::XMinorFormat, NumericTarget::X_MINOR_TICK),
+            (CallbackSlot::YMinorFormat, NumericTarget::Y_MINOR_TICK),
+            (CallbackSlot::ColorFormat, NumericTarget::COLOR_LABEL),
+            (CallbackSlot::HeatmapValues, NumericTarget::CELL_VALUE),
+            (CallbackSlot::EstimateLabels, NumericTarget::ESTIMATE_LABEL),
+            (CallbackSlot::TotalFormat, NumericTarget::TOTAL),
+            (
+                CallbackSlot::PointAlphaFormat,
+                NumericTarget::POINT_ALPHA_LABEL,
+            ),
+            (
+                CallbackSlot::LineAlphaFormat,
+                NumericTarget::LINE_ALPHA_LABEL,
+            ),
+            (
+                CallbackSlot::FillAlphaFormat,
+                NumericTarget::FILL_ALPHA_LABEL,
+            ),
+        ];
+        if index == Self::XTick.index() {
+            return !style.locator_callbacks()[0];
+        }
+        if index == Self::YTick.index() {
+            return !style.locator_callbacks()[1];
+        }
+        if index == Self::ColorScale.index() {
+            return !style.has_color_callback();
+        }
+        FORMATS
+            .iter()
+            .any(|(slot, target)| slot.index() == index && !style.has_formatter(target))
+    }
+
     const fn index(&self) -> usize {
         match self {
             Self::XFormat => 0,
@@ -903,17 +941,19 @@ impl PlotRoots {
         let mut visit = |scope: &mut PlotScopeRoots, path: &dyn Fn() -> PanelPath| {
             let legend = scope.legend_content.iter().any(|pins| !pins.is_empty());
             let rails = scope.has_rail_callbacks();
-            if !legend && !rails {
+            if !legend && !rails && scope.matrix.is_empty() && scope.slots.iter().all(Vec::is_empty)
+            {
                 return;
             }
-            let Some(((old_content, old_rails), (new_content, new_rails))) = views(&path()) else {
+            let Some(((old_content, old_style), (new_content, new_style))) = views(&path()) else {
                 return;
             };
+            scope.retire_styled_slots(new_style, callbacks);
             if legend && old_content != new_content {
                 legends.push(std::mem::take(&mut scope.legend_content));
             }
             if rails {
-                scope.retire_rails(old_rails, new_rails, callbacks);
+                scope.retire_rails(old_style.components(), new_style.components(), callbacks);
             }
         };
         visit(&mut self.root, &|| prefix.clone());
@@ -1321,14 +1361,6 @@ impl PlotRoots {
             .last_mut()
             .expect("inserted inset root scope")
             .roots)
-    }
-
-    fn take_style_replaced(
-        &mut self,
-        before: &NativePlot,
-        after: &NativePlot,
-    ) -> Vec<CallbackRoots> {
-        self.root.take_style_replaced(before, after)
     }
 
     fn retain_layers(&mut self, active: &[usize]) -> Vec<CallbackRoots> {
@@ -1806,73 +1838,26 @@ impl PlotScopeRoots {
         }
     }
 
-    /// Clear and return only the callback slots replaced by `apply_style`, preserving
-    /// non-style callbacks (`x_scale`, `y_scale`, `coordinates`, `point_size_label_format`,
-    /// `line_width_label_format`, secondary/floating/per-scale dynamic formats, and `extra`
-    /// roots such as `added_layers`, `secondary_axes`, `floating_axis`,
-    /// `axis_in`, and `point_color` component scales).
-    fn take_style_replaced(
+    // Only style-addressable slots participate. Transforms, axes added to
+    // the plot, per-layer scales and other declarations remain independent.
+    fn retire_styled_slots(
         &mut self,
-        before: &NativePlot,
-        after: &NativePlot,
-    ) -> Vec<CallbackRoots> {
-        let mut retired = Vec::new();
-        // Exact label styles can leave the receiver's formatters dormant.
-        // NumericFormat equality includes the native callback identity.
-        for (slot, target) in [
-            (CallbackSlot::XFormat, NumericTarget::X_TICK),
-            (CallbackSlot::YFormat, NumericTarget::Y_TICK),
-            (CallbackSlot::XMinorFormat, NumericTarget::X_MINOR_TICK),
-            (CallbackSlot::YMinorFormat, NumericTarget::Y_MINOR_TICK),
-        ] {
-            let roots = &mut self.slots[slot.index()];
-            if !roots.is_empty()
-                && !matches!(
-                    (before.numeric_format(&target), after.numeric_format(&target)),
-                    (Ok(Some(old)), Ok(Some(new))) if old == new
-                )
-            {
-                retired.push(std::mem::take(roots));
+        style: MountedPlotStyle<'_>,
+        retired: &mut Vec<CallbackRoots>,
+    ) {
+        let mut retire = |pins: &mut CallbackRoots| retired.push(std::mem::take(pins));
+        for (i, pins) in self.slots.iter_mut().enumerate() {
+            if !pins.is_empty() && CallbackSlot::replaced_by_style(i, style) {
+                retire(pins);
             }
         }
-        // Style cannot install a callback. If the resulting locator is still a
-        // function, it is the receiver's, even after a time presentation edit.
-        let mut retire_locator =
-            |slot: CallbackSlot, read: fn(&NativePlot) -> Option<AxisTickPolicy>| {
-                let roots = &mut self.slots[slot.index()];
-                if !roots.is_empty()
-                    && !read(after).is_some_and(|policy| match policy {
-                        AxisTickPolicy::Numeric(ticks) => ticks.is_function(),
-                        AxisTickPolicy::Time(ticks) => ticks.is_function(),
-                    })
-                {
-                    retired.push(std::mem::take(roots));
-                }
-            };
-        retire_locator(CallbackSlot::XTick, NativePlot::get_x_tick_generation);
-        retire_locator(CallbackSlot::YTick, NativePlot::get_y_tick_generation);
-
-        for slot in [
-            CallbackSlot::ColorFormat,
-            CallbackSlot::HeatmapValues,
-            CallbackSlot::EstimateLabels,
-            CallbackSlot::TotalFormat,
-            CallbackSlot::PointAlphaFormat,
-            CallbackSlot::LineAlphaFormat,
-            CallbackSlot::FillAlphaFormat,
-            CallbackSlot::ColorScale,
-        ] {
-            let old = std::mem::take(&mut self.slots[slot.index()]);
-            if !old.is_empty() {
-                retired.push(old);
+        self.matrix.retain(|key, pins| {
+            if style.has_matrix_formatter(key) {
+                return true;
             }
-        }
-        for (_, old) in self.matrix.drain() {
-            if !old.is_empty() {
-                retired.push(old);
-            }
-        }
-        retired
+            retire(pins);
+            false
+        });
     }
 
     fn retain_layers_where(&mut self, active: impl Fn(usize) -> bool) -> Vec<CallbackRoots> {
