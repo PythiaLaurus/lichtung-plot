@@ -1551,7 +1551,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .panel_override
             .clone()
             .unwrap_or_else(|| self.ctx.panel_path.clone());
-        let key = PrimaryPickOwnerKey {
+        // Each Waffle polygon is a separate painted cell. Allocated cells
+        // deliberately share their category's editable member key.
+        let separate_cell = self.source.kind() == crate::plots::PlotKind::Waffle
+            && tag.role == ElementRole::Cell
+            && tag.auxiliary_layer.is_none();
+        let key = (!separate_cell).then(|| PrimaryPickOwnerKey {
             panel: panel.clone(),
             aux: tag.auxiliary_layer.clone(),
             role: tag.role,
@@ -1561,8 +1566,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             row_id: tag.row_id,
             group_key: tag.group_key.clone(),
             member_key: tag.member_key.clone(),
-        };
-        if let Some(&existing) = self.pick_owner_cache.get(&key) {
+        });
+        if let Some(&existing) = key.as_ref().and_then(|key| self.pick_owner_cache.get(key)) {
             if let Ok(mut guard) = pick_arc.lock() {
                 guard.add_owner_geometry_kind(existing, geom_kind);
             }
@@ -1629,7 +1634,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
         } else {
             pick_arc.lock().ok()?.register_primary_owner(&panel, el)?
         };
-        self.pick_owner_cache.insert(key, owner_id);
+        if let Some(key) = key {
+            self.pick_owner_cache.insert(key, owner_id);
+        }
         Some(owner_id)
     }
 
