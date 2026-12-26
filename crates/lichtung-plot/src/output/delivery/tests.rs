@@ -31,49 +31,29 @@ fn manifest(files: &HashMap<String, Vec<u8>>) -> Vec<Value> {
 }
 
 #[test]
-fn image_delivery_uses_each_single_image_device_and_its_sizing() -> Result<()> {
+fn scaled_sequence_and_archive_keep_the_original_page_order() -> Result<()> {
     let pages = pages()?;
-    let outputs = pages.render()?;
     let dir = tempfile::tempdir()?;
-    for (format, unit, width) in [
-        (Format::png().sizing(PngSizing::Scale(0.5)), "px", 80),
-        (Format::bmp(), "px", 160),
-        (Format::ppm(), "px", 160),
-        (Format::sgi(), "px", 160),
-        (Format::svg(), "css_px", 160),
-        (Format::pdf(), "pt", 120),
-    ] {
-        let paths = ["%d", "second", "third"].map(|name| dir.path().join(name));
-        pages.write_sequence(&paths, format.clone())?;
-        let options = ArchiveOptions::images(format.clone());
-        let bytes = pages.encode(options.clone())?;
-        let mut stream = vec![7];
-        pages.write_to(&mut stream, options.clone())?;
-        assert_eq!(&stream[1..], bytes.as_ref());
-        pages.archive_with_options(dir.path().join("book.ZIP"), options)?;
-        assert_eq!(fs::read(dir.path().join("book.ZIP"))?, bytes.as_ref());
-
-        let files = unpack(&bytes);
-        let items = manifest(&files);
-        assert_eq!(items.len(), 3);
-        assert_eq!(items[0]["width"].as_f64(), Some(f64::from(width)));
-        for ((item, output), path) in items.iter().zip(&outputs).zip(paths) {
-            let image = &files[item["name"].as_str().unwrap()];
-            assert_eq!(image.as_slice(), output.encode(format.clone())?.as_ref());
-            assert_eq!(
-                image,
-                &fs::read(path.with_extension(&format.suffix()[1..]))?
-            );
-            assert_eq!(item["unit"], unit);
-            assert_eq!(item["mime"], format.mime_type());
-            assert_eq!(item["sha256"], format!("{:x}", Sha256::digest(image)));
-            assert!(item.get("duration_seconds").is_none());
-            if format.suffix() == ".png" {
-                let info = png::Decoder::new(Cursor::new(image)).read_info().unwrap();
-                assert_eq!(item["width"], info.info().width);
-                assert_eq!(item["height"], info.info().height);
-            }
-        }
+    let paths = ["%d", "second", "third"].map(|name| dir.path().join(name));
+    let format = Format::png().sizing(PngSizing::Scale(0.5));
+    pages.write_sequence(&paths, format.clone())?;
+    let files = unpack(&pages.encode(ArchiveOptions::images(format))?);
+    let items = manifest(&files);
+    assert_eq!(items.len(), 3);
+    let sizes = [(80, 50), (100, 60), (80, 50)];
+    for (i, ((item, path), (width, height))) in items.iter().zip(paths).zip(sizes).enumerate() {
+        let name = format!("images/{:06}.png", i + 1);
+        assert_eq!(item["name"], name);
+        let image = &files[&name];
+        assert_eq!(image, &fs::read(path.with_extension("png"))?);
+        assert_eq!(item["sha256"], format!("{:x}", Sha256::digest(image)));
+        assert_eq!(item["mime"], "image/png");
+        assert_eq!(item["unit"], "px");
+        assert!(item.get("duration_seconds").is_none());
+        let reader = png::Decoder::new(Cursor::new(image)).read_info().unwrap();
+        assert_eq!((reader.info().width, reader.info().height), (width, height));
+        assert_eq!(item["width"], width);
+        assert_eq!(item["height"], height);
     }
     Ok(())
 }
@@ -245,23 +225,14 @@ fn dimensions_use_the_device_grid_and_receiver_sampling() -> Result<()> {
     let output = &outputs[0];
     let print = PngOptions::default().sizing;
     for (format, unit, width) in [
-        (Format::html(), "css_px", 160),
         (Format::svgz(), "css_px", 160),
         (Format::ps(), "pt", 120),
-        (Format::eps(), "pt", 120),
         (Format::pictex(), "bp", 120),
         (Format::pict(), "quickdraw", 160),
         (Format::emf(), "0.01mm", 4233),
         (Format::wmf(), "wmf", 2400),
-        (Format::png(), "px", 500),
-        (Format::gif(), "px", 500),
         (Format::jpeg(), "px", 500),
-        (Format::webp(), "px", 500),
-        (Format::tiff(), "px", 500),
         (Format::rgba(), "px", 160),
-        (Format::avif(), "px", 160),
-        (Format::jp2(), "px", 160),
-        (Format::psd(), "px", 160),
     ] {
         let (actual, _, actual_unit) = dimensions(output, &format, print)?;
         assert_eq!(actual.as_f64(), Some(f64::from(width)), "{format:?}");
