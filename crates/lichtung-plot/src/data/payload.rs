@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use super::{
-    ArrayValues, AxisValues, DateValues, DurationValues, EstimateStatus, IntegerValues, KeyColumns,
-    RawKeyValues, TimeValues, VariableValues, WaterfallMeasure,
+    ArrayValues, AxisValues, DateValues, DurationValues, EstimateStatus, ExactInteger,
+    IntegerValues, KeyColumns, RawKeyValues, TimeValues, VariableValues, WaterfallMeasure,
 };
 use crate::{
     plots::{
@@ -54,6 +54,10 @@ macro_rules! payloads {
 }
 
 payloads!(
+    Colors(Arc<[crate::Color]>) => "colors",
+    NumericScalar(f64) => "numeric_scalar",
+    IntegerScalar(ExactInteger) => "integer_scalar",
+    LabeledMatrix(super::LabeledMatrix)=>"labeled_matrix",
     Numeric(NumericValues) => "numeric",
     Category(CategoryValues) => "category",
     TextValues(super::TextValues) => "text_values",
@@ -69,6 +73,9 @@ payloads!(
     Measures(Arc<[WaterfallMeasure]>) => "measures",
     EvaluationGrid(super::EvaluationGrid) => "evaluation_grid",
     HistogramKde(HistogramKde) => "histogram_kde",
+    Geometry2D(crate::elements::Geometry2D) => "geometry_2d",
+    Path2D(crate::elements::Path2D) => "path_2d",
+    MultiPolygon(crate::elements::MultiPolygon) => "multi_polygon",
     HistogramGeometry(HistogramGeometry) => "histogram_geometry",
     RaincloudGeometry(RaincloudGeometry) => "raincloud_geometry",
     BoxSummary(BoxSummary) => "box_summary",
@@ -82,4 +89,5 @@ payloads!(
     BarSpacing(BarSpacing) => "bar_spacing",
     ErrorArms(super::ErrorArms) => "error_arms",
     IntervalBands(super::IntervalBands) => "interval_bands",
+    SetMembership(super::SetMembership) => "set_membership",
 );

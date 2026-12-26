@@ -12,7 +12,10 @@ use super::{
     Recipe, RECIPE_VERSION,
 };
 
+const GEOMETRY_MODES: &[&str] = &["points", "segments", "rects", "paths", "polygons"];
+
 const DOCUMENT_TASKS: &[&str] = &[
+    "geometry",
     "theme",
     "canvas",
     "faceted",
@@ -56,6 +59,16 @@ fn input_mode(kind: PlotKind, requested: Option<&str>) -> Result<Mode> {
 }
 
 fn unknown_task(task: &str) -> crate::Error {
+    if task == "funnel" {
+        return invalid(
+            "ambiguous template task \"funnel\"; use \"stage_funnel\" for ordered stage retention and volume funnels (effect/standard-error diagnostic funnels are not provided)",
+        );
+    }
+    if task == "funnel_style" {
+        return invalid(
+            "ambiguous template task \"funnel_style\"; use \"stage_funnel_style\" for stage funnel visual recipes",
+        );
+    }
     let tasks = FAMILIES
         .iter()
         .map(|(_, name)| *name)
@@ -146,6 +159,18 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
         kind.name()
     )
     .expect("write to String");
+    if kind == PlotKind::Euler {
+        writeln!(text, "# Use mode = \"venn\" for schematic regions, including zero quantities.\n# mode = \"euler\"\n# shape = \"circle\"\n# seed = 0\n# max_iterations = 2000\n# area_tolerance = 0.01\n# allow_approximate = false\n# region_labels = true").expect("write to String");
+    }
+    if kind == PlotKind::Horizon {
+        text.push_str("# One strip per group. Omit band_width for shared automatic training.\n# bands = 4\n# band_width = 2.0\n# baseline = 0.0\n# negative = \"mirror\"\n# saturate = false\n# interpolate = \"linear\"\n");
+    }
+    if kind == PlotKind::Waffle {
+        text.push_str("rows = 10\n");
+        if mode.name == "mass" {
+            text.push_str("columns = 10\nrounding = \"largest_remainder\"\n");
+        }
+    }
     let input = format!("{owner}.input.{}", mode.name);
     if mode.name == "sample_sets"
         || matches!(kind, PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series"
@@ -261,6 +286,47 @@ fn document_task(text: &mut String, task: &str) -> Result<()> {
     Ok(())
 }
 
+fn geometry(text: &mut String, mode: &str) -> Result<()> {
+    let (element, fields) = match mode {
+        "points" => (r#"kind = "point""#, &["x", "y"][..]),
+        "segments" => (r#"kind = "segment""#, &["x0", "y0", "x1", "y1"][..]),
+        "rects" => (r#"kind = "rects""#, &["x0", "x1", "y0", "y1"][..]),
+        "paths" => (
+            r#"kind = "paths", shapes = [{commands = [{op="M", x=0, y=0}, {op="L", x=1, y=2}]}]"#,
+            &[][..],
+        ),
+        "polygons" => (
+            r#"kind = "polygons", shapes = {fill_rule="evenodd", faces=[{exterior=[[0,0],[2,0],[1,1]],holes=[],fill_rule="evenodd"}]}"#,
+            &[][..],
+        ),
+        _ => return Err(invalid(format!("unknown geometry input mode {mode:?}"))),
+    };
+    if !fields.is_empty() {
+        binding(text, "data", "");
+    }
+    text.push_str(
+        r#"
+[plot]
+kind = "drawing"
+input.blank = {}
+drawing_axes = ["x", "y"]
+primary_present = false
+
+[[plot.added_layers]]
+slot = 0
+"#,
+    );
+    writeln!(text, "elements = [{{ {element} }}]").expect("write to String");
+    if !fields.is_empty() {
+        text.push_str("geometry_columns = true\nbinding = \"data\"\n");
+        for key in fields {
+            writeln!(text, "{key} = {key:?}").expect("write to String");
+        }
+    }
+    output(text);
+    Ok(())
+}
+
 impl Recipe {
     /// The current template tasks, including visual and document scopes.
     pub fn template_tasks() -> Vec<String> {
@@ -275,7 +341,9 @@ impl Recipe {
     /// Input modes of this task. An empty list indicates a document or visual
     /// task that does not take an input mode.
     pub fn template_modes(task: &str) -> Result<Vec<&'static str>> {
-        if let Some(kind) = family(task) {
+        if task == "geometry" {
+            Ok(GEOMETRY_MODES.to_vec())
+        } else if let Some(kind) = family(task) {
             Ok(modes(kind).iter().map(|mode| mode.name).collect())
         } else if DOCUMENT_TASKS.contains(&task)
             || task.strip_suffix("_style").and_then(family).is_some()
@@ -301,7 +369,15 @@ impl Recipe {
         let mut text = format!(
             "# Lichtung Plot native Recipe\n# Schema: specs/recipe-{RECIPE_VERSION}.schema.json\n# Complete the marked inputs before checking or executing.\nrecipe_version = {RECIPE_VERSION:?}\n"
         );
-        if let Some(kind) = family(task) {
+        if task == "geometry" {
+            let mode = requested.ok_or_else(|| {
+                invalid(format!(
+                    "geometry requires an input mode; choose from {}",
+                    GEOMETRY_MODES.join(", ")
+                ))
+            })?;
+            geometry(&mut text, mode)?;
+        } else if let Some(kind) = family(task) {
             let mode = input_mode(kind, requested)?;
             bindings(&mut text, mode);
             plot(&mut text, "plot", kind, mode)?;

@@ -89,6 +89,8 @@ pub(crate) use text::{
     TextSourceSpan, CSS_PIXEL_QUANTA,
 };
 
+#[doc(hidden)]
+pub use crate::builder::description::MountedPlotStyle;
 pub use crate::builder::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
 pub use crate::canvas::{
     AxisCollection, AxisCollectionKind, CanvasCategoryLabels, CollectAxes, FacetLayout,

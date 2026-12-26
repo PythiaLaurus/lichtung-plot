@@ -36,7 +36,9 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     },
     "errorbar": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
     "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
+    "partial_dependence": {"grid": "axis", "average": "numeric"},
     "stackplot": {"x": "axis", "value": "numeric", "series": "category"},
+    "horizon": {"x": "axis", "value": "numeric", "baseline": "numeric", "group": "category"},
     "area": {
         "x": "axis", "value": "numeric", "baseline": "numeric",
         "hue": "category", "group": "category",
@@ -65,6 +67,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "dumbbell": {
         "category": "category", "left": "numeric", "right": "numeric", "group": "category",
     },
+    "confusion_matrix": {"true_labels": "category", "predicted_labels": "category", "weights": "numeric"},
     "heatmap": {"x": "category", "y": "category", "fill": "numeric"},
     "bar": {
         "category": "category", "samples": "numeric", "estimate": "numeric",
@@ -93,6 +96,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "regression": {"x": "numeric", "y": "numeric"},
     "beeswarm": {"category": "category", "value": "numeric", "color": "numeric"},
     "waterfall": {"category": "category", "delta": "numeric"},
+    "stage_funnel": {"stage": "category", "value": "numeric", "series": "category"},
 }
 
 
@@ -147,6 +151,10 @@ def prepare(
     except TypeError as error:
         parameters = ", ".join(signature.parameters)
         raise _fail(name, f"{error}; actual parameters: {parameters}") from None
+    if name == "confusion_matrix" and any(
+        options.get(key) is not None for key in ("counts", "mass", "proportions")
+    ):
+        return construct(**options).default_theme(None)
     if name == "Drawing" or (
         name in ("histogram", "raincloud") and options.get("geometry") is not None
     ):
@@ -259,6 +267,8 @@ def prepare(
         # The long-form series column is required even though the shared
         # constructor signature also accepts a thickness matrix.
         implicit.add("series")
+    if name == "confusion_matrix":
+        implicit.update({"true_labels", "predicted_labels"})
     if name == "heatmap":
         implicit.add("fill")
     if "samples" in roles and not options.keys() & {"samples", "estimate"}:

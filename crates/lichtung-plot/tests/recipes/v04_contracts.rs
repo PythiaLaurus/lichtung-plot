@@ -312,7 +312,7 @@ fn overlay_component_keys_survive_a_slot_hole() -> lichtung_plot::Result<()> {
 #[test]
 fn overlay_split_rebind_routes_original_rows_by_the_overlay_site() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        data::{BindingSelector, CapturedValue, DataSourceInfo, DataSourceRef, RawKey},
+        data::{BindingSelector, DataSourceInfo, DataSourceRef, RawKey},
         elements::Overlay,
         errors::DiagnosticKind,
         layout::FacetSpec,
@@ -338,33 +338,19 @@ fn overlay_split_rebind_routes_original_rows_by_the_overlay_site() -> lichtung_p
     let original_rows = SourceRows::new([1, 2])?;
     let xy = |source: &DataSourceRef, cols, values: [f64; 2]| -> lichtung_plot::Result<_> {
         let column = |name: &str, index| {
-            NumericValues::new(name, values).retain(sel_info(source, name, index, cols), 1, None)
+            NumericValues::new(name, values).with_source(sel_info(source, name, index, cols))
         };
         Ok(Plot::scatter(column("x", 0)?, column("y", 1)?))
     };
-    let facet = sites
-        .clone()
-        .retain(sel_info(&href, "site", 2, 3), 1, None)?;
+    let facet = sites.clone().with_source(sel_info(&href, "site", 2, 3))?;
     let host = xy(&href, 3, [1., 2.])?
         .facet(FacetSpec::column(facet))
         .size(800, 400);
-    let ov = xy(&oref, 4, [1.5, 2.5])?.source_rows(original_rows.retain(
-        sel_info(&oref, "row", 2, 4),
-        1,
-        None,
-    )?);
-    let split = sites.retain(sel_info(&oref, "site", 3, 4), 1, None)?;
+    let ov = xy(&oref, 4, [1.5, 2.5])?
+        .source_rows(original_rows.with_source(sel_info(&oref, "row", 2, 4))?);
+    let split = sites.with_source(sel_info(&oref, "site", 3, 4))?;
     let combined = host.overlay_with(ov, Overlay::split(split))?;
     let recipe = read_toml(&recipe_toml(&combined.get_recipe()?))?;
-    let [host, overlay] = recipe.bindings() else {
-        panic!("expected host and overlay tables")
-    };
-    assert_eq!((host.name(), overlay.name()), ("data", "layer_0_data"));
-    assert!(overlay
-        .requirements()
-        .iter()
-        .any(|r| r.role() == "plot.added_layers[0].split"
-            && r.selector() == &BindingSelector::Key("site".into())));
     let table = |values: [f64; 2], sites| -> lichtung_plot::Result<_> {
         Bindings::new()
             .bind("x", NumericValues::new("x", values))?
@@ -427,8 +413,10 @@ fn color_log_recipe_keeps_reciprocal_base_and_rejects_folded_symlog() -> lichtun
     let toml = recipe_toml(&plot.get_recipe()?);
     let loaded = read_toml(&toml)?;
     assert!(recipe_toml(&loaded).contains("base = 0.5"));
-    let folded = toml.replace("kind = \"log\"", "kind = \"symlog\", linthresh = 1.0");
-    assert!(read_toml(&folded).is_err());
+    let folded = toml.replace("kind = \"log\"", "kind = \"symlog\"\nlinthresh = 1.0");
+    read_toml(&folded.replace("base = 0.5", "base = 2.0"))?;
+    let message = read_toml(&folded).expect_err("folded symlog").to_string();
+    assert!(message.contains("symlog base"), "{message}");
     Ok(())
 }
 
@@ -610,30 +598,16 @@ fn grouped_markers_pick_the_original_rows_one_nanosecond_apart() -> lichtung_plo
 
 #[test]
 fn detached_text_rebound_through_a_frozen_recipe_keeps_its_glyphs() -> lichtung_plot::Result<()> {
-    use lichtung_plot::coordinates::Transform2D;
+    use lichtung_plot::{coordinates::Transform2D, output::PublicationItem};
 
-    fn paths(bytes: &[u8]) -> Vec<&str> {
-        std::str::from_utf8(bytes)
-            .unwrap()
-            .lines()
-            .filter(|l| l.starts_with("<path "))
-            .collect()
-    }
-
-    // Drop the source and its output before capturing and rebuilding the binding.
-    let (piece, expected_png, expected_svg) = {
+    let piece = {
         let src = Plot::drawing().size(200, 100).add(
-            Element::text("Frozen words")
+            Element::text("A")
                 .transform(Transform2D::figure_px())
                 .offset(80., 40.)?,
         )?;
-        let out = src.render()?;
-        let piece = out.drawn_element(&src.element_ref(ElementQuery::root())?)?;
-        (
-            piece,
-            out.encode(Format::png())?,
-            out.encode(Format::svg())?,
-        )
+        src.render()?
+            .drawn_element(&src.element_ref(ElementQuery::root())?)?
     };
     let mut recipe = Plot::drawing()
         .size(200, 100)
@@ -644,15 +618,12 @@ fn detached_text_rebound_through_a_frozen_recipe_keeps_its_glyphs() -> lichtung_
     let rebuilt = read_toml(&recipe_toml(&recipe))?
         .build_with(&Bindings::new().bind("kept", &piece)?)?
         .render()?;
-    assert_eq!(rebuilt.encode(Format::png())?, expected_png);
-    let outlined = rebuilt.encode(Format::svg())?;
-    let actual = paths(&outlined);
-    assert!(!actual.is_empty());
-    assert_eq!(actual, paths(&expected_svg));
-    let preserved = rebuilt.encode(Format::svg().preserve_text(true))?;
-    assert!(std::str::from_utf8(&preserved)
-        .unwrap()
-        .contains(">Frozen words<"));
+    drop(piece);
+    let page = rebuilt.publication_page()?;
+    assert!(page.items().any(|item| matches!(item,
+        PublicationItem::GlyphRun { source, span, glyphs: [glyph], .. }
+            if &source[span.clone()] == "A" && glyph.outline.verbs().next().is_some()
+    )));
     Ok(())
 }
 

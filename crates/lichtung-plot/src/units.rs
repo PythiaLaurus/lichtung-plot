@@ -168,6 +168,15 @@ impl Unit {
         !self.is_log_position() && !self.may_be_temperature_point()
     }
 
+    /// Whether a relative change `(v - r) / r` is physically well-defined on this scale.
+    /// Rejects affine scales with nonzero origin (e.g. °C, °F), unresolved temperature roles,
+    /// and logarithmic level/ratio positions (e.g. dBm, dBV, dB).
+    pub(crate) fn is_ratio_scale(&self) -> bool {
+        !self.is_log_position()
+            && self.0.form.offset.is_zero()
+            && self.kind() != QuantityKind::TemperatureUnspecified
+    }
+
     /// Whether this unit needs a point or interval decision before addition.
     pub(crate) fn may_be_temperature_point(&self) -> bool {
         matches!(
@@ -534,6 +543,10 @@ impl TryFrom<Scalar> for Quantity {
 }
 
 impl Quantity {
+    pub(crate) fn into_unit(self) -> Unit {
+        self.unit
+    }
+
     /// Capture the represented number in the supplied unit.
     pub fn new(value: f64, unit: impl IntoUnit) -> Result<Self> {
         if !value.is_finite() {

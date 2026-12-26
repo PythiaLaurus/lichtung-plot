@@ -247,6 +247,7 @@ fn with_paint_template_args(
         native: Some(updated),
         roots: selected,
         layout_root: element.layout_root,
+        crossbar_columns: element.crossbar_columns,
     })
 }
 
@@ -551,25 +552,38 @@ pub(crate) fn bind_layer_category(
     data: Option<&Bound<'_, PyAny>>,
     mapping_ref: Option<&core::data::DataSourceRef>,
     spec: &Bound<'_, PyAny>,
-    role: &str,
+    role: &'static str,
 ) -> PyResult<CategoryValues> {
     if let Ok(v) = spec.extract::<PyRef<'_, PyCategoryValues>>() {
+        if matches!(role, "group" | "hue") {
+            v.native
+                .validate_discrete_keys(role)
+                .map_err(native_error)?;
+        }
         return Ok(v.native.clone());
     }
     let (name, col, selection) = resolve_column(data, mapping_ref, spec, role)?;
     if let Ok(v) = col.extract::<PyRef<'_, PyCategoryValues>>() {
+        if matches!(role, "group" | "hue") {
+            v.native
+                .validate_discrete_keys(role)
+                .map_err(native_error)?;
+        }
         let len = v.native.len();
         return retain_mapping_selection(v.native.clone(), len, mapping_ref, selection);
     }
+    if matches!(role, "group" | "hue") {
+        let built = crate::input::discrete_key_layer_column(&col, &name, role)?;
+        let len = built.len();
+        return retain_mapping_selection(built, len, mapping_ref, selection);
+    }
     if let Ok(v) = col.cast::<super::data::PyRawKeyValues>() {
-        let values = v.get().native.clone();
-        let len = values.len();
-        return retain_mapping_selection(values, len, mapping_ref, selection)?
-            .to_categories()
-            .map_err(native_error);
+        let built = v.get().native.to_categories().map_err(native_error)?;
+        let len = built.len();
+        return retain_mapping_selection(built, len, mapping_ref, selection);
     }
     let items = iter_items(&col, role)?;
-    if matches!(role, "group" | "hue" | "sampling_units")
+    if role == "sampling_units"
         && items
             .iter()
             .any(|v| !v.is_none() && !v.is_instance_of::<PyString>())
@@ -582,10 +596,10 @@ pub(crate) fn bind_layer_category(
                     .transpose()
             })
             .collect::<PyResult<Vec<_>>>()?;
-        let values = core::data::RawKeyValues::nullable(name, keys).map_err(native_error)?;
-        return retain_mapping_selection(values, items.len(), mapping_ref, selection)?
-            .to_categories()
-            .map_err(native_error);
+        let built = core::data::RawKeyValues::nullable(name, keys)
+            .and_then(|values| values.to_categories())
+            .map_err(native_error)?;
+        return retain_mapping_selection(built, items.len(), mapping_ref, selection);
     }
     let mut vals = Vec::with_capacity(items.len());
     for (idx, it) in items.iter().enumerate() {
@@ -846,6 +860,48 @@ pub(crate) struct PyPath2D {
 
 #[pymethods]
 impl PyPath2D {
+    fn get_fill_rule(&self) -> &'static str {
+        self.native.get_fill_rule().as_str()
+    }
+
+    #[getter]
+    fn commands(&self, py: Python<'_>) -> PyResult<Vec<Py<PyTuple>>> {
+        use core::elements::PathCommand as Cmd;
+        self.native
+            .commands()
+            .iter()
+            .map(|cmd| {
+                Ok(match *cmd {
+                    Cmd::MoveTo(x, y) => ("M", x, y).into_pyobject(py)?.unbind(),
+                    Cmd::LineTo(x, y) => ("L", x, y).into_pyobject(py)?.unbind(),
+                    Cmd::QuadTo(a, b, x, y) => ("Q", a, b, x, y).into_pyobject(py)?.unbind(),
+                    Cmd::CubicTo(cx1, cy1, cx2, cy2, x, y) => {
+                        ("C", cx1, cy1, cx2, cy2, x, y).into_pyobject(py)?.unbind()
+                    }
+                    Cmd::Close => ("Z",).into_pyobject(py)?.unbind(),
+                    Cmd::Arc(seg) => {
+                        let (kind, end) = match seg.end() {
+                            ArcEnd::Sweep(s) => ("sweep", s),
+                            ArcEnd::Stop(s) => ("stop", s),
+                        };
+                        (
+                            "A",
+                            seg.center().0,
+                            seg.center().1,
+                            seg.radius(),
+                            seg.start(),
+                            kind,
+                            end,
+                            seg.unit().as_str(),
+                        )
+                            .into_pyobject(py)?
+                            .unbind()
+                    }
+                    _ => return Err(PyValueError::new_err("unknown path command")),
+                })
+            })
+            .collect()
+    }
     #[new]
     #[pyo3(signature = (points=None, *, closed=false))]
     fn new(points: Option<&Bound<'_, PyAny>>, closed: bool) -> PyResult<Self> {
@@ -1085,6 +1141,10 @@ pub(crate) struct PyPolygon {
 
 #[pymethods]
 impl PyPolygon {
+    fn get_fill_rule(&self) -> &'static str {
+        self.native.get_fill_rule().as_str()
+    }
+
     #[new]
     #[pyo3(signature = (exterior, *, holes=None, fill_rule="evenodd"))]
     fn new(
@@ -1152,6 +1212,19 @@ pub(crate) struct PyMultiPolygon {
 
 #[pymethods]
 impl PyMultiPolygon {
+    fn get_fill_rule(&self) -> &'static str {
+        self.native.get_fill_rule().as_str()
+    }
+
+    #[getter]
+    fn polygons(&self) -> Vec<PyPolygon> {
+        self.native
+            .polygons()
+            .iter()
+            .cloned()
+            .map(|native| PyPolygon { native })
+            .collect()
+    }
     #[new]
     #[pyo3(signature = (polygons, *, fill_rule="evenodd"))]
     fn new(polygons: &Bound<'_, PyAny>, fill_rule: &str) -> PyResult<Self> {
@@ -1185,36 +1258,357 @@ impl PyMultiPolygon {
 #[pyclass(
     name = "Geometry2D",
     module = "lichtung_plot.elements",
-    frozen,
     eq,
     skip_from_py_object
 )]
-#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyGeometry2D {
     pub(crate) native: Geometry2D,
+    pub(crate) inputs: crate::input::InputRoots,
+}
+
+impl PartialEq for PyGeometry2D {
+    fn eq(&self, other: &Self) -> bool {
+        self.native == other.native
+    }
+}
+
+impl PyGeometry2D {
+    pub(crate) fn owned(native: Geometry2D) -> Self {
+        Self {
+            native,
+            inputs: crate::input::InputRoots::default(),
+        }
+    }
+
+    fn bind<'py>(
+        data: Option<&Bound<'py, PyAny>>,
+        build: impl FnOnce(
+            &mut dyn FnMut(&Bound<'py, PyAny>, &'static str) -> PyResult<AxisValues>,
+        ) -> PyResult<Geometry2D>,
+    ) -> PyResult<Self> {
+        let mut table = data
+            .map(crate::input::LayerBinder::try_new)
+            .transpose()?
+            .flatten();
+        let mapping = if table.is_none() {
+            data.map(crate::input::mapping_source_ref)
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
+        let native = build(&mut |value, role| match &mut table {
+            Some(binder) => binder.axis(value, role),
+            None if data.is_none()
+                && !value.is_instance_of::<PyNumericValues>()
+                && !value.is_instance_of::<PyCategoryValues>()
+                && !value.is_instance_of::<PyDateValues>()
+                && !value.is_instance_of::<PyTimeValues>()
+                && !value.is_instance_of::<PyDurationValues>() =>
+            {
+                crate::input::direct_axis(value)
+            }
+            None => bind_layer_axis(data, mapping.as_ref(), value, role),
+        })?;
+        let inputs = match table {
+            Some(binder) => binder.finish()?,
+            None => crate::input::InputRoots::from_source_with_ref(data, mapping),
+        };
+        Ok(Self { native, inputs })
+    }
+}
+
+#[pyclass(
+    name = "KeyedEllipses",
+    module = "lichtung_plot.elements",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyKeyedEllipses {
+    native: lichtung_plot::elements::KeyedEllipses,
+}
+#[pymethods]
+impl PyKeyedEllipses {
+    #[getter]
+    fn keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.keys().clone(),
+        }
+    }
+    #[getter]
+    fn centers(&self) -> super::data::PyNdArray {
+        super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::F64D2(self.native.centers().clone()),
+        }
+    }
+    #[getter]
+    fn semi_axes(&self) -> super::data::PyNdArray {
+        super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::F64D2(self.native.semi_axes().clone()),
+        }
+    }
+    #[getter]
+    fn rotation_deg(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.rotation_deg().clone(),
+        }
+    }
+    #[getter]
+    fn unit(&self) -> Option<super::units::PyUnit> {
+        self.native.get_unit().cloned().map(super::units::PyUnit)
+    }
+}
+#[pyclass(
+    name = "KeyedPolygons",
+    module = "lichtung_plot.elements",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyKeyedPolygons {
+    native: lichtung_plot::elements::KeyedPolygons,
+}
+#[pymethods]
+impl PyKeyedPolygons {
+    #[getter]
+    fn keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.keys().clone(),
+        }
+    }
+    #[getter]
+    fn polygons(&self) -> Vec<PyMultiPolygon> {
+        self.native
+            .polygons()
+            .iter()
+            .cloned()
+            .map(|native| PyMultiPolygon { native })
+            .collect()
+    }
+    #[getter]
+    fn unit(&self) -> Option<super::units::PyUnit> {
+        self.native.get_unit().cloned().map(super::units::PyUnit)
+    }
+}
+
+fn keyed_geometry(
+    mut native: Geometry2D,
+    unit: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyGeometry2D> {
+    if let Some(u) = unit {
+        native = native
+            .unit(super::units::extract_unit(u)?)
+            .map_err(native_error)?;
+    }
+    Ok(PyGeometry2D::owned(native))
 }
 
 #[pymethods]
 impl PyGeometry2D {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.inputs.traverse(&visit)
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let roots = slf
+            .try_borrow_mut()
+            .ok()
+            .map(|mut obj| std::mem::take(&mut obj.inputs));
+        drop(roots);
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(x,y,*,data=None))]
+    fn points<'py>(
+        x: &Bound<'py, PyAny>,
+        y: &Bound<'py, PyAny>,
+        data: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::bind(data, |axis| {
+            Geometry2D::points(axis(x, "x")?, axis(y, "y")?).map_err(native_error)
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(x0,y0,x1,y1,*,data=None))]
+    fn segments<'py>(
+        x0: &Bound<'py, PyAny>,
+        y0: &Bound<'py, PyAny>,
+        x1: &Bound<'py, PyAny>,
+        y1: &Bound<'py, PyAny>,
+        data: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::bind(data, |axis| {
+            Geometry2D::segments(
+                axis(x0, "x0")?,
+                axis(y0, "y0")?,
+                axis(x1, "x1")?,
+                axis(y1, "y1")?,
+            )
+            .map_err(native_error)
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(x0,x1,y0,y1,*,data=None))]
+    fn rects<'py>(
+        x0: &Bound<'py, PyAny>,
+        x1: &Bound<'py, PyAny>,
+        y0: &Bound<'py, PyAny>,
+        y1: &Bound<'py, PyAny>,
+        data: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::bind(data, |axis| {
+            Geometry2D::rects(
+                axis(x0, "x0")?,
+                axis(x1, "x1")?,
+                axis(y0, "y0")?,
+                axis(y1, "y1")?,
+            )
+            .map_err(native_error)
+        })
+    }
+
+    #[staticmethod]
+    fn paths(paths: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let mut records = Vec::new();
+        let mut remaining = Geometry2D::MAX_COMPLEXITY;
+        for path in paths.try_iter()? {
+            if records.len() == Geometry2D::MAX_RECORDS {
+                return Err(PyValueError::new_err("too many geometry paths"));
+            }
+            if records.len().is_multiple_of(1024) {
+                paths.py().check_signals()?;
+            }
+            let path = path?.extract::<PyRef<'_, PyPath2D>>()?;
+            remaining = remaining
+                .checked_sub(path.native.commands().len())
+                .ok_or_else(|| PyValueError::new_err("too many geometry path commands"))?;
+            records
+                .try_reserve(1)
+                .map_err(|err| pyo3::exceptions::PyMemoryError::new_err(err.to_string()))?;
+            records.push(path.native.clone());
+        }
+        Ok(Self::owned(Geometry2D::paths(records)))
+    }
+
+    #[staticmethod]
+    fn polygons(polygons: &PyMultiPolygon) -> Self {
+        Self::owned(Geometry2D::polygons(polygons.native.clone()))
+    }
+
+    fn __len__(&self) -> usize {
+        self.native.len()
+    }
+
+    #[getter]
+    fn columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let columns = pyo3::types::PyDict::new(py);
+        for (name, v) in self.native.columns() {
+            columns.set_item(name, PyAxisValues { native: v.clone() })?;
+        }
+        Ok(columns)
+    }
+
+    fn get_paths(&self) -> Option<Vec<PyPath2D>> {
+        let Geometry2D::Paths(paths) = &self.native else {
+            return None;
+        };
+        Some(
+            paths
+                .iter()
+                .cloned()
+                .map(|native| PyPath2D { native })
+                .collect(),
+        )
+    }
+
+    fn get_polygons(&self) -> Option<PyMultiPolygon> {
+        let native = match &self.native {
+            Geometry2D::Polygons(mp) => mp.as_ref().clone(),
+            Geometry2D::MultiPolygon(mp) => mp.clone(),
+            Geometry2D::Polygon(p) => {
+                MultiPolygon::new(vec![p.clone()]).fill_rule(p.get_fill_rule())
+            }
+            _ => return None,
+        };
+        Some(PyMultiPolygon { native })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(keys,centers,semi_axes,rotation_deg,unit=None))]
+    fn keyed_ellipses(
+        keys: &Bound<'_, PyAny>,
+        centers: &Bound<'_, PyAny>,
+        semi_axes: &Bound<'_, PyAny>,
+        rotation_deg: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let g = Geometry2D::keyed_ellipses(
+            super::data::access::parse_set_keys(keys)?,
+            crate::input::interval_matrix(centers, "centers")?,
+            crate::input::interval_matrix(semi_axes, "semi_axes")?,
+            crate::input::direct_numeric(rotation_deg, "rotation_deg", "rotation_deg")?,
+        )
+        .map_err(native_error)?;
+        keyed_geometry(g, unit)
+    }
+    #[staticmethod]
+    #[pyo3(signature=(keys,polygons,unit=None))]
+    fn keyed_polygons(
+        keys: &Bound<'_, PyAny>,
+        polygons: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = super::data::access::parse_set_keys(keys)?;
+        let polys = polygons
+            .try_iter()?
+            .take(keys.len().saturating_add(1))
+            .map(|entry| {
+                let item = entry?;
+                if let Ok(p) = item.extract::<PyRef<'_, PyPolygon>>() {
+                    return Ok(MultiPolygon::from(p.native.clone()));
+                }
+                let multi = item.extract::<PyRef<'_, PyMultiPolygon>>()?;
+                Ok(multi.native.clone())
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        keyed_geometry(
+            Geometry2D::keyed_polygons(keys, polys).map_err(native_error)?,
+            unit,
+        )
+    }
+    fn get_keyed_ellipses(&self) -> Option<PyKeyedEllipses> {
+        self.native
+            .get_keyed_ellipses()
+            .cloned()
+            .map(|native| PyKeyedEllipses { native })
+    }
+    fn get_keyed_polygons(&self) -> Option<PyKeyedPolygons> {
+        self.native
+            .get_keyed_polygons()
+            .cloned()
+            .map(|native| PyKeyedPolygons { native })
+    }
+
     #[staticmethod]
     fn path(path: &PyPath2D) -> Self {
-        Self {
-            native: Geometry2D::Path(path.native.clone()),
-        }
+        Self::owned(Geometry2D::Path(path.native.clone()))
     }
 
     #[staticmethod]
     fn polygon(polygon: &PyPolygon) -> Self {
-        Self {
-            native: Geometry2D::Polygon(polygon.native.clone()),
-        }
+        Self::owned(Geometry2D::Polygon(polygon.native.clone()))
     }
 
     #[staticmethod]
     fn multi_polygon(multi_polygon: &PyMultiPolygon) -> Self {
-        Self {
-            native: Geometry2D::MultiPolygon(multi_polygon.native.clone()),
-        }
+        Self::owned(Geometry2D::MultiPolygon(multi_polygon.native.clone()))
     }
 
     #[getter]
@@ -1222,10 +1616,10 @@ impl PyGeometry2D {
         self.native.is_empty()
     }
 
-    fn to_path2d(&self) -> PyPath2D {
-        PyPath2D {
-            native: self.native.to_path2d(),
-        }
+    fn to_path2d(&self) -> PyResult<PyPath2D> {
+        Ok(PyPath2D {
+            native: self.native.to_path2d().map_err(native_error)?,
+        })
     }
 }
 
@@ -2673,11 +3067,65 @@ impl PyCustomElementContext {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct CrossbarColumnSpecs {
+    pub(crate) x: Option<Py<PyAny>>,
+    pub(crate) lower: Option<Py<PyAny>>,
+    pub(crate) middle: Option<Py<PyAny>>,
+    pub(crate) upper: Option<Py<PyAny>>,
+    pub(crate) notch_lower: Option<Py<PyAny>>,
+    pub(crate) notch_upper: Option<Py<PyAny>>,
+    pub(crate) body_width: Option<Py<PyAny>>,
+}
+
+impl CrossbarColumnSpecs {
+    fn clone_ref(&self, py: Python<'_>) -> Self {
+        Self {
+            x: self.x.as_ref().map(|v| v.clone_ref(py)),
+            lower: self.lower.as_ref().map(|v| v.clone_ref(py)),
+            middle: self.middle.as_ref().map(|v| v.clone_ref(py)),
+            upper: self.upper.as_ref().map(|v| v.clone_ref(py)),
+            notch_lower: self.notch_lower.as_ref().map(|v| v.clone_ref(py)),
+            notch_upper: self.notch_upper.as_ref().map(|v| v.clone_ref(py)),
+            body_width: self.body_width.as_ref().map(|v| v.clone_ref(py)),
+        }
+    }
+
+    fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for item in [
+            &self.x,
+            &self.lower,
+            &self.middle,
+            &self.upper,
+            &self.notch_lower,
+            &self.notch_upper,
+            &self.body_width,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            visit.call(item)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn extract_crossbar_body_width(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<lichtung_plot::plots::MarkWidth> {
+    if let Ok(mw) = value.extract::<PyRef<'_, crate::values::bar::PyMarkWidth>>() {
+        return Ok(mw.native.clone());
+    }
+    let width: f64 = numeric_argument(value)?;
+    lichtung_plot::plots::MarkWidth::slot(width).map_err(native_error)
+}
+
 #[pyclass(name = "Element", module = "lichtung_plot", weakref)]
 pub(crate) struct PyElement {
     native: Option<Element>,
     roots: CallbackRoots,
     layout_root: Option<Py<callbacks::CallbackHolder>>,
+    crossbar_columns: Option<CrossbarColumnSpecs>,
 }
 
 impl PyElement {
@@ -2686,6 +3134,7 @@ impl PyElement {
             native: Some(native),
             roots: Vec::new(),
             layout_root: None,
+            crossbar_columns: None,
         }
     }
 
@@ -2694,7 +3143,12 @@ impl PyElement {
             native: Some(native),
             roots,
             layout_root: None,
+            crossbar_columns: None,
         }
+    }
+
+    pub(crate) fn crossbar_columns(&self, py: Python<'_>) -> Option<CrossbarColumnSpecs> {
+        self.crossbar_columns.as_ref().map(|c| c.clone_ref(py))
     }
 
     /// Local panels and rails have no scientific data bindings. Their
@@ -2740,6 +3194,7 @@ impl PyElement {
             native: Some(native),
             roots,
             layout_root,
+            crossbar_columns: None,
         }
     }
 
@@ -3352,6 +3807,169 @@ impl PyElement {
     }
 
     #[staticmethod]
+    fn crossbar_template() -> Self {
+        Self::plain(Element::crossbar_template())
+    }
+
+    #[staticmethod]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "public Element.crossbar keyword arguments match native options"
+    )]
+    #[pyo3(signature = (
+        *,
+        x=None,
+        lower=None,
+        middle=None,
+        upper=None,
+        notch_lower=None,
+        notch_upper=None,
+        body_width=None,
+        orientation="vertical",
+        notch_width_ratio=0.5,
+        notches_enabled=true,
+        fill=None,
+        line_color=None,
+        stroke=None,
+        middle_stroke=None,
+        middle_color=None,
+        middle_width=None,
+        position=None,
+    ))]
+    fn crossbar(
+        py: Python<'_>,
+        x: Option<&Bound<'_, PyAny>>,
+        lower: Option<&Bound<'_, PyAny>>,
+        middle: Option<&Bound<'_, PyAny>>,
+        upper: Option<&Bound<'_, PyAny>>,
+        notch_lower: Option<&Bound<'_, PyAny>>,
+        notch_upper: Option<&Bound<'_, PyAny>>,
+        body_width: Option<&Bound<'_, PyAny>>,
+        orientation: &str,
+        #[pyo3(from_py_with = numeric_argument)] notch_width_ratio: f64,
+        notches_enabled: bool,
+        fill: Option<&Bound<'_, PyAny>>,
+        line_color: Option<&Bound<'_, PyAny>>,
+        stroke: Option<&Bound<'_, PyAny>>,
+        middle_stroke: Option<&Bound<'_, PyAny>>,
+        middle_color: Option<&Bound<'_, PyAny>>,
+        middle_width: Option<&Bound<'_, PyAny>>,
+        position: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        if notch_lower.is_some() != notch_upper.is_some() {
+            let missing = if notch_lower.is_none() {
+                "notch_lower"
+            } else {
+                "notch_upper"
+            };
+            return Err(PyValueError::new_err(format!(
+                "crossbar notches require both notch_lower and notch_upper (missing role `{missing}`)"
+            )));
+        }
+        let is_col_selector = |v: &Bound<'_, PyAny>| -> bool {
+            v.is_instance_of::<pyo3::types::PyString>()
+                || (v.is_instance_of::<pyo3::types::PyInt>()
+                    && !v.is_instance_of::<pyo3::types::PyBool>())
+        };
+        let mut pending_cols: Option<CrossbarColumnSpecs> = None;
+        let mut element = if let Some(el) = mapping::template_crossbar(
+            Element::crossbar_template(),
+            [x, lower, middle, upper, notch_lower, notch_upper],
+        )? {
+            el
+        } else {
+            match (x, lower, middle, upper) {
+                (None, None, None, None) => Self::plain(Element::crossbar_template()),
+                (Some(xv), Some(lo), Some(mid), Some(hi)) => {
+                    if is_col_selector(xv)
+                        || is_col_selector(lo)
+                        || is_col_selector(mid)
+                        || is_col_selector(hi)
+                        || notch_lower.is_some_and(is_col_selector)
+                        || notch_upper.is_some_and(is_col_selector)
+                    {
+                        pending_cols = Some(CrossbarColumnSpecs {
+                            x: Some(xv.clone().unbind()),
+                            lower: Some(lo.clone().unbind()),
+                            middle: Some(mid.clone().unbind()),
+                            upper: Some(hi.clone().unbind()),
+                            notch_lower: notch_lower.map(|v| v.clone().unbind()),
+                            notch_upper: notch_upper.map(|v| v.clone().unbind()),
+                            body_width: body_width
+                                .filter(|v| is_col_selector(v))
+                                .map(|v| v.clone().unbind()),
+                        });
+                        Self::plain(Element::crossbar_template())
+                    } else {
+                        let x_vals = bind_layer_axis(None, None, xv, "x")?;
+                        let lo_vals = bind_layer_numeric(None, None, lo, "lower")?;
+                        let mid_vals = bind_layer_numeric(None, None, mid, "middle")?;
+                        let hi_vals = bind_layer_numeric(None, None, hi, "upper")?;
+                        let mut el = Element::crossbar(x_vals, lo_vals, mid_vals, hi_vals)
+                            .map_err(native_error)?;
+                        if let (Some(nlo), Some(nhi)) = (notch_lower, notch_upper) {
+                            let nlo_vals = bind_layer_numeric(None, None, nlo, "notch_lower")?;
+                            let nhi_vals = bind_layer_numeric(None, None, nhi, "notch_upper")?;
+                            el = el.notches(nlo_vals, nhi_vals).map_err(native_error)?;
+                        }
+                        Self::plain(el)
+                    }
+                }
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "Element.crossbar requires x, lower, middle, and upper together, or none for a layer-bound template",
+                    ));
+                }
+            }
+        };
+        let orient = lichtung_plot::coordinates::Orientation::from_name(orientation)
+            .ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "unknown crossbar orientation {orientation:?}; expected 'vertical' or 'horizontal'"
+                ))
+            })?;
+        let mut native = element.native.take().expect("fresh crossbar element");
+        native = native
+            .orientation(orient)
+            .and_then(|e| e.notch_width_ratio(notch_width_ratio))
+            .and_then(|e| e.notches_enabled(notches_enabled))
+            .map_err(native_error)?;
+        if let Some(bw) = body_width {
+            if !is_col_selector(bw) {
+                let mw = extract_crossbar_body_width(bw)?;
+                native = native.body_width(mw).map_err(native_error)?;
+            }
+        }
+        if let Some(st) = stroke {
+            native = native.stroke(extract_stroke_override(st)?);
+        }
+        if let Some(ms) = middle_stroke {
+            native = native
+                .middle_stroke(extract_stroke_override(ms)?)
+                .map_err(native_error)?;
+        } else if middle_color.is_some() || middle_width.is_some() {
+            let color = match middle_color {
+                Some(c) => extract_color(c)?,
+                None => lichtung_plot::Color::rgb(0, 0, 0),
+            };
+            let width = match middle_width {
+                Some(w) => numeric_argument(w)?,
+                None => 2.0,
+            };
+            let st = lichtung_plot::style::Stroke::new(color, width).map_err(native_error)?;
+            native = native.middle_stroke(st).map_err(native_error)?;
+        }
+        if let Some(pos) = position {
+            let pos_ref = pos.extract::<PyRef<'_, crate::values::moves::PyPosition>>()?;
+            native = native.position(pos_ref.0.clone()).map_err(native_error)?;
+        }
+        element.native = Some(native);
+        element.crossbar_columns = pending_cols;
+        with_paint_template_args(py, element, fill, line_color)
+    }
+
+    #[staticmethod]
     fn text(text: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self::plain(Element::text(extract_text(text)?)))
     }
@@ -3880,6 +4498,103 @@ impl PyElement {
         ))
     }
 
+    fn notches(
+        &self,
+        py: Python<'_>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let lo = bind_layer_numeric(None, None, lower, "notch_lower")?;
+        let hi = bind_layer_numeric(None, None, upper, "notch_upper")?;
+        let mut out = Self::from_parts_with_layout(
+            native.notches(lo, hi).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn body_width(&self, py: Python<'_>, width: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let mw = extract_crossbar_body_width(width)?;
+        let mut out = Self::from_parts_with_layout(
+            native.body_width(mw).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn orientation(&self, py: Python<'_>, orientation: &str) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let orient = lichtung_plot::coordinates::Orientation::from_name(orientation)
+            .ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "unknown crossbar orientation {orientation:?}; expected 'vertical' or 'horizontal'"
+                ))
+            })?;
+        let mut out = Self::from_parts_with_layout(
+            native.orientation(orient).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn notch_width_ratio(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] ratio: f64,
+    ) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let mut out = Self::from_parts_with_layout(
+            native.notch_width_ratio(ratio).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn notches_enabled(&self, py: Python<'_>, enabled: bool) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let mut out = Self::from_parts_with_layout(
+            native.notches_enabled(enabled).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn middle_stroke(&self, py: Python<'_>, stroke: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let st = extract_stroke_override(stroke)?;
+        let mut out = Self::from_parts_with_layout(
+            native.middle_stroke(st).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
+    fn position(&self, py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let pos_ref = position.extract::<PyRef<'_, crate::values::moves::PyPosition>>()?;
+        let mut out = Self::from_parts_with_layout(
+            native.position(pos_ref.0.clone()).map_err(native_error)?,
+            roots,
+            layout_root,
+        );
+        out.crossbar_columns = self.crossbar_columns(py);
+        Ok(out)
+    }
+
     fn viewport(&self, py: Python<'_>, rect: &Bound<'_, PyAny>) -> PyResult<Self> {
         let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let r = if let Ok(pr) = rect.extract::<PyRef<'_, PyRect>>() {
@@ -4117,6 +4832,9 @@ impl PyElement {
         if let Some(layout_root) = &self.layout_root {
             visit.call(layout_root)?;
         }
+        if let Some(cols) = &self.crossbar_columns {
+            cols.traverse(&visit)?;
+        }
         Ok(())
     }
 
@@ -4126,6 +4844,7 @@ impl PyElement {
                 inner.native.take(),
                 std::mem::take(&mut inner.roots),
                 inner.layout_root.take(),
+                inner.crossbar_columns.take(),
             ))
         } else {
             None
@@ -4142,6 +4861,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPolygon>()?;
     module.add_class::<PyMultiPolygon>()?;
     module.add_class::<PyGeometry2D>()?;
+    module.add_class::<PyKeyedEllipses>()?;
+    module.add_class::<PyKeyedPolygons>()?;
     module.add_class::<PyCurveShape>()?;
     module.add_class::<PyAffine2D>()?;
     module.add_class::<PyTransform2D>()?;

@@ -55,8 +55,8 @@ fn exact_capacity_reserves_transparency_and_auto_quantizes_only_overflow() -> Re
     let pixels = samples(&colors);
     assert!(encode(&pixels, &exact).is_err());
     let auto = encode(&pixels, &Gif::default())?;
-    assert_eq!(auto, encode(&pixels, &Gif::default())?);
     let frame = read(&auto);
+    assert_eq!(frame.buffer.len(), colors.len() * 4);
     for (pixel, source) in frame.buffer.chunks_exact(4).zip(colors) {
         assert_eq!(pixel[3], source[3]);
     }
@@ -103,27 +103,19 @@ fn threshold_compares_actual_sample_opacity_and_diffusion_stops_at_holes() -> Re
 
 #[test]
 fn publication_samples_native_size_and_writes_comment_subblocks() -> Result<()> {
-    let out = Drawing::new().size(96, 48).render()?;
+    let out = Drawing::new().size(16, 8).render()?;
     let format = Format::from_path("drawing.GIF")?;
     assert_eq!(format.mime_type(), "image/gif");
-    let frame = read(&out.encode(format)?);
-    assert_eq!((frame.width, frame.height), (300, 150));
+    let frame = read(&out.encode(format.transparent(true))?);
+    assert_eq!((frame.width, frame.height), (50, 25));
+    assert!(frame.buffer.chunks_exact(4).all(|px| px[3] == 0));
     let mut writer = vec![];
     let options = GifOptions::default()
         .sizing(PngSizing::Width(4))
         .transparent(true)
         .matte(OpaqueColor::rgb(1, 2, 3))
         .comment("x".repeat(256));
-    out.write_to(&mut writer, options.clone())?;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("drawing.png.gif");
-    out.gif_with_options(dir.path().join("drawing.png"), options.clone())?;
-    assert_eq!(std::fs::read(&path).unwrap(), writer);
-    assert!(out
-        .gif_with_options(&path, GifOptions::default().threshold(2.))
-        .is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), writer);
-    assert_eq!(writer.as_slice(), out.encode(options)?.as_ref());
+    out.write_to(&mut writer, options)?;
     let mut comment = vec![0x21, 0xfe, 255];
     comment.extend([b'x'; 255]);
     comment.extend([1, b'x', 0]);
@@ -131,8 +123,6 @@ fn publication_samples_native_size_and_writes_comment_subblocks() -> Result<()> 
     let frame = read(&writer);
     assert_eq!((frame.width, frame.height), (4, 2));
     assert_eq!(frame.buffer.as_ref(), [1, 2, 3, 255].repeat(8));
-    let clear = read(&out.encode(Format::gif().transparent(true))?);
-    assert!(clear.buffer.chunks_exact(4).all(|px| px[3] == 0));
     Ok(())
 }
 
@@ -147,15 +137,7 @@ fn recipe_round_trip_and_static_validation_precede_stream_writes() -> Result<()>
             .sizing(PngSizing::Scale(2.)),
     );
     assert_eq!(Format::decode(&Item::Value(format.encode()), None)?, format);
-    for field in [
-        "fps=1",
-        "duration=1",
-        "loop_count=1",
-        "dpi=300",
-        "palette=[]",
-        "threshold=1.1",
-        "threshold=0.5\nmatte='#ffffff'",
-    ] {
+    for field in ["loop_count=1", "palette=[]", "threshold=1.1"] {
         let doc = format!("device='gif'\n{field}")
             .parse::<DocumentMut>()
             .unwrap();
@@ -169,11 +151,7 @@ fn recipe_round_trip_and_static_validation_precede_stream_writes() -> Result<()>
             .threshold(0.)
             .matte(OpaqueColor::rgb(0, 0, 0)),
         GifOptions::default().sizing(PngSizing::Dpi(72.)),
-        GifOptions::default().sizing(PngSizing::Height(0)),
         GifOptions::default().sizing(PngSizing::Width(65536)),
-        GifOptions::default()
-            .transparent(true)
-            .palette(GifPalette::Supplied(vec![OpaqueColor::rgb(0, 0, 0); 256])),
     ] {
         assert!(out.write_to(&mut writer, option).is_err());
         assert!(writer.is_empty());

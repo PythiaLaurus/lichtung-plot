@@ -409,6 +409,14 @@ impl BindingRequirement {
             .category(&self.reference)
             .map_err(|error| self.context(error))
     }
+    pub(crate) fn discrete_keys(
+        &self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<crate::CategoryValues> {
+        resolver
+            .discrete_keys(&self.reference)
+            .map_err(|error| self.context(error))
+    }
     pub(crate) fn key_category(
         &self,
         resolver: &mut Resolver<'_>,
@@ -634,6 +642,32 @@ impl<'a, 'r> Group<'a, 'r> {
         self.optional_scoped(key, value_type, None, false)
     }
 
+    pub(crate) fn required_list(
+        &mut self,
+        key: &str,
+        value_type: BindingValueType,
+    ) -> Result<Vec<BindingRequirement>> {
+        let item = self
+            .fields
+            .get(key)
+            .ok_or_else(|| invalid(format!("{}.{} is required", self.path, key)))?;
+        let items = super::codec::array_items(item)?;
+        if items.len() == 0 {
+            return Err(invalid(format!(
+                "{}.{} requires at least one entry",
+                self.path, key
+            )));
+        }
+        items
+            .enumerate()
+            .map(|(index, entry)| {
+                crate::operation::check()?;
+                let role = format!("{}.{key}[{index}]", self.path);
+                self.read_requirement(key, role, entry, value_type, None, false)
+            })
+            .collect()
+    }
+
     /// A projected panel scalar retains its typed row or cell relation.
     pub(crate) fn panel_field(
         &mut self,
@@ -679,6 +713,9 @@ impl<'a, 'r> Group<'a, 'r> {
             (false, "values") => "values_cf_time",
             (false, "value") => "value_cf_time",
             (false, "category") => "category_cf_time",
+            (false, "grid") => "grid_cf_time",
+            (false, "individual_ids") => "individual_ids_cf_time",
+            (false, "rug_values") => "rug_values_cf_time",
             (false, "x") => "x_cf_time",
             (false, "y") => "y_cf_time",
             (false, "height") => "height_cf_time",
@@ -752,6 +789,19 @@ impl<'a, 'r> Group<'a, 'r> {
             return Ok(None);
         };
         let role = format!("{}.{}", self.path, toml_edit::Key::new(key));
+        self.read_requirement(key, role, item, value_type, default, panel)
+            .map(Some)
+    }
+
+    fn read_requirement(
+        &mut self,
+        key: &str,
+        role: String,
+        item: &Item,
+        value_type: BindingValueType,
+        default: Option<ValueScope>,
+        panel: bool,
+    ) -> Result<BindingRequirement> {
         let mut reference = DataReference::read(item, self.binding.as_deref())
             .map_err(|error| error.with_prefix(&role))?;
         reference.scope = reference.scope.or(default);
@@ -806,7 +856,19 @@ impl<'a, 'r> Group<'a, 'r> {
                 "{role}: a vector cannot use a column collection selector"
             )));
         }
-        let shape = self.binding_shape(key, value_type, reference.scope);
+        let shape = if self
+            .axes
+            .is_some_and(|(kind, _)| kind == crate::spec::PlotKind::ConfusionMatrix)
+        {
+            let class = format!("{}.classes", self.path);
+            match key {
+                "labels" => vec![class],
+                "counts" | "mass" | "proportions" => vec![class.clone(), class],
+                _ => vec![format!("{}.pairs", self.path)],
+            }
+        } else {
+            self.binding_shape(key, value_type, reference.scope)
+        };
         let temporal_type = self.temporal_type(key, value_type, panel);
         let cf_reference = self.cf_reference(key, panel, temporal_type)?;
         let mut requirement = BindingRequirement {
@@ -826,6 +888,6 @@ impl<'a, 'r> Group<'a, 'r> {
             .set_measurement_axis(kind, axis, key)
             .map_err(|e| requirement.context(e))?;
         self.requirements.push(requirement.clone());
-        Ok(Some(requirement))
+        Ok(requirement)
     }
 }

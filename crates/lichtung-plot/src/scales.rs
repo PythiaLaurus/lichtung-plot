@@ -48,8 +48,8 @@ pub use crate::theme::scale_values::{
     QualitativePalette, SequentialGradient,
 };
 pub use channels::{
-    ColorChannel, RangeShare, ScaleChannel, ScaleGroup, ScaleRef, ScaleShare, SizeMode, SizeScale,
-    WidthScale,
+    ColorChannel, PathColor, PointSizeLegendInput, RangeShare, ScaleChannel, ScaleGroup, ScaleRef,
+    ScaleShare, SizeMode, SizeScale, WidthScale,
 };
 pub use components::{
     ColorCombination, ColorLut, ComponentColorScale, OutsidePolicy, TableSampling, TableShape,

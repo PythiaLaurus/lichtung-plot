@@ -335,7 +335,11 @@ pub(crate) fn mark_preference(
             };
             (marks.checked_primary_mark_count()?, arm_w.max(head_w))
         }
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::PartialDependence
+        | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::Trajectory
+        | PlotKind::LinePath => {
             let marks = standard!("Line", F::Line { marks, .. } => marks);
             let stroke = if plot.kind() == PlotKind::Line {
                 theme.marks.get_data_lines().get_series_line()
@@ -457,6 +461,27 @@ pub(crate) fn mark_preference(
             )?;
             (marks.primary_mark_count(), stroke)
         }
+        PlotKind::DataEllipse => {
+            let marks = standard!("DataEllipse", F::DataEllipse(marks) => marks);
+            let stroke = crate::render::geometry::line_ink_width(
+                &crate::plots::ticks::base_line_style(theme, None),
+            )?;
+            (marks.primary_mark_count(), stroke)
+        }
+        PlotKind::CovarianceEllipse => {
+            let marks = standard!("CovarianceEllipse", F::CovarianceEllipse(marks) => marks);
+            let stroke = crate::render::geometry::line_ink_width(
+                &crate::plots::ticks::base_line_style(theme, None),
+            )?;
+            (marks.primary_mark_count(), stroke)
+        }
+        PlotKind::Ohlc => {
+            let marks = standard!("Ohlc", F::Ohlc(marks) => marks);
+            let stroke = crate::render::geometry::line_ink_width(
+                &crate::plots::ticks::base_line_style(theme, None),
+            )?;
+            (marks.primary_mark_count(), stroke)
+        }
         PlotKind::Stairs => {
             let marks = standard!("Stairs", F::Stairs(marks) => marks);
             let line = crate::render::geometry::line_ink_width(
@@ -475,7 +500,7 @@ pub(crate) fn mark_preference(
                 .len() as u128,
             0.,
         ),
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => (
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => (
             standard!("Fills", F::Fills { marks, .. } => marks).primary_mark_count(),
             0.,
         ),
@@ -516,6 +541,20 @@ pub(crate) fn mark_preference(
     let mark_pitch = em.max(primary_ink);
     let mut density_side = f64::from(ceil_sqrt(count)?) * mark_pitch;
     let mut width = hard.0.max(continuous_width(theme)?).max(density_side);
+    // A folded series reuses one vertical band, regardless of the number
+    // of crossing polygons. A strip shares its horizontal extent with its peers.
+    if plot.kind() == PlotKind::Horizon {
+        let height = hard.1.max(4. * em);
+        return Ok(StandardSizePreference {
+            primary_marks: count,
+            mark_pitch,
+            density_side: height,
+            body_quanta: (
+                crate::layout::kernel::ceil_spatial_quanta(hard.0.max(continuous_width(theme)?))?,
+                crate::layout::kernel::ceil_spatial_quanta(height)?,
+            ),
+        });
+    }
     let swarm_extent = if matches!(plot.kind(), PlotKind::Scatter | PlotKind::Strip) {
         let (F::Scatter(marks) | F::Strip(marks)) = panel(registered, "Scatter")? else {
             return Err(Error::Render(

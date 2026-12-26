@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date as _date, datetime as _datetime, time as _time, timedelta as _timedelta
+from datetime import date as _date, datetime as _datetime, time as _time, timedelta as _timedelta, tzinfo as _tzinfo
 from decimal import Decimal as _Decimal
+from enum import Enum as _Enum
 from builtins import slice as _Slice
 from numbers import Integral
 from os import PathLike
@@ -28,7 +29,7 @@ from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
 from .coordinates import Axis, AxisOptions, UnitTransform, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
-from .data import DataRole, DataSelector, GroupDimension, GroupKey, PanelData, PanelDraw, RawKey, Wide, _UNSET
+from .data import CountMode, DataRole, DataSelector, GroupDimension, GroupKey, PanelData, PanelDraw, RawKey, SetMembership, Wide, _UNSET
 from .elements import (
     DomainUseValue,
     DrawnElement,
@@ -94,6 +95,7 @@ from ._native import (
     AxisInterval,
     AxisRef,
     AxisScale,
+    BarLabels,
     BarSpacing,
     Baseline,
     BooleanBinding,
@@ -120,7 +122,15 @@ from ._native import (
     HistogramResult,
     DensityResult,
     EcdfResult,
+    HorizonResult,
+    IndicatorResult,
+    WaffleResult,
+    DependenceResult,
     StackplotResult,
+    EulerResult,
+    UpsetResult,
+    CalendarResult,
+    StageFunnelResult,
     ProbabilityPlotResult,
     FitResult,
     StatResult,
@@ -215,7 +225,12 @@ if TYPE_CHECKING:
 
     from .composition import _AxisInput, _CompositionInput, _PlacementSource, _ProjectionFrom
     from typing import Any
-    from .plots import Table as _PlotTable
+    from .plots import EulerMode, EulerShape, IntersectionMode, IntersectionSort, SetMissingPolicy, Table as _PlotTable
+    from .plots import WaffleOrder, WaffleRounding, WaffleStart
+
+    _WaffleOrder: TypeAlias = WaffleOrder | Literal["row_major", "column_major"]
+    _WaffleRounding: TypeAlias = WaffleRounding | Literal["largest_remainder", "nearest", "floor", "ceil"]
+    _WaffleStart: TypeAlias = WaffleStart | Literal["top_left", "top_right", "bottom_left", "bottom_right"]
     from .text import LabelRepel, TextSyntax
 
     _RailComponent: TypeAlias = (
@@ -317,8 +332,19 @@ if TYPE_CHECKING:
     _BarBaselineInput: TypeAlias = Baseline | Quantity | _BarQuantityInput
     _BarMatrixInput: TypeAlias = _NumericRectangle
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
+    _DiscreteKeyInput: TypeAlias = (
+        _CategoryInput
+        | _NativeNumericColumn
+        | _NativeBooleanColumn
+        | _native.NumericValues
+        | _native.IntegerValues
+        | _native.BooleanValues
+    )
     _WaterfallMeasure: TypeAlias = Literal["relative", "absolute", "total"]
     _MeasureInput: TypeAlias = str | Sequence[_WaterfallMeasure] | _Array | _Series | _SingleColumn | _native.CategoryValues | ColumnSelector
+    from .plots import StageFunnelDenominator, StageFunnelEncoding
+    _StageFunnelEncodingInput: TypeAlias = StageFunnelEncoding | Literal["width", "area"]
+    _StageFunnelDenominatorInput: TypeAlias = StageFunnelDenominator | Literal["initial", "previous", "total"]
     _PositionColumn: TypeAlias = _CategoryInput | _NumericInput
     _DirectAxis: TypeAlias = _DirectNumericColumn | _NativeTemporalColumn | _TemporalValues
     _EventTimes: TypeAlias = (
@@ -331,6 +357,13 @@ if TYPE_CHECKING:
         _CategoryInput | _native.TextValues | list[Text] | list[Text | None]
         | list[str | Text] | list[str | Text | None] | tuple[str | Text | None, ...]
     )
+    from .plots import BarLabelAnchor as _BarLabelAnchor
+    from .plots import BarLabelValue as _BarLabelValue
+
+    _BarLabelValueInput: TypeAlias = Literal["endpoint", "segment"] | _BarLabelValue
+    _BarLabelAnchorInput: TypeAlias = Literal["center", "edge", "error_end"] | _BarLabelAnchor
+    _BarLabelTextInput: TypeAlias = _LabelInput | _native.CellValues
+    _BarLabelPaddingInput: TypeAlias = float | int | _NumericColumnInput | _native.CellValues
     _BooleanColumnInput: TypeAlias = (
         _NativeBooleanColumn | _Array | _Series | _SingleColumn | _native.BooleanValues
     )
@@ -2082,7 +2115,7 @@ class _StatResult(_Handle):
 class _Hue(_Handle):
     __slots__ = ()
 
-    def hue(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
+    def hue(self: _H, values: _DiscreteKeyInput | Wide[_DiscreteKeyInput]) -> _H:
         _apply_wide(self._owner, "hue", values)
         return self
 
@@ -2090,7 +2123,7 @@ class _Hue(_Handle):
 class _Group(_Handle):
     __slots__ = ()
 
-    def group(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
+    def group(self: _H, values: _DiscreteKeyInput | Wide[_DiscreteKeyInput]) -> _H:
         _apply_wide(self._owner, "group", values)
         return self
 
@@ -2466,6 +2499,63 @@ class _Gaps(_Handle):
 
 class _Markers(_Handle):
     __slots__ = ()
+
+    def markers_at(
+        self, selection: _native.IntervalSelection | Sequence[int] | _Slice | int | None = None, /, *,
+        every: int | None = None, start: int | None = None,
+        slice: _Slice | tuple[int, int, int] | None = None,
+        indices: Sequence[int] | None = None, mask: _BooleanColumnInput | None = None,
+        source_rows: Sequence[int] | None = None, distance: float | None = None,
+        by: Literal["series"] | None = None,
+    ) -> Self:
+        """Select primary vertices by source slot, ID, mask, stride or projected CSS distance."""
+        rules: list[tuple[str, object]] = [
+            ("selection", selection), ("every", every), ("slice", slice),
+            ("indices", indices), ("mask", mask), ("source_rows", source_rows),
+            ("distance", distance),
+        ]
+        selected = [(name, arg) for name, arg in rules if arg is not None]
+        if len(selected) > 1:
+            raise TypeError("markers_at requires one rule at a time")
+        rule, value = selected[0] if selected else ("clear", None)
+        if selection is not None and not isinstance(selection, _native.IntervalSelection):
+            if isinstance(selection, int):
+                rule, every = "every", selection
+            elif isinstance(selection, _Slice):
+                rule, slice = "slice", selection
+            elif all(isinstance(v, bool) for v in selection) and len(selection):
+                rule = "mask"
+            else:
+                rule, indices = "indices", selection
+        if start is not None and rule != "every":
+            raise TypeError("markers_at start requires every")
+        if by is not None and (by != "series" or rule not in ("indices", "slice", "every")):
+            raise ValueError("markers_at by='series' requires a positional rule")
+        def slot(item: object) -> int:
+            if isinstance(item, bool) or not isinstance(item, Integral) or item < 0:
+                raise ValueError(f"markers_at requires nonnegative integer slots, got {item!r}")
+            return int(item)
+
+        if every is not None:
+            value = slot(every), slot(0 if start is None else start)
+        elif slice is not None:
+            if isinstance(slice, _Slice):
+                first = slot(0 if slice.start is None else slice.start)
+                step = slot(1 if slice.step is None else slice.step)
+                if slice.stop is None:
+                    rule, value = "every", (step, first)
+                else:
+                    value = first, slot(slice.stop), step
+            else:
+                value = tuple(slot(i) for i in slice)
+        elif indices is not None or source_rows is not None:
+            value = tuple(slot(i) for i in (indices if indices is not None else cast(Sequence[int], source_rows)))
+        self._owner.markers_at(rule, value, by == "series")
+        return self
+
+    def get_markers_at(self) -> _native.IntervalSelection | float | None:
+        """Return the source rule or projected spacing, independent of visibility."""
+        return self._owner.get_markers_at()
 
     def show_markers(self: _H, visible: bool) -> _H:
         self._owner.show_markers(visible)
@@ -3258,19 +3348,71 @@ class _ObservationPoints(_Handle):
         self._owner.labels_at(values, layout, color, alpha, syntax, repel)
         return self
 
+    @overload
     def point_size(
         self,
         values: _NumericColumnInput,
         scale: SizeScale | None = None,
         *,
-        name: str = "Size",
+        name: str = "",
+    ) -> Self: ...
+
+    @overload
+    def point_size(
+        self,
+        *,
+        radius: float,
+    ) -> Self: ...
+
+    def point_size(
+        self,
+        values: _NumericColumnInput | None = None,
+        scale: SizeScale | None = None,
+        *,
+        radius: float | None = None,
+        name: str | None = None,
     ) -> Self:
-        self._owner.point_size(values, scale, name)
+        """Configure point marker size as either a mapped channel or a fixed CSS px radius."""
+        self._owner.point_size(values, scale, radius=radius, name=name)
         return self
 
-    def point_size_legend(self, visible: bool) -> Self:
-        self._owner.point_size_legend(visible)
+    def get_point_radius(self) -> float | None:
+        """Return the fixed point marker radius in CSS px, if configured."""
+        return self._owner.get_point_radius()
+
+    def show_point_size_legend(self, visible: bool) -> Self:
+        """Toggle whether the proportional point-size legend guide is rendered."""
+        self._owner.show_point_size_legend(visible)
         return self
+
+    def get_show_point_size_legend(self) -> bool:
+        """Return whether the proportional point-size legend guide is enabled."""
+        return self._owner.get_show_point_size_legend()
+
+    def point_size_legend(
+        self,
+        values: _DirectNumericColumn | Iterable[float] | None = None,
+        title: TextInput | None = None,
+    ) -> Self:
+        """Select explicit representative values (and optional title) for the
+        mapped point-size legend guide.
+
+        Pass ``values=None`` to restore automatic representative value selection.
+        Omitting ``title`` (or passing ``title=None``) preserves any existing
+        ``point_size_label``.
+        """
+        self._owner.point_size_legend(values, title)
+        return self
+
+    def clear_point_size_legend_values(self) -> Self:
+        """Clear explicit representative values for the point-size legend guide."""
+        self._owner.clear_point_size_legend_values()
+        return self
+
+    def get_point_size_legend_values(self) -> tuple[float, ...] | None:
+        """Return explicit representative values for the point-size legend guide."""
+        values = self._owner.get_point_size_legend_values()
+        return None if values is None else tuple(values)
 
     def get_point_size_label(self) -> Text | None:
         return self._owner.get_point_size_label()
@@ -3327,7 +3469,7 @@ class Scatter(
     _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _ContinuousColor, _PointAlpha, _ObservationPoints, Plot,
 ):
-    """Scatter plot with numeric or temporal coordinates."""
+    """Scatter plot with numeric, temporal or categorical coordinates on either axis."""
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
@@ -3747,7 +3889,93 @@ class Ecdf(
         return self._owner.get_ecdf_stat()
 
 
-class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _CategoricalScale, Plot):
+class PartialDependence(_NumericX, _NumericY, _Guides, _Annotations, _LineAlpha, Plot):
+    """Supplied ICE paths and supplied or column-wise average response."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None,
+    ) -> DependenceResult:
+        """Return original responses, displayed values and actual reduction members."""
+        return cast(DependenceResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def missing(self, policy: Literal["error", "omit_null"]) -> PartialDependence:
+        if policy not in ("error", "omit_null"):
+            raise ValueError("missing requires error or omit_null")
+        self._owner.dependence_omit_null(policy == "omit_null")
+        return self
+
+    def get_missing(self) -> Literal["error", "omit_null"]:
+        return "omit_null" if self._owner.get_dependence_omit_null() else "error"
+
+    def display_mode(self, value: Literal["individual", "average", "both"]) -> PartialDependence:
+        self._owner.dependence_display_mode(value)
+        return self
+
+    def get_display_mode(self) -> Literal["individual", "average", "both"]:
+        return self._owner.get_dependence_display_mode()
+
+    def average_from_individual(self, value: bool) -> PartialDependence:
+        self._owner.dependence_average_from_individual(value)
+        return self
+
+    def get_average_from_individual(self) -> bool | None:
+        return self._owner.get_dependence_average_from_individual()
+
+    def centered(self, value: bool) -> PartialDependence:
+        self._owner.dependence_centered(value)
+        return self
+
+    def get_centered(self) -> bool:
+        return self._owner.get_dependence_centered()
+
+    def reference(self, value: int) -> PartialDependence:
+        if isinstance(value, bool) or value < 0:
+            raise ValueError("reference requires a nonnegative grid index")
+        self._owner.dependence_reference(value)
+        return self
+
+    def get_reference(self) -> int | None:
+        return self._owner.get_dependence_reference()
+
+    def individual_name(self, value: str) -> PartialDependence:
+        self._owner.dependence_individual_name(value)
+        return self
+
+    def get_individual_name(self) -> str:
+        return self._owner.get_dependence_individual_name()
+
+    def average_name(self, value: str) -> PartialDependence:
+        self._owner.dependence_average_name(value)
+        return self
+
+    def get_average_name(self) -> str:
+        return self._owner.get_dependence_average_name()
+
+    def rug_quantiles(self, value: Sequence[float]) -> PartialDependence:
+        self._owner.dependence_rug_quantiles(value)
+        return self
+
+    def get_rug_quantiles(self) -> list[float] | None:
+        return self._owner.get_dependence_rug_quantiles()
+
+
+class _StackNormalization(_Handle):
+    __slots__ = ()
+
+    def normalization(self, value: Literal["none", "total", "sign"]) -> Self:
+        """Divide contributions by their total or by each signed side separately."""
+        self._owner.stack_normalization(value)
+        return self
+
+    def get_normalization(self) -> Literal["none", "total", "sign"]:
+        return self._owner.get_stack_normalization()
+
+
+class Stackplot(
+    _StackNormalization, _NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _CategoricalScale, Plot,
+):
     """Stack supplied contributions without extrapolating independent series."""
 
     __module__ = "lichtung_plot.plots"
@@ -3764,19 +3992,91 @@ class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _Ca
     def get_alignment(self) -> Literal["exact", "interpolate", "union_support"]:
         return self._owner.get_stack_alignment()
 
-    def normalization(self, value: Literal["none", "total", "sign"]) -> Stackplot:
-        self._owner.stack_normalization(value)
-        return self
-
-    def get_normalization(self) -> Literal["none", "total", "sign"]:
-        return self._owner.get_stack_normalization()
-
     def baseline(self, value: Literal["zero", "sym", "wiggle", "weighted_wiggle"]) -> Stackplot:
         self._owner.stack_baseline(value)
         return self
 
     def get_baseline(self) -> Literal["zero", "sym", "wiggle", "weighted_wiggle"]:
         return self._owner.get_stack_baseline()
+
+
+class Horizon(
+    _NumericX, _NumericY, _CategoricalX, _Group, _Guides, _Annotations, _FillAlpha, Plot,
+):
+    """Signed, folded deviations with one shared-axis strip per group."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def baseline(self, baseline: _BarBaselineInput | None) -> Horizon:
+        """Set a constant or per-observation baseline on the value axis."""
+        if baseline is None:
+            self._owner.clear_baseline()
+        else:
+            self._owner.baseline(baseline)
+        return self
+
+    def clear_baseline(self) -> Horizon:
+        """Restore the default constant zero baseline."""
+        self._owner.clear_baseline()
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        """Read the authored baseline declaration without preparing the plot."""
+        return self._owner.get_baseline()
+
+    def interpolate(
+        self, interpolate: Literal["linear", "step_pre", "step_post", "step_mid"],
+    ) -> Horizon:
+        """Select how adjacent observations are joined along the predictor axis."""
+        self._owner.fill_interpolate(interpolate)
+        return self
+
+    def get_interpolate(self) -> Literal["linear", "step_pre", "step_post", "step_mid"]:
+        """Read the authored interpolation rule without preparing the plot."""
+        return self._owner.get_fill_interpolate()
+
+    def bands(self, count: int) -> Horizon:
+        """Set the number of bands per sign."""
+        if isinstance(count, bool):
+            raise TypeError("bands requires an integer")
+        self._owner.horizon_bands(count)
+        return self
+
+    def get_bands(self) -> int:
+        return self._owner.horizon_options()[0]
+
+    def band_width(self, width: float | None) -> Horizon:
+        """Supply a common difference width or restore automatic training."""
+        if isinstance(width, bool):
+            raise TypeError("band_width requires a number")
+        self._owner.horizon_width(width)
+        return self
+
+    def get_band_width(self) -> float | None:
+        return self._owner.horizon_options()[1]
+
+    def negative(self, mode: Literal["mirror", "below"]) -> Horizon:
+        """Reflect negative bands or place them below zero."""
+        self._owner.horizon_negative(mode)
+        return self
+
+    def get_negative(self) -> Literal["mirror", "below"]:
+        return self._owner.horizon_options()[2]
+
+    def saturate(self, enabled: bool) -> Horizon:
+        """Permit and mark observations beyond the supplied band coverage."""
+        self._owner.horizon_saturate(enabled)
+        return self
+
+    def get_saturate(self) -> bool:
+        return self._owner.horizon_options()[3]
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None,
+    ) -> HorizonResult:
+        """Evaluate all groups or one strip with the full-source band width."""
+        return cast(HorizonResult, self._owner.stat_result(panel=panel, cancel=cancel))
 
 
 class Area(
@@ -4302,6 +4602,266 @@ class Timeline(
         return self
 
 
+class Euler(Plot):
+    """Area-fitted Euler diagram or explicit schematic Venn diagram."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def weights(self, values: _NumericInput) -> Euler:
+        """Attach observation weights and use the resulting exclusive masses."""
+        self._owner.euler_weights(values)
+        return self
+
+    def mode(self, value: EulerMode | Literal["euler", "venn"]) -> Euler:
+        """Set the diagram's mode."""
+        self._owner.euler_mode(value)
+        return self
+
+    def get_mode(self) -> EulerMode:
+        """Read the authored mode."""
+        return self._owner.get_euler_mode()
+
+    def shape(self, value: EulerShape | Literal["circle", "ellipse"]) -> Euler:
+        """Set the diagram's shape."""
+        self._owner.euler_shape(value)
+        return self
+
+    def get_shape(self) -> EulerShape:
+        """Read the authored shape."""
+        return self._owner.get_euler_shape()
+
+    def seed(self, value: int) -> Euler:
+        """Set the diagram's seed."""
+        self._owner.euler_seed(value)
+        return self
+
+    def get_seed(self) -> int:
+        """Read the authored seed."""
+        return self._owner.get_euler_seed()
+
+    def max_iterations(self, value: int) -> Euler:
+        """Set the diagram's max iterations."""
+        self._owner.euler_max_iterations(value)
+        return self
+
+    def get_max_iterations(self) -> int:
+        """Read the authored max iterations."""
+        return self._owner.get_euler_max_iterations()
+
+    def area_tolerance(self, value: float) -> Euler:
+        """Set the diagram's area tolerance."""
+        self._owner.euler_area_tolerance(value)
+        return self
+
+    def get_area_tolerance(self) -> float:
+        """Read the authored area tolerance."""
+        return self._owner.get_euler_area_tolerance()
+
+    def allow_approximate(self, value: bool) -> Euler:
+        """Set the diagram's allow approximate."""
+        self._owner.euler_allow_approximate(value)
+        return self
+
+    def get_allow_approximate(self) -> bool:
+        """Read the authored allow approximate."""
+        return self._owner.get_euler_allow_approximate()
+
+    def region_labels(self, value: bool) -> Euler:
+        """Set the diagram's region labels."""
+        self._owner.euler_region_labels(value)
+        return self
+
+    def get_region_labels(self) -> bool:
+        """Read the authored region labels."""
+        return self._owner.get_euler_region_labels()
+
+    def missing(self, value: SetMissingPolicy | Literal["reject", "omit_null"]) -> Euler:
+        """Set the diagram's missing."""
+        self._owner.euler_missing(value)
+        return self
+
+    def get_missing(self) -> SetMissingPolicy:
+        """Read the authored missing."""
+        return self._owner.get_euler_missing()
+
+    def boundaries(self, value: Geometry2D) -> Euler:
+        """Set the diagram's boundaries."""
+        self._owner.euler_boundaries(value)
+        return self
+
+    def get_boundaries(self) -> Geometry2D | None:
+        """Read the authored boundaries."""
+        return self._owner.get_euler_boundaries()
+
+    def stat_result(
+        self,
+        *,
+        panel: PanelPath | None = None,
+        cancel: CancelToken | None = None,
+    ) -> EulerResult:
+        """Compute the same exclusive region measurements used for drawing."""
+        return cast(EulerResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+
+class Upset(Plot):
+    """UpSet plot for exact set-membership intersection analysis."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def weights(self, values: _NumericInput) -> Upset:
+        """Attach nonnegative observation weights (switches indicator mode to mass)."""
+        self._owner.upset_weights(values)
+        return self
+
+    def intersection_mode(self, mode: IntersectionMode | Literal["exclusive", "inclusive"]) -> Upset:
+        """Choose exclusive or inclusive intersection aggregation."""
+        self._owner.upset_intersection_mode(mode)
+        return self
+
+    def get_intersection_mode(self) -> IntersectionMode:
+        """Read the authored intersection display mode."""
+        return self._owner.get_upset_intersection_mode()
+
+    def sort_by(self, sort: IntersectionSort | Literal["input", "cardinality", "degree"]) -> Upset:
+        """Choose intersection display ordering."""
+        self._owner.upset_sort_by(sort)
+        return self
+
+    def get_sort_by(self) -> IntersectionSort:
+        """Read the authored intersection sort order."""
+        return self._owner.get_upset_sort_by()
+
+    def min_intersection(self, threshold: float) -> Upset:
+        """Filter displayed intersections to those with count/mass at least `threshold`."""
+        self._owner.upset_min_intersection(threshold)
+        return self
+
+    def clear_min_intersection(self) -> Upset:
+        """Clear any `min_intersection` display filter."""
+        self._owner.upset_clear_min_intersection()
+        return self
+
+    def get_min_intersection(self) -> int | float | None:
+        """Read the authored `min_intersection` display filter."""
+        return self._owner.get_upset_min_intersection()
+
+    def max_intersections(self, limit: int | None) -> Upset:
+        """Limit the number of displayed intersections (positive integer or `None`)."""
+        self._owner.upset_max_intersections(limit)
+        return self
+
+    def get_max_intersections(self) -> int | None:
+        """Read the authored `max_intersections` display cap."""
+        return self._owner.get_upset_max_intersections()
+
+    def include_outside(self, include: bool) -> Upset:
+        """Choose whether the empty/outside (`()`) combination is included."""
+        self._owner.upset_include_outside(include)
+        return self
+
+    def get_include_outside(self) -> bool:
+        """Read whether the outside (`()`) combination is included."""
+        return self._owner.get_upset_include_outside()
+
+    def include_empty_subsets(self, include: bool) -> Upset:
+        """Choose whether zero-valued non-empty subsets are included."""
+        self._owner.upset_include_empty_subsets(include)
+        return self
+
+    def get_include_empty_subsets(self) -> bool:
+        """Read whether zero-valued non-empty subsets are included."""
+        return self._owner.get_upset_include_empty_subsets()
+
+    def missing(self, policy: SetMissingPolicy | Literal["reject", "omit_null"]) -> Upset:
+        """Select missing-indicator/missing-weight policy (`reject` or `omit_null`)."""
+        self._owner.upset_missing(policy)
+        return self
+
+    def get_missing(self) -> SetMissingPolicy:
+        """Read the authored missing-indicator policy."""
+        return self._owner.get_upset_missing()
+
+    def attribute_panel(
+        self,
+        draw: _Draw,
+        *,
+        draw_options: Mapping[str, object] | None = None,
+    ) -> Upset:
+        """Mount an attribute sub-panel aligned with the displayed intersections."""
+        self._owner.upset_attribute_panel(_draw_request(draw, draw_options))
+        return self
+
+    def get_panel(self, path: PanelPath) -> Plot:
+        """Snapshot an explicitly mounted attribute sub-panel."""
+        return self._owner.get_panel(path)
+
+    def stat_result(
+        self,
+        *,
+        panel: PanelPath | None = None,
+        cancel: CancelToken | None = None,
+    ) -> UpsetResult:
+        """Prepare the exact `UpsetResult` without rendering."""
+        return cast(UpsetResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+
+_NO_BAR_QUANTITY = cast("_BarQuantityInput", _UNSET)
+
+
+class Ohlc(
+    _NumericX, _NumericY, _Facet, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def style(self, style: Literal["candle", "ticks"]) -> Ohlc:
+        """Select the OHLC representation (`'candle'` by default, or `'ticks'`)."""
+        self._owner.ohlc_style(style)
+        return self
+
+    def get_style(self) -> Literal["candle", "ticks"]:
+        """Read the authored OHLC style without preparing the plot."""
+        return self._owner.get_ohlc_style()
+
+    def clear_style(self) -> Ohlc:
+        """Restore the default `'candle'` representation."""
+        self._owner.ohlc_style("candle")
+        return self
+
+    def bar_width(
+        self,
+        width: MarkWidth | None = None,
+        *,
+        data: _BarQuantityInput = _NO_BAR_QUANTITY,
+        duration: _BarQuantityInput = _NO_BAR_QUANTITY,
+        px: _BarQuantityInput = _NO_BAR_QUANTITY,
+    ) -> Ohlc:
+        """Set full OHLC entity width via `MarkWidth` or one of `data=`, `duration=`, or `px=`."""
+        if width is not None:
+            if any(value is not _UNSET for value in (data, duration, px)):
+                raise TypeError("bar_width accepts either a MarkWidth or one unit keyword")
+            self._owner.bar_width("native", width)
+            return self
+        choices = [("data", data), ("duration", duration), ("px", px)]
+        present = [(unit, value) for unit, value in choices if value is not _UNSET]
+        if len(present) != 1:
+            raise TypeError("bar_width requires exactly one of data, duration or px")
+        unit, value = present[0]
+        self._owner.bar_width(unit, value)
+        return self
+
+    def get_bar_width(self) -> MarkWidth | None:
+        """Read the authored OHLC width declaration without preparing the plot."""
+        return self._owner.get_bar_width()
+
+    def clear_bar_width(self) -> Ohlc:
+        """Restore automatic local positive-spacing width."""
+        self._owner.clear_bar_width()
+        return self
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -4328,8 +4888,37 @@ class PointInterval(
     __slots__ = ()
 
 
+class _PathStroke(_ContinuousColor):
+    __slots__ = ()
+
+    def line_color(
+        self, *,
+        vertices: ColorChannel | _NumericColumnInput | _CategoryInput | Sequence[_ColorInput] | None = None,
+        segments: ColorChannel | _NumericColumnInput | _CategoryInput | Sequence[_ColorInput] | None = None,
+    ) -> Self:
+        """Map a stroke to original vertices or to outgoing segments in source order."""
+        if (vertices is None) == (segments is None):
+            raise TypeError("line_color requires exactly one of vertices or segments")
+        values = vertices if segments is None else segments
+        if isinstance(values, (list, tuple)) and values and all(
+            isinstance(v, (Color, OpaqueColor)) or (isinstance(v, str) and v.startswith("#"))
+            for v in values
+        ):
+            values = ColorChannel.literal(cast(Sequence[_ColorInput], values))
+        self._owner.line_color(segments is not None, values)
+        return self
+
+    def line_segments(self) -> tuple[tuple[int, int], ...]:
+        """Return ordered original endpoint slots in compact segment color order."""
+        return tuple(self._owner.line_segments())
+
+    def clear_line_color(self) -> Self:
+        self._owner.line_color(False, None)
+        return self
+
+
 class Line(
-    _Gaps, _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
+    _PathStroke, _Gaps, _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -4608,8 +5197,8 @@ class Trajectory(
 
 
 class LinePath(
-    _Gaps, _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
-    _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
+    _PathStroke, _Gaps, _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
+    _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
@@ -4624,6 +5213,30 @@ class LinePath(
 
     def get_connection(self) -> _ConnectionReadback:
         return self._owner.get_connection()
+
+    def normal_band(
+        self,
+        error: _NumericInput,
+        metric: _native.NormalMetric | Literal["isotropic"] | tuple[float, float] | None = None,
+        normals: object | None = None,
+    ) -> LinePath:
+        self._owner.normal_band(error, metric, normals)
+        return self
+
+    def normals(self, normals: object) -> LinePath:
+        self._owner.normals(normals)
+        return self
+
+    def clear_normal_band(self) -> LinePath:
+        self._owner.clear_normal_band()
+        return self
+
+    def clear_normals(self) -> LinePath:
+        self._owner.clear_normals()
+        return self
+
+    def get_normal_metric(self) -> _native.NormalMetric | None:
+        return self._owner.get_normal_metric()
 
     def sampling(self, sampling: CurveSampling) -> LinePath:
         self._owner.curve_sampling(sampling)
@@ -4732,6 +5345,82 @@ class Dumbbell(
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+
+class ConfusionNormalization(str, _Enum):
+    __module__ = "lichtung_plot.plots"
+    TRUE = "true"
+    PRED = "pred"
+    ALL = "all"
+
+
+class ConfusionAnnotation(str, _Enum):
+    __module__ = "lichtung_plot.plots"
+    NONE = "none"
+    COUNT = "count"
+    MASS = "mass"
+    PROPORTION = "proportion"
+    BOTH = "both"
+
+
+_ConfusionNorm: TypeAlias = Literal["true", "pred", "all"] | ConfusionNormalization
+_ConfusionLabel: TypeAlias = (
+    Literal["none", "count", "mass", "proportion", "both"] | ConfusionAnnotation
+)
+
+
+class ConfusionMatrix(
+    _CategoricalX, _CategoricalY, _Annotations, _ContinuousColor, _FillAlpha, Plot,
+):
+    """One full original class domain, with true rows and predicted columns."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def confusion_result(self) -> _native.ConfusionResult:
+        """Read unmasked quantities, original keys and pair membership."""
+        return self._owner.confusion_result()
+
+    def normalize(self, by: _ConfusionNorm | None) -> ConfusionMatrix:
+        self._owner.confusion_normalize(by)
+        return self
+
+    def annotation(self, mode: _ConfusionLabel | None) -> ConfusionMatrix:
+        self._owner.confusion_annotation(mode)
+        return self
+
+    def highlight_diagonal(self, enabled: bool) -> ConfusionMatrix:
+        self._owner.highlight_diagonal(enabled)
+        return self
+
+    def display_mask(self, values: _BooleanInput | _native.CellValues | None) -> ConfusionMatrix:
+        self._owner.confusion_display_mask(values)
+        return self
+
+    def get_display_mask(self) -> _native.BooleanValues | None:
+        return self._owner.get_display_mask()
+
+    def get_display_mask_table(self) -> _native.CellValues | None:
+        return self._owner.get_display_mask_table()
+
+    def cell_value_format(self, format: _NumericFormatInput | None) -> ConfusionMatrix:
+        self._owner.cell_value_format(format)
+        return self
+
+    def proportion_format(self, format: _NumericFormatInput | None) -> ConfusionMatrix:
+        self._owner.proportion_format(format)
+        return self
+
+    def value_text_layout(self, layout: TextLayout) -> ConfusionMatrix:
+        self._owner.value_text_layout(layout)
+        return self
+
+    def x_category_order(self, order: _HeatmapOrder) -> ConfusionMatrix:
+        self._owner.x_category_order(order)
+        return self
+
+    def y_category_order(self, order: _HeatmapOrder) -> ConfusionMatrix:
+        self._owner.y_category_order(order)
+        return self
 
 
 class Heatmap(
@@ -5087,7 +5776,6 @@ class SummaryLine(
         return self._owner.get_summary_sampling_units()
 
 
-_NO_BAR_QUANTITY = cast("_BarQuantityInput", _UNSET)
 _NO_BAR_VALUE = cast("_NumericInput", _UNSET)
 _NO_SERIES_KEYS = cast("_PositionColumn", _UNSET)
 _NO_BAR_MATRIX = cast("_BarMatrixInput", _UNSET)
@@ -5172,6 +5860,48 @@ class _BarExtent(_Handle):
     def get_spacing(self) -> BarSpacing:
         return self._owner.get_spacing()
 
+    def bar_labels(
+        self,
+        labels: BarLabels | None = None,
+        *,
+        value: _BarLabelValueInput | None = None,
+        anchor: _BarLabelAnchorInput | None = None,
+        text: _BarLabelTextInput | None = None,
+        padding: _BarLabelPaddingInput | None = None,
+        layout: TextLayout | None = None,
+        color: _ColorInput | None = None,
+        alpha: float | None = None,
+    ) -> Self:
+        """Attach value or authored text labels to prepared bar entities.
+
+        Omitting arguments defaults to ``value="endpoint"`` and ``anchor="edge"``.
+        ``anchor="error_end"`` places labels at the directed outer end of each
+        drawn error bar and falls back to ``"edge"`` when no error bar is drawn.
+        """
+        self._owner.bar_labels(
+            labels,
+            value=value,
+            anchor=anchor,
+            text=text,
+            padding=padding,
+            layout=layout,
+            color=color,
+            alpha=alpha,
+        )
+        return self
+
+    def get_bar_labels(self) -> BarLabels | None:
+        return self._owner.get_bar_labels()
+
+    def clear_bar_labels(self) -> Self:
+        self._owner.clear_bar_labels()
+        return self
+
+    def bar_label_format(self, format: _NumericFormatInput | None) -> Self:
+        """Set or clear numeric formatting on numeric bar labels."""
+        self._owner.bar_label_format(format)
+        return self
+
 
 class Bar(
     _SeriesPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
@@ -5254,7 +5984,7 @@ class HorizontalBar(
 
 
 class StackedBar(
-    _BarExtent, _StatResult,
+    _StackNormalization, _BarExtent, _StatResult,
     _NativeScale, _NumericX, _NumericY, _CategoricalX, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -5263,7 +5993,7 @@ class StackedBar(
 
 
 class StackedHorizontalBar(
-    _BarExtent, _StatResult,
+    _StackNormalization, _BarExtent, _StatResult,
     _NativeScale, _NumericX, _NumericY, _CategoricalY, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _ZeroLine, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -5658,6 +6388,16 @@ class Raincloud(
         return self
 
 
+class DataEllipse(_NumericX, _NumericY, _Facet, _Group, _Guides, _Annotations, Plot):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+
+class CovarianceEllipse(_NumericX, _NumericY, _Facet, _Group, _Guides, _Annotations, Plot):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+
 class Regression(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, Plot,
@@ -5837,6 +6577,59 @@ class Beeswarm(
     __slots__ = ()
 
 
+class Waffle(_CategoricalScale, Plot):
+    """A grid of exact counts or integer allocations of mass."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> WaffleResult:
+        """Compute quotas and placements without drawing the figure."""
+        return cast(WaffleResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def grid(self, rows: int, columns: int) -> Waffle:
+        _waffle_dimensions(rows, columns)
+        self._owner.waffle_options(rows=rows, columns=columns)
+        return self
+
+    def rows(self, rows: int) -> Waffle:
+        _waffle_dimensions(rows, None)
+        self._owner.waffle_options(rows=rows)
+        return self
+
+    def columns(self, columns: int) -> Waffle:
+        _waffle_dimensions(None, columns)
+        self._owner.waffle_options(columns=columns)
+        return self
+
+    def unit_value(self, value: float) -> Waffle:
+        self._owner.waffle_options(unit_value=value)
+        return self
+
+    def gap(self, gap: float) -> Waffle:
+        self._owner.waffle_options(gap=gap)
+        return self
+
+    def order(self, order: _WaffleOrder) -> Waffle:
+        self._owner.waffle_options(order=order if isinstance(order, str) else order.value)
+        return self
+
+    def start(self, start: _WaffleStart) -> Waffle:
+        self._owner.waffle_options(start=start if isinstance(start, str) else start.value)
+        return self
+
+    def rounding(self, rule: _WaffleRounding) -> Waffle:
+        self._owner.waffle_options(rounding=rule if isinstance(rule, str) else rule.value)
+        return self
+
+
+def _waffle_dimensions(rows: int | None, columns: int | None) -> None:
+    if rows is None and columns is None:
+        raise TypeError("waffle requires rows or columns")
+    if isinstance(rows, bool) or isinstance(columns, bool):
+        raise TypeError("waffle dimensions must be positive integers")
+
+
 class Waterfall(
     _StatResult,
     _SeriesRole, _CategoricalScale, _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _FillAlpha, Plot,
@@ -5902,6 +6695,88 @@ class Waterfall(
         return self
 
 
+class StageFunnel(
+    _CategoryOrder,
+    _CategoricalScale,
+    _NumericX,
+    _CategoricalY,
+    _Facet,
+    _Guides,
+    _Annotations,
+    _FillAlpha,
+    Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def series(self, values: _DiscreteKeyInput) -> StageFunnel:
+        """Bind a discrete series grouping column for per-series stacking and ratios."""
+        self._owner.series(values)
+        return self
+
+    def encoding(self, encoding: _StageFunnelEncodingInput) -> StageFunnel:
+        """Select the geometric stage encoding (``'width'`` by default, or ``'area'``)."""
+        self._owner.stage_funnel_encoding(
+            str(encoding.value) if isinstance(encoding, _Enum) else encoding
+        )
+        return self
+
+    def get_encoding(self) -> Literal["width", "area"]:
+        """Return the configured geometric stage encoding."""
+        return self._owner.get_stage_funnel_encoding()
+
+    def connectors(self, visible: bool = True) -> StageFunnel:
+        """Show or hide connector bridges between adjacent stages of each series."""
+        self._owner.connectors(visible)
+        return self
+
+    def get_connectors(self) -> bool:
+        """Whether connector bridges between adjacent stages are shown."""
+        return self._owner.get_connectors()
+
+    def show_values(self, visible: bool = True) -> StageFunnel:
+        """Show or hide stage quantity labels."""
+        self._owner.show_values(visible)
+        return self
+
+    def get_show_values(self) -> bool:
+        """Whether stage quantity labels are shown."""
+        return self._owner.get_show_values()
+
+    def percent_labels(
+        self,
+        denominators: _StageFunnelDenominatorInput | Sequence[_StageFunnelDenominatorInput] | None,
+    ) -> StageFunnel:
+        """Select per-series percentage denominators (``'initial'``, ``'previous'``, ``'total'``)."""
+        self._owner.stage_funnel_percent_labels(denominators)
+        return self
+
+    def get_percent_labels(self) -> tuple[Literal["initial", "previous", "total"], ...]:
+        """Return the configured per-series percentage denominators."""
+        return tuple(self._owner.get_stage_funnel_percent_labels())
+
+    def value_format(self, format: _NumericFormatInput | None) -> StageFunnel:
+        """Set or clear numeric formatting on stage funnel quantity labels."""
+        self._owner.value_format(format)
+        return self
+
+    def percent_format(self, format: _NumericFormatInput | None) -> StageFunnel:
+        """Set or clear numeric formatting on stage funnel percentage labels."""
+        self._owner.percent_format(format)
+        return self
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None,
+    ) -> StageFunnelResult:
+        """Return actual prepared stage quantities, per-series ratios, and solved geometry."""
+        return cast(StageFunnelResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+
+def geometry(shapes: Geometry2D) -> Drawing:
+    """Draw supplied shapes on two axes, with the geometry in added layer 0."""
+    return Drawing._from_owner(_native._PlotOwner.geometry(shapes))
+
+
 class Drawing(
     _StatResult, _NumericX, _NumericY, _CategoricalX, _CategoricalY, _ContinuousColor,
     _CategoricalScale, _Hue, _Group, _Facet, _Guides, _Annotations, _Outline,
@@ -5926,6 +6801,26 @@ class Drawing(
     def get_axes(self) -> tuple[AxisRef, ...]:
         """Return the declared visible axes on this Drawing."""
         return tuple(self._owner.get_drawing_axes())
+
+class Indicator(Plot):
+    """One measured value, a signed or relative change, or both."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None,
+    ) -> IndicatorResult:
+        """Prepare the number, delta, labels and contributing members together."""
+        return cast(IndicatorResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def number_format(self, format: _NumericFormatInput | None) -> Indicator:
+        """Set or clear the primary number format."""
+        return self.numeric_format(format, target="indicator_number")
+
+    def delta_format(self, format: _NumericFormatInput | None) -> Indicator:
+        """Set or clear the delta format."""
+        return self.numeric_format(format, target="indicator_delta")
+
 
 class Table(Plot):
     """Axis-free native table of independently editable exact cells."""
@@ -6107,9 +7002,9 @@ def _scatter_points(
 def scatter(
     data: _DataSource | None = None,
     *,
-    x: _NumericInput,
-    y: _NumericInput | _NumericRectangle,
-    hue: _CategoryInput | None = None,
+    x: _NumericInput | _CategoryInput,
+    y: _NumericInput | _CategoryInput | _NumericRectangle,
+    hue: _DiscreteKeyInput | None = None,
     by_row_position: Literal[False] = False,
     numeric_only: Literal[False] = False,
 ) -> Scatter: ...
@@ -6121,7 +7016,7 @@ def scatter(
     *,
     y: _NumericRectangle,
     by_row_position: Literal[True],
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     numeric_only: Literal[False] = False,
 ) -> Scatter: ...
 
@@ -6132,14 +7027,14 @@ def scatter(
     *,
     by_row_position: Literal[True],
     numeric_only: Literal[True],
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
 ) -> Scatter: ...
 
 
 @overload
 def scatter(
     data: _DataSource | None = None, *, x_cells: _NumericRectangle, y_cells: _NumericRectangle,
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
 ) -> Scatter: ...
 
 
@@ -6148,22 +7043,22 @@ def scatter(
     *,
     points: Sequence[object],
     unpack: Callable[[Any], tuple[float, float]],
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
 ) -> Scatter: ...
 
 
 def scatter(
     data: _DataSource | None = None,
     *,
-    x: _NumericInput = cast("_NumericInput", _UNSET),
-    y: _NumericInput | _NumericRectangle = cast(
-        "_NumericInput | _NumericRectangle", _UNSET
+    x: _NumericInput | _CategoryInput = cast("_NumericInput | _CategoryInput", _UNSET),
+    y: _NumericInput | _CategoryInput | _NumericRectangle = cast(
+        "_NumericInput | _CategoryInput | _NumericRectangle", _UNSET
     ),
     x_cells: _NumericRectangle | None = None,
     y_cells: _NumericRectangle | None = None,
     points: Sequence[object] | None = None,
     unpack: Callable[[Any], tuple[float, float]] | None = None,
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     by_row_position: bool = False,
     numeric_only: bool = False,
 ) -> Scatter:
@@ -6215,7 +7110,7 @@ def histogram(
     position: _BinPosition | None = None,
     element: Literal["bars", "step", "frequency_polygon"] = "bars",
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | None = None,
@@ -6231,7 +7126,7 @@ def histogram(
     position: _BinPosition | None = None,
     element: Literal["bars", "step", "frequency_polygon"] = "bars",
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _SampleSets | None = None,
@@ -6284,7 +7179,7 @@ def histogram(
     kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | _SampleSets | None = None,
@@ -6326,7 +7221,7 @@ def histogram(
 
 def density(
     data: _DataSource | None = None, *, value: _NumericInput,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     grid: _DirectNumericColumn | _native.EvaluationGrid | None = None,
     grid_scope: Literal["group", "panel", "plot"] = "group",
     position: _DensityPosition | None = None,
@@ -6363,7 +7258,7 @@ def density(
 
 def density_curve(
     data: _DataSource | None = None, *, x: _NumericInput, density: _NumericInput,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     position: _DensityPosition | None = None,
 ) -> Density:
     plot = Density._from_owner(_native._PlotOwner.density_curve(
@@ -6380,8 +7275,8 @@ def ecdf(
     tail: Literal["at_or_below", "above", "at_or_above"] | None = None,
     stat: Literal["proportion", "count", "percent"] = "proportion",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Ecdf:
     if complementary is not _UNSET and tail is not None:
         raise ValueError("complementary and tail are mutually exclusive tail declarations")
@@ -6396,6 +7291,46 @@ def ecdf(
         plot.complementary(complementary)
     plot.stat(stat).normalization(normalization)
     return plot
+
+
+def partial_dependence(
+    data: _DataSource | None = None, *, grid: _NumericInput,
+    individual: _NumericRectangle | None = None,
+    individual_ids: _DiscreteKeyInput | None = None,
+    average: _NumericColumnInput | None = None,
+    weights: _NumericColumnInput | None = None,
+    rug_values: _NumericInput | None = None,
+    grid_data: _DataSource | None = None,
+    average_data: _DataSource | None = None,
+    rug_data: _DataSource | None = None,
+    display_mode: Literal["individual", "average", "both"] | None = None,
+    average_from_individual: bool | None = None,
+    missing: Literal["error", "omit_null"] = "error",
+    centered: bool = False, reference: int | None = None,
+    rug_quantiles: Sequence[float] | None = None,
+    individual_name: str = "Individual", average_name: str = "Average",
+) -> PartialDependence:
+    """Display supplied model responses on a strictly increasing feature grid.
+
+    Rows of ``individual`` correspond to ``individual_ids``. Each grid point
+    owns a column, and any supplied ``average`` is an independent response.
+    The auxiliary data arguments resolve selectors against separate tables.
+    """
+    owner = _native._PlotOwner.partial_dependence(
+        data, grid=grid, individual=individual, individual_ids=individual_ids,
+        average=average, weights=weights, rug_values=rug_values, grid_data=grid_data,
+        average_data=average_data, rug_data=rug_data,
+    )
+    plot = PartialDependence._from_owner(owner)
+    if display_mode is not None:
+        plot.display_mode(display_mode)
+    if average_from_individual is not None:
+        plot.average_from_individual(average_from_individual)
+    if reference is not None:
+        plot.reference(reference)
+    if rug_quantiles is not None:
+        plot.rug_quantiles(rug_quantiles)
+    return plot.missing(missing).centered(centered).individual_name(individual_name).average_name(average_name)
 
 
 @overload
@@ -6446,8 +7381,8 @@ def rugplot(
     side: Literal["bottom", "top", "left", "right"] = "bottom",
     length: float | Literal["theme"] | None = None,
     baseline: Literal["edge"] | float = "edge",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Rugplot:
     """Construct a standalone one-dimensional marginal rugplot."""
     plot = Rugplot._from_owner(
@@ -6467,8 +7402,8 @@ def eventplot(
     line_lengths: _DirectAxis | None = None,
     orientation: Literal["horizontal", "vertical"] = "horizontal",
     length: float | Literal["theme"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Eventplot: ...
 @overload
 def eventplot(
@@ -6478,8 +7413,8 @@ def eventplot(
     line_lengths: _DirectAxis | None = None,
     orientation: Literal["horizontal", "vertical"] = "horizontal",
     length: float | Literal["theme"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Eventplot: ...
 def eventplot(
     data: _DataSource | None = None,
@@ -6491,8 +7426,8 @@ def eventplot(
     line_lengths: _DirectAxis | None = None,
     orientation: Literal["horizontal", "vertical"] = "horizontal",
     length: float | Literal["theme"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Eventplot:
     """Construct an eventplot from flat `time`/`lane` columns or ragged `event_sets`."""
     plot = Eventplot._from_owner(
@@ -6519,8 +7454,8 @@ def timeline(
     end: _NumericInput,
     lane: _CategoryInput | None = None,
     overlap: Literal["overlay", "pack"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline: ...
 @overload
 def timeline(
@@ -6531,8 +7466,8 @@ def timeline(
     lane_lower: _NumericInput,
     lane_height: _NumericInput,
     overlap: Literal["overlay"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline: ...
 @overload
 def timeline(
@@ -6542,8 +7477,8 @@ def timeline(
     duration: _NumericInput,
     lane: _CategoryInput | None = None,
     overlap: Literal["overlay", "pack"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline: ...
 @overload
 def timeline(
@@ -6554,8 +7489,8 @@ def timeline(
     lane_lower: _NumericInput,
     lane_height: _NumericInput,
     overlap: Literal["overlay"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline: ...
 def timeline(
     data: _DataSource | None = None,
@@ -6567,8 +7502,8 @@ def timeline(
     lane_lower: _NumericInput | None = None,
     lane_height: _NumericInput | None = None,
     overlap: Literal["overlay", "pack"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline:
     """Construct a timeline plot from `start` + `end` or `start` + `duration`."""
     return Timeline._from_owner(
@@ -6587,6 +7522,316 @@ def timeline(
     )
 
 
+_SubsetKeyT = TypeVar("_SubsetKeyT", bound=Sequence[RawKey])
+
+
+@overload
+def euler(
+    data: SetMembership,
+    /,
+    *,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    *,
+    membership: SetMembership,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    data: _DataSource,
+    *,
+    sets: ColumnsSelector | ColumnSelector | Sequence[RawKey] | None = None,
+    set_keys: Sequence[RawKey] | None = None,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    *,
+    set_keys: Sequence[RawKey],
+    flags: object,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    *,
+    set_keys: Sequence[RawKey],
+    intersections: Mapping[_SubsetKeyT, int] | Iterable[tuple[Sequence[RawKey], int]],
+    count_mode: CountMode | Literal["exclusive", "inclusive"] = "exclusive",
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    *,
+    set_keys: Sequence[RawKey],
+    intersection_mass: Mapping[_SubsetKeyT, float] | Iterable[tuple[Sequence[RawKey], float]],
+    count_mode: CountMode | Literal["exclusive", "inclusive"] = "exclusive",
+    unit: Unit | str | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+def euler(
+    data: _DataSource | SetMembership | None = None,
+    *,
+    membership: SetMembership | None = None,
+    sets: ColumnsSelector | ColumnSelector | Sequence[RawKey] | None = None,
+    set_keys: Sequence[RawKey] | None = None,
+    flags: object | None = None,
+    intersections: Mapping[Any, int] | Iterable[tuple[Sequence[RawKey], int]] | None = None,
+    intersection_mass: Mapping[Any, float] | Iterable[tuple[Sequence[RawKey], float]] | None = None,
+    count_mode: CountMode | Literal["exclusive", "inclusive"] | None = None,
+    unit: Unit | str | None = None,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler:
+    """Construct an Euler plot from a `SetMembership`, indicator table/matrix, supplied counts, or supplied mass."""
+    plot = Euler._from_owner(
+        _native._PlotOwner.euler(
+            data,
+            membership=membership,
+            sets=sets,
+            set_keys=set_keys,
+            flags=flags,
+            intersections=intersections,
+            intersection_mass=intersection_mass,
+            count_mode=count_mode,
+            unit=unit,
+            weights=weights,
+            source_rows=source_rows,
+        )
+    )
+    plot.mode(mode).shape(shape).seed(seed).max_iterations(max_iterations)
+    plot.area_tolerance(area_tolerance).allow_approximate(allow_approximate)
+    plot.region_labels(region_labels).missing(missing)
+    if boundaries is not None:
+        plot.boundaries(boundaries)
+    return plot
+
+
+@overload
+def upset(
+    data: SetMembership,
+    /,
+    *,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset: ...
+@overload
+def upset(
+    *,
+    membership: SetMembership,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset: ...
+@overload
+def upset(
+    data: _DataSource,
+    *,
+    sets: ColumnsSelector | ColumnSelector | Sequence[RawKey] | None = None,
+    set_keys: Sequence[RawKey] | None = None,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset: ...
+@overload
+def upset(
+    *,
+    set_keys: Sequence[RawKey],
+    flags: object,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset: ...
+@overload
+def upset(
+    *,
+    set_keys: Sequence[RawKey],
+    intersections: Mapping[_SubsetKeyT, int] | Iterable[tuple[Sequence[RawKey], int]],
+    count_mode: CountMode | Literal["exclusive", "inclusive"] = "exclusive",
+) -> Upset: ...
+@overload
+def upset(
+    *,
+    set_keys: Sequence[RawKey],
+    intersection_mass: Mapping[_SubsetKeyT, float] | Iterable[tuple[Sequence[RawKey], float]],
+    count_mode: CountMode | Literal["exclusive", "inclusive"] = "exclusive",
+    unit: Unit | str | None = None,
+) -> Upset: ...
+def upset(
+    data: _DataSource | SetMembership | None = None,
+    *,
+    membership: SetMembership | None = None,
+    sets: ColumnsSelector | ColumnSelector | Sequence[RawKey] | None = None,
+    set_keys: Sequence[RawKey] | None = None,
+    flags: object | None = None,
+    intersections: Mapping[Any, int] | Iterable[tuple[Sequence[RawKey], int]] | None = None,
+    intersection_mass: Mapping[Any, float] | Iterable[tuple[Sequence[RawKey], float]] | None = None,
+    count_mode: CountMode | Literal["exclusive", "inclusive"] | None = None,
+    unit: Unit | str | None = None,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset:
+    """Construct an UpSet plot from a `SetMembership`, indicator table/matrix, supplied counts, or supplied mass."""
+    return Upset._from_owner(
+        _native._PlotOwner.upset(
+            data,
+            membership=membership,
+            sets=sets,
+            set_keys=set_keys,
+            flags=flags,
+            intersections=intersections,
+            intersection_mass=intersection_mass,
+            count_mode=count_mode,
+            unit=unit,
+            weights=weights,
+            source_rows=source_rows,
+        )
+    )
+
+
+def ohlc(
+    data: _DataSource | None = None,
+    *,
+    time: _NumericInput,
+    open: _NumericColumnInput,
+    high: _NumericColumnInput,
+    low: _NumericColumnInput,
+    close: _NumericColumnInput,
+    style: Literal["candle", "ticks"] = "candle",
+    bar_width: MarkWidth | None = None,
+) -> Ohlc:
+    """Construct an OHLC candlestick or tick-bar plot from aligned time and price columns."""
+    return Ohlc._from_owner(
+        _native._PlotOwner.ohlc(
+            data,
+            time=time,
+            open=open,
+            high=high,
+            low=low,
+            close=close,
+            style=style,
+            bar_width=bar_width,
+        )
+    )
+
+
+@overload
+def waffle(
+    data: _DataSource | None = None,
+    *,
+    category: _DiscreteKeyInput,
+    count: _Frequencies,
+    rows: int | None = None,
+    columns: int | None = None,
+    order: _WaffleOrder = "row_major",
+    start: _WaffleStart = "top_left",
+    gap: float = 0.12,
+) -> Waffle: ...
+@overload
+def waffle(
+    data: _DataSource | None = None,
+    *,
+    category: _DiscreteKeyInput,
+    mass: _NumericInput,
+    unit_value: float | None = None,
+    rounding: _WaffleRounding | None = None,
+    rows: int | None = None,
+    columns: int | None = None,
+    order: _WaffleOrder = "row_major",
+    start: _WaffleStart = "top_left",
+    gap: float = 0.12,
+) -> Waffle: ...
+def waffle(
+    data: _DataSource | None = None,
+    *,
+    category: _DiscreteKeyInput,
+    count: _Frequencies | None = None,
+    mass: _NumericInput | None = None,
+    unit_value: float | None = None,
+    rounding: _WaffleRounding | None = None,
+    rows: int | None = None,
+    columns: int | None = None,
+    order: _WaffleOrder = "row_major",
+    start: _WaffleStart = "top_left",
+    gap: float = 0.12,
+) -> Waffle:
+    """Allocate one cell per supplied count or apportion nonnegative mass."""
+    _waffle_dimensions(rows, columns)
+    if count is not None and (rounding is not None or unit_value is not None):
+        raise TypeError("waffle rounding and unit_value require mass")
+    owner = _native._PlotOwner.waffle(data, category=category, count=count, mass=mass)
+    owner.waffle_options(
+        rows=rows, columns=columns, unit_value=unit_value, gap=gap,
+        rounding=rounding if rounding is None or isinstance(rounding, str) else rounding.value,
+        order=order if isinstance(order, str) else order.value,
+        start=start if isinstance(start, str) else start.value,
+    )
+    return Waffle._from_owner(owner)
+
+
 @overload
 def dotplot(
     data: _DataSource | None = None,
@@ -6603,8 +7848,8 @@ def dotplot(
     orientation: Literal["horizontal", "vertical"] | None = None,
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 @overload
 def dotplot(
@@ -6619,8 +7864,8 @@ def dotplot(
     orientation: Literal["horizontal", "vertical"] | None = None,
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 @overload
 def dotplot(
@@ -6632,8 +7877,8 @@ def dotplot(
     dot_size: float | None = None,
     stack_ratio: float | None = None,
     orientation: Literal["horizontal", "vertical"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 @overload
 def dotplot(
@@ -6644,8 +7889,8 @@ def dotplot(
     dot_size: float | None = None,
     stack_ratio: float | None = None,
     orientation: Literal["horizontal", "vertical"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 @overload
 def dotplot(
@@ -6658,8 +7903,8 @@ def dotplot(
     dot_size: float | None = None,
     stack_ratio: float | None = None,
     orientation: Literal["horizontal", "vertical"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 def dotplot(
     data: _DataSource | None = None,
@@ -6683,8 +7928,8 @@ def dotplot(
     orientation: Literal["horizontal", "vertical"] | None = None,
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot:
     """Construct a binned dotplot or equal-probability quantile dotplot."""
     plot = Dotplot._from_owner(
@@ -6753,8 +7998,8 @@ def stem(
     baseline: _BarBaselineInput | None = None,
     head: Literal["circle", "none"] = "circle",
     orientation: Literal["vertical", "horizontal"] = "vertical",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Stem:
     """Construct a two-dimensional stem (lollipop) plot."""
     plot = Stem._from_owner(
@@ -6788,8 +8033,8 @@ def errorbar(
     y_lower_only: _ErrorBooleanInput | None = None,
     y_upper_only: _ErrorBooleanInput | None = None,
     y_error_unit: Unit | str | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
     center: Literal["point", "line", "line_points", "none"] = "point",
     caps: Literal["theme", "none"] | float = "theme",
     arm_order: Literal["below_center", "above_center"] = "below_center",
@@ -6842,6 +8087,29 @@ def errorbar(
     return plot
 
 
+def horizon(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    value: _NumericInput,
+    group: _DiscreteKeyInput | None = None,
+    bands: int = 4,
+    baseline: _BarBaselineInput | None = None,
+    band_width: float | None = None,
+    negative: Literal["mirror", "below"] = "mirror",
+    saturate: bool = False,
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+) -> Horizon:
+    """Fold deviations into a common set of bands across aligned group strips."""
+    plot = Horizon._from_owner(_native._PlotOwner.horizon(data, x=x, value=value, group=group))
+    plot.bands(bands).negative(negative).saturate(saturate).interpolate(interpolate)
+    if baseline is not None:
+        plot.baseline(baseline)
+    if band_width is not None:
+        plot.band_width(band_width)
+    return plot
+
+
 def area(
     data: _DataSource | None = None,
     *,
@@ -6850,8 +8118,8 @@ def area(
     baseline: _BarBaselineInput | None = None,
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
     orientation: Literal["vertical", "horizontal"] = "vertical",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Area:
     """Construct a filled area plot between `value` and a constant or per-observation baseline."""
     plot = Area._from_owner(
@@ -6872,8 +8140,8 @@ def ribbon(
     where: _BooleanInput | None = None,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Ribbon:
     """Construct an ordered ribbon band (`lower <= upper`) with optional mask and orientation."""
     plot = Ribbon._from_owner(
@@ -6896,8 +8164,8 @@ def fill_between(
     where: None = None,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> FillBetween: ...
 
 
@@ -6912,8 +8180,8 @@ def fill_between(
     where: _BooleanInput,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> FillBetween: ...
 
 
@@ -6927,8 +8195,8 @@ def fill_between(
     where: _BooleanInput | None = None,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> FillBetween:
     """Construct a filled region between two potentially crossing curves `first` and `second`."""
     plot = FillBetween._from_owner(
@@ -6955,8 +8223,8 @@ def strip(
     position: _StripPosition | None = None,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     native_scale: bool = False,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Strip:
     """Construct an individual-observation strip plot."""
     plot = Strip._from_owner(
@@ -7017,9 +8285,9 @@ def point_interval(
 
 @overload
 def line(
-    data: _DataSource | None = None, *, x: _NumericInput,
+    data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
     y: _NumericInput | _NumericRectangle,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     by_row_position: Literal[False] = False,
     numeric_only: Literal[False] = False,
     gaps: _GapPolicy = "family_default",
@@ -7030,7 +8298,7 @@ def line(
 def line(
     data: _DataSource | None = None, *, y: _NumericInput | _NumericRectangle,
     by_row_position: Literal[True],
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     numeric_only: Literal[False] = False,
     gaps: _GapPolicy = "family_default",
 ) -> Line: ...
@@ -7040,7 +8308,7 @@ def line(
 def line(
     data: _DataSource, *, by_row_position: Literal[True],
     numeric_only: Literal[True],
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
 ) -> Line: ...
 
@@ -7075,9 +8343,9 @@ def line(
 
 def line(
     data: _DataSource | None = None, *,
-    x: _NumericInput = cast("_NumericInput", _UNSET),
+    x: _NumericInput | _CategoryInput = cast("_NumericInput | _CategoryInput", _UNSET),
     y: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     by_row_position: bool = False, numeric_only: bool = False,
     gaps: _GapPolicy = "family_default",
     function: Function | Callable[[float], float | None] | None = None,
@@ -7127,7 +8395,7 @@ def line(
 def step(
     data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
     y: _NumericInput, where: Literal["pre", "post", "mid"] = "post",
-    group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None, hue: _DiscreteKeyInput | None = None,
 ) -> Step:
     return Step._from_owner(_native._PlotOwner.step(
         data, x=x, y=y, where=where, group=group, hue=hue,
@@ -7157,8 +8425,8 @@ def summary_line(
     x: _NumericInput | _CategoryInput, value: _NumericInput,
     statistic: _BarStatistic = "mean",
     interval: _SummaryInterval = None,
-    group: _CategoryInput | None = None,
-    hue: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     units: _CategoryInput | None = None,
     weights: _NumericColumnInput | None = None,
     weight_kind: Literal["case"] = "case",
@@ -7173,8 +8441,8 @@ def summary_line(
     x: _NumericInput | _CategoryInput, value: _NumericInput,
     statistic: _BarStatistic = "mean",
     interval: _SummaryInterval = None,
-    group: _CategoryInput | None = None,
-    hue: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     units: _CategoryInput | None = None,
     weights: _Frequencies,
     weight_kind: Literal["frequency"],
@@ -7188,8 +8456,8 @@ def summary_line(
     x: _NumericInput | _CategoryInput, value: _NumericInput,
     statistic: _BarStatistic = "mean",
     interval: _SummaryInterval = None,
-    group: _CategoryInput | None = None,
-    hue: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     units: _CategoryInput | None = None,
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] = "case",
@@ -7218,7 +8486,7 @@ def summary_line(
 
 def trajectory(
     data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
-    y: _NumericInput, group: _CategoryInput, hue: _CategoryInput | None = None,
+    y: _NumericInput, group: _DiscreteKeyInput, hue: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
 ) -> Trajectory:
     return Trajectory._from_owner(_native._PlotOwner.trajectory(
@@ -7229,7 +8497,7 @@ def trajectory(
 @overload
 def line_path(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-    group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None, hue: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
 
@@ -7238,7 +8506,7 @@ def line_path(
 def line_path(
     data: _DataSource | None = None, *,
     x_columns: _NumericRectangle, y_columns: _NumericRectangle | _NumericColumnInput,
-    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+    hue: _DiscreteKeyInput | None = None, gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
 
 
@@ -7246,14 +8514,14 @@ def line_path(
 def line_path(
     data: _DataSource | None = None, *,
     x_columns: _NumericColumnInput, y_columns: _NumericRectangle,
-    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+    hue: _DiscreteKeyInput | None = None, gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
 
 
 @overload
 def line_path(
     *, series: Iterable[tuple[RawKey, _NumericInput, _NumericInput] | tuple[RawKey, _DataSource, _NumericInput, _NumericInput]],
-    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+    hue: _DiscreteKeyInput | None = None, gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
 
 
@@ -7301,7 +8569,7 @@ def line_path(
     data: _DataSource | None = None, *, x: _NumericInput | None = None, y: _NumericInput | None = None,
     x_columns: _NumericRectangle | _NumericColumnInput | None = None,
     y_columns: _NumericRectangle | _NumericColumnInput | None = None,
-    series: object = None, group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    series: object = None, group: _DiscreteKeyInput | None = None, hue: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
     function: ParametricFunction
     | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
@@ -7366,8 +8634,8 @@ def line_path(
 
 def interaction(
     data: _DataSource | None = None, *, condition: _CategoryInput,
-    estimate: _NumericInput, group: _CategoryInput,
-    lower: _NumericInput, upper: _NumericInput, hue: _CategoryInput | None = None,
+    estimate: _NumericInput, group: _DiscreteKeyInput,
+    lower: _NumericInput, upper: _NumericInput, hue: _DiscreteKeyInput | None = None,
 ) -> Interaction:
     return Interaction._from_owner(_native._PlotOwner.interaction(
         data, condition=condition, estimate=estimate, group=group,
@@ -7415,7 +8683,7 @@ def dumbbell(
     data: _DataSource | None = None, *, category: _PositionColumn,
     left: _NumericInput, right: _NumericInput,
     left_label: str, left_color: _ColorInput, right_label: str, right_color: _ColorInput,
-    group: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None,
     native_scale: bool = False,
 ) -> Dumbbell:
     """Create a horizontal dumbbell comparison plot.
@@ -7429,6 +8697,34 @@ def dumbbell(
         left_label=left_label, left_color=left_color,
         right_label=right_label, right_color=right_color, group=group,
     )).native_scale(native_scale)
+
+
+def confusion_matrix(
+    data: _DataSource | None = None, *,
+    true_labels: _DiscreteKeyInput | None = None,
+    predicted_labels: _DiscreteKeyInput | None = None,
+    weights: _NumericColumnInput | None = None,
+    labels: _DiscreteKeyInput | None = None,
+    counts: _NumericRectangle | _native.NdArray[int] | None = None,
+    mass: _NumericRectangle | _native.NdArray[float] | None = None,
+    mass_unit: Unit | str | None = None,
+    proportions: _NumericRectangle | _native.NdArray[float] | None = None,
+    normalized_by: _ConfusionNorm | None = None,
+    normalize: _ConfusionNorm | None = None,
+    annotation: _ConfusionLabel | None = None,
+    highlight_diagonal: bool = False,
+    display_mask: _BooleanInput | _native.CellValues | None = None,
+) -> ConfusionMatrix:
+    """Reduce paired labels or display one supplied labeled square table."""
+    plot = ConfusionMatrix._from_owner(_native._PlotOwner.confusion_matrix(
+        data, true_labels=true_labels, predicted_labels=predicted_labels, weights=weights,
+        labels=labels, counts=counts, mass=mass, mass_unit=mass_unit, proportions=proportions,
+        normalized_by=normalized_by, normalize=normalize, annotation=annotation,
+        highlight_diagonal=highlight_diagonal,
+    ))
+    if display_mask is not None:
+        plot.display_mask(display_mask)
+    return plot
 
 
 @overload
@@ -7456,6 +8752,131 @@ def heatmap(
     ))
 
 
+class CalendarHeatmap(_Facet, _Annotations, _ContinuousColor, _FillAlpha, Plot):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def week_start(self, week_start: Literal["monday", "sunday"]) -> CalendarHeatmap:
+        """Select the Gregorian week start day (`"monday"` or `"sunday"`)."""
+        self._owner.calendar_week_start(week_start)
+        return self
+
+    def get_week_start(self) -> Literal["monday", "sunday"]:
+        """Read the authored week start day."""
+        return self._owner.get_calendar_week_start()
+
+    def clear_week_start(self) -> CalendarHeatmap:
+        """Reset week start day to `"monday"`."""
+        self._owner.calendar_week_start(None)
+        return self
+
+    def month_borders(self, visible: bool) -> CalendarHeatmap:
+        """Show or hide stepped Gregorian month-boundary paths."""
+        self._owner.calendar_month_borders(visible)
+        return self
+
+    def get_month_borders(self) -> bool:
+        """Read whether stepped month-boundary paths are enabled."""
+        return self._owner.get_calendar_month_borders()
+
+    def clear_month_borders(self) -> CalendarHeatmap:
+        """Reset month-boundary visibility to the default (`True`)."""
+        self._owner.calendar_month_borders(None)
+        return self
+
+    def aggregate(
+        self, aggregate: Literal["sum", "mean", "min", "max", "count"]
+    ) -> CalendarHeatmap:
+        """Select daily aggregation for duplicate civil dates."""
+        self._owner.calendar_aggregate(aggregate)
+        return self
+
+    def get_aggregate(self) -> Literal["sum", "mean", "min", "max", "count"] | None:
+        """Read the authored daily aggregation policy, or `None` when duplicates are rejected."""
+        return self._owner.get_calendar_aggregate()
+
+    def clear_aggregate(self) -> CalendarHeatmap:
+        """Clear daily aggregation so duplicate civil dates are rejected."""
+        self._owner.calendar_aggregate(None)
+        return self
+
+    def timezone(self, timezone: _native.TimeZone | str | _tzinfo) -> CalendarHeatmap:
+        """Set the timezone used to map `TimeValues` instants to local Gregorian dates."""
+        self._owner.calendar_timezone(timezone)
+        return self
+
+    def get_timezone(self) -> _native.TimeZone | None:
+        """Read the authored timezone override, if any."""
+        return self._owner.get_calendar_timezone()
+
+    def clear_timezone(self) -> CalendarHeatmap:
+        """Clear any explicit timezone override."""
+        self._owner.calendar_timezone(None)
+        return self
+
+    def locale(self, locale: str) -> CalendarHeatmap:
+        """Set the BCP 47 locale tag for Gregorian month and weekday labels."""
+        self._owner.calendar_locale(locale)
+        return self
+
+    def get_locale(self) -> str | None:
+        """Read the authored BCP 47 locale tag, if any."""
+        return self._owner.get_calendar_locale()
+
+    def clear_locale(self) -> CalendarHeatmap:
+        """Clear any explicit locale override."""
+        self._owner.calendar_locale(None)
+        return self
+
+    def show_values(self, visible: bool) -> CalendarHeatmap:
+        """Show or hide per-cell numeric value labels."""
+        self._owner.calendar_show_values(visible)
+        return self
+
+    def get_show_values(self) -> bool:
+        """Read whether per-cell value labels are enabled."""
+        return self._owner.get_calendar_show_values()
+
+    def clear_show_values(self) -> CalendarHeatmap:
+        """Reset per-cell value label visibility to `False`."""
+        self._owner.calendar_show_values(None)
+        return self
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None
+    ) -> CalendarResult:
+        """Compute the calendar heatmap scientific result without rendering."""
+        return cast(CalendarResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+
+def calendar_heatmap(
+    data: _DataSource | None = None,
+    *,
+    dates: _NumericInput,
+    values: _NumericInput,
+    week_start: Literal["monday", "sunday"] = "monday",
+    month_borders: bool = True,
+    aggregate: Literal["sum", "mean", "min", "max", "count"] | None = None,
+    timezone: _native.TimeZone | str | _tzinfo | None = None,
+    locale: str | None = None,
+    show_values: bool = False,
+) -> CalendarHeatmap:
+    """Construct a Gregorian calendar heatmap from exact civil dates or instants and values."""
+    return CalendarHeatmap._from_owner(
+        _native._PlotOwner.calendar_heatmap(
+            data,
+            dates=dates,
+            values=values,
+            week_start=week_start,
+            month_borders=month_borders,
+            aggregate=aggregate,
+            timezone=timezone,
+            locale=locale,
+            show_values=show_values,
+        )
+    )
+
+
 def _construct_bar(
     plot_type: type[Bar | HorizontalBar],
     horizontal: bool,
@@ -7463,6 +8884,7 @@ def _construct_bar(
     *,
     category: _PositionColumn | None,
     categories: _PositionColumn | None,
+    count: bool,
     samples: object,
     estimate: object,
     height: object,
@@ -7497,8 +8919,13 @@ def _construct_bar(
         if weights is not None or weight_kind != "case":
             raise TypeError(f"weights are sample-only; {mode} does not accept them")
 
+    if not isinstance(count, bool):
+        raise TypeError("count must be a bool")
+
     matrix = heights is not _UNSET or estimates is not _UNSET
     if matrix:
+        if count:
+            raise TypeError("matrix bar does not accept count=True")
         if horizontal:
             raise TypeError("matrix bar input is only supported by bar")
         if heights is not _UNSET and estimates is not _UNSET:
@@ -7542,16 +8969,29 @@ def _construct_bar(
     if has_spans and (start is _UNSET or end is _UNSET):
         raise TypeError("start and end must be supplied together")
     modes = sum([
+        count,
         samples is not _UNSET,
         estimate is not _UNSET,
         height is not _UNSET,
         has_spans,
     ])
     if modes != 1:
-        raise TypeError("supply exactly one of samples, estimate, height or start/end")
+        raise TypeError("supply exactly one of count=True, samples, estimate, height or start/end")
 
     native = _native._PlotOwner
-    if samples is not _UNSET:
+    if count:
+        reject_supplied(
+            ("lower", "upper", "minus", "plus", "interval", "error_bar", "statistic"),
+            (lower, upper, minus, plus, interval, error_bar, statistic),
+            "count bars",
+        )
+        if weight_kind != "case":
+            raise TypeError("count bars accept additive numeric weights, not frequency weights")
+        name = "horizontal_bar_counts" if horizontal else "bar_counts"
+        owner = getattr(native, name)(
+            data, category=category, weights=weights, series=series,
+        )
+    elif samples is not _UNSET:
         reject_supplied(
             ("lower", "upper", "minus", "plus", "interval"),
             (lower, upper, minus, plus, interval),
@@ -7599,6 +9039,17 @@ def _construct_bar(
     if baseline is not _UNSET and baseline is not None:
         plot.baseline(baseline)
     return plot.native_scale(native_scale)
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    count: Literal[True],
+    weights: _NumericColumnInput | None = None,
+    series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> Bar: ...
 
 
 @overload
@@ -7698,6 +9149,7 @@ def bar(
     data: _DataSource | None = None, *,
     category: _PositionColumn | None = None,
     categories: _PositionColumn | None = None,
+    count: bool = False,
     samples: _NumericInput = _NO_BAR_VALUE,
     estimate: _NumericInput = _NO_BAR_VALUE,
     height: _NumericInput = _NO_BAR_VALUE,
@@ -7721,13 +9173,24 @@ def bar(
 ) -> Bar:
     return cast(Bar, _construct_bar(
         Bar, False, data,
-        category=category, categories=categories, samples=samples, estimate=estimate,
+        category=category, categories=categories, count=count, samples=samples, estimate=estimate,
         height=height, start=start, end=end, lower=lower, upper=upper, minus=minus,
         plus=plus, interval=interval,
         error_bar=error_bar, statistic=statistic, weights=weights, weight_kind=weight_kind,
         series=series, series_keys=series_keys, heights=heights, estimates=estimates,
         baseline=baseline, native_scale=native_scale,
     ))
+
+
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    count: Literal[True],
+    weights: _NumericColumnInput | None = None,
+    series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> HorizontalBar: ...
 
 
 @overload
@@ -7811,6 +9274,7 @@ def horizontal_bar(
     data: _DataSource | None = None, *,
     category: _PositionColumn | None = None,
     categories: _PositionColumn | None = None,
+    count: bool = False,
     samples: _NumericInput = _NO_BAR_VALUE,
     estimate: _NumericInput = _NO_BAR_VALUE,
     height: _NumericInput = _NO_BAR_VALUE,
@@ -7831,7 +9295,7 @@ def horizontal_bar(
 ) -> HorizontalBar:
     return cast(HorizontalBar, _construct_bar(
         HorizontalBar, True, data,
-        category=category, categories=categories, samples=samples, estimate=estimate,
+        category=category, categories=categories, count=count, samples=samples, estimate=estimate,
         height=height, start=start, end=end, lower=lower, upper=upper, minus=minus,
         plus=plus, interval=interval,
         error_bar=error_bar, statistic=statistic, weights=weights, weight_kind=weight_kind,
@@ -8555,6 +10019,49 @@ def raincloud(
     )).kernel(kernel).bandwidth(bandwidth).adjust(adjust).native_scale(native_scale)
 
 
+def data_ellipse(
+    data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
+    weights: _NumericInput | None = None, group: _DiscreteKeyInput | None = None,
+    method: Literal["t", "norm", "euclid"], level: float | None = None,
+    radius: float | None = None, radius_unit: str | None = None,
+    center: Sequence[float] | None = None, nu: float | None = None,
+    tolerance: float | None = None, max_iterations: int | None = None,
+) -> DataEllipse:
+    """Fit paired t or normal contours, or use a Euclidean radius in data units."""
+    return DataEllipse._from_owner(
+        _native._PlotOwner.data_ellipse(
+            data, x=x, y=y, weights=weights, group=group, method=method, level=level,
+            radius=radius, radius_unit=radius_unit, center=center, nu=nu,
+            tolerance=tolerance, max_iterations=max_iterations,
+        )
+    )
+
+
+def covariance_ellipse(
+    data: _DataSource | None = None, *, x: _NumericInput | None = None,
+    y: _NumericInput | None = None, n_std: float = 2.0,
+    center: Sequence[float] | None = None,
+    covariance: Sequence[Sequence[float]] | None = None,
+    group: _DiscreteKeyInput | None = None, weights: _NumericInput | None = None,
+) -> CovarianceEllipse:
+    """Draw paired scatter or a supplied covariance matrix at a standard deviation multiple."""
+    if center is not None or covariance is not None:
+        if center is None or covariance is None or any(
+            v is not None for v in (data, x, y, weights, group)
+        ):
+            raise ValueError("center and covariance are exclusive with sample inputs")
+        return CovarianceEllipse._from_owner(
+            _native._PlotOwner.supplied_ellipse(center, covariance, n_std)
+        )
+    if x is None or y is None:
+        raise ValueError("paired x and y are required")
+    return CovarianceEllipse._from_owner(
+        _native._PlotOwner.covariance_ellipse(
+            data, x=x, y=y, n_std=n_std, weights=weights, group=group,
+        )
+    )
+
+
 def regression(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
 ) -> Regression:
@@ -8563,7 +10070,7 @@ def regression(
 
 def marginal(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     joint: _Draw | None = None, top: _Draw | None = None,
     right: _Draw | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
@@ -8585,7 +10092,7 @@ def marginal(
 @overload
 def matrix(
     data: _DataSource | None = None, *, variables: _NumericRectangle,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     numeric_only: Literal[False] = False, corner: bool = False,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
@@ -8597,7 +10104,7 @@ def matrix(
 @overload
 def matrix(
     data: _DataSource, *, numeric_only: Literal[True], corner: bool = False,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
@@ -8608,7 +10115,7 @@ def matrix(
 @overload
 def matrix(
     data: _DataSource, *, x_vars: ColumnsSelector, y_vars: ColumnsSelector,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     corner: bool = False,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
@@ -8620,7 +10127,7 @@ def matrix(
 def matrix(
     data: _DataSource | None = None, *,
     variables: _NumericRectangle = cast("_NumericRectangle", _UNSET),
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     numeric_only: bool = False, corner: bool = False,
     x_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),
     y_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),
@@ -8655,6 +10162,76 @@ def beeswarm(
     )).native_scale(native_scale)
 
 
+_Delta: TypeAlias = Literal["absolute", "relative"]
+_Reduction: TypeAlias = Literal["last_valid", "mean", "median", "sum"] | float
+_IndicatorType: TypeAlias = Literal["numeric", "integer"]
+
+
+@overload
+def indicator(
+    *, delta_value: float | Quantity, delta_kind: _Delta, unit: Unit | str | None = None,
+    target_unit: UnitTarget | Unit | str | None = None, delta_format: _NumericFormatInput | None = None,
+) -> Indicator: ...
+
+
+@overload
+def indicator(
+    *, value: float | Quantity, delta: _Delta | None = None,
+    unit: Unit | str | None = None, target_unit: UnitTarget | Unit | str | None = None,
+    number_format: _NumericFormatInput | None = None, delta_format: _NumericFormatInput | None = None,
+) -> Indicator: ...
+
+
+@overload
+def indicator(
+    data: _DataSource | None = None, *, value: float | Quantity, delta: _Delta,
+    reference: float | Quantity | _NumericColumnInput | _native.IntegerValues,
+    reference_reduction: _Reduction | None = None, reference_type: _IndicatorType | None = None,
+    unit: Unit | str | None = None, reference_unit: Unit | str | None = None,
+    target_unit: UnitTarget | Unit | str | None = None, number_format: _NumericFormatInput | None = None,
+    delta_format: _NumericFormatInput | None = None,
+) -> Indicator: ...
+
+
+@overload
+def indicator(
+    data: _DataSource | None = None, *, value: _NumericColumnInput | _native.IntegerValues,
+    reduction: _Reduction, value_type: _IndicatorType | None = None,
+    reference: float | Quantity | _NumericColumnInput | _native.IntegerValues | None = None,
+    reference_reduction: _Reduction | None = None, reference_type: _IndicatorType | None = None,
+    delta: _Delta | None = None, unit: Unit | str | None = None, reference_unit: Unit | str | None = None,
+    target_unit: UnitTarget | Unit | str | None = None, number_format: _NumericFormatInput | None = None,
+    delta_format: _NumericFormatInput | None = None,
+) -> Indicator: ...
+
+
+def indicator(
+    data: _DataSource | None = None, *, value: object = None, reference: object = None,
+    delta: _Delta | None = None, delta_value: float | Quantity | None = None, delta_kind: _Delta | None = None,
+    reduction: _Reduction | None = None, reference_reduction: _Reduction | None = None,
+    value_type: _IndicatorType | None = None, reference_type: _IndicatorType | None = None,
+    unit: Unit | str | None = None, reference_unit: Unit | str | None = None,
+    target_unit: UnitTarget | Unit | str | None = None, number_format: _NumericFormatInput | None = None,
+    delta_format: _NumericFormatInput | None = None,
+) -> Indicator:
+    """Display a scalar or reduce a column explicitly. A numeric reduction is a quantile probability."""
+    if delta_value is not None and number_format is not None:
+        raise TypeError("number_format requires value")
+    if delta is None and delta_kind is None and delta_format is not None:
+        raise TypeError("delta_format requires delta or delta_kind")
+    plot = Indicator._from_owner(_native._PlotOwner.indicator(
+        data, value=value, reference=reference, delta=delta, delta_value=delta_value,
+        delta_kind=delta_kind, reduction=reduction, reference_reduction=reference_reduction,
+        value_type=value_type, reference_type=reference_type, unit=unit, reference_unit=reference_unit,
+        target_unit=target_unit,
+    ))
+    if number_format is not None:
+        plot.number_format(number_format)
+    if delta_format is not None:
+        plot.delta_format(delta_format)
+    return plot
+
+
 @overload
 def waterfall(
     data: _DataSource | None = None, *, category: _CategoryInput,
@@ -8687,6 +10264,39 @@ def waterfall(
         series=series,
         base=base,
     ))
+
+
+def stage_funnel(
+    data: _DataSource | None = None,
+    *,
+    stage: _DiscreteKeyInput,
+    value: _NumericInput,
+    series: _DiscreteKeyInput | None = None,
+    encoding: _StageFunnelEncodingInput = "width",
+    connectors: bool = False,
+    show_values: bool = False,
+    percent_labels: _StageFunnelDenominatorInput | Sequence[_StageFunnelDenominatorInput] | None = None,
+) -> StageFunnel:
+    """Create a standalone ordered stage funnel plot.
+
+    Preserves supplied stage order, nonnegative quantities, and optional series
+    grouping without merging distinct raw keys by display text. ``encoding`` selects
+    horizontal width proportionality (``'width'``, default) or exact 2D polygon-area
+    proportionality (``'area'``).
+    """
+    enc = str(encoding.value) if isinstance(encoding, _Enum) else encoding
+    return StageFunnel._from_owner(
+        _native._PlotOwner.stage_funnel(
+            data,
+            stage=stage,
+            value=value,
+            series=series,
+            encoding=enc,
+            connectors=connectors,
+            show_values=show_values,
+            percent_labels=percent_labels,
+        )
+    )
 
 
 @overload

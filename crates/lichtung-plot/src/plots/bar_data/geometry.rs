@@ -9,6 +9,7 @@ use crate::data::RawKey;
 use crate::layout::Projection;
 use crate::orchestrator::registration::PlotRegistration;
 use crate::plots::bar_data::{self, BarMode, PreparedBars, ResolvedGap, ResolvedWidth};
+use crate::plots::PositionOffset;
 use crate::spec::{BarAlign, BarSpacing};
 use crate::{Error, Result};
 
@@ -98,14 +99,79 @@ impl BarCenters {
     }
 }
 
+/// Only categorical coordinates can refer to a vacant, non-compact dodge
+/// slot. A comparison or a point attached to a bar still needs the entity.
+#[derive(Debug)]
+pub(crate) struct BarPositions {
+    occupied: BarCenters,
+    series_count: usize,
+    reserved_pitch: Vec<f64>,
+}
+
+impl BarPositions {
+    pub(crate) fn project(&self, category: usize, series: usize) -> Result<f64> {
+        if let Some(&pitch) = self.reserved_pitch.get(category) {
+            if !self.occupied.0.contains_key(&(category, Some(series))) {
+                return Ok(category as f64 + 0.5 + pitch * dodge_offset(series, self.series_count));
+            }
+        }
+        self.occupied.require(category, Some(series))
+    }
+}
+
+fn dodge_offset(index: usize, count: usize) -> f64 {
+    index as f64 + 0.5 - count as f64 / 2.
+}
+
+impl placement::Placement {
+    fn ordinal_span(self, group_span: f64) -> Option<SlotAffine> {
+        match self.span {
+            Some(PositionOffset::Px(pixels)) => Some(SlotAffine::pixels(pixels)),
+            Some(PositionOffset::Slot(width)) => Some(SlotAffine::fixed(width)),
+            None => Some(SlotAffine::fixed(group_span)),
+            Some(PositionOffset::Data(_) | PositionOffset::Duration(_)) => None,
+        }
+    }
+}
+
 pub(crate) fn positioned_centers(
     registered: &PlotRegistration<'_>,
     marks: &PreparedBars,
     projection: &Projection,
     horizontal: bool,
-) -> Result<BarCenters> {
+) -> Result<BarPositions> {
     let entities = prepare_entities(registered.source, registered, marks, horizontal, projection)?;
-    measured_centers(marks, &entities)
+    let occupied = measured_centers(marks, &entities)?;
+    let series_count = marks.series.len();
+    let placement = registered.source.bar_placement()?;
+    let mut reserved_pitch = Vec::new();
+    if placement.grouped && !placement.compact && series_count > 1 {
+        let extents = registered.appearance.marks.get_extents().get_categories();
+        if let Some(span) = placement.ordinal_span(extents.group_span(horizontal)) {
+            let categories = registered
+                .axes
+                .groups(usize::from(horizontal))
+                .ok_or_else(|| error("bar category groups are missing from the prepared axes"))?;
+            let pitch = span.scale(1. / series_count as f64);
+            // A sparse table needs at most one pitch per category, never a
+            // category-by-series grid. CSS widths use the final axis mapping.
+            reserved_pitch = crate::data::source::collect_source(
+                categories.raw.iter().enumerate().map(|(index, label)| {
+                    if pitch.pixels == 0. {
+                        return Ok(pitch.fixed);
+                    }
+                    let local = projection.for_mark_slot(index);
+                    let pixels = px_per_slot(&local, index as f64 + 0.5, horizontal)?;
+                    pitch.evaluate(pixels, "dodge", label)
+                }),
+            )?;
+        }
+    }
+    Ok(BarPositions {
+        occupied,
+        series_count,
+        reserved_pitch,
+    })
 }
 
 /// A slot-space coordinate or width that depends on the final panel scale
@@ -434,15 +500,12 @@ struct Axis<'a> {
 }
 
 impl Axis<'_> {
-    fn pitch(&self, bar: &bar_data::PreparedBar) -> Option<f64> {
-        let (projection, horizontal) = self.panel?;
+    fn pitch(&self, bar: &bar_data::PreparedBar) -> Result<Option<f64>> {
+        let Some((projection, horizontal)) = self.panel else {
+            return Ok(None);
+        };
         let local = projection.for_mark_slot(bar.category_index);
-        Some(px_per_slot(
-            &local,
-            bar.category_index as f64 + 0.5,
-            bar.start,
-            horizontal,
-        ))
+        px_per_slot(&local, bar.category_index as f64 + 0.5, horizontal).map(Some)
     }
 
     fn locate(
@@ -456,7 +519,7 @@ impl Axis<'_> {
             && (matches!(bar.width, Some(ResolvedWidth::Data(_)))
                 || matches!(bar.gap, Some(ResolvedGap::Data(_))))
         {
-            if let Some(pitch) = self.pitch(bar) {
+            if let Some(pitch) = self.pitch(bar)? {
                 slot.anchor = SlotAffine::fixed(slot.anchor.evaluate(pitch, "dodge", label)?);
             }
         }
@@ -475,7 +538,6 @@ impl Axis<'_> {
     }
 
     fn subslot(&self, category: usize, index: usize, count: usize, label: &str) -> Result<Subslot> {
-        use crate::plots::PositionOffset;
         let base = SlotAffine::fixed(category as f64 + 0.5);
         if !self.placement.grouped {
             return Ok(Subslot {
@@ -484,7 +546,7 @@ impl Axis<'_> {
                 source: None,
             });
         }
-        let distance = index as f64 + 0.5 - count as f64 / 2.;
+        let distance = dodge_offset(index, count);
         let span = match self.placement.span {
             Some(PositionOffset::Data(total)) => {
                 let mapping = self.native(label)?;
@@ -497,9 +559,10 @@ impl Axis<'_> {
                 category,
                 label,
             )?),
-            Some(PositionOffset::Px(pixels)) => SlotAffine::pixels(pixels),
-            Some(PositionOffset::Slot(width)) => SlotAffine::fixed(width),
-            None => SlotAffine::fixed(self.group_span),
+            _ => self
+                .placement
+                .ordinal_span(self.group_span)
+                .expect("slot or pixel span"),
         }
         .scale(1. / count as f64);
         Ok(Subslot {
@@ -887,22 +950,18 @@ fn center_packed(group: &[usize], geometries: &mut [Option<SlotBarGeometry>], ca
     }
 }
 
-fn px_per_slot(projection: &Projection, anchor: f64, start: f64, horizontal: bool) -> f64 {
-    let (x0, y0) = if horizontal {
-        projection.project(start, anchor)
+fn px_per_slot(projection: &Projection, anchor: f64, horizontal: bool) -> Result<f64> {
+    use crate::layout::AxisSide;
+    let side = if horizontal {
+        AxisSide::Left
     } else {
-        projection.project(anchor, start)
+        AxisSide::Bottom
     };
-    let (x1, y1) = if horizontal {
-        projection.project(start, anchor + 1.0)
-    } else {
-        projection.project(anchor + 1.0, start)
-    };
-    if horizontal {
-        (y1 - y0).abs()
-    } else {
-        (x1 - x0).abs()
-    }
+    // Width belongs to one slot; neither the baseline nor the visual
+    // gutter between retained pieces contributes to its pixel pitch.
+    let (a, _) = projection.connection_axis(side, anchor)?;
+    let (b, _) = projection.connection_axis(side, anchor + 1.)?;
+    Ok((b - a).abs())
 }
 
 pub(crate) fn prepare_entities(
@@ -930,8 +989,7 @@ pub(crate) fn prepare_entities(
             None => format!("category {token:?}"),
         };
         let projection = panel.for_mark_slot(bar.category_index);
-        let pixels_per_slot =
-            px_per_slot(&projection, slots.reference_anchor, bar.start, horizontal);
+        let pixels_per_slot = px_per_slot(&projection, slots.reference_anchor, horizontal)?;
         let width = slots.width.evaluate(pixels_per_slot, "width", &label)?;
         if !width.is_finite() || width <= 0.0 {
             return Err(error(format!(

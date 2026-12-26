@@ -22,7 +22,11 @@ fn original_keys_override_position_and_only_new_members_run() -> Result<()> {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let log = calls.clone();
     let draw = PanelDraw::function(move |s: &PanelData| {
-        assert!(s.x().is_err());
+        assert!(s
+            .x()
+            .unwrap_err()
+            .to_string()
+            .contains("role X is not bound"));
         assert_eq!(s.category(DataRole::Hue)?.len(), 3);
         assert_eq!(s.category(DataRole::Group)?.len(), 3);
         assert_eq!(s.numeric("extra")?.get(2), Some(Some(19.)));
@@ -45,7 +49,10 @@ fn original_keys_override_position_and_only_new_members_run() -> Result<()> {
         .diagonal(draw)?
         .group(group)?;
     assert_eq!(*calls.lock().unwrap(), [(cell("A", "A"), 10)]);
-    assert!(grid.clone().pair_mark("C", "C", MatrixMark::Blank).is_err());
+    let Err(missing) = grid.clone().pair_mark("C", "C", MatrixMark::Blank) else {
+        panic!("masked pair was editable")
+    };
+    assert!(missing.to_string().contains("no actual Matrix panel"));
     let grid = grid
         .corner(false)?
         .pair_mark("A", "A", MatrixMark::Blank)?
@@ -78,16 +85,22 @@ fn original_keys_override_position_and_only_new_members_run() -> Result<()> {
     let invalid =
         PanelDraw::function(|_: &PanelData| -> Result<Plot<kind::Scatter>> { panic!("bad field") })
             .numeric("bad", N::new("bad", [1.]));
-    assert!(grid.clone().upper(invalid).is_err());
-    assert!(grid
-        .clone()
-        .diagonal(|s: &PanelData| {
-            if s.path() == &cell("A", "A") {
-                return Err(lichtung_plot::Error::Data("late failure".into()));
-            }
-            Ok(Plot::scatter(s.value()?, s.value()?))
-        })
-        .is_err());
+    let Err(err) = grid.clone().upper(invalid) else {
+        panic!("accepted an unaligned panel field")
+    };
+    assert!(
+        err.to_string().contains("matrix.upper.draw")
+            && err.to_string().contains("has 1 rows, expected 3")
+    );
+    let Err(err) = grid.clone().diagonal(|s: &PanelData| {
+        if s.path() == &cell("A", "A") {
+            return Err(lichtung_plot::Error::Data("late failure".into()));
+        }
+        Ok(Plot::scatter(s.value()?, s.value()?))
+    }) else {
+        panic!("lost diagonal callback failure")
+    };
+    assert!(err.to_string().contains("late failure"));
     assert_eq!(grid.get_panel(&cell("C", "C"))?.kind(), PlotKind::Histogram);
     grid.size(1400, 900).render()?;
     assert_eq!(calls.lock().unwrap().len(), 4);
@@ -118,15 +131,22 @@ fn histogram_owns_counts_and_ids_while_pairs_share_variable_spans() -> Result<()
             AxisOptions::new().limits(0., 5.)?,
         )?
         .theme_in(target, Theme::nature())?;
-    assert!(plot.get_theme_in(&diagonal)?.is_some());
-    assert!(plot.stat_result_in(&diagonal).is_err());
+    assert_eq!(plot.get_theme_in(&diagonal)?, Some(&Theme::nature()));
+    assert!(plot
+        .stat_result_in(&diagonal)
+        .unwrap_err()
+        .to_string()
+        .contains("no native density result"));
     let run = plot.render_with_results()?;
     assert_eq!(run.results().len(), 1);
     assert_eq!(run.results()[0].panel(), &diagonal);
-    assert!(matches!(
-        run.results()[0].value(),
-        ScientificResult::Histogram(_)
-    ));
+    let ScientificResult::Histogram(histogram) = run.results()[0].value() else {
+        panic!("wrong diagonal statistic")
+    };
+    assert_eq!(
+        histogram.geometry().get_bins().bin_height().get(0),
+        Some(Some(4.))
+    );
     let frame = plot.render_for_picking()?;
     let bin = frame.project_in(&diagonal, (2., 3.))?.unwrap();
     let lower = frame.project_in(&cell("t", "w"), (0., 1.))?.unwrap();
@@ -227,6 +247,11 @@ fn explicit_pair_recipe_and_blank_overlay_have_distinct_canvas_occurrences() -> 
         .panel(0, 1, &plot)?;
     let frame = page.render_for_picking()?;
     for col in 0..2 {
+        let fixed = PanelPath::root().panel(0, col).matrix("b", "b");
+        assert!(!frame.elements().iter().any(|mark| mark.panel() == &fixed
+            && mark
+                .source_rows()
+                .is_some_and(|ids| ids.as_slice().contains(&usize::MAX))));
         let parent = PanelPath::root().panel(0, col);
         for (path, pos, id, slot) in [
             (
@@ -271,9 +296,23 @@ fn retained_density_and_real_child_axes_coexist() -> Result<()> {
         )?;
     let run = plot.render_with_results()?;
     let output = run.output();
-    output.text_metrics_in(&path, TextTarget::MatrixVariableTitle(AxisRef::X))?;
-    output.text_metrics_in(&path, TextTarget::axis_title(AxisRef::X))?;
+    let variable = output
+        .text_metrics_in(&path, TextTarget::MatrixVariableTitle(AxisRef::X))?
+        .visible_bounds()
+        .unwrap();
+    let axis = output
+        .text_metrics_in(&path, TextTarget::axis_title(AxisRef::X))?
+        .visible_bounds()
+        .unwrap();
+    assert!(
+        variable.top() + variable.height() <= axis.top()
+            || axis.top() + axis.height() <= variable.top()
+    );
     assert_eq!(run.results().len(), 2);
+    assert!(run
+        .results()
+        .iter()
+        .any(|e| e.panel() == &path && matches!(e.value(), ScientificResult::Histogram(_))));
     assert!(
         run.results()
             .iter()

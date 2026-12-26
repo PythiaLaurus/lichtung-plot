@@ -21,9 +21,11 @@ use crate::{
         RecipeFigure,
     },
     spec::{
-        AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
-        HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
-        QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead, TimelineOverlap, ValueSort,
+        AxisScale, BarSpacing, CalendarAggregate, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout,
+        HistogramBins, HistogramStat, LegendComposition, LegendPolicy, LegendPosition,
+        LinePathStyle, OhlcStyle, PlotKind, QqLine, RawOverlay, RegressionBand, RugBaseline,
+        StageFunnelDenominator, StageFunnelEncoding, StemHead, TimelineOverlap, ValueSort,
+        WeekStart,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -42,7 +44,9 @@ use crate::stats::{DistributionNormalization, DistributionScope};
 mod anchor_units;
 mod cells;
 mod components;
+mod euler;
 mod extras;
+mod upset;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
 mod boxenplot;
 mod boxplot;
@@ -68,6 +72,9 @@ choice!(crate::units::Equivalency {
     Spectral=>"spectral", PeriodFrequency=>"period_frequency",
     FrequencyAngularFrequency=>"frequency_angular_frequency", MassEnergy=>"mass_energy"
 });
+choice!(crate::plots::WaffleRounding{LargestRemainder=>"largest_remainder",Nearest=>"nearest",Floor=>"floor",Ceil=>"ceil"});
+choice!(crate::plots::WaffleOrder{RowMajor=>"row_major",ColumnMajor=>"column_major"});
+choice!(crate::plots::WaffleStart{TopLeft=>"top_left",TopRight=>"top_right",BottomLeft=>"bottom_left",BottomRight=>"bottom_right"});
 choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
 impl Encode for BarSpacing {
     fn encode(&self) -> Value {
@@ -132,6 +139,59 @@ choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
 choice!(StemHead {Circle=>"circle",None=>"none"});
 choice!(TimelineOverlap {Overlay=>"overlay",Pack=>"pack"});
+choice!(crate::plots::IntersectionMode {Exclusive=>"exclusive",Inclusive=>"inclusive"});
+choice!(crate::plots::IntersectionSort {Input=>"input",Cardinality=>"cardinality",Degree=>"degree"});
+choice!(crate::plots::EulerMode {Euler=>"euler",Venn=>"venn"});
+choice!(crate::plots::EulerShape {Circle=>"circle",Ellipse=>"ellipse"});
+choice!(crate::plots::SetMissingPolicy {Reject=>"reject",OmitNull=>"omit_null"});
+impl Encode for crate::plots::SetThreshold {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Integer(v) => v.encode(),
+            Self::Float(v) => v.encode(),
+        }
+    }
+}
+impl Codec for crate::plots::SetThreshold {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<crate::data::ExactInteger>(),
+            serde_json::json!({"type": "number", "minimum": 0.0}),
+        ])
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let thresh = if let Some(v) = item.as_float() {
+            Self::Float(v)
+        } else {
+            Self::Integer(crate::data::ExactInteger::decode(item, None)?)
+        };
+        thresh.validate()?;
+        Ok(thresh)
+    }
+}
+choice!(crate::plots::HorizonNegative{Mirror=>"mirror",Below=>"below"});
+choice!(OhlcStyle {Candle=>"candle",Ticks=>"ticks"});
+choice!(WeekStart {Monday=>"monday",Sunday=>"sunday"});
+choice!(CalendarAggregate {Sum=>"sum",Mean=>"mean",Min=>"min",Max=>"max",Count=>"count"});
+
+fn parse_calendar_timezone(raw: &str) -> Result<crate::data::TimeZone> {
+    if raw.eq_ignore_ascii_case("UTC") || raw == "Z" {
+        return Ok(crate::data::TimeZone::utc());
+    }
+    if let Some(rest) = raw.strip_prefix('+').or_else(|| raw.strip_prefix('-')) {
+        let sign = if raw.starts_with('-') { -1_i32 } else { 1_i32 };
+        if let Some((hh, mm)) = rest.split_once(':') {
+            if let (Ok(h), Ok(m)) = (hh.parse::<i32>(), mm.parse::<i32>()) {
+                if (0..=23).contains(&h) && (0..=59).contains(&m) {
+                    return crate::data::TimeZone::fixed_offset(sign * (h * 3600 + m * 60));
+                }
+            }
+        }
+    }
+    crate::data::TimeZone::iana(raw)
+}
+choice!(StageFunnelEncoding {Width=>"width",Area=>"area"});
+choice!(StageFunnelDenominator {Initial=>"initial",Previous=>"previous",Total=>"total"});
 choice!(crate::coordinates::AxisSide {Bottom=>"bottom",Top=>"top",Left=>"left",Right=>"right"});
 impl Encode for RugBaseline {
     fn encode(&self) -> Value {
@@ -631,6 +691,57 @@ impl Codec for RootRequest {
     }
 }
 
+impl crate::input::waffle::WaffleSpec {
+    fn read(fields: &dyn toml_edit::TableLike) -> Result<Self> {
+        let unit = fields
+            .get("unit_value_unit")
+            .map(crate::recipe::units::decode_unit)
+            .transpose()?;
+        let unit_value = optional_at::<f64>(fields, "plot", "unit_value")?;
+        if unit.is_some() && unit_value.is_none() {
+            return Err(invalid("unit_value_unit requires unit_value"));
+        }
+        Ok(Self {
+            rows: optional_at(fields, "plot", "rows")?,
+            columns: optional_at(fields, "plot", "columns")?,
+            unit_value,
+            unit,
+            rounding: field(
+                fields,
+                "rounding",
+                Some(crate::plots::WaffleRounding::default()),
+            )?,
+            explicit_rounding: fields.get("rounding").is_some(),
+            order: field(fields, "order", Some(crate::plots::WaffleOrder::default()))?,
+            start: field(fields, "start", Some(crate::plots::WaffleStart::default()))?,
+            gap: field(fields, "gap", Some(Self::default().gap))?,
+        })
+    }
+    fn capture_layout(&self, fields: &mut InlineTable) {
+        fields.insert("order", self.order.encode());
+        fields.insert("start", self.start.encode());
+        fields.insert("gap", self.gap.encode());
+    }
+    fn capture(&self, fields: &mut InlineTable) -> Result<()> {
+        self.capture_layout(fields);
+        if let Some(v) = self.rows {
+            fields.insert("rows", v.encode());
+        }
+        if let Some(v) = self.columns {
+            fields.insert("columns", v.encode());
+        }
+        if let Some(v) = self.unit_value {
+            fields.insert("unit_value", v.encode());
+        }
+        if let Some(u) = &self.unit {
+            fields.insert("unit_value_unit", crate::recipe::units::encode_unit(u)?);
+        }
+        if self.explicit_rounding {
+            fields.insert("rounding", self.rounding.encode());
+        }
+        Ok(())
+    }
+}
 impl crate::spec::WaterfallDisplayOptions {
     fn read(fields: &dyn toml_edit::TableLike) -> crate::Result<Self> {
         let read = |name: &str| {
@@ -662,6 +773,95 @@ impl crate::spec::WaterfallDisplayOptions {
         target.connectors = self.connectors.or(target.connectors);
         target.terminal_total = self.terminal_total.or(target.terminal_total);
         target.direction_cues = self.direction_cues.or(target.direction_cues);
+    }
+}
+
+#[derive(Default)]
+struct StageFunnelDisplayPatch {
+    encoding: Option<StageFunnelEncoding>,
+    connectors: Option<bool>,
+    show_values: Option<bool>,
+    percent_labels: Option<Vec<StageFunnelDenominator>>,
+}
+
+impl StageFunnelDisplayPatch {
+    fn read(fields: &dyn toml_edit::TableLike) -> crate::Result<Self> {
+        let encoding = fields
+            .get("encoding")
+            .map(|value| StageFunnelEncoding::decode(value, None))
+            .transpose()?;
+        let connectors = fields
+            .get("stage_funnel_connectors")
+            .map(|value| bool::decode(value, None))
+            .transpose()?;
+        let show_values = fields
+            .get("stage_funnel_show_values")
+            .map(|value| bool::decode(value, None))
+            .transpose()?;
+        let percent_labels = fields
+            .get("stage_funnel_percent_labels")
+            .map(|value| Vec::<StageFunnelDenominator>::decode(value, None))
+            .transpose()?;
+        if let Some(ref labels) = percent_labels {
+            let mut seen = Vec::with_capacity(labels.len());
+            for &denom in labels {
+                if seen.contains(&denom) {
+                    return Err(invalid(format!(
+                        "duplicate stage_funnel_percent_labels entry {:?}",
+                        denom.as_str()
+                    )));
+                }
+                seen.push(denom);
+            }
+        }
+        Ok(Self {
+            encoding,
+            connectors,
+            show_values,
+            percent_labels,
+        })
+    }
+
+    fn apply(self, target: &mut crate::spec::StageFunnelDisplayOptions) {
+        if let Some(encoding) = self.encoding {
+            target.encoding = encoding;
+        }
+        if let Some(connectors) = self.connectors {
+            target.connectors = connectors;
+        }
+        if let Some(show_values) = self.show_values {
+            target.show_values = show_values;
+        }
+        if let Some(percent_labels) = self.percent_labels {
+            target.percent_labels = percent_labels;
+        }
+    }
+}
+
+impl crate::spec::StageFunnelDisplayOptions {
+    fn read(fields: &dyn toml_edit::TableLike) -> crate::Result<Self> {
+        let mut out = Self::default();
+        StageFunnelDisplayPatch::read(fields)?.apply(&mut out);
+        Ok(out)
+    }
+
+    fn capture(&self, fields: &mut InlineTable) {
+        authored(
+            fields,
+            "encoding",
+            &self.encoding,
+            &StageFunnelEncoding::default(),
+        );
+        authored(fields, "stage_funnel_connectors", &self.connectors, &false);
+        authored(
+            fields,
+            "stage_funnel_show_values",
+            &self.show_values,
+            &false,
+        );
+        if !self.percent_labels.is_empty() {
+            fields.insert("stage_funnel_percent_labels", self.percent_labels.encode());
+        }
     }
 }
 
@@ -699,6 +899,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Theme>("default_theme"),
     grammar::custom("marginal", false, marginal::schema),
     grammar::custom("matrix", false, matrix::schema),
+    grammar::custom("attribute_panels", false, upset::schema),
     grammar::custom("panel_themes", false, panel_themes::schema),
     grammar::optional::<RootRequest>("size"),
     grammar::custom("alt_text", false, Text::recipe_content_schema),
@@ -743,6 +944,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
         false,
         crate::recipe::bar_controls::align_schema,
     ),
+    grammar::custom("bar_labels", false, crate::recipe::bar_labels::schema),
     grammar::optional::<HistogramBins>("histogram_bins"),
     grammar::optional::<Option<HistogramStat>>("histogram_stat"),
     grammar::optional::<crate::stats::BinSpace>("histogram_bin_space"),
@@ -818,10 +1020,41 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<f64>("dot_size"),
     grammar::optional::<f64>("stack_ratio"),
     grammar::optional::<TimelineOverlap>("overlap"),
+    grammar::optional::<crate::plots::IntersectionMode>("intersection_mode"),
+    grammar::optional::<crate::plots::IntersectionSort>("sort_by"),
+    grammar::optional::<crate::plots::SetThreshold>("min_intersection"),
+    grammar::optional::<usize>("max_intersections"),
+    grammar::optional::<bool>("include_outside"),
+    grammar::optional::<bool>("include_empty_subsets"),
+    grammar::optional::<crate::plots::EulerMode>("mode"),
+    grammar::optional::<crate::plots::EulerShape>("shape"),
+    grammar::optional::<crate::data::ExactInteger>("seed"),
+    grammar::optional::<usize>("max_iterations"),
+    grammar::custom(
+        "area_tolerance",
+        false,
+        |_| serde_json::json!({"type":"number","exclusiveMinimum":0}),
+    ),
+    grammar::optional::<bool>("region_labels"),
+    grammar::optional::<bool>("allow_approximate"),
+    grammar::custom("boundaries", false, euler::schema),
+    grammar::optional::<crate::plots::SetMissingPolicy>("missing"),
+    grammar::optional::<OhlcStyle>("style"),
+    grammar::optional::<WeekStart>("week_start"),
+    grammar::optional::<bool>("month_borders"),
+    grammar::optional::<CalendarAggregate>("aggregate"),
+    grammar::optional::<String>("timezone"),
+    grammar::optional::<String>("locale"),
+    grammar::optional::<bool>("show_values"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
     grammar::optional::<crate::plots::FillInterpolate>("interpolate"),
+    grammar::optional::<usize>("bands"),
+    grammar::optional::<f64>("band_width"),
+    grammar::custom("band_width_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::plots::HorizonNegative>("negative"),
+    grammar::optional::<bool>("saturate"),
     grammar::optional::<FillConditionChoice>("condition"),
     grammar::optional::<crate::plots::Positions>("position"),
     grammar::optional::<Orientation>("stairs_orientation"),
@@ -839,6 +1072,8 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<CategoryOrder>("y_order"),
     grammar::optional::<bool>("color_by_sign"),
     grammar::optional::<bool>("zero_line"),
+    grammar::custom("markers_at", false, intervals::marker_schema),
+    grammar::optional::<f64>("marker_distance"),
     grammar::optional::<bool>("markers_visible"),
     grammar::optional::<Option<f64>>("coefficient_reference_line"),
     grammar::custom("aspect", false, |_| crate::coordinates::Aspect::schema()),
@@ -854,19 +1089,41 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("labels", false, labels_schema),
     grammar::custom("band", false, |ctx| grammar::group(ctx, BAND_FIELDS)),
     grammar::custom("band_levels", false, band_levels_schema),
+    grammar::custom("normal_band", false, crate::recipe::normal_band::schema),
     grammar::custom("axes", false, axes_schema),
     grammar::optional::<crate::text::roles::TextRoles>("text_layouts"),
     grammar::optional::<Vec<crate::spec::PlotTextAnnotation>>("panel_text_annotations"),
     grammar::optional::<Vec<crate::spec::HeatmapNullRowAnnotation>>("heatmap_null_row_annotations"),
+    grammar::optional::<usize>("rows"),
+    grammar::optional::<usize>("columns"),
+    grammar::optional::<f64>("unit_value"),
+    grammar::custom("unit_value_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::plots::WaffleRounding>("rounding"),
+    grammar::optional::<crate::plots::WaffleOrder>("order"),
+    grammar::optional::<crate::plots::WaffleStart>("start"),
+    grammar::optional::<f64>("gap"),
     grammar::optional::<Option<crate::spec::WaterfallLabels>>("waterfall_labels"),
     grammar::optional::<bool>("waterfall_connectors"),
     grammar::optional::<bool>("waterfall_terminal_total"),
     grammar::optional::<bool>("waterfall_direction_cues"),
+    grammar::optional::<StageFunnelEncoding>("encoding"),
+    grammar::optional::<bool>("stage_funnel_connectors"),
+    grammar::optional::<bool>("stage_funnel_show_values"),
+    grammar::optional::<Vec<StageFunnelDenominator>>("stage_funnel_percent_labels"),
+    grammar::custom("stage_value_format", false, NumericFormat::schema),
+    grammar::custom("stage_percent_format", false, NumericFormat::schema),
     grammar::custom("color_label_format", false, NumericFormat::schema),
     grammar::optional::<bool>("estimate_labels"),
     grammar::custom("estimate_label_format", false, NumericFormat::schema),
+    grammar::custom("bar_label_format", false, NumericFormat::schema),
     grammar::custom("total_format", false, NumericFormat::schema),
+    grammar::custom("unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("target_unit", false, crate::recipe::units::target_schema),
+    grammar::custom("number_format", false, NumericFormat::schema),
+    grammar::custom("delta_format", false, NumericFormat::schema),
     grammar::optional::<bool>("heatmap_annotations"),
+    grammar::custom("proportion_format", false, NumericFormat::schema),
     grammar::custom("cell_value_format", false, NumericFormat::schema),
     grammar::custom("point_alpha_label_format", false, NumericFormat::schema),
     grammar::custom("line_alpha_label_format", false, NumericFormat::schema),
@@ -927,9 +1184,17 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("primary_present"),
     grammar::optional::<bool>("primary_visible"),
     grammar::optional::<bool>("drawing_editable"),
+    grammar::custom("line_color", false, overrides::path_color_schema),
     grammar::custom("point_color", false, overrides::plot_color_channel_schema),
     grammar::custom("point_size", false, overrides::plot_point_size_schema),
     grammar::optional::<bool>("point_size_legend"),
+    grammar::optional::<Vec<f64>>("point_size_legend_values"),
+    grammar::custom(
+        "point_size_legend_unit",
+        false,
+        crate::recipe::units::unit_schema,
+    ),
+    grammar::optional::<crate::units::Equivalency>("point_size_legend_equivalency"),
     grammar::optional::<Text>("point_size_label"),
     grammar::custom("point_size_label_format", false, NumericFormat::schema),
     grammar::custom("line_width", false, overrides::plot_line_width_schema),
@@ -970,6 +1235,7 @@ pub(crate) struct Blueprint {
     connectors: Vec<connector::Connector>,
     components: Vec<components::Component>,
     strips: Vec<marginal::Strip>,
+    upset_attributes: Vec<upset::AttributePanel>,
     insets: insets::Plan,
     matrix: Option<Box<matrix::Plan>>,
 }
@@ -1039,26 +1305,33 @@ impl Blueprint {
                 Some(crate::plots::StackNorm::default()),
             )?,
         };
-        let share_axis = (kind == PlotKind::Stackplot
-            && stack.normalization != crate::plots::StackNorm::None)
-            .then(|| axis_order.pair([0, 1])[1]);
+        let share_coordinate = stack.normalization.share_axis(kind);
+        let share_axis = share_coordinate.map(|i| axis_order.pair([0, 1])[i]);
+        let centered_response = kind == PlotKind::PartialDependence
+            && root
+                .get("individual")
+                .or_else(|| root.get("average"))
+                .and_then(|input| input.get("centered"))
+                .and_then(Item::as_bool)
+                == Some(true);
         let axes = fields
             .get("axes")
             .map(read_axes)
             .transpose()?
             .unwrap_or_default();
-        // A percentage belongs only to the derived axis. The recipe binding
+        // Percentages and centered differences belong to the derived axis. The recipe binding
         // retains the input declaration and checks the observed quantity.
         let mut input_axes = axis_order.pair(axes.each_ref());
         let mut contribution;
-        if share_axis.is_some() {
-            contribution = input_axes[1].clone();
+        if let Some(logical) = share_coordinate.or(centered_response.then_some(1)) {
+            contribution = input_axes[logical].clone();
             if let Some(units) = &mut contribution.units {
                 units.target = None;
                 units.equivalency = None;
             }
-            input_axes[1] = &contribution;
+            input_axes[logical] = &contribution;
         }
+        let mut horizon_group = None;
         let input = plot_input::read(
             root,
             kind,
@@ -1066,6 +1339,7 @@ impl Blueprint {
             binding.as_deref(),
             requirements,
             input_axes,
+            &mut horizon_group,
         )?;
         let panel_rows = admission::read_row_slots(fields, kind, path)?;
         let annotation_type =
@@ -1107,7 +1381,12 @@ impl Blueprint {
         let mut hue = CategoryRequest::optional(&mut group, "hue")?;
         let mut series = CategoryRequest::optional(&mut group, "series")?;
         let series_key = field(fields, "series_key", Some(LayerKey::Auto))?;
-        let mut groups = CategoryRequest::optional(&mut group, "group")?;
+        let mut groups = CategoryRequest::optional(&mut group, "group")?.or(horizon_group);
+        let marker_slots = intervals::Request::read_field(&mut group, "markers_at")?;
+        let marker_distance = field::<Option<f64>>(fields, "marker_distance", Some(None))?;
+        if marker_distance.is_some() && marker_slots.is_some() {
+            return Err(invalid("markers_at and marker_distance are exclusive"));
+        }
         let intervals = intervals::Request::read(&mut group)?;
         let x_intervals = intervals::Request::read_field(&mut group, "x_interval_selection")?;
         let y_intervals = intervals::Request::read_field(&mut group, "y_interval_selection")?;
@@ -1229,6 +1508,51 @@ impl Blueprint {
         let dotplot_size: f64 = field(fields, "dot_size", Some(1.0))?;
         let dotplot_stack_ratio: f64 = field(fields, "stack_ratio", Some(1.0))?;
         let timeline_overlap = field(fields, "overlap", Some(TimelineOverlap::default()))?;
+        let euler_spec = (kind == PlotKind::Euler)
+            .then(|| euler::read(fields))
+            .transpose()?;
+        let upset_intersection_mode = field(
+            fields,
+            "intersection_mode",
+            Some(crate::plots::IntersectionMode::default()),
+        )?;
+        let upset_sort_by = field(
+            fields,
+            "sort_by",
+            Some(crate::plots::IntersectionSort::default()),
+        )?;
+        let upset_min_intersection: Option<crate::plots::SetThreshold> =
+            field(fields, "min_intersection", Some(None))?;
+        let upset_max_intersections: Option<usize> =
+            field(fields, "max_intersections", Some(None))?;
+        if upset_max_intersections == Some(0) {
+            return Err(invalid("max_intersections must be positive (at least 1)"));
+        }
+        let upset_include_outside: bool = field(fields, "include_outside", Some(false))?;
+        let upset_include_empty_subsets: bool =
+            field(fields, "include_empty_subsets", Some(false))?;
+        let upset_missing = field(
+            fields,
+            "missing",
+            Some(crate::plots::SetMissingPolicy::default()),
+        )?;
+        let ohlc_style = field(fields, "style", Some(OhlcStyle::default()))?;
+        let calendar_week_start = field(fields, "week_start", Some(WeekStart::default()))?;
+        let calendar_month_borders: bool = field(fields, "month_borders", Some(true))?;
+        let calendar_aggregate: Option<CalendarAggregate> = field(fields, "aggregate", Some(None))?;
+        let calendar_timezone: Option<crate::data::TimeZone> =
+            match field::<Option<String>>(fields, "timezone", Some(None))? {
+                None => None,
+                Some(raw) => Some(parse_calendar_timezone(&raw)?),
+            };
+        let calendar_locale: Option<String> =
+            match field::<Option<String>>(fields, "locale", Some(None))? {
+                None => None,
+                Some(raw) => Some(crate::coordinates::time::concise::validate_bcp47_locale(
+                    &raw,
+                )?),
+            };
+        let calendar_show_values: bool = field(fields, "show_values", Some(false))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
@@ -1237,6 +1561,21 @@ impl Blueprint {
             "step_where",
             Some(crate::plots::StepWhere::default()),
         )?;
+        let horizon = crate::plots::fills::HorizonSpec {
+            bands: field(fields, "bands", Some(4))?,
+            width: field(fields, "band_width", Some(None))?,
+            unit: fields
+                .get("band_width_unit")
+                .map(crate::recipe::units::decode_unit)
+                .transpose()?,
+            negative: field(
+                fields,
+                "negative",
+                Some(crate::plots::HorizonNegative::Mirror),
+            )?,
+            saturate: field(fields, "saturate", Some(false))?,
+        };
+        horizon.validate()?;
         let fill_interpolate = field(
             fields,
             "interpolate",
@@ -1256,6 +1595,12 @@ impl Blueprint {
             Some(LegendComposition::default()),
         )?;
         let bar_controls = crate::recipe::bar_controls::read(
+            fields,
+            path,
+            binding.as_deref().or(fallback),
+            requirements,
+        )?;
+        let bar_labels = crate::recipe::bar_labels::read(
             fields,
             path,
             binding.as_deref().or(fallback),
@@ -1422,6 +1767,7 @@ impl Blueprint {
                 axis_order,
                 fills: position.fills(),
                 share_axis,
+                difference_axis: centered_response.then(|| axis_order.pair([0, 1])[1]),
                 density_cumulative: density_domain.cumulative,
             },
         )?;
@@ -1600,7 +1946,11 @@ impl Blueprint {
         let y_order = field(fields, "y_order", Some(CategoryOrder::default()))?;
         let color_by_sign = field(fields, "color_by_sign", Some(false))?;
         let zero_line = field(fields, "zero_line", Some(false))?;
-        let markers_visible = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
+        let markers_visible = field(
+            fields,
+            "markers_visible",
+            Some(kind.markers_visible_by_default()),
+        )?;
         let coefficient_reference_line = field(fields, "coefficient_reference_line", Some(None))?;
         let aspect = fields
             .get("aspect")
@@ -1662,6 +2012,18 @@ impl Blueprint {
         } else {
             None
         };
+        let normal_band = if let Some(nb) = fields.get("normal_band") {
+            Some(crate::recipe::normal_band::parse(
+                nb,
+                &format!("{path}.normal_band"),
+                &domain,
+                fallback,
+                rectangular,
+                requirements,
+            )?)
+        } else {
+            None
+        };
         let text_layouts = field(
             fields,
             "text_layouts",
@@ -1670,15 +2032,37 @@ impl Blueprint {
         let panel_text_annotations = field(fields, "panel_text_annotations", Some(Vec::new()))?;
         let heatmap_null_row_annotations =
             field(fields, "heatmap_null_row_annotations", Some(Vec::new()))?;
+        let waffle = crate::input::waffle::WaffleSpec::read(fields)?;
         let waterfall_labels = field(fields, "waterfall_labels", Some(None))?;
         let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
+        let stage_funnel_display = crate::spec::StageFunnelDisplayOptions::read(fields)?;
+        let stage_value_format =
+            read_format(fields, "stage_value_format")?.map(std::sync::Arc::new);
+        let stage_percent_format =
+            read_format(fields, "stage_percent_format")?.map(std::sync::Arc::new);
         let color_label_format =
             read_format(fields, "color_label_format")?.map(std::sync::Arc::new);
         let estimate_labels = field(fields, "estimate_labels", Some(false))?;
         let estimate_label_format =
             read_format(fields, "estimate_label_format")?.map(std::sync::Arc::new);
+        let bar_label_format = read_format(fields, "bar_label_format")?.map(std::sync::Arc::new);
         let total_format = read_format(fields, "total_format")?.map(std::sync::Arc::new);
+        let indicator_unit = fields
+            .get("unit")
+            .map(crate::recipe::units::decode_unit)
+            .transpose()?;
+        let indicator_reference_unit = fields
+            .get("reference_unit")
+            .map(crate::recipe::units::decode_unit)
+            .transpose()?;
+        let indicator_target_unit = fields
+            .get("target_unit")
+            .map(crate::recipe::units::decode_target)
+            .transpose()?;
+        let number_format = read_format(fields, "number_format")?.map(std::sync::Arc::new);
+        let delta_format = read_format(fields, "delta_format")?.map(std::sync::Arc::new);
         let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
+        let proportion_format = read_format(fields, "proportion_format")?.map(std::sync::Arc::new);
         let cell_value_format = read_format(fields, "cell_value_format")?.map(std::sync::Arc::new);
         let alpha_label_formats = [
             read_format(fields, "point_alpha_label_format")?.map(std::sync::Arc::new),
@@ -1712,6 +2096,13 @@ impl Blueprint {
             inputs,
         )?;
         let strips = marginal::read(fields.get("marginal"), path, &domain, fallback, inputs)?;
+        let upset_attributes = upset::read(
+            fields.get("attribute_panels"),
+            path,
+            &domain,
+            fallback,
+            inputs,
+        )?;
         let matrix =
             matrix::read(fields.get("matrix"), path, &domain, fallback, inputs)?.map(Box::new);
         let insets = insets::Plan::read(fields, path, fallback, inputs)?;
@@ -1769,10 +2160,13 @@ impl Blueprint {
                     *orientation = stem_orientation;
                 } else if matches!(
                     kind,
-                    PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+                    PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
                 ) {
                     payload.fill_orientation = stem_orientation;
                     payload.fill_interpolate = fill_interpolate;
+                    if kind == PlotKind::Horizon {
+                        payload.horizon = horizon;
+                    }
                     if let Some(choice) = fill_condition {
                         let crate::input::PlotInput::FillBetween { condition, .. } =
                             std::sync::Arc::make_mut(&mut payload.input)
@@ -1852,6 +2246,48 @@ impl Blueprint {
                     )?;
                     *overlap = timeline_overlap;
                 }
+                if let Some(euler) = &euler_spec {
+                    let crate::input::PlotInput::Euler {
+                        spec, membership, ..
+                    } = std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected Euler input"));
+                    };
+                    if let Some(g) = &euler.boundaries {
+                        crate::plots::euler::validate_keys(membership, g)?;
+                    }
+                    *spec = euler.clone();
+                }
+                if kind == PlotKind::Upset {
+                    let crate::input::PlotInput::Upset { spec, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected an UpSet input"));
+                    };
+                    spec.intersection_mode = upset_intersection_mode;
+                    spec.sort_by = upset_sort_by;
+                    spec.min_intersection = upset_min_intersection;
+                    spec.max_intersections = upset_max_intersections;
+                    spec.include_outside = upset_include_outside;
+                    spec.include_empty_subsets = upset_include_empty_subsets;
+                    spec.missing = upset_missing;
+                }
+                if kind == PlotKind::Ohlc {
+                    let crate::input::PlotInput::Ohlc { style, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected an ohlc input"));
+                    };
+                    *style = ohlc_style;
+                }
+                if kind == PlotKind::CalendarHeatmap {
+                    payload.calendar_week_start = calendar_week_start;
+                    payload.calendar_month_borders = calendar_month_borders;
+                    payload.calendar_aggregate = calendar_aggregate;
+                    payload.calendar_timezone = calendar_timezone;
+                    payload.calendar_locale = calendar_locale;
+                    payload.calendar_show_values = calendar_show_values;
+                }
                 payload.position = position;
                 payload.caption = caption;
                 payload.series_key = series_key;
@@ -1862,9 +2298,16 @@ impl Blueprint {
                 payload.theme = theme;
                 payload.default_theme = default_theme;
                 payload.source_rows = rows.map(|value| value.source_rows(resolver)).transpose()?;
-                payload.hue = hue.map(|value| value.category(resolver)).transpose()?;
+                payload.hue = hue.map(|value| value.discrete_keys(resolver)).transpose()?;
                 payload.series = series.map(|value| value.category(resolver)).transpose()?;
-                payload.group = groups.map(|value| value.category(resolver)).transpose()?;
+                payload.group = groups
+                    .map(|value| value.discrete_keys(resolver))
+                    .transpose()?;
+                payload.markers_at = marker_slots
+                    .map(|rule| rule.build(resolver))
+                    .transpose()?
+                    .map(crate::elements::MarkerSelection::Slots)
+                    .or_else(|| marker_distance.map(crate::elements::MarkerSelection::Distance));
                 payload.interval_selection =
                     intervals.map(|rule| rule.build(resolver)).transpose()?;
                 payload.axis_interval_selections = [
@@ -1958,13 +2401,36 @@ impl Blueprint {
                 }
                 payload.text_layouts = text_layouts;
                 payload.heatmap_null_row_annotations = heatmap_null_row_annotations;
+                payload.waffle = waffle;
+                if let crate::input::PlotInput::Waffle(input) = payload.input.as_ref() {
+                    if payload.waffle.unit_value.is_some() && payload.waffle.unit.is_none() {
+                        payload.waffle.unit = input
+                            .mass_values()
+                            .and_then(crate::NumericValues::get_unit)
+                            .cloned();
+                    }
+                    payload.waffle.validate(input)?;
+                }
                 payload.waterfall_labels = waterfall_labels;
                 payload.waterfall_display = waterfall_display;
                 payload.color_label_format = color_label_format;
                 payload.estimate_labels = estimate_labels;
                 payload.estimate_label_format = estimate_label_format;
+                payload.bar_labels = bar_labels.map(|plan| plan.resolve(resolver)).transpose()?;
+                payload.bar_label_format = bar_label_format;
                 payload.total_format = total_format;
+                payload.stage_funnel_display = stage_funnel_display;
+                payload.stage_value_format = stage_value_format;
+                payload.stage_percent_format = stage_percent_format;
+                payload.indicator = crate::plots::indicator::IndicatorSpec {
+                    unit: indicator_unit,
+                    reference_unit: indicator_reference_unit,
+                    target_unit: indicator_target_unit,
+                    number_format,
+                    delta_format,
+                };
                 payload.heatmap_annotations = heatmap_annotations;
+                payload.proportion_format = proportion_format;
                 payload.cell_value_format = cell_value_format;
                 payload.alpha_label_formats = alpha_label_formats;
                 // Axis declarations and authored geometry are already physical.
@@ -1994,6 +2460,10 @@ impl Blueprint {
                     description.payload_mut().line_band =
                         Some(crate::input::SuppliedIntervals::Levels(bands));
                 }
+                if let Some(normal_band) = normal_band {
+                    let resolved = normal_band.resolve(resolver)?;
+                    description.payload_mut().normal_band = Some(resolved);
+                }
                 for (side, key) in ["x", "y"].into_iter().enumerate() {
                     if description.payload.axes[side].units.is_some() {
                         description.reduction_unit(side)?;
@@ -2013,6 +2483,11 @@ impl Blueprint {
                     plan.install(description, Some(resolver))?;
                 }
                 additional(description, resolver)?;
+                if kind == PlotKind::Horizon {
+                    let payload = description.payload_mut();
+                    payload.facet = payload.group.clone().map(crate::plots::fills::strips);
+                    description.capture_area_baseline_pending();
+                }
                 description.capture_scale_bars()?;
                 description.payload_mut().panel_themes =
                     super::panel_themes::PanelThemes::restore(description, panel_themes)
@@ -2045,6 +2520,7 @@ impl Blueprint {
             connectors,
             components,
             strips,
+            upset_attributes,
             insets,
             matrix,
         })
@@ -2083,7 +2559,13 @@ impl Blueprint {
             resolver.gather_plot(rows)?;
         }
         let mut description = PlotDescription::new((self.input)(resolver)?, self.kind);
+        description.refresh_dependence_unit()?;
         (self.configure)(&mut description, resolver)?;
+        description.refresh_dependence_unit()?;
+        if description.kind() == crate::plots::PlotKind::PartialDependence {
+            // A new population can remove a reference or change the unit of an auxiliary role.
+            crate::plots::DependenceResult::prepare(&description)?;
+        }
         resolver.finish_gather();
         // Configuration writes roles directly, including explicit record IDs.
         // Resolve the complete set once, as on native role replacement.
@@ -2095,6 +2577,7 @@ impl Blueprint {
         payload.labels = std::mem::take(&mut payload.labels)
             .with_captured_aliases_from(&resolver.take_captured_labels());
         marginal::install(self.strips, &mut description, resolver)?;
+        upset::install(self.upset_attributes, &mut description, resolver)?;
         if let Some(matrix) = self.matrix {
             matrix.install(&mut description, resolver)?;
         }
@@ -2335,7 +2818,7 @@ fn family_schema(ctx: &mut Schema, kind: PlotKind, name: &str) -> serde_json::Va
         serde_json::json!({"properties":properties}),
         grammar::forbidden(&forbidden),
     );
-    if kind == PlotKind::Heatmap {
+    if kind.uses_heatmap() {
         shape = grammar::with(
             shape,
             serde_json::json!({
@@ -2847,6 +3330,7 @@ impl PlotDescription {
                 &payload.input,
                 context,
                 path,
+                payload.group.as_ref(),
                 [
                     self.errorbar_axis_source_unit(0),
                     self.errorbar_axis_source_unit(1),
@@ -2895,7 +3379,7 @@ impl PlotDescription {
                 theme.encode_field(writer.as_deref_mut(), "plot.default_theme")?,
             );
         }
-        if let Some(rows) = self.source_row_map() {
+        if let Some(rows) = self.bound_row_ids() {
             fields.insert(
                 "source_rows",
                 context.rows(rows, "source_rows", &format!("{path}.source_rows"))?,
@@ -2924,6 +3408,9 @@ impl PlotDescription {
             ("series", &payload.series),
             ("group", &payload.group),
         ] {
+            if self.kind() == PlotKind::Horizon && role == "group" {
+                continue;
+            }
             if let Some(value) = value {
                 fields.insert(
                     role,
@@ -2937,6 +3424,7 @@ impl PlotDescription {
                 context.boolean(value, "highlight_cells", &format!("{path}.highlight_cells"))?,
             );
         }
+        intervals::capture_markers(payload.markers_at.as_ref(), &mut fields, context, path)?;
         if let Some(selection) = &payload.interval_selection {
             fields.insert(
                 "interval_selection",
@@ -3046,6 +3534,16 @@ impl PlotDescription {
                 }
             }
         }
+        if let Some(normal_band) = &payload.normal_band {
+            fields.insert(
+                "normal_band",
+                crate::recipe::normal_band::capture(
+                    normal_band,
+                    &format!("{path}.normal_band"),
+                    context,
+                )?,
+            );
+        }
         authored(
             &mut fields,
             "raw_overlay",
@@ -3125,7 +3623,7 @@ impl PlotDescription {
             );
         } else if matches!(
             self.kind(),
-            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+            PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
         ) {
             authored(
                 &mut fields,
@@ -3139,6 +3637,23 @@ impl PlotDescription {
                 &self.fill_interpolate_spec(),
                 &crate::plots::FillInterpolate::default(),
             );
+            if self.kind() == PlotKind::Horizon {
+                let spec = &payload.horizon;
+                authored(&mut fields, "bands", &spec.bands, &4);
+                authored(
+                    &mut fields,
+                    "negative",
+                    &spec.negative,
+                    &crate::plots::HorizonNegative::Mirror,
+                );
+                authored(&mut fields, "saturate", &spec.saturate, &false);
+                if let Some(w) = spec.width {
+                    fields.insert("band_width", w.encode());
+                    if let Some(unit) = &spec.unit {
+                        fields.insert("band_width_unit", crate::recipe::units::encode_unit(unit)?);
+                    }
+                }
+            }
             if let crate::input::PlotInput::FillBetween {
                 condition: Some(cond),
                 ..
@@ -3224,6 +3739,86 @@ impl PlotDescription {
                 &TimelineOverlap::default(),
             );
         }
+        if let crate::input::PlotInput::Euler { spec, .. } = self.input_ref() {
+            euler::capture(&mut fields, spec)?;
+        }
+        if self.kind() == PlotKind::Upset {
+            if let crate::input::PlotInput::Upset { spec, .. } = self.input_ref() {
+                authored(
+                    &mut fields,
+                    "intersection_mode",
+                    &spec.intersection_mode,
+                    &crate::plots::IntersectionMode::default(),
+                );
+                authored(
+                    &mut fields,
+                    "sort_by",
+                    &spec.sort_by,
+                    &crate::plots::IntersectionSort::default(),
+                );
+                if let Some(min_i) = &spec.min_intersection {
+                    fields.insert("min_intersection", min_i.encode());
+                }
+                if let Some(max_i) = spec.max_intersections {
+                    fields.insert("max_intersections", max_i.encode());
+                }
+                authored(
+                    &mut fields,
+                    "include_outside",
+                    &spec.include_outside,
+                    &false,
+                );
+                authored(
+                    &mut fields,
+                    "include_empty_subsets",
+                    &spec.include_empty_subsets,
+                    &false,
+                );
+                authored(
+                    &mut fields,
+                    "missing",
+                    &spec.missing,
+                    &crate::plots::SetMissingPolicy::default(),
+                );
+            }
+        }
+        if self.kind() == PlotKind::Ohlc {
+            authored(
+                &mut fields,
+                "style",
+                &self.ohlc_style_spec(),
+                &OhlcStyle::default(),
+            );
+        }
+        if self.kind() == PlotKind::CalendarHeatmap {
+            authored(
+                &mut fields,
+                "week_start",
+                &self.calendar_week_start_spec(),
+                &WeekStart::default(),
+            );
+            authored(
+                &mut fields,
+                "month_borders",
+                &self.calendar_month_borders_spec(),
+                &true,
+            );
+            if let Some(agg) = self.calendar_aggregate_spec() {
+                fields.insert("aggregate", agg.encode());
+            }
+            if let Some(tz) = self.calendar_timezone_spec() {
+                fields.insert("timezone", Value::from(tz.to_string()));
+            }
+            if let Some(loc) = self.calendar_locale_spec() {
+                fields.insert("locale", Value::from(loc));
+            }
+            authored(
+                &mut fields,
+                "show_values",
+                &self.calendar_show_values_spec(),
+                &false,
+            );
+        }
         if !self.payload.position.steps().is_empty() {
             fields.insert(
                 "position",
@@ -3258,6 +3853,12 @@ impl PlotDescription {
             fields.insert("interaction_connectors", value.encode());
         }
         crate::recipe::bar_controls::capture(self, &mut fields, context, path)?;
+        if let Some(labels) = &payload.bar_labels {
+            fields.insert(
+                "bar_labels",
+                crate::recipe::bar_labels::capture(labels, context, path, writer.as_deref_mut())?,
+            );
+        }
         if payload.histogram_bins != HistogramBins::default() {
             fields.insert(
                 "histogram_bins",
@@ -3614,7 +4215,7 @@ impl PlotDescription {
             &mut fields,
             "markers_visible",
             &payload.markers_visible,
-            &(self.kind != PlotKind::Step),
+            &self.kind.markers_visible_by_default(),
         );
         if let Some(value) = payload.coefficient_reference_line {
             fields.insert("coefficient_reference_line", value.encode());
@@ -3713,15 +4314,37 @@ impl PlotDescription {
                 value.encode_field(writer.as_deref_mut(), "waterfall_labels")?,
             );
         }
+        if self.kind == PlotKind::Waffle {
+            payload.waffle.capture(&mut fields)?;
+        }
         payload.waterfall_display.capture(&mut fields);
+        payload.stage_funnel_display.capture(&mut fields);
+        if let Some(unit) = &payload.indicator.unit {
+            fields.insert("unit", crate::recipe::units::encode_unit(unit)?);
+        }
+        if let Some(unit) = &payload.indicator.reference_unit {
+            fields.insert("reference_unit", crate::recipe::units::encode_unit(unit)?);
+        }
+        if let Some(target) = &payload.indicator.target_unit {
+            fields.insert("target_unit", crate::recipe::units::encode_target(target)?);
+        }
         for (name, value) in [
             ("color_label_format", payload.color_label_format.as_deref()),
             (
                 "estimate_label_format",
                 payload.estimate_label_format.as_deref(),
             ),
+            ("bar_label_format", payload.bar_label_format.as_deref()),
+            ("proportion_format", payload.proportion_format.as_deref()),
             ("cell_value_format", payload.cell_value_format.as_deref()),
             ("total_format", payload.total_format.as_deref()),
+            ("stage_value_format", payload.stage_value_format.as_deref()),
+            (
+                "stage_percent_format",
+                payload.stage_percent_format.as_deref(),
+            ),
+            ("number_format", payload.indicator.number_format.as_deref()),
+            ("delta_format", payload.indicator.delta_format.as_deref()),
             (
                 "point_alpha_label_format",
                 payload.alpha_label_formats[0].as_deref(),
@@ -3767,6 +4390,7 @@ impl PlotDescription {
         extras::capture(self, writer.as_deref_mut(), context, path, &mut fields)?;
         overrides::capture_plot_v04(writer.as_deref_mut(), self, context, path, &mut fields)?;
         marginal::capture(self, context, path, &mut fields)?;
+        upset::capture(self, context, path, &mut fields)?;
         matrix::capture(self, context, path, &mut fields)?;
         components::capture(self, &mut fields, path, Some(context))?;
         insets::capture(self, &mut fields, Some(context), path)?;

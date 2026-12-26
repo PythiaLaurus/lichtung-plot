@@ -29,6 +29,105 @@ pub(crate) fn push_unique_category(out: &mut Vec<CategoryEntry>, entry: Category
     }
 }
 
+pub(crate) fn categorical_index(index: usize) -> Result<f64, Error> {
+    u32::try_from(index)
+        .map(f64::from)
+        .map_err(|_| Error::Data("categorical axis exceeds the supported coordinate range".into()))
+}
+
+/// Intern first occurrences by exact key, keeping the label separate.
+/// A shared facet axis uses the full order even if this panel lacks a level.
+pub(crate) fn categorical_positions<T>(
+    chart: &PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    axis: &crate::data::AxisValues,
+    is_x: bool,
+    role: &str,
+    wrap: fn(f64) -> T,
+) -> Result<(Vec<T>, PreparedCategorySource), Error> {
+    use crate::data::AxisValues;
+    use std::collections::HashMap;
+    if !matches!(axis, AxisValues::Category(_) | AxisValues::Keys(_)) {
+        return Err(Error::Data(
+            format!("{role} requires categorical coordinates").into(),
+        ));
+    }
+    let labels = chart.get_labels();
+    let mut map: HashMap<crate::data::RawKey, usize> = HashMap::new();
+    let mut order = PreparedCategorySource {
+        added_levels: 0,
+        raw: Vec::new(),
+        keys: Vec::new(),
+        source_displays: Vec::new(),
+        ticks: Vec::new(),
+    };
+    let mut register_slot = |slot: usize, key: crate::data::RawKey| -> Result<usize, Error> {
+        if let Some(&idx) = map.get(&key) {
+            return Ok(idx);
+        }
+        let idx = order.keys.len();
+        map.try_reserve(1)
+            .map_err(|e| Error::Render(format!("{role} category index: {e}").into()))?;
+        map.insert(key.clone(), idx);
+        crate::data::source::reserve_source(&mut order.raw, 1)?;
+        // A key column supplies no authored spelling. Preserve collisions for
+        // the axis label policy instead of displaying category storage suffixes.
+        let raw = match axis
+            .get_category()
+            .and_then(|values| values.get(slot))
+            .flatten()
+        {
+            Some(label) => crate::data::source::copy_source_string(label)?,
+            None => crate::labels::format_raw_key_display(&key),
+        };
+        crate::data::source::reserve_source(&mut order.source_displays, 1)?;
+        order.source_displays.push(
+            labels
+                .source_explicit_display(&raw, &key)
+                .map(crate::data::source::copy_source_string)
+                .transpose()?,
+        );
+        order.raw.push(raw);
+        crate::data::source::reserve_source(&mut order.keys, 1)?;
+        order.keys.push(key);
+        Ok(idx)
+    };
+    let free_side = match chart.facet_scales_spec() {
+        crate::spec::FacetScales::Fixed => false,
+        crate::spec::FacetScales::FreeX => is_x,
+        crate::spec::FacetScales::FreeY => !is_x,
+        crate::spec::FacetScales::Free => true,
+    };
+    if chart.has_facets() && !free_side {
+        for slot in 0..axis.len() {
+            crate::operation::check()?;
+            if let Some(key) = axis.position_key(slot) {
+                register_slot(slot, key)?;
+            }
+        }
+    }
+    let count = data.height();
+    let mut positions = Vec::new();
+    crate::data::source::reserve_source(&mut positions, count)?;
+    for row in 0..count {
+        crate::operation::check()?;
+        let slot = data.row_index(row);
+        let key = axis.position_key(slot).ok_or_else(|| {
+            Error::Data(
+                format!(
+                    "{role}: value {:?} contains null at source row {}",
+                    axis.name(),
+                    data.source_row(row)
+                )
+                .into(),
+            )
+        })?;
+        let idx = register_slot(slot, key)?;
+        positions.push(wrap(categorical_index(idx)? + 0.5));
+    }
+    Ok((positions, order))
+}
+
 pub(crate) fn category_metadata_for_source(
     source: &PlotDescription,
     is_x: bool,
@@ -54,12 +153,16 @@ fn group_source(levels: Vec<CategoryEntry>, ticks: Vec<AxisTick>) -> PreparedCat
     let mut raw = Vec::with_capacity(levels.len());
     let mut keys = Vec::with_capacity(levels.len());
     let mut source_displays = Vec::with_capacity(levels.len());
+    let mut added_levels = 0;
     for entry in levels {
+        debug_assert!(!entry.from_host || added_levels == 0);
+        added_levels += usize::from(!entry.from_host);
         raw.push(entry.raw);
         keys.push(entry.key);
         source_displays.push(entry.source_display);
     }
     PreparedCategorySource {
+        added_levels,
         raw,
         keys,
         source_displays,
@@ -173,6 +276,7 @@ pub(crate) fn prepare_pair_axes(
     let x_categories = x_raw.map(|raw| {
         let (keys, source_displays) = category_metadata_for_source(build.source, true, &raw);
         PreparedCategorySource {
+            added_levels: 0,
             raw,
             keys,
             source_displays,
@@ -182,6 +286,7 @@ pub(crate) fn prepare_pair_axes(
     let y_categories = y_raw.map(|raw| {
         let (keys, source_displays) = category_metadata_for_source(build.source, false, &raw);
         PreparedCategorySource {
+            added_levels: 0,
             raw,
             keys,
             source_displays,
@@ -261,6 +366,7 @@ fn install_distribution_colors_and_axes(
             .map(|(raw, key)| labels.source_explicit_display(raw, key).map(str::to_owned))
             .collect();
         let cat_source = PreparedCategorySource {
+            added_levels: 0,
             raw: categories,
             keys: cat_keys.to_vec(),
             source_displays,
@@ -306,6 +412,7 @@ fn waterfall_pair(
     )]
     let slots = (0.0, raw.len() as f64);
     let categories = PreparedCategorySource {
+        added_levels: 0,
         raw,
         keys,
         source_displays,
@@ -317,6 +424,41 @@ fn waterfall_pair(
         [None, Some(categories)],
     )?;
     Ok((axes, PreparedFamily::Waterfall(marks)))
+}
+
+fn stage_funnel_pair(
+    panel: &PlotRegistrationBuild<'_>,
+    data: crate::data::PlotData<'_, '_>,
+    facet: Option<crate::data::FacetAxisSources<'_>>,
+) -> Result<(PreparedAxesOwner, PreparedFamily), Error> {
+    let (marks, raw, keys) = crate::plots::stage_funnel::prepare_scoped(panel.source, data, facet)?;
+    let source_displays =
+        crate::data::source::collect_source(raw.iter().zip(&keys).map(|(level, key)| {
+            panel
+                .source
+                .get_labels()
+                .source_explicit_display(level, key)
+                .map(crate::data::source::copy_source_string)
+                .transpose()
+        }))?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "category lengths are admitted source rows"
+    )]
+    let slots = (0.0, raw.len() as f64);
+    let categories = PreparedCategorySource {
+        added_levels: 0,
+        raw,
+        keys,
+        source_displays,
+        ticks: Vec::new(),
+    };
+    let axes = prepare_category_pair(
+        panel,
+        [marks.x_range, slots].map(Some),
+        [None, Some(categories)],
+    )?;
+    Ok((axes, PreparedFamily::StageFunnel(marks)))
 }
 
 fn prepare_summary_line(
@@ -395,6 +537,29 @@ pub(crate) fn prepare_category_pair(
             )?,
         ],
     }))
+}
+
+fn calendar_axes(
+    panel: &PlotRegistrationBuild<'_>,
+    marks: &crate::plots::calendar_heatmap::PreparedCalendarHeatmap,
+) -> Result<PreparedAxesOwner, Error> {
+    let max_weeks = marks
+        .result()
+        .year_bounds()
+        .iter()
+        .map(crate::plots::CalendarYearBounds::weeks)
+        .max()
+        .unwrap_or(53);
+    let num_years = marks.result().years().len().max(1);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "calendar year count is bounded by MAX_CALENDAR_YEARS"
+    )]
+    let ranges = [
+        Some((0.0, f64::from(max_weeks))),
+        Some((0.0, (num_years as f64) * 7.0)),
+    ];
+    prepare_pair_axes(panel, ranges, [None, None])
 }
 
 fn continuous_selection(
@@ -496,6 +661,10 @@ pub(crate) fn prepare_plot_registration(
                 .set_local_hues(hues)?;
             Ok(PreparedFamily::Matrix(marks))
         }
+        PlotKind::Indicator => {
+            let marks = crate::plots::indicator::prepare(source, data, numeric)?;
+            Ok(PreparedFamily::Indicator(marks))
+        }
         PlotKind::Drawing => {
             let marks = crate::plots::drawing::prepare(
                 source,
@@ -509,9 +678,28 @@ pub(crate) fn prepare_plot_registration(
             )?;
             Ok(PreparedFamily::Drawing(marks))
         }
+        PlotKind::Waffle => {
+            let marks = crate::plots::waffle::prepare(source)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("waffle categorical binding")
+                .set_local_hues(marks.categories.iter().map(|c| c.token.clone()).collect())?;
+            Ok(PreparedFamily::Waffle(Box::new(marks)))
+        }
         PlotKind::Waterfall => {
             let (axes, family) = waterfall_pair(panel, data, None)?;
             if let PreparedFamily::Waterfall(ref marks) = family {
+                if let Some(categorical) = panel.categorical.as_mut() {
+                    categorical.set_local_hues(marks.series.clone())?;
+                }
+            }
+            panel.axes = Some(axes);
+            Ok(family)
+        }
+        PlotKind::StageFunnel => {
+            let (axes, family) = stage_funnel_pair(panel, data, None)?;
+            if let PreparedFamily::StageFunnel(ref marks) = family {
                 if let Some(categorical) = panel.categorical.as_mut() {
                     categorical.set_local_hues(marks.series.clone())?;
                 }
@@ -550,7 +738,7 @@ pub(crate) fn prepare_plot_registration(
                 .set_local_hues(hues)?;
             Ok(PreparedFamily::Marginal(marks))
         }
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             let (marks, levels) = crate::plots::heatmap::prepare(
                 source,
                 data,
@@ -569,6 +757,17 @@ pub(crate) fn prepare_plot_registration(
                 levels.map(Some),
             )?);
             Ok(PreparedFamily::Heatmap(marks))
+        }
+        PlotKind::CalendarHeatmap => {
+            let marks = crate::plots::calendar_heatmap::prepare(
+                source,
+                data,
+                continuous_selection(panel)?,
+                numeric,
+                panel.policy.continuous_materialization,
+            )?;
+            panel.axes = Some(calendar_axes(panel, &marks)?);
+            Ok(PreparedFamily::CalendarHeatmap(Box::new(marks)))
         }
         PlotKind::Interaction => {
             let (marks, conditions) = crate::plots::interaction::prepare(
@@ -617,6 +816,7 @@ pub(crate) fn prepare_plot_registration(
                 data,
                 crate::plots::bar_data::mode(source),
                 &panel.appearance,
+                Some(numeric),
             )?;
             panel
                 .categorical
@@ -702,7 +902,7 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
             Ok(PreparedFamily::Errorbar(marks))
         }
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
                 source,
                 data,
@@ -766,6 +966,69 @@ pub(crate) fn prepare_plot_registration(
                 .set_local_keys(hues)?;
             panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
             Ok(PreparedFamily::Timeline(marks))
+        }
+        PlotKind::Euler => {
+            let occurrence = &panel.scope.occurrence;
+            let owner = crate::elements::ElementRef::layer(
+                &occurrence.root,
+                &occurrence.ancestors,
+                &occurrence.placement,
+                &source.identity,
+                crate::elements::ElementMount::Scientific(crate::elements::LayerSlot::Primary),
+                &panel.scope.panel_path(),
+                &occurrence.declaring_panel,
+            );
+            let marks = crate::plots::euler::prepare(source, &owner)?;
+            panel.axes = Some(prepare_pair_axes(
+                panel,
+                marks.ranges.map(Some),
+                [None, None],
+            )?);
+            Ok(PreparedFamily::Euler(Box::new(marks)))
+        }
+        PlotKind::Upset => {
+            let occurrence = &panel.scope.occurrence;
+            let owner = crate::elements::ElementRef::layer(
+                &occurrence.root,
+                &occurrence.ancestors,
+                &occurrence.placement,
+                &source.identity,
+                crate::elements::ElementMount::Scientific(crate::elements::LayerSlot::Primary),
+                &panel.scope.panel_path(),
+                &occurrence.declaring_panel,
+            );
+            let marks = crate::plots::upset::prepare(source, &owner)?;
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "UpSet set and displayed intersection counts are bounded"
+            )]
+            let d = marks.displayed_indices.len().max(1) as f64;
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "UpSet set and displayed intersection counts are bounded"
+            )]
+            let k = marks.set_keys.len().max(1) as f64;
+            panel.axes = Some(prepare_pair_axes(
+                panel,
+                [Some((0.0, d)), Some((0.0, k))],
+                [None, None],
+            )?);
+            Ok(PreparedFamily::Upset(Box::new(marks)))
+        }
+        PlotKind::DataEllipse => {
+            let marks = crate::plots::ellipse::prepare(source, data)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+            Ok(PreparedFamily::DataEllipse(marks))
+        }
+        PlotKind::CovarianceEllipse => {
+            let marks = crate::plots::ellipse::prepare(source, data)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+            Ok(PreparedFamily::CovarianceEllipse(marks))
+        }
+        PlotKind::Ohlc => {
+            let marks = crate::plots::ohlc::prepare(source, data)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+            Ok(PreparedFamily::Ohlc(marks))
         }
         PlotKind::Dotplot => {
             let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(source, data, None)?;
@@ -986,6 +1249,15 @@ pub(crate) fn finish_panel(
             axes.sources()[0].base_provenance == crate::layout::RangeProvenance::Shared,
         )?;
     }
+    if let PreparedFamily::StageFunnel(marks) = family {
+        marks.prepare_labels(crate::plots::stage_funnel::StageFunnelLabelsPrepare {
+            numeric: panel
+                .scope
+                .numeric_binding(panel.source, &panel.row_source, resources)?,
+            value_format: source.stage_value_format_spec(),
+            percent_format: source.stage_percent_format_spec(),
+        })?;
+    }
     if let PreparedFamily::Qq(quantiles) = family {
         quantiles.validate_ranges(axes.ranges())?;
     }
@@ -1012,101 +1284,43 @@ pub(crate) fn prepare_single_plot_axes(
 ) -> Result<(), Error> {
     let source = panel.source;
     let kind = source.kind();
-    if matches!(
-        kind,
-        PlotKind::Histogram
-            | PlotKind::Matrix
-            | PlotKind::Waterfall
-            | PlotKind::Beeswarm
-            | PlotKind::Heatmap
-            | PlotKind::Marginal
-            | PlotKind::Density
-            | PlotKind::Ecdf
-            | PlotKind::Rugplot
-            | PlotKind::Eventplot
-            | PlotKind::Dotplot
-            | PlotKind::Timeline
-            | PlotKind::Stackplot
-            | PlotKind::Area
-            | PlotKind::Ribbon
-            | PlotKind::FillBetween
-            | PlotKind::Stairs
-            | PlotKind::SummaryLine
-            | PlotKind::Qq
-            | PlotKind::Regression
-            | PlotKind::Dumbbell
-            | PlotKind::Stem
-            | PlotKind::Strip
-            | PlotKind::PointInterval
-            | PlotKind::Errorbar
-            | PlotKind::Coefficient
-            | PlotKind::Forest
-            | PlotKind::Bar
-            | PlotKind::HorizontalBar
-            | PlotKind::StackedBar
-            | PlotKind::StackedHorizontalBar
-            | PlotKind::Boxplot
-            | PlotKind::Boxenplot
-            | PlotKind::Violin
-            | PlotKind::Ridgeline
-            | PlotKind::Raincloud
-            | PlotKind::Interaction
-            | PlotKind::Drawing
-    ) {
-        prepare_plot_registration(panel, resources)?;
-        prepare_panel_axes(panel, false, resources)?;
-        return Ok(());
-    }
-    let source_data = panel.data(resources)?;
-    if kind == PlotKind::Scatter {
-        let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, source_data)?;
-        panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
-        panel.family = Some(PreparedFamily::Scatter(marks));
-        prepare_panel_axes(panel, false, resources)?;
-        return Ok(());
-    }
-    if matches!(
-        kind,
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath
-    ) {
-        let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
-            source,
-            source_data,
-            None,
+    match kind {
+        PlotKind::Scatter => {
+            let (marks, ranges, cats) =
+                crate::plots::scatter::PreparedScatter::new(source, panel.data(resources)?)?;
+            panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cats)?);
+            panel.family = Some(PreparedFamily::Scatter(marks));
+        }
+        PlotKind::PartialDependence
+        | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::Trajectory
+        | PlotKind::LinePath => {
+            let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
+                source,
+                panel.data(resources)?,
+                None,
+                panel
+                    .parent_orders
+                    .collectives
+                    .as_deref()
+                    .map(Vec::as_slice),
+            )?;
             panel
-                .parent_orders
-                .collectives
-                .as_deref()
-                .map(Vec::as_slice),
-        )?;
-        panel
-            .categorical
-            .as_mut()
-            .expect("prepared color binding")
-            .set_local_keys(hues)?;
-        panel.axes = Some(prepare_pair_axes(
-            panel,
-            ranges.map(Some),
-            [conditions, None],
-        )?);
-        panel.family = Some(PreparedFamily::Line { kind, marks });
-        prepare_panel_axes(panel, false, resources)?;
-        return Ok(());
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_keys(hues)?;
+            panel.axes = Some(prepare_category_pair(
+                panel,
+                ranges.map(Some),
+                [conditions, None],
+            )?);
+            panel.family = Some(PreparedFamily::Line { kind, marks });
+        }
+        _ => prepare_plot_registration(panel, resources)?,
     }
-    let axes = prepare(
-        source,
-        &panel.scope.id,
-        None,
-        None,
-        Some(ReferenceAxisConfig {
-            scientific_overlays: &panel.scientific_overlays,
-            facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
-            ..ReferenceAxisConfig::default()
-        }),
-        None,
-    )?;
-    panel.axes = Some(axes);
-    Ok(())
+    prepare_panel_axes(panel, false, resources)
 }
 
 pub(crate) fn prepare_plot<'src>(
@@ -1247,6 +1461,7 @@ pub(crate) fn prepare_registered(
         let histogram = crate::plots::histogram::Plan::train(source)?;
         let ecdf = crate::plots::ecdf::Plan::train(source)?;
         let dotplot = crate::plots::dotplot::DotplotPlan::train(source)?;
+        let mut horizon = None;
         // Parent guide order is resolved after scientific ranges. A positioned
         // distribution already needs the declaration's order for its extents.
         let distribution_order = (matches!(source.kind(), PlotKind::Histogram | PlotKind::Density)
@@ -1408,6 +1623,20 @@ pub(crate) fn prepare_registered(
                 PlotKind::Table => {
                     return Err(crate::Error::Data("Table is not a scientific layer".into()))
                 }
+                PlotKind::Euler | PlotKind::Upset => {
+                    return Err(crate::Error::Data(
+                        "Set membership does not support generic row faceting".into(),
+                    ))
+                }
+                PlotKind::Indicator => {
+                    let numeric =
+                        panel
+                            .scope
+                            .numeric_binding(panel.source, &panel.row_source, resources)?;
+                    PreparedFamily::Indicator(crate::plots::indicator::prepare(
+                        source, data, numeric,
+                    )?)
+                }
                 PlotKind::Drawing => PreparedFamily::Drawing(crate::plots::drawing::prepare(
                     source,
                     [data.primary_input(0), data.primary_input(1)],
@@ -1419,12 +1648,16 @@ pub(crate) fn prepare_registered(
                     [0, 1].map(|side| panel.policy.is_measurement(side)),
                 )?),
                 PlotKind::Scatter => {
-                    let (marks, ranges) =
+                    let (marks, ranges, cats) =
                         crate::plots::scatter::PreparedScatter::new(source, data)?;
-                    panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
+                    panel.axes = Some(prepare_category_pair(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Scatter(marks)
                 }
-                PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+                PlotKind::PartialDependence
+                | PlotKind::Line
+                | PlotKind::Step
+                | PlotKind::Trajectory
+                | PlotKind::LinePath => {
                     let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
                         source,
                         data,
@@ -1440,7 +1673,7 @@ pub(crate) fn prepare_registered(
                         .as_mut()
                         .expect("prepared color binding")
                         .set_local_keys(hues)?;
-                    panel.axes = Some(prepare_pair_axes(
+                    panel.axes = Some(prepare_category_pair(
                         panel,
                         ranges.map(Some),
                         [conditions, None],
@@ -1472,8 +1705,8 @@ pub(crate) fn prepare_registered(
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Errorbar(marks)
                 }
-                PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
-                    let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
+                PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+                    let (marks, ranges, cats, hues) = crate::plots::fills::prepare_for_strips(
                         source,
                         data,
                         facet.conditions,
@@ -1482,6 +1715,7 @@ pub(crate) fn prepare_registered(
                             .collectives
                             .as_deref()
                             .map(Vec::as_slice),
+                        &mut horizon,
                     )?;
                     panel
                         .categorical
@@ -1547,6 +1781,21 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
                     PreparedFamily::Timeline(marks)
+                }
+                PlotKind::DataEllipse => {
+                    let marks = crate::plots::ellipse::prepare(source, data)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+                    PreparedFamily::DataEllipse(marks)
+                }
+                PlotKind::CovarianceEllipse => {
+                    let marks = crate::plots::ellipse::prepare(source, data)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+                    PreparedFamily::CovarianceEllipse(marks)
+                }
+                PlotKind::Ohlc => {
+                    let marks = crate::plots::ohlc::prepare(source, data)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+                    PreparedFamily::Ohlc(marks)
                 }
                 PlotKind::Dotplot => {
                     let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(
@@ -1627,7 +1876,7 @@ pub(crate) fn prepare_registered(
                 PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {
                     prepared.expect("prepared facet estimates")
                 }
-                PlotKind::Heatmap => {
+                PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
                     let (marks, levels) = crate::plots::heatmap::prepare(
                         source,
                         data,
@@ -1648,6 +1897,19 @@ pub(crate) fn prepare_registered(
                         levels.map(Some),
                     )?);
                     PreparedFamily::Heatmap(marks)
+                }
+                PlotKind::CalendarHeatmap => {
+                    let marks = crate::plots::calendar_heatmap::prepare(
+                        source,
+                        data,
+                        continuous_selection(panel)?,
+                        panel
+                            .scope
+                            .numeric_binding(source, &panel.row_source, resources)?,
+                        panel.policy.continuous_materialization,
+                    )?;
+                    panel.axes = Some(calendar_axes(panel, &marks)?);
+                    PreparedFamily::CalendarHeatmap(Box::new(marks))
                 }
                 PlotKind::Beeswarm => {
                     let (marks, levels) = crate::plots::beeswarm::prepare(
@@ -1674,6 +1936,16 @@ pub(crate) fn prepare_registered(
                 PlotKind::Waterfall => {
                     let (axes, family) = waterfall_pair(panel, data, Some(facet))?;
                     if let PreparedFamily::Waterfall(ref marks) = family {
+                        if let Some(categorical) = panel.categorical.as_mut() {
+                            categorical.set_local_hues(marks.series.clone())?;
+                        }
+                    }
+                    panel.axes = Some(axes);
+                    family
+                }
+                PlotKind::StageFunnel => {
+                    let (axes, family) = stage_funnel_pair(panel, data, Some(facet))?;
+                    if let PreparedFamily::StageFunnel(ref marks) = family {
                         if let Some(categorical) = panel.categorical.as_mut() {
                             categorical.set_local_hues(marks.series.clone())?;
                         }
@@ -1727,6 +1999,10 @@ pub(crate) fn prepare_registered(
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar => {
+                    let numeric =
+                        panel
+                            .scope
+                            .numeric_binding(source, &panel.row_source, resources)?;
                     let (marks, categories, domains) = crate::plots::bar_data::prepare_scoped(
                         source,
                         data,
@@ -1734,6 +2010,7 @@ pub(crate) fn prepare_registered(
                         &panel.appearance,
                         Some(facet),
                         panel.significance_annotations(),
+                        Some(numeric),
                     )?;
                     panel
                         .categorical
@@ -1760,6 +2037,9 @@ pub(crate) fn prepare_registered(
                         mode: crate::plots::bar_data::mode(source),
                         marks,
                     }
+                }
+                PlotKind::Waffle => {
+                    return Err(Error::Data("waffle requires one grid per panel".into()))
                 }
                 PlotKind::Matrix | PlotKind::Marginal => {
                     panel.axes = Some(prepare(
@@ -1882,6 +2162,15 @@ pub(crate) fn finish_facets(
                 },
                 false,
             )?;
+        }
+        if let Some(PreparedFamily::StageFunnel(marks)) = &mut panel.family {
+            marks.prepare_labels(crate::plots::stage_funnel::StageFunnelLabelsPrepare {
+                numeric: panel
+                    .scope
+                    .numeric_binding(panel.source, &panel.row_source, resources)?,
+                value_format: source.stage_value_format_spec(),
+                percent_format: source.stage_percent_format_spec(),
+            })?;
         }
     }
     for panel in panels.iter() {
@@ -2067,6 +2356,7 @@ fn prepare(
     let mut unmeasured = [false; 2];
     let mut ranges = match chart.kind() {
         PlotKind::Table => return Err(crate::Error::Data("Table has no scientific ranges".into())),
+        PlotKind::Indicator => [(0.0, 1.0), (0.0, 1.0)],
         PlotKind::Drawing => {
             let owned;
             let marks = if let Some(PreparedFamily::Drawing(marks)) = family {
@@ -2091,46 +2381,13 @@ fn prepare(
                 windows[1].unwrap_or(ranges[1]),
             ]
         }
-        PlotKind::Scatter => {
-            marks!(family, PreparedFamily::Scatter(marks) => marks, "Scatter axis inputs require prepared semantics");
-            let axes = prepared_axes.as_ref().expect("prepared Scatter axes");
-            let mut ranges = axes.ranges();
-            let temporal_x = axes.sources()[0].temporal.is_some();
-            let temporal_y = axes.sources()[1].temporal.is_some();
-            if !temporal_x && windows[0].is_none() {
-                extend_range_with_guides(
-                    chart,
-                    true,
-                    active_facet,
-                    scientific_overlays,
-                    &mut ranges[0],
-                )?;
+        PlotKind::Scatter | PlotKind::Errorbar => {
+            if chart.kind() == PlotKind::Scatter {
+                marks!(family, PreparedFamily::Scatter(marks) => marks, "Scatter axis inputs require prepared semantics");
+            } else {
+                marks!(family, PreparedFamily::Errorbar(marks) => marks, "Errorbar axis inputs require prepared semantics");
             }
-            if !temporal_y && windows[1].is_none() {
-                extend_range_with_guides(
-                    chart,
-                    false,
-                    active_facet,
-                    scientific_overlays,
-                    &mut ranges[1],
-                )?;
-            }
-            [
-                if temporal_x {
-                    ranges[0]
-                } else {
-                    inputs[0].physical_range(ranges[0], "x-axis")?
-                },
-                if temporal_y {
-                    ranges[1]
-                } else {
-                    inputs[1].physical_range(ranges[1], "y-axis")?
-                },
-            ]
-        }
-        PlotKind::Errorbar => {
-            marks!(family, PreparedFamily::Errorbar(marks) => marks, "Errorbar axis inputs require prepared semantics");
-            let axes = prepared_axes.as_mut().expect("prepared Errorbar axes");
+            let axes = prepared_axes.as_mut().expect("prepared observation axes");
             let mut ranges = axes.ranges();
             let temporal_x = axes.sources()[0].temporal.is_some();
             let temporal_y = axes.sources()[1].temporal.is_some();
@@ -2185,7 +2442,7 @@ fn prepare(
         PlotKind::Ecdf => marks!(family, PreparedFamily::Ecdf(marks) => marks, "Ecdf axes require prepared semantics").ranges(windows)?,
         PlotKind::Stairs => marks!(family, PreparedFamily::Stairs(marks) => marks, "Stairs axes require prepared semantics").ranges(windows)?,
         PlotKind::Qq => marks!(family, PreparedFamily::Qq(marks) => marks, "Qq axes require prepared semantics").ranges(windows)?,
-        PlotKind::Stackplot | PlotKind::Line | PlotKind::Step | PlotKind::SummaryLine | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Stackplot | PlotKind::PartialDependence | PlotKind::Line | PlotKind::Step | PlotKind::SummaryLine | PlotKind::Trajectory | PlotKind::LinePath => {
             let axes = prepared_axes.as_mut().expect("prepared line axes");
             categories[0] = axes.sources_mut()[0]
                 .categories
@@ -2224,8 +2481,8 @@ fn prepare(
         PlotKind::Stem
         | PlotKind::Rugplot
         | PlotKind::Strip
-        | PlotKind::Eventplot | PlotKind::Dotplot | PlotKind::Timeline
-        | PlotKind::Area
+        | PlotKind::Eventplot | PlotKind::Dotplot | PlotKind::Timeline | PlotKind::DataEllipse | PlotKind::CovarianceEllipse | PlotKind::Ohlc
+        | PlotKind::Horizon | PlotKind::Area
         | PlotKind::Ribbon
         | PlotKind::FillBetween => {
             match chart.kind() {
@@ -2244,11 +2501,20 @@ fn prepare(
                 PlotKind::Dotplot => {
                     marks!(family, PreparedFamily::Dotplot(marks) => marks, "Dotplot axes require prepared semantics");
                 }
-                PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+                PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
                     marks!(family, PreparedFamily::Fills { marks, .. } => marks, "Fills axes require prepared semantics");
                 }
                 PlotKind::Timeline => {
                     marks!(family, PreparedFamily::Timeline(marks) => marks, "Timeline axes require prepared semantics");
+                }
+                PlotKind::DataEllipse => {
+                    marks!(family, PreparedFamily::DataEllipse(marks) => marks, "ellipse axes require prepared semantics");
+                }
+                PlotKind::CovarianceEllipse => {
+                    marks!(family, PreparedFamily::CovarianceEllipse(marks) => marks, "ellipse axes require prepared semantics");
+                }
+                PlotKind::Ohlc => {
+                    marks!(family, PreparedFamily::Ohlc(marks) => marks, "OHLC axes require prepared semantics");
                 }
                 _ => unreachable!(),
             }
@@ -2429,6 +2695,10 @@ fn prepare(
                 slots,
             ]
         }
+        PlotKind::Waffle => {
+            let marks = marks!(reference, PreparedFamily::Waffle(marks) => marks, "waffle requires retained grid");
+            [(0.0, marks.columns as f64), (0.0, marks.rows as f64)]
+        }
         PlotKind::Waterfall => {
             let marks = marks!(reference, PreparedFamily::Waterfall(marks) => marks, "waterfall axes require retained semantics");
             let levels = take_host_categories(
@@ -2450,7 +2720,22 @@ fn prepare(
                 slots,
             ]
         }
-        PlotKind::Heatmap => {
+        PlotKind::StageFunnel => {
+            let marks = marks!(reference, PreparedFamily::StageFunnel(marks) => marks, "stage_funnel axes require retained semantics");
+            let levels = take_host_categories(
+                prepared_axes
+                    .as_mut()
+                    .expect("prepared StageFunnel axes")
+                    .sources_mut()[1]
+                    .categories
+                    .take()
+                    .expect("prepared StageFunnel categories"),
+            );
+            let slots = windows[1].unwrap_or((0.0, levels.len() as f64));
+            categories[1] = Some(levels);
+            [windows[0].unwrap_or(marks.x_range), slots]
+        }
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             marks!(reference, PreparedFamily::Heatmap(marks) => marks, "heatmap axes require retained semantics");
             let [x, y] = prepared_axes
                 .as_mut()
@@ -2469,10 +2754,19 @@ fn prepare(
             categories = [Some(x), Some(y)];
             ranges
         }
+        PlotKind::CalendarHeatmap => prepared_axes.as_ref().expect("prepared calendar axes").ranges(),
         PlotKind::Matrix => {
             return Err(Error::Render(
                 "Matrix has no single panel axis owner".into(),
             ))
+        }
+        PlotKind::Euler => marks!(reference, PreparedFamily::Euler(marks) => marks, "Euler requires prepared semantics").ranges,
+        PlotKind::Upset => {
+            let marks = marks!(reference, PreparedFamily::Upset(marks) => marks, "UpSet axes require prepared semantics");
+            [
+                (0.0, marks.displayed_indices.len().max(1) as f64),
+                (0.0, marks.set_keys.len().max(1) as f64),
+            ]
         }
     };
     // Individual observations already occupy their physical coordinates.
@@ -2551,13 +2845,18 @@ fn prepare(
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::DataEllipse
+                | PlotKind::CovarianceEllipse
+                | PlotKind::Ohlc
                 | PlotKind::Stem
                 | PlotKind::Stackplot
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
                 | PlotKind::Scatter
                 | PlotKind::Strip
+                | PlotKind::PartialDependence
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory
@@ -2718,6 +3017,7 @@ fn prepare(
                         | PlotKind::Forest
                         | PlotKind::Dumbbell
                         | PlotKind::Heatmap
+                        | PlotKind::ConfusionMatrix
                 );
             let retained =
                 crate::layout::panel::category_ticks(display, is_drawing, reverse, AxisTick::new)?;
@@ -2789,6 +3089,7 @@ fn prepare(
         // A local display interval must never train a linked measurement.
         let untrained = linked[side]
             && (unmeasured[side]
+                || matches!(family, Some(PreparedFamily::Indicator(_)))
                 || matches!(family, Some(PreparedFamily::Drawing(m)) if [m.x_range, m.y_range][side].is_none()));
         source.base_seed = (!untrained).then_some(DisplayExtent {
             lower: ranges[side].0,

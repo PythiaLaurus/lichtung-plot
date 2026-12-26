@@ -100,9 +100,11 @@ impl CategoricalBinding {
                 | PlotKind::StackedHorizontalBar
                 | PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::PartialDependence
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
@@ -118,6 +120,9 @@ impl CategoricalBinding {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::DataEllipse
+                | PlotKind::CovarianceEllipse
+                | PlotKind::Ohlc
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
@@ -125,8 +130,9 @@ impl CategoricalBinding {
                 | PlotKind::Raincloud
                 | PlotKind::Interaction
                 | PlotKind::Marginal
+                | PlotKind::Waffle
                 | PlotKind::Matrix
-        ) || (source.kind() == PlotKind::Waterfall
+        ) || (matches!(source.kind(), PlotKind::Waterfall | PlotKind::StageFunnel)
             && source.series_values().is_some());
         if !supported {
             return None;
@@ -226,12 +232,6 @@ impl CategoricalBinding {
         Ok(())
     }
 
-    pub(crate) fn has_source_level(&self, level: &str) -> bool {
-        self.source
-            .as_ref()
-            .is_some_and(|s| s.key_for_level(level).is_some())
-    }
-
     fn domain(&self, levels: impl IntoIterator<Item = impl AsRef<str>>) -> Result<CategoryDomain> {
         let mut levels = levels.into_iter().peekable();
         if levels.peek().is_none() {
@@ -272,10 +272,9 @@ impl CategoricalBinding {
     ) -> Option<&'a [String]> {
         match self.local {
             CategoricalDomainSource::Axis(super::AxisSlot::Pair(side)) => Some(
-                &axes
-                    .groups(usize::from(side == crate::layout::AxisSide::Left))
+                axes.groups(usize::from(side == crate::layout::AxisSide::Left))
                     .expect("prepared categorical color axis")
-                    .raw,
+                    .primary_levels(),
             ),
             _ => None,
         }
@@ -494,12 +493,7 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
     }
     if let Some(axes) = panel.axes.as_ref() {
         if let Some(categories) = binding.axis_categories(axes) {
-            let has_added = !panel.source.added_layers_spec().is_empty();
-            return categories
-                .iter()
-                .filter(|category| !has_added || binding.has_source_level(category))
-                .cloned()
-                .collect();
+            return categories.to_vec();
         }
         if matches!(
             binding.local,
@@ -511,16 +505,11 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
                         && panel.source.violin_orientation()
                             == crate::coordinates::Orientation::Horizontal),
             );
-            let categories = &axes
+            return axes
                 .groups(cat_axis)
                 .expect("prepared distribution categories")
-                .raw;
-            let has_added = !panel.source.added_layers_spec().is_empty();
-            return categories
-                .iter()
-                .filter(|category| !has_added || binding.has_source_level(category))
-                .cloned()
-                .collect();
+                .primary_levels()
+                .to_vec();
         }
     }
     let mut values = Vec::new();
@@ -820,16 +809,18 @@ fn prepare_category_channel(
     operation: &OperationContext,
     background: Option<CategoricalBackgrounds>,
 ) -> Result<Arc<PreparedCategoryChannel>> {
+    let concrete = if slot == LayerSlot::Primary {
+        panel.source.primary_color_channel()
+    } else {
+        ScaleChannel::PointColor
+    };
     let field = cats.raw_field();
     let members = collect_local_category_members(panel.source, cats, rows)?;
-    let shared_order = panel
-        .scope
-        .scales
-        .categorical_order(slot, ScaleChannel::PointColor, None);
+    let shared_order = panel.scope.scales.categorical_order(slot, concrete, None);
     let is_full = panel
         .scope
         .scales
-        .full_group(slot, ScaleChannel::PointColor, None)
+        .full_group(slot, concrete, None)
         .is_some();
     let order: Vec<RawKey> = match shared_order {
         Some(order) => order.to_vec(),
@@ -848,7 +839,7 @@ fn prepare_category_channel(
         let selected = panel
             .scope
             .scales
-            .categorical_scale(slot, ScaleChannel::PointColor, None)
+            .categorical_scale(slot, concrete, None)
             .or(layer_scale)
             .or_else(|| panel.source.categorical_color_scale_spec());
         let palette = panel.appearance.color_scales().get_qualitative();
@@ -870,11 +861,10 @@ fn prepare_category_channel(
         if let Some(conditions) = conditions {
             CategoryColors::automatic_colors(&projected, palette, &[conditions], operation)?
         } else {
-            let auxiliary =
-                panel
-                    .scope
-                    .scales
-                    .categorical_auxiliary_cue(slot, ScaleChannel::PointColor, None);
+            let auxiliary = panel
+                .scope
+                .scales
+                .categorical_auxiliary_cue(slot, concrete, None);
             CategoryColors::resolve_domain_active(&projected, active, palette, selected, operation)?
                 .with_auxiliary_cue(auxiliary)
         }
@@ -901,6 +891,11 @@ fn prepare_category_channel(
         entries,
         labels,
         key_alpha: match slot {
+            LayerSlot::Primary if concrete == ScaleChannel::LineColor => panel
+                .source
+                .alpha_inputs()
+                .get(crate::alpha::AlphaTarget::Line)
+                .discrete_key_alpha(1.0),
             LayerSlot::Primary => panel
                 .source
                 .alpha_inputs()
@@ -927,7 +922,12 @@ fn authored_point_layer_alpha(
     };
     if matches!(
         host.kind(),
-        PlotKind::Heatmap | PlotKind::Drawing | PlotKind::Table
+        PlotKind::Heatmap
+            | PlotKind::ConfusionMatrix
+            | PlotKind::CalendarHeatmap
+            | PlotKind::Indicator
+            | PlotKind::Drawing
+            | PlotKind::Table
     ) || host.has_element_root()
         || crate::elements::ops::has_any_primary_overrides(host)
         || !matches!(element.kind(), crate::elements::ElementKind::Point { .. })
@@ -1065,10 +1065,12 @@ fn desc_hue_usage(
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
         | PlotKind::StackedHorizontalBar
-        | PlotKind::Waterfall)
-            if chart.hue_col().is_some() =>
+        | PlotKind::Waffle
+        | PlotKind::Waterfall
+        | PlotKind::StageFunnel)
+            if kind == PlotKind::Waffle || chart.hue_col().is_some() =>
         {
-            let body = if kind == PlotKind::Waterfall {
+            let body = if matches!(kind, PlotKind::Waterfall | PlotKind::StageFunnel) {
                 theme.marks.get_fills().get_bodies().get_waterfall_bar()
             } else {
                 theme.marks.get_fills().get_bodies().get_bar_body()
@@ -1224,8 +1226,11 @@ pub(crate) fn member_categorical_conditions(
                         PlotKind::Marginal
                             | PlotKind::Matrix
                             | PlotKind::Drawing
+                            | PlotKind::Indicator
                             | PlotKind::Table
                             | PlotKind::Heatmap
+                            | PlotKind::CalendarHeatmap
+                            | PlotKind::ConfusionMatrix
                     ) || host_plot.has_element_root()
                         || sci.from_read_element
                     {
@@ -1653,6 +1658,43 @@ pub(crate) fn prepare_panel_categorical_colors(
     prepare_panel_categorical_colors_over(panel, operation, background, guides_visible)
 }
 
+fn primary_category_channel(
+    panel: &PlotRegistrationBuild<'_>,
+    operation: &OperationContext,
+    background: Option<CategoricalBackgrounds>,
+    key_visible: bool,
+) -> Result<Option<Arc<PreparedCategoryChannel>>> {
+    let source = panel.source;
+    if !source.payload.primary_present
+        || panel
+            .scope
+            .scales
+            .categorical_channel(LayerSlot::Primary, source.primary_color_channel(), None)
+            .is_some()
+    {
+        return Ok(None);
+    }
+    let Some(ColorChannel::Categorical(cats)) = source.primary_color_spec() else {
+        return Ok(None);
+    };
+    let rows = primary_category_rows(panel);
+    let selected = source.path_color_rows(match rows {
+        CategoryRows::Slots(slots) => Some(slots),
+        _ => None,
+    })?;
+    prepare_category_channel(
+        panel,
+        LayerSlot::Primary,
+        cats,
+        selected.as_deref().map_or(rows, CategoryRows::Slots),
+        None,
+        key_visible,
+        operation,
+        background,
+    )
+    .map(Some)
+}
+
 pub(crate) fn prepare_panel_categorical_colors_over(
     panel: &mut PlotRegistrationBuild<'_>,
     operation: &OperationContext,
@@ -1662,29 +1704,10 @@ pub(crate) fn prepare_panel_categorical_colors_over(
     let binding_colors = prepare_binding_colors(panel, operation, background)?;
     let mut channels = Vec::new();
     let source = panel.source;
-    if source.payload.primary_present
-        && panel
-            .scope
-            .scales
-            .categorical_channel(LayerSlot::Primary, ScaleChannel::PointColor, None)
-            .is_none()
+    if let Some(channel) =
+        primary_category_channel(panel, operation, background, primary_key_visible)?
     {
-        if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
-            let rows = primary_category_rows(panel);
-            channels.push((
-                LayerSlot::Primary,
-                prepare_category_channel(
-                    panel,
-                    LayerSlot::Primary,
-                    cats,
-                    rows,
-                    None,
-                    primary_key_visible,
-                    operation,
-                    background,
-                )?,
-            ));
-        }
+        channels.push((LayerSlot::Primary, channel));
     }
     let guides_visible = channel_guides_visible(panel);
     let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
@@ -1747,7 +1770,11 @@ pub(crate) fn prepare_panel_categorical_colors_over(
     for (slot, channel) in channels {
         panel.scope.scales.insert_categorical_channel(
             slot,
-            ScaleChannel::PointColor,
+            if slot == LayerSlot::Primary {
+                source.primary_color_channel()
+            } else {
+                ScaleChannel::PointColor
+            },
             None,
             channel,
         );
@@ -1815,8 +1842,8 @@ mod tests {
         assert_eq!(entries[0].key, RawKey::from("B"));
         assert_eq!(entries[0].slot, 2);
         assert_eq!(
-            local_category_count(source.description(), &cats, CategoryRows::All)?,
-            2
+            first_seen_raw_keys(source.description(), &cats, CategoryRows::All)?,
+            [RawKey::from("B"), RawKey::from("A")]
         );
         Ok(())
     }

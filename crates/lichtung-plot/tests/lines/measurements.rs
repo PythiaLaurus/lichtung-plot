@@ -150,3 +150,37 @@ fn a_recipe_preserves_the_pressure_reference_of_the_authored_window() -> Result<
     assert!((low - 20. * 20_f64.log10()).abs() < 1e-13);
     Ok(())
 }
+
+#[test]
+fn opening_and_closing_ticks_report_their_own_converted_price() -> Result<()> {
+    use lichtung_plot::{
+        elements::ElementRole,
+        plots::{MarkWidth, OhlcStyle},
+    };
+
+    let frame = Plot::ohlc(
+        NumericValues::new("time", [1.]),
+        NumericValues::new("open", [12.]).unit("m")?,
+        NumericValues::new("high", [18.]).unit("m")?,
+        NumericValues::new("low", [11.]).unit("m")?,
+        NumericValues::new("close", [1400.]).unit("cm")?,
+    )
+    .style(OhlcStyle::Ticks)
+    .bar_width(MarkWidth::px(32.)?)
+    .y_target_unit("cm")?
+    .render_for_picking()?;
+    for (role, price) in [
+        (ElementRole::OpenTick, 1200.),
+        (ElementRole::CloseTick, 1400.),
+    ] {
+        let position = frame
+            .elements()
+            .iter()
+            .find(|item| item.role() == role)
+            .and_then(|item| item.data_position())
+            .expect("tick with a price");
+        assert_eq!(position.as_numeric(), Some([1., price]));
+        assert_eq!(position.get_y().get_unit(), Some(&Unit::parse("cm")?));
+    }
+    Ok(())
+}

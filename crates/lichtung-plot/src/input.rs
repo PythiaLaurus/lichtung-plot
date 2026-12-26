@@ -1,12 +1,17 @@
 //! Closed semantic inputs for supported plot families.
 
+pub(crate) mod calendar;
 pub(crate) mod dotplot;
 pub(crate) mod events;
+pub(crate) mod indicator;
+pub(crate) mod ohlc;
 pub(crate) mod paired;
 mod position;
 pub(crate) mod samples;
 pub(crate) mod series;
+pub(crate) mod stage_funnel;
 pub(crate) mod timeline;
+pub(crate) mod waffle;
 pub(crate) use position::PositionLookup;
 pub(crate) use position::Positions;
 
@@ -288,7 +293,7 @@ pub(crate) fn bar_matrix_inputs(
 }
 
 /// Native values accepted by continuous, categorical or temporal plot axes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AxisValues {
     /// Continuous numeric axis values.
@@ -558,6 +563,14 @@ pub(crate) struct LineFunctionInput {
     pub(crate) sampling: crate::stats::CurveSampling,
 }
 
+/// Owned declaration for a normal-direction error band on [`crate::kind::LinePath`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NormalBandInput {
+    pub(crate) error: NumericValues,
+    pub(crate) metric: crate::plots::NormalMetric,
+    pub(crate) normals: Option<crate::data::NdArray<f64, 2>>,
+}
+
 /// Owned declaration for a 2D parametric curve (`PlotKind::LinePath`).
 #[derive(Debug, Clone)]
 pub(crate) struct LinePathFunctionInput {
@@ -620,6 +633,7 @@ pub(crate) enum PlotInput {
         values: NumericValues,
         indexed: bool,
     },
+    PartialDependence(Box<crate::plots::DependenceInput>),
     SummaryLine {
         x: AxisValues,
         value: NumericValues,
@@ -632,6 +646,10 @@ pub(crate) enum PlotInput {
         group: CategoryValues,
     },
     Stackplot(Box<crate::plots::stackplot::StackInput>),
+    Horizon {
+        x: AxisValues,
+        value: NumericValues,
+    },
     Area {
         x: AxisValues,
         value: NumericValues,
@@ -680,6 +698,24 @@ pub(crate) enum PlotInput {
         lane_extent: Option<timeline::TimelineLaneExtent>,
         overlap: crate::plots::TimelineOverlap,
     },
+    Euler {
+        membership: crate::data::SetMembership,
+        weights: Option<NumericValues>,
+        spec: crate::plots::euler::EulerSpec,
+    },
+    Upset {
+        membership: crate::data::SetMembership,
+        weights: Option<NumericValues>,
+        spec: crate::plots::upset::UpsetSpec,
+    },
+    Ohlc {
+        time: AxisValues,
+        open: NumericValues,
+        high: NumericValues,
+        low: NumericValues,
+        close: NumericValues,
+        style: crate::plots::OhlcStyle,
+    },
     Interaction {
         condition: CategoryValues,
         estimate: NumericValues,
@@ -703,9 +739,14 @@ pub(crate) enum PlotInput {
         endpoints: DumbbellEndpoints,
     },
     Heatmap {
+        confusion: Option<std::sync::Arc<crate::ConfusionInput>>,
         x: CategoryValues,
         y: CategoryValues,
         fill: NumericValues,
+    },
+    CalendarHeatmap {
+        dates: AxisValues,
+        values: NumericValues,
     },
     Bar {
         category: Positions,
@@ -766,6 +807,18 @@ pub(crate) enum PlotInput {
     Raincloud {
         input: RaincloudInput,
     },
+    EllipseSamples {
+        x: NumericValues,
+        y: NumericValues,
+        weights: Option<NumericValues>,
+        mode: crate::plots::ellipse::EllipseMode,
+    },
+    SuppliedEllipse {
+        center: [f64; 2],
+        covariance: [[f64; 2]; 2],
+        n_std: f64,
+        weights: Option<NumericValues>,
+    },
     Regression {
         x: NumericValues,
         y: NumericValues,
@@ -782,9 +835,16 @@ pub(crate) enum PlotInput {
         category: Positions,
         color: Option<ColorSource>,
     },
+    Waffle(crate::input::waffle::WaffleInput),
     Waterfall {
         input: WaterfallInput,
     },
+    StageFunnel {
+        stage: CategoryValues,
+        value: NumericValues,
+        series: Option<CategoryValues>,
+    },
+    Indicator(indicator::IndicatorInput),
     Drawing,
     Table(crate::plots::table::TableData),
 }
@@ -903,9 +963,9 @@ impl PlotInput {
             return None;
         }
         match self {
-            Self::Regression { x, y } | Self::Marginal { x, y } => {
-                Some(if logical == 0 { x } else { y })
-            }
+            Self::EllipseSamples { x, y, .. }
+            | Self::Regression { x, y }
+            | Self::Marginal { x, y } => Some(if logical == 0 { x } else { y }),
             Self::Dotplot(dotplot::DotplotInput::Samples { values, .. })
             | Self::Density { values, .. }
             | Self::Ecdf { values, .. }
@@ -931,7 +991,8 @@ impl PlotInput {
                     BarSource::Estimates { .. }
                     | BarSource::Intervals { .. }
                     | BarSource::Heights { .. }
-                    | BarSource::Spans { .. } => None,
+                    | BarSource::Spans { .. }
+                    | BarSource::Counts { .. } => None,
                 }
             }
             _ => None,
@@ -940,8 +1001,10 @@ impl PlotInput {
 
     pub(crate) fn len(&self) -> usize {
         match self {
+            Self::PartialDependence(input) => input.grid.len(),
             Self::Stackplot(input) => input.x.len(),
-            Self::Regression { x, .. }
+            Self::EllipseSamples { x, .. }
+            | Self::Regression { x, .. }
             | Self::Marginal { x, .. }
             | Self::DensityCurve { x, .. } => x.len(),
             Self::Histogram { input } => input.samples_input().map_or(0, NumericValues::len),
@@ -954,6 +1017,7 @@ impl PlotInput {
             | Self::Forest { estimate, .. } => estimate.len(),
             Self::Coefficient { input, .. } => input.values().len(),
             Self::Scatter { x, .. }
+            | Self::Horizon { x, .. }
             | Self::Area { x, .. }
             | Self::Ribbon { x, .. }
             | Self::FillBetween { x, .. }
@@ -969,8 +1033,14 @@ impl PlotInput {
             Self::Eventplot { times, .. } => times.len(),
             Self::Dotplot(input) => input.row_len(),
             Self::Timeline { start, .. } => start.len(),
+            Self::Euler { membership, .. } | Self::Upset { membership, .. } => membership
+                .observation_count()
+                .or_else(|| membership.entry_count())
+                .unwrap_or(0),
+            Self::Ohlc { time, .. } => time.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
+            Self::CalendarHeatmap { dates, .. } => dates.len(),
             Self::Bar { category: x, .. }
             | Self::HorizontalBar { category: x, .. }
             | Self::StackedBar { category: x, .. }
@@ -986,13 +1056,19 @@ impl PlotInput {
             Self::Matrix { variables } => variables
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
+            Self::Waffle(input) => input.len(),
             Self::Waterfall { input } => input.category().len(),
+            Self::StageFunnel { stage, .. } => stage.len(),
+            Self::Indicator(input) => input.row_len(),
             Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
                 profiles.groups().len()
             }
             Self::BoxplotSummary { summary, .. } => summary.groups().len(),
             Self::BoxenplotSummary { summary, .. } => summary.get_centers().len(),
-            Self::Drawing | Self::LineFunction(_) | Self::LinePathFunction(_) => 0,
+            Self::SuppliedEllipse { .. }
+            | Self::Drawing
+            | Self::LineFunction(_)
+            | Self::LinePathFunction(_) => 0,
             Self::Table(table) => table.shape.0,
         }
     }
@@ -1010,8 +1086,10 @@ impl PlotInput {
     )]
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
+            Self::PartialDependence(input) => Some(input.grid.raw_name()),
             Self::Stackplot(input) => Some(input.x.raw_name()),
-            Self::Regression { x, .. }
+            Self::EllipseSamples { x, .. }
+            | Self::Regression { x, .. }
             | Self::Marginal { x, .. }
             | Self::DensityCurve { x, .. } => Some(x.raw_name()),
             Self::Histogram { input } => input.samples_input().map(NumericValues::raw_name),
@@ -1023,6 +1101,7 @@ impl PlotInput {
             }
             Self::Coefficient { input, .. } => Some(input.values().raw_name()),
             Self::Scatter { x, .. }
+            | Self::Horizon { x, .. }
             | Self::Area { x, .. }
             | Self::Ribbon { x, .. }
             | Self::FillBetween { x, .. }
@@ -1036,6 +1115,7 @@ impl PlotInput {
             Self::Interaction { condition, .. } | Self::Heatmap { x: condition, .. } => {
                 Some(condition.name())
             }
+            Self::CalendarHeatmap { dates, .. } => Some(dates.raw_name()),
             Self::Waterfall { input } => Some(input.category().name()),
             Self::Stem {
                 position,
@@ -1057,6 +1137,7 @@ impl PlotInput {
             Self::Eventplot { .. } => self.event_axis_name(0),
             Self::Dotplot(input) => Some(input.measurement().raw_name()),
             Self::Timeline { .. } => self.timeline_axis_name(0),
+            Self::Ohlc { time, .. } => Some(time.raw_name()),
             Self::Dumbbell {
                 category: condition,
                 ..
@@ -1112,14 +1193,23 @@ impl PlotInput {
             Self::Raincloud { input } => input
                 .samples_input()
                 .map(|(category, _)| category.values().raw_name()),
-            Self::Beeswarm { value, .. } => Some(value.raw_name()),
+            Self::StageFunnel { value, .. } | Self::Beeswarm { value, .. } => {
+                Some(value.raw_name())
+            }
             Self::LineFunction(input) => input
                 .domain
                 .get_nodes()
                 .map(NumericValues::raw_name)
                 .or(Some("x")),
             Self::LinePathFunction(_) => Some("x"),
-            Self::Matrix { .. } | Self::Drawing | Self::Table(_) => None,
+            Self::SuppliedEllipse { .. }
+            | Self::Matrix { .. }
+            | Self::Euler { .. }
+            | Self::Upset { .. }
+            | Self::Indicator(_)
+            | Self::Waffle(_)
+            | Self::Drawing
+            | Self::Table(_) => None,
         }
     }
 
@@ -1130,13 +1220,15 @@ impl PlotInput {
             | Self::Line { y, .. }
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),
+            Self::PartialDependence(input) => Some(input.response().raw_name()),
             Self::Stackplot(input) => Some(input.value.raw_name()),
-            Self::Area { value, .. } => Some(value.raw_name()),
+            Self::Horizon { value, .. } | Self::Area { value, .. } => Some(value.raw_name()),
             Self::Ribbon { upper, .. } => Some(upper.raw_name()),
             Self::FillBetween { first, .. } => Some(first.raw_name()),
-            Self::Step { y, .. } | Self::Regression { y, .. } | Self::Marginal { y, .. } => {
-                Some(y.raw_name())
-            }
+            Self::Step { y, .. }
+            | Self::EllipseSamples { y, .. }
+            | Self::Regression { y, .. }
+            | Self::Marginal { y, .. } => Some(y.raw_name()),
             Self::Stem {
                 position,
                 value,
@@ -1156,8 +1248,11 @@ impl PlotInput {
             }),
             Self::Eventplot { .. } => self.event_axis_name(1),
             Self::Timeline { .. } => self.timeline_axis_name(1),
+            Self::Ohlc { close, .. } => Some(close.raw_name()),
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
-            Self::Stairs { values, .. } => Some(values.raw_name()),
+            Self::Stairs { values, .. } | Self::CalendarHeatmap { values, .. } => {
+                Some(values.raw_name())
+            }
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {
                 Some(category.values().raw_name())
             }
@@ -1188,6 +1283,7 @@ impl PlotInput {
                 value: estimate, ..
             } => Some(estimate.raw_name()),
             Self::Waterfall { input } => Some(input.numeric().raw_name()),
+            Self::StageFunnel { stage, .. } => Some(stage.name()),
             Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
                 Some(profiles.coordinate().raw_name())
             }
@@ -1205,7 +1301,12 @@ impl PlotInput {
             | Self::Ecdf { .. }
             | Self::Qq { .. }
             | Self::Matrix { .. }
+            | Self::Euler { .. }
+            | Self::Upset { .. }
+            | Self::Indicator(_)
             | Self::Drawing
+            | Self::Waffle(_)
+            | Self::SuppliedEllipse { .. }
             | Self::Table(_) => None,
         }
     }
@@ -1225,6 +1326,7 @@ impl PlotInput {
             Self::StackedBar { series, .. } | Self::StackedHorizontalBar { series, .. } => {
                 Some(series)
             }
+            Self::StageFunnel { series, .. } => series.as_ref(),
             _ => None,
         }
     }
@@ -1232,6 +1334,7 @@ impl PlotInput {
     pub(crate) const fn continuous_color(&self) -> Option<&NumericValues> {
         match self {
             Self::Heatmap { fill, .. } => Some(fill),
+            Self::CalendarHeatmap { values, .. } => Some(values),
             Self::Beeswarm {
                 color: Some(ColorSource::Numeric(color)),
                 ..

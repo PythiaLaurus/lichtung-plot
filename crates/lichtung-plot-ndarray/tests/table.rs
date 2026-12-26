@@ -129,8 +129,8 @@ fn table_recipe_bridge_keeps_direct_vector_dtype_and_masks() -> Result<(), Adapt
 
     let recipe = Plot::table_columns([TableColumn::new("rate", [1_u64])?])?.get_recipe()?;
     let binding = recipe.bindings()[0].name().to_owned();
-    let values = array![9_007_199_254_740_993_u64, 7, 9_007_199_254_740_992];
-    let present = array![true, false, true];
+    let values = array![9_007_199_254_740_993_u64, 9_007_199_254_740_992, 7];
+    let present = array![true, true, false];
     let RecipeFigure::Table(table) = recipe.build_with([(
         binding.as_str(),
         (values.slice(s![..;-1]), present.slice(s![..;-1])),
@@ -138,11 +138,11 @@ fn table_recipe_bridge_keeps_direct_vector_dtype_and_masks() -> Result<(), Adapt
     else {
         panic!("table")
     };
+    assert!(matches!(table.cell(0, 0)?.value(), CellValue::Missing));
     assert_eq!(
-        table.cell(0, 0)?.value(),
+        table.cell(1, 0)?.value(),
         &CellValue::Integer(9_007_199_254_740_992_u64.into())
     );
-    assert!(matches!(table.cell(1, 0)?.value(), CellValue::Missing));
     assert_eq!(
         table.cell(2, 0)?.value(),
         &CellValue::Integer(9_007_199_254_740_993_u64.into())

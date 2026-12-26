@@ -854,13 +854,6 @@ mod tests {
         use crate::{
             elements::BarPointLayer, plots::BarInput, CategoryValues, Color, NumericValues, Plot,
         };
-        let guide = GuideSpec::horizontal(1.);
-        assert!(
-            guide.get_color().is_none()
-                && guide.get_width().is_none()
-                && guide.get_pattern().is_none()
-        );
-        assert!(guide.width(f32::INFINITY).is_err());
         let layer = BarPointLayer::new(
             CategoryValues::new("category", ["A"]).unwrap(),
             NumericValues::new("value", [1.5]),
@@ -878,8 +871,17 @@ mod tests {
             CategoryValues::new("category", ["A", "A"]).unwrap(),
             BarInput::estimates(NumericValues::new("value", [1., 2.])),
         )
-        .series(CategoryValues::new("series", ["S1", "S2"]).unwrap())
-        .point_layer(layer.series(CategoryValues::new("series", ["S1", "S2"]).unwrap()));
-        assert!(matches!(plot.preflight(), Err(Error::Data(_))));
+        .series(CategoryValues::new("series", ["S1", "S2"]).unwrap());
+        plot.clone()
+            .point_layer(
+                layer
+                    .clone()
+                    .series(CategoryValues::new("series", ["S1"]).unwrap()),
+            )
+            .preflight()
+            .unwrap();
+        let invalid =
+            plot.point_layer(layer.series(CategoryValues::new("series", ["S1", "S2"]).unwrap()));
+        assert!(matches!(invalid.preflight(), Err(Error::Data(_))));
     }
 }

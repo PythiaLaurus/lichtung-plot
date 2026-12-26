@@ -156,10 +156,15 @@ fn svg_image_sampling_includes_each_cell_transform_and_placement_once() -> Resul
     let pdf = placed.encode(Format::pdf().raster_dpi(192.))?;
     let text = String::from_utf8_lossy(&pdf);
     assert_eq!(text.matches("/PatternType 1").count(), 2);
-    assert!(
-        text.contains("/Width 16") && text.contains("/Height 18"),
-        "{text}"
-    );
+    // Check both the colour image and its soft mask, without prefix matches.
+    let mut images = text.split("/Subtype /Image").skip(1);
+    for _ in 0..2 {
+        let dict = images.next().unwrap().split_once(">>").unwrap().0;
+        let fields: Vec<_> = dict.split_whitespace().collect();
+        assert!(fields.windows(2).any(|pair| pair == ["/Width", "16"]));
+        assert!(fields.windows(2).any(|pair| pair == ["/Height", "18"]));
+    }
+    assert!(images.next().is_none());
     Ok(())
 }
 
@@ -284,18 +289,20 @@ fn tile_opacity_composites_overlapping_paint_once() -> Result<()> {
     let pdf = out.encode(strict())?;
     let text = String::from_utf8_lossy(&pdf);
     assert!(text.matches("/Subtype /Form").count() >= 2 && !text.contains("/Subtype /Image"));
+    assert!(text.lines().any(|line| line.trim() == "/ca 0.5"));
+    assert_eq!(text.lines().filter(|line| line.ends_with(" gs")).count(), 2);
     let svg = out.encode(Format::svg())?;
     let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
     let pattern = xml
         .descendants()
         .find(|n| n.has_tag_name("pattern"))
         .unwrap();
-    assert_eq!(
-        pattern
-            .descendants()
-            .filter(|n| n.attribute("opacity") == Some("0.5"))
-            .count(),
-        2
-    );
+    let mut groups = pattern
+        .descendants()
+        .filter(|n| n.attribute("opacity") == Some("0.5"));
+    let outer = groups.next().unwrap();
+    let inner = groups.next().unwrap();
+    assert!(inner.ancestors().any(|node| node == outer));
+    assert!(groups.next().is_none());
     Ok(())
 }

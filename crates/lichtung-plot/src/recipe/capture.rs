@@ -161,6 +161,85 @@ impl Snapshot {
             .get_unit()
     }
 
+    fn category_agrees_with(
+        cat: &CategoryValues,
+        cat_snap: &Self,
+        other_val: &SnapshotValues,
+        other_snap: &Self,
+    ) -> Result<Option<bool>> {
+        match other_val {
+            SnapshotValues::Numeric(num) => {
+                Self::category_agrees_numeric(cat, cat_snap, num, other_snap)
+            }
+            SnapshotValues::TextValues(_) => Ok(Some(false)),
+            SnapshotValues::Category(_)
+            | SnapshotValues::Boolean(_)
+            | SnapshotValues::Integer(_)
+            | SnapshotValues::Rows(_)
+            | SnapshotValues::Raw(_) => {
+                for row in 0..cat_snap.len {
+                    crate::operation::check()?;
+                    let c = cat.key_at(cat_snap.start + row * cat_snap.stride);
+                    let idx = other_snap.start + row * other_snap.stride;
+                    let o = match other_val {
+                        SnapshotValues::Category(v) => v.key_at(idx),
+                        SnapshotValues::Boolean(v) => {
+                            v.get(idx).flatten().map(crate::data::RawKey::Boolean)
+                        }
+                        SnapshotValues::Integer(v) => v
+                            .get(idx)
+                            .flatten()
+                            .cloned()
+                            .map(crate::data::RawKey::Integer),
+                        SnapshotValues::Rows(v) => {
+                            v.get(idx).map(|id| crate::data::RawKey::Integer(id.into()))
+                        }
+                        SnapshotValues::Raw(v) => v.get(idx).flatten().cloned(),
+                        _ => unreachable!(),
+                    };
+                    if c != o {
+                        return Ok(Some(false));
+                    }
+                }
+                Ok(Some(true))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn category_agrees_numeric(
+        cat: &CategoryValues,
+        cat_snap: &Self,
+        num: &NumericValues,
+        num_snap: &Self,
+    ) -> Result<Option<bool>> {
+        if Self::column_unit(num, num_snap.start).is_some() {
+            return Ok(Some(false));
+        }
+        let crate::data::KeyValues::Raw(_) = cat.key_values() else {
+            return Ok(None);
+        };
+        for row in 0..cat_snap.len {
+            crate::operation::check()?;
+            let c = cat.key_at(cat_snap.start + row * cat_snap.stride);
+            let n = num.get(num_snap.start + row * num_snap.stride).flatten();
+            let same = match (c, n) {
+                (None, None) => true,
+                (Some(crate::data::RawKey::Float(k)), Some(f)) => k.to_bits() == f.to_bits(),
+                (Some(crate::data::RawKey::Integer(k)), Some(f)) => {
+                    crate::numeric::binary::signed_ratio(k.to_bigint(), 1_u8.into())
+                        .ok()
+                        .is_some_and(|v| v.to_bits() == f.to_bits())
+                }
+                _ => false,
+            };
+            if !same {
+                return Ok(Some(false));
+            }
+        }
+        Ok(Some(true))
+    }
+
     fn agrees(&self, other: &Self) -> Result<Option<bool>> {
         if self.len != other.len {
             return Ok(Some(false));
@@ -186,8 +265,11 @@ impl Snapshot {
                     .flatten()
                     .map(f64::to_bits))
             }
-            (SnapshotValues::Category(a), SnapshotValues::Category(b)) => {
-                compare!(|row| a.key_at(row), |row| b.key_at(row))
+            (SnapshotValues::Category(cat), other_val) => {
+                Self::category_agrees_with(cat, self, other_val, other)
+            }
+            (other_val, SnapshotValues::Category(cat)) => {
+                Self::category_agrees_with(cat, other, other_val, self)
             }
             (SnapshotValues::TextValues(a), SnapshotValues::TextValues(b)) => {
                 compare!(|row| a.get(row), |row| b.get(row))
@@ -722,6 +804,20 @@ impl Capture {
             values.raw_name() != values.name(),
         )?;
         observed_values(value, values)
+    }
+
+    pub(crate) fn integer_matrix_2d(
+        &mut self,
+        array: &crate::data::NdArray<crate::data::ExactInteger, 2>,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        let columns = crate::data::source::collect_source(
+            super::bindings::integer_matrix_columns(array)?
+                .into_iter()
+                .map(|column| Ok(Snapshot::whole(SnapshotValues::Integer(column)))),
+        )?;
+        self.reference(array.get_source(), columns, role, role, field, false)
     }
 
     /// Capture an independent two-dimensional `[rows, cols]` numeric matrix

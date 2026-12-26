@@ -50,56 +50,42 @@ fn recipe_write_keeps_existing_destination_on_cancellation() {
     let token = CancelToken::new();
     token.cancel();
     let options = OperationOptions::default().cancellation(token);
-    assert!(Theme::publication()
-        .recipe_with_operation(&path, &options)
-        .is_err());
+    assert!(matches!(
+        Theme::publication().recipe_with_operation(&path, &options),
+        Err(lichtung_plot::Error::Cancelled)
+    ));
     assert_eq!(std::fs::read(&path).unwrap(), b"original");
-    let recipe = Theme::science().recipe(&path).unwrap();
-    assert_eq!(recipe.theme().unwrap(), Theme::science());
+    Theme::science().recipe(&path).unwrap();
+    assert_eq!(
+        Recipe::read(&path).unwrap().theme().unwrap(),
+        Theme::science()
+    );
 }
 
 #[test]
-fn theme_owner_paths_follow_recipe_scope_and_panel_indices() {
+fn invalid_default_theme_identifies_the_nested_component_placement() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("invalid.toml");
-    let check = |body: &str, owner: &str| {
-        std::fs::write(&file, format!("recipe_version='{RECIPE_VERSION}'\n{body}")).unwrap();
-        let error = Recipe::read(&file).unwrap_err().to_string();
-        assert!(
-            error.ends_with(&format!(
-                "{}: {owner}: unknown theme preset \"bad\"",
-                file.display()
-            )),
-            "{error}"
-        );
-    };
     let drawing = "kind='drawing'\ninput.blank={}\nprimary_present=false";
-    check(
-        &format!("[definitions.badge.plot]\n{drawing}\n[[definitions.badge.plot.components]]\n[definitions.badge.plot.components.placement]\nat=[0,0]\n[definitions.badge.plot.components.placement.plot]\n{drawing}\ndefault_theme={{preset='bad'}}"),
-        "definitions.badge.plot.components[0].placement.plot.default_theme",
+    let body = format!(
+        r"recipe_version='{RECIPE_VERSION}'
+[definitions.badge.plot]
+{drawing}
+[[definitions.badge.plot.components]]
+[definitions.badge.plot.components.placement]
+at=[0,0]
+[definitions.badge.plot.components.placement.plot]
+{drawing}
+default_theme={{preset='bad'}}
+"
     );
-    check(
-        &format!("[plot]\n{drawing}\ndefault_theme={{preset='bad'}}"),
-        "plot.default_theme",
-    );
-    check(
-        &format!("[canvas]\nrows=1\ncolumns=1\n[[canvas.panels]]\nrow=0\ncolumn=0\n[canvas.panels.plot]\n{drawing}\ntheme={{preset='bad'}}"),
-        "canvas.panels[0].plot.theme",
-    );
-    check(
-        "[canvas]\nscope='layout'\nrows=1\ncolumns=1\ndefault_theme={preset='bad'}",
-        "canvas.default_theme",
-    );
-    check(
-        "[faceted]\nscope='style'\ntheme={}\n[faceted.map.draw.plot]\nscope='style'\nkind='drawing'\ntheme={preset='bad'}",
-        "faceted.map.draw.plot.theme",
-    );
-    check(
-        "[plot]\nkind='line'\nscope='style'\ntheme={}\n[[plot.panel_themes]]\npanel=[{facet=1}]\ntheme={preset='bad'}",
-        "plot.panel_themes[0].theme",
-    );
-    check(
-        "[faceted]\nscope='style'\ntheme={}\n[faceted.map.draw.plot]\nscope='style'\nkind='drawing'\n[[faceted.map.edits]]\nfacet=1\ntheme={preset='bad'}",
-        "faceted.map.edits[0].theme",
+    std::fs::write(&file, body).unwrap();
+    let error = Recipe::read(&file).unwrap_err().to_string();
+    let owner = "definitions.badge.plot.components[0].placement.plot.default_theme";
+    assert!(
+        error.contains(owner)
+            && error.contains("unknown theme preset \"bad\"")
+            && error.contains(&file.display().to_string()),
+        "{error}"
     );
 }

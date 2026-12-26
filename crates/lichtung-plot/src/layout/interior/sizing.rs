@@ -67,7 +67,7 @@ pub(crate) fn guided_preference(
     plot: &PlotDescription,
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
 ) -> Result<Option<GuidedPreference>, Error> {
-    let native = matches!(plot.kind(), PlotKind::Heatmap | PlotKind::Beeswarm);
+    let native = plot.kind().has_colorbar_track();
     let position = if native {
         crate::guides::LegendPosition::OutsideRight
     } else {
@@ -135,9 +135,7 @@ pub(crate) fn guided_body_height(
             + gap);
     }
     let available = width - hard.0 - gap;
-    if available <= 0.0
-        || (available < natural.0 && !matches!(plot.kind(), PlotKind::Heatmap | PlotKind::Beeswarm))
-    {
+    if available <= 0.0 || (available < natural.0 && !plot.kind().has_colorbar_track()) {
         // This proposal does not select an Auto edge. The existing containing
         // frame trials report the selected width-dependent content height.
         return Ok(plot
@@ -209,6 +207,9 @@ pub(crate) fn body_preference(
 ) -> Result<(f64, f64), Error> {
     use super::{InteriorRoute, SpecializedGrid};
     let preference = match InteriorRoute::classify(plot.kind()) {
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Waffle) => {
+            Ok((hard.0.max(300.), hard.1.max(300.)))
+        }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Table) => {
             return Err(Error::Data("Table owns its grid preferences".into()))
         }
@@ -244,11 +245,24 @@ pub(crate) fn body_preference(
         InteriorRoute::SpecializedGrid(SpecializedGrid::Matrix) => {
             crate::plots::matrix::natural_body_preference(plot, registered, operation, theme)
         }
-        InteriorRoute::SpecializedGrid(SpecializedGrid::Heatmap) => {
+        InteriorRoute::SpecializedGrid(
+            SpecializedGrid::Heatmap | SpecializedGrid::ConfusionMatrix,
+        ) => {
             crate::plots::heatmap::natural_body_preference(registered, intrinsic, operation, theme)
         }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::CalendarHeatmap) => {
+            Ok((hard.0.max(620.0), hard.1.max(150.0)))
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Indicator) => {
+            crate::plots::indicator::natural_body_preference(registered, theme, hard)
+        }
         InteriorRoute::SpecializedGrid(
-            SpecializedGrid::Beeswarm | SpecializedGrid::Waterfall | SpecializedGrid::Drawing,
+            SpecializedGrid::Beeswarm
+            | SpecializedGrid::Waterfall
+            | SpecializedGrid::Euler
+            | SpecializedGrid::Upset
+            | SpecializedGrid::StageFunnel
+            | SpecializedGrid::Drawing,
         ) => {
             let ch = theme
                 .measure_text(
@@ -1077,7 +1091,8 @@ impl PlotDescription {
     ) -> Result<f64, Error> {
         let hard = self.intrinsic_body_minimum(registered, intrinsic, operation, theme, ranges)?;
         let height = match self.kind() {
-            PlotKind::Heatmap => {
+            PlotKind::Horizon => Ok(preference.max(hard.1)),
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
                 crate::plots::heatmap::natural_body_height(self, registered, theme, width)
             }
             PlotKind::Beeswarm => crate::plots::beeswarm::natural_body_height(
@@ -1089,7 +1104,20 @@ impl PlotDescription {
                 width,
                 ranges.map(|ranges| ranges[0]),
             ),
+            PlotKind::Waffle => {
+                let Some(crate::orchestrator::registration::PreparedFamily::Waffle(m)) =
+                    registered.map(|r| &r.family)
+                else {
+                    return Err(Error::Render("waffle grid missing".into()));
+                };
+                #[allow(clippy::cast_precision_loss)]
+                let h = width * m.rows as f64 / m.columns as f64;
+                Ok(h.min(width * 2.).max(hard.1))
+            }
             PlotKind::Waterfall => crate::plots::waterfall::natural_body_height(
+                self, registered, intrinsic, operation, theme, width, ranges,
+            ),
+            PlotKind::StageFunnel => crate::plots::stage_funnel::natural_body_height(
                 self, registered, intrinsic, operation, theme, width, ranges,
             ),
             PlotKind::Matrix => {
@@ -1098,6 +1126,7 @@ impl PlotDescription {
             PlotKind::Marginal => crate::plots::marginal::natural_body_height(
                 self, registered, intrinsic, operation, theme, width,
             ),
+            PlotKind::Indicator => Ok(hard.1.max(preference)),
             _ => {
                 let density = match super::InteriorRoute::classify(self.kind()) {
                     super::InteriorRoute::StandardCoordinate(_) => {

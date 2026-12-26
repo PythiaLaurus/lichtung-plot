@@ -88,10 +88,10 @@ const SCATTER_XY: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
     custom("x_type", false, |_| {
-        grammar::choices(&["numeric", "date", "instant", "duration"])
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
     }),
     custom("y_type", false, |_| {
-        grammar::choices(&["numeric", "date", "instant", "duration"])
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
     }),
     optional::<crate::data::CfTimeReference>("x_cf_time"),
     custom("x_duration_unit", false, |_| {
@@ -100,6 +100,81 @@ const SCATTER_XY: &[Field] = &[
     optional::<crate::data::CfTimeReference>("y_cf_time"),
     custom("y_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
+    }),
+];
+const DEP_INDIVIDUAL: &[Field] = &[
+    collection("individual"),
+    category("individual_ids", true),
+    numeric("weights", false),
+    numeric("average", false),
+    custom(
+        "grid",
+        true,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::IndependentColumn(
+        "strictly increasing feature grid",
+    )),
+    custom("grid_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("grid_cf_time"),
+    custom("grid_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("rug_values_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("rug_values_cf_time"),
+    custom("rug_values_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("individual_ids_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration", "category"])
+    }),
+    optional::<crate::data::CfTimeReference>("individual_ids_cf_time"),
+    custom("individual_ids_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("rug_values", false),
+    optional::<Vec<f64>>("rug_quantiles"),
+    optional::<crate::plots::DependenceDisplay>("display_mode"),
+    optional::<bool>("average_from_individual"),
+    optional::<bool>("centered"),
+    optional::<usize>("reference"),
+    optional::<String>("average_name"),
+    optional::<String>("individual_name"),
+    custom("missing", false, |_| {
+        grammar::choices(&["error", "omit_null"])
+    }),
+];
+const DEP_AVERAGE: &[Field] = &[
+    numeric("grid", true),
+    numeric("average", true),
+    custom("grid_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("grid_cf_time"),
+    custom("grid_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("rug_values_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("rug_values_cf_time"),
+    custom("rug_values_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("rug_values", false),
+    optional::<Vec<f64>>("rug_quantiles"),
+    optional::<crate::plots::DependenceDisplay>("display_mode"),
+    optional::<bool>("average_from_individual"),
+    optional::<bool>("centered"),
+    optional::<usize>("reference"),
+    optional::<String>("average_name"),
+    optional::<String>("individual_name"),
+    custom("missing", false, |_| {
+        grammar::choices(&["error", "omit_null"])
     }),
 ];
 const STEM_RECORDS: &[Field] = &[
@@ -159,6 +234,82 @@ const EVENTPLOT_EVENTS: &[Field] = &[
     custom("line_lengths_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+];
+const UPSET_COUNT_ENTRY: &[Field] = &[
+    custom("keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    }),
+    grammar::mandatory::<crate::data::ExactInteger>("count"),
+];
+const UPSET_MASS_ENTRY: &[Field] = &[
+    custom("keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    }),
+    grammar::mandatory::<f64>("mass"),
+];
+const UPSET_NULL_FLAG: &[Field] = &[custom("null", true, |_| serde_json::json!({"const": true}))];
+// As with weights, each Euler indicator may use the group's default
+// table binding or a fully qualified column reference.
+const EULER_INDICATORS: &[Field] = &[
+    custom("sets", true, |ctx| {
+        grammar::array(crate::recipe::resolve::DataReference::vector_schema(ctx))
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    numeric("weights", false),
+];
+const UPSET_INDICATORS: &[Field] = &[
+    custom("sets", true, |ctx| {
+        let column = crate::recipe::resolve::DataReference::vector_schema(ctx);
+        grammar::with(grammar::array(column), json!({"minItems": 1}))
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    numeric("weights", false),
+];
+const UPSET_INDICATOR_MATRIX: &[Field] = &[
+    custom("set_keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    custom("flags", true, |ctx| {
+        let cell = grammar::any_of([
+            grammar::primitive("boolean"),
+            grammar::record(ctx, UPSET_NULL_FLAG),
+        ]);
+        grammar::array(grammar::array(cell))
+    })
+    .example(Example::Literal(
+        "[[true, false], [false, true], [true, true]]",
+    )),
+    numeric("weights", false),
+];
+const UPSET_COUNTS: &[Field] = &[
+    custom("set_keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    custom("count_mode", false, |_| {
+        grammar::choices(&["exclusive", "inclusive"])
+    })
+    .example(Example::Literal("\"exclusive\"")),
+    custom("intersections", true, |ctx| {
+        grammar::array(grammar::record(ctx, UPSET_COUNT_ENTRY))
+    })
+    .example(Example::Literal("[{ keys = [\"A\"], count = 3 }, { keys = [\"B\"], count = 4 }, { keys = [\"A\", \"B\"], count = 2 }]")),
+];
+const UPSET_MASS: &[Field] = &[
+    custom("set_keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    custom("count_mode", false, |_| {
+        grammar::choices(&["exclusive", "inclusive"])
+    })
+    .example(Example::Literal("\"exclusive\"")),
+    optional::<String>("unit").example(Example::Literal("\"mg\"")),
+    custom("intersections", true, |ctx| {
+        grammar::array(grammar::record(ctx, UPSET_MASS_ENTRY))
+    })
+    .example(Example::Literal("[{ keys = [\"A\"], mass = 3.0 }, { keys = [\"B\"], mass = 4.0 }, { keys = [\"A\", \"B\"], mass = 2.0 }]")),
 ];
 const TIMELINE_ENDPOINTS: &[Field] = &[
     scoped_role("start", true).example(Example::Column("interval start coordinate")),
@@ -226,6 +377,28 @@ const TIMELINE_DURATIONS: &[Field] = &[
     custom("lane_height_duration_unit", false, |_| {
         grammar::choices(DURATION_UNITS)
     }),
+];
+const OHLC_RECORDS: &[Field] = &[
+    scoped_role("time", true).example(Example::Column("observation time coordinate")),
+    custom("time_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("time_cf_time"),
+    custom("time_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("open", true),
+    numeric("high", true),
+    numeric("low", true),
+    numeric("close", true),
+];
+const CALENDAR_OBSERVATIONS: &[Field] = &[
+    scoped_role("dates", true).example(Example::Column("civil date or instant observation column")),
+    custom("dates_type", false, |_| {
+        grammar::choices(&["date", "instant"])
+    }),
+    optional::<crate::data::CfTimeReference>("dates_cf_time"),
+    numeric("values", true),
 ];
 pub(super) const EVENTPLOT_LANE: &[Field] = &[
     SET_KEY,
@@ -377,7 +550,9 @@ const TRAJECTORY: &[Field] = &[
 ];
 const STACK_LONG: &[Field] = &[
     SCATTER_XY[0],
-    SCATTER_XY[2],
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
     SCATTER_XY[4],
     SCATTER_XY[5],
     numeric("value", true),
@@ -422,6 +597,23 @@ const STAIRS_EDGES: &[Field] = &[
     }),
 ];
 const STAIRS_INDEXED: &[Field] = &[numeric("values", true)];
+const HORIZON_OBSERVATIONS: &[Field] = &[
+    scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
+    numeric("value", true),
+    custom(
+        "group",
+        false,
+        crate::recipe::collection::CategoryRequest::schema,
+    )
+    .example(Example::Column("original strip group")),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 const AREA_RECORDS: &[Field] = &[
     scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
     numeric("value", true),
@@ -566,6 +758,13 @@ const SUMMARY_LINE: &[Field] = &[
     .example(Example::Literal(r#""case""#)),
     category("sampling_units", false),
 ];
+const BAR_COUNTS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("weights", false),
+];
 const BAR_SAMPLES: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
@@ -694,6 +893,16 @@ const BEESWARM: &[Field] = &[
     numeric("color", false),
     optional::<Option<Color>>("fixed_color").example(Example::Literal(r##""#426B9E""##)),
 ];
+const WAFFLE_COUNTS: &[Field] = &[
+    category("category", true),
+    custom(
+        "count",
+        true,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::Column("exact nonnegative counts")),
+];
+const WAFFLE_MASS: &[Field] = &[category("category", true), numeric("mass", true)];
 const WATERFALL: &[Field] = &[
     category("labels", true),
     numeric("deltas", true),
@@ -1069,6 +1278,51 @@ pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
 
 pub(super) const DENSITY_CURVE: &[Field] = &[numeric("x", true), numeric("density", true)];
 
+pub(super) const STAGE_FUNNEL_STAGES: &[Field] = &[
+    category("stage", true),
+    numeric("value", true),
+    category("series", false),
+];
+const INDICATOR_VALUE: &[Field] = &[
+    mandatory::<crate::plots::IndicatorScalar>("value").example(Example::Literal("120.0")),
+    optional::<crate::plots::IndicatorScalar>("reference").example(Example::Literal("100.0")),
+    optional::<crate::plots::Delta>("delta").example(Example::Literal("\"relative\"")),
+];
+
+const INDICATOR_RECORDS: &[Field] = &[
+    numeric("value", true),
+    custom("value_type", false, |_| {
+        grammar::choices(&["numeric", "integer"])
+    }),
+    mandatory::<crate::plots::IndicatorReduction>("reduction")
+        .example(Example::Literal("\"last_valid\"")),
+    numeric("reference", false),
+    custom("reference_type", false, |_| {
+        grammar::choices(&["numeric", "integer"])
+    }),
+    optional::<crate::plots::IndicatorReduction>("reference_reduction")
+        .example(Example::Literal("\"mean\"")),
+    optional::<crate::plots::IndicatorScalar>("reference_scalar")
+        .example(Example::Literal("100.0")),
+    optional::<crate::plots::Delta>("delta").example(Example::Literal("\"relative\"")),
+];
+
+const INDICATOR_REFERENCE_RECORDS: &[Field] = &[
+    mandatory::<crate::plots::IndicatorScalar>("value").example(Example::Literal("120.0")),
+    numeric("reference", true),
+    custom("reference_type", false, |_| {
+        grammar::choices(&["numeric", "integer"])
+    }),
+    mandatory::<crate::plots::IndicatorReduction>("reference_reduction")
+        .example(Example::Literal("\"mean\"")),
+    mandatory::<crate::plots::Delta>("delta").example(Example::Literal("\"relative\"")),
+];
+
+const INDICATOR_DELTA: &[Field] = &[
+    mandatory::<crate::plots::IndicatorScalar>("delta_value").example(Example::Literal("-3.0")),
+    mandatory::<crate::plots::Delta>("delta_kind").example(Example::Literal("\"absolute\"")),
+];
+
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive PlotKind recipe input mode table"
@@ -1081,6 +1335,19 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("cells", SCATTER_CELLS),
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
+        ],
+        K::DataEllipse => vec![
+            group("t", ELLIPSE_T),
+            group("norm", ELLIPSE_NORM),
+            group("euclid", ELLIPSE_EUCLID),
+        ],
+        K::CovarianceEllipse => vec![
+            group("samples", ELLIPSE_SAMPLES),
+            Mode {
+                name: "supplied",
+                fields: ELLIPSE_SUPPLIED,
+                grouped: false,
+            },
         ],
         K::Regression | K::Marginal => vec![group("xy", XY)],
         K::Density => vec![group("samples", DENSITY), group("curve", DENSITY_CURVE)],
@@ -1136,6 +1403,12 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
                 grouped: false,
             },
         ],
+        K::ConfusionMatrix => vec![
+            group("predictions", PREDICTIONS),
+            group("counts", COUNTS),
+            group("mass", MASS),
+            group("proportions", PROPORTIONS),
+        ],
         K::Heatmap => vec![group("cells", CELLS), group("grid", GRID)],
         K::StackedBar | K::StackedHorizontalBar => vec![group("estimates", STACKED)],
         K::Line => vec![
@@ -1150,6 +1423,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("edges", STAIRS_EDGES),
             group("indexed", STAIRS_INDEXED),
         ],
+        K::PartialDependence => vec![
+            group("individual", DEP_INDIVIDUAL),
+            group("average", DEP_AVERAGE),
+        ],
         K::SummaryLine => vec![group("samples", SUMMARY_LINE)],
         K::Trajectory => vec![group("xy", TRAJECTORY)],
         K::Stackplot => vec![
@@ -1157,6 +1434,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("series", STACK_SERIES),
             group("matrix", STACK_MATRIX),
         ],
+        K::Horizon => vec![group("observations", HORIZON_OBSERVATIONS)],
         K::Area => vec![group("records", AREA_RECORDS)],
         K::Ribbon => vec![group("records", RIBBON_RECORDS)],
         K::FillBetween => vec![group("records", FILL_BETWEEN_RECORDS)],
@@ -1183,6 +1461,33 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("endpoints", TIMELINE_ENDPOINTS),
             group("durations", TIMELINE_DURATIONS),
         ],
+        K::Euler | K::Upset => vec![
+            group(
+                "indicators",
+                if kind == K::Euler {
+                    EULER_INDICATORS
+                } else {
+                    UPSET_INDICATORS
+                },
+            ),
+            Mode {
+                name: "indicator_matrix",
+                fields: UPSET_INDICATOR_MATRIX,
+                grouped: false,
+            },
+            Mode {
+                name: "counts",
+                fields: UPSET_COUNTS,
+                grouped: false,
+            },
+            Mode {
+                name: "mass",
+                fields: UPSET_MASS,
+                grouped: false,
+            },
+        ],
+        K::Ohlc => vec![group("records", OHLC_RECORDS)],
+        K::CalendarHeatmap => vec![group("observations", CALENDAR_OBSERVATIONS)],
         K::Strip => vec![group("records", STRIP_RECORDS)],
         K::PointInterval => vec![
             group("intervals", POINT_INTERVAL),
@@ -1196,6 +1501,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Interaction => vec![group("intervals", INTERACTION)],
         K::Dumbbell => vec![group("endpoints", DUMBBELL)],
         K::Bar | K::HorizontalBar => vec![
+            group("counts", BAR_COUNTS),
             group("samples", BAR_SAMPLES),
             group("estimates", BAR_ESTIMATES),
             group("estimates_with_intervals", BAR_INTERVALS),
@@ -1212,9 +1518,25 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         ],
         K::Matrix => vec![group("columns", MATRIX), group("pairs", MATRIX_PAIRS)],
         K::Beeswarm => vec![group("samples", BEESWARM)],
+        K::Waffle => vec![group("counts", WAFFLE_COUNTS), group("mass", WAFFLE_MASS)],
         K::Waterfall => vec![
             group("deltas", WATERFALL),
             group("stages", WATERFALL_STAGES),
+        ],
+        K::StageFunnel => vec![group("stages", STAGE_FUNNEL_STAGES)],
+        K::Indicator => vec![
+            Mode {
+                name: "value",
+                fields: INDICATOR_VALUE,
+                grouped: false,
+            },
+            group("records", INDICATOR_RECORDS),
+            group("reference_records", INDICATOR_REFERENCE_RECORDS),
+            Mode {
+                name: "delta",
+                fields: INDICATOR_DELTA,
+                grouped: false,
+            },
         ],
         K::Drawing => vec![empty("blank")],
         K::Table => vec![group("columns", &[]), group("rows", &[]), empty("empty")],
@@ -1237,6 +1559,15 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         } else {
             grammar::record(ctx,mode.fields)
         };
+        if kind==PlotKind::DataEllipse{
+            shape=grammar::with(shape,json!({"properties":{"level":{"exclusiveMinimum":0,"exclusiveMaximum":1},"nu":{"exclusiveMinimum":0},"tolerance":{"exclusiveMinimum":0},"max_iterations":{"minimum":1},"radius":{"exclusiveMinimum":0},"center":{"minItems":2,"maxItems":2}}}));
+        }
+        if kind==PlotKind::CovarianceEllipse {
+            shape=grammar::with(shape,json!({"properties":{"n_std":{"exclusiveMinimum":0}}}));
+            if mode.name=="supplied"{
+                shape=grammar::with(shape,json!({"properties":{"center":{"minItems":2,"maxItems":2},"covariance":{"minItems":2,"maxItems":2,"items":{"minItems":2,"maxItems":2}}}}));
+            }
+        }
         if mode.name == "function" {
             shape = super::function::domain_schema(shape, kind);
         }
@@ -1269,3 +1600,80 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         grammar::object([(mode.name,shape)],&[mode.name])
     }))
 }
+
+const ELLIPSE_SAMPLES: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    numeric("weights", false),
+    mandatory::<f64>("n_std").example(Example::Literal("2.0")),
+];
+const ELLIPSE_SUPPLIED: &[Field] = &[
+    mandatory::<Vec<f64>>("center").example(Example::Literal("[0.0,0.0]")),
+    mandatory::<Vec<Vec<f64>>>("covariance").example(Example::Literal("[[4.0,0.0],[0.0,1.0]]")),
+    mandatory::<f64>("n_std").example(Example::Literal("2.0")),
+];
+const ELLIPSE_T: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    numeric("weights", false),
+    mandatory::<f64>("level").example(Example::Literal("0.95")),
+    optional::<f64>("nu"),
+    optional::<f64>("tolerance"),
+    optional::<usize>("max_iterations"),
+];
+const ELLIPSE_NORM: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    numeric("weights", false),
+    mandatory::<f64>("level").example(Example::Literal("0.95")),
+];
+const ELLIPSE_EUCLID: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    numeric("weights", false),
+    mandatory::<f64>("radius").example(Example::Literal("1.0")),
+    optional::<String>("radius_unit"),
+    optional::<Vec<f64>>("center"),
+];
+const NORMALIZE: Field = custom("normalize", false, |_| {
+    grammar::choices(&["true", "pred", "all", "none"])
+})
+.example(Example::Literal(r#""true""#));
+const ANNOTATION: Field =
+    optional::<crate::ConfusionAnnotation>("annotation").example(Example::Literal(r#""none""#));
+const DIAGONAL: Field = optional::<bool>("highlight_diagonal").example(Example::Literal("true"));
+const PREDICTIONS: &[Field] = &[
+    category("true_labels", true),
+    category("predicted_labels", true),
+    numeric("weights", false),
+    category("labels", false),
+    NORMALIZE,
+    ANNOTATION,
+    DIAGONAL,
+];
+const COUNTS: &[Field] = &[
+    category("labels", true),
+    collection("counts"),
+    NORMALIZE,
+    ANNOTATION,
+    DIAGONAL,
+];
+const MASS: &[Field] = &[
+    category("labels", true),
+    collection("mass"),
+    custom("mass_unit", false, crate::recipe::units::unit_schema)
+        .example(Example::Literal(r#""kg""#)),
+    NORMALIZE,
+    ANNOTATION,
+    DIAGONAL,
+];
+const PROPORTIONS: &[Field] = &[
+    category("labels", true),
+    collection("proportions"),
+    custom("normalized_by", true, |_| {
+        grammar::choices(&["true", "pred", "all"])
+    })
+    .example(Example::Literal(r#""true""#)),
+    ANNOTATION,
+    DIAGONAL,
+];

@@ -1200,7 +1200,7 @@ pub(crate) fn capture_key(value: &Bound<'_, PyAny>) -> PyResult<RawKey> {
     unavailable("external key has no portable native value")
 }
 
-pub(super) fn enum_value(value: &Bound<'_, PyAny>, module: &str, name: &str) -> PyResult<String> {
+pub(crate) fn enum_value(value: &Bound<'_, PyAny>, module: &str, name: &str) -> PyResult<String> {
     let class = PyModule::import(value.py(), module)?.getattr(name)?;
     if !value.is_instance(&class)? {
         return Err(PyTypeError::new_err(format!("expected {name}")));

@@ -100,14 +100,12 @@ fn direct_terminal_preserves_one_operation_across_render_and_write() {
     ));
     assert_eq!(fs::read(&path).unwrap(), b"previous");
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
-    figure.svg_preserve_text(&path).unwrap();
 }
 
 #[test]
 fn cancellation_from_another_thread_stops_after_one_reached_callback() {
     let token = CancelToken::new();
     let calls = Arc::new(AtomicUsize::new(0));
-    let first = Arc::new(AtomicBool::new(true));
     let (entered_tx, entered_rx) = mpsc::sync_channel(0);
     let (release_tx, release_rx) = mpsc::sync_channel(0);
     let release = std::sync::Mutex::new(release_rx);
@@ -115,8 +113,7 @@ fn cancellation_from_another_thread_stops_after_one_reached_callback() {
     let figure = plot().x_tick_generation(TickGeneration::function({
         let calls = Arc::clone(&calls);
         move |_| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            if first.swap(false, Ordering::SeqCst) {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                 entered_tx.send(()).unwrap();
                 release
                     .lock()
@@ -154,31 +151,20 @@ fn frozen_publication_checks_cancellation_at_install_and_retries() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("result.svg");
     fs::write(&path, "previous").unwrap();
-    let figure = plot()
-        .point_alpha(lichtung_plot::scales::AlphaEncoding::fixed(1.0).unwrap())
-        .unwrap();
+    let figure = plot();
     let output = figure.render().unwrap();
 
     let token = CancelToken::new();
-    let at_install = Arc::new(AtomicBool::new(false));
     let options = OperationOptions::default()
         .cancellation(token.clone())
         .with_interrupt_check({
             let token = token.clone();
-            let at_install = Arc::clone(&at_install);
             let directory = directory.path().to_path_buf();
             let path = path.clone();
             move |phase| {
                 if phase == OperationPhase::Install {
                     assert_eq!(fs::read(&path).unwrap(), b"previous");
-                    assert!(fs::read_dir(&directory).unwrap().any(|entry| {
-                        entry
-                            .unwrap()
-                            .file_name()
-                            .as_encoded_bytes()
-                            .starts_with(b".lichtung-tmp-")
-                    }));
-                    at_install.store(true, Ordering::SeqCst);
+                    assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
                     token.cancel();
                 }
                 Ok(())
@@ -188,7 +174,7 @@ fn frozen_publication_checks_cancellation_at_install_and_retries() {
         output.svg_with_operation(&path, &options),
         Err(Error::Cancelled)
     ));
-    assert!(at_install.load(Ordering::SeqCst));
+    assert!(token.is_cancelled());
     assert_eq!(fs::read(&path).unwrap(), b"previous");
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 

@@ -25,7 +25,7 @@ fn numeric_snapshot_retains_rounding_null_and_nonfinite_identity() {
     let values = snapshot::values(floating.view(), None, NumericElement::to_f64, "test").unwrap();
     assert_eq!(values[0].unwrap().to_bits(), (-0.0_f64).to_bits());
     assert!(values[1].unwrap().is_nan());
-    assert!(values[2].unwrap().is_infinite());
+    assert_eq!(values[2], Some(f64::INFINITY));
     assert!(values[3].is_none());
     let extreme = array![i128::MIN, i128::MAX];
     let values = snapshot::values(extreme.view(), None, NumericElement::to_f64, "test").unwrap();

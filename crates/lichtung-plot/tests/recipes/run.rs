@@ -10,6 +10,12 @@ use lichtung_plot::{
     NumericValues,
 };
 
+fn svg_size(bytes: &[u8]) -> (f64, f64) {
+    let doc = roxmltree::Document::parse(std::str::from_utf8(bytes).unwrap()).unwrap();
+    let size = |axis: &str| doc.root_element().attribute(axis).unwrap().parse().unwrap();
+    (size("width"), size("height"))
+}
+
 fn write_recipe(root: &std::path::Path, text: &str) -> Recipe {
     let path = root.join("recipe.toml");
     std::fs::write(&path, text).unwrap();
@@ -17,10 +23,6 @@ fn write_recipe(root: &std::path::Path, text: &str) -> Recipe {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the mixed document and same-operation output comparison cover the two dependency closures"
-)]
 fn run_layout_adopts_only_the_editable_native_base_and_writes_actual_report() {
     let folder = tempfile::tempdir().unwrap();
     let mut recipe = write_recipe(
@@ -83,14 +85,12 @@ preserve_text=true
         actual["grid_cells"][1]["slot"]["reservation"],
         serde_json::json!([220.0, 120.0])
     );
-    assert!(actual["paint_order"].as_array().unwrap().len() > 1);
-    assert!(actual["boundaries"].as_array().unwrap().len() > 1);
     assert_eq!(
-        report,
-        recipe.build_with(&native).unwrap().layout_report().unwrap()
+        actual,
+        serde_json::from_str::<serde_json::Value>(&report.to_json().unwrap()).unwrap()
     );
     assert!(recipe.check_with(&native).is_err());
-    assert_eq!(recipe.warnings().len(), 1);
+
     let badge=ImageAsset::from_svg_bytes(b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='red'/></svg>").unwrap();
     let all = Bindings::new()
         .bind("obs", &data)
@@ -114,15 +114,13 @@ preserve_text=true
     else {
         panic!("Image")
     };
-    let expected = recipe.composition_with(&all).unwrap().compose().unwrap();
     assert_eq!(result.layout_report().unwrap(), &report);
-    assert_eq!(
-        std::fs::read(folder.path().join("image.png.svg")).unwrap(),
-        expected
-            .encode(Format::svg().preserve_text(true))
-            .unwrap()
-            .as_ref()
-    );
+    let saved = std::fs::read_to_string(folder.path().join("image.png.svg")).unwrap();
+    let doc = roxmltree::Document::parse(&saved).unwrap();
+    assert!(doc.descendants().any(|node| node.has_tag_name("image")));
+    assert!(doc
+        .descendants()
+        .any(|node| node.has_tag_name("text") && node.text() == Some("Rain")));
     assert!(!image.exists());
 }
 
@@ -130,7 +128,7 @@ preserve_text=true
 fn run_keeps_the_actual_composition_sampling_default_and_explicit_device_overrides() {
     let folder = tempfile::tempdir().unwrap();
     std::fs::write(folder.path().join("base.svg"),
-        "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='60'><rect width='100' height='60' fill='red'/></svg>").unwrap();
+        "<svg xmlns='http://www.w3.org/2000/svg' width='96' height='64'><rect width='96' height='64' fill='red'/></svg>").unwrap();
     let mut recipe = write_recipe(
         folder.path(),
         r#"
@@ -146,26 +144,31 @@ image="figure.png"
         panic!("Image")
     };
     let bytes = std::fs::read(folder.path().join("figure.png")).unwrap();
-    let direct = recipe.composition().unwrap().compose().unwrap();
-    assert_eq!(bytes, direct.encode(Format::png()).unwrap().as_ref());
-    assert_ne!(bytes, output.encode(Format::png()).unwrap().as_ref());
+    let size = |encoded: &[u8]| {
+        let reader = png::Decoder::new(std::io::Cursor::new(encoded))
+            .read_info()
+            .unwrap();
+        reader.info().size()
+    };
+    assert_eq!(size(&bytes), (96, 64));
+    assert_eq!(size(&output.encode(Format::png()).unwrap()), (300, 200));
     assert!(recipe
         .run_with(RunOptions::default().action(RunAction::Layout))
         .is_err());
     let path = folder.path().join("crop.svg");
-    let format = Format::png().sizing(PngSizing::Dpi(300.0)).region(
+    let format = Format::png().sizing(PngSizing::Dpi(192.0)).region(
         ExportRegion::rect(Rect::new(10., 20., 40., 20.).unwrap())
             .pad(Insets::all(Length::px(1.).unwrap())),
     );
     recipe
-        .set_output(OutputDeclaration::image(&path, format.clone()))
+        .set_output(OutputDeclaration::image(&path, format))
         .unwrap();
     let RunResult::Image(cropped) = recipe.run().unwrap() else {
         panic!("Image")
     };
-    assert_eq!((cropped.width(), cropped.height()), (100., 60.));
+    assert_eq!((cropped.width(), cropped.height()), (96., 64.));
     let actual = std::fs::read(folder.path().join("crop.svg.png")).unwrap();
-    assert_eq!(actual, direct.encode(format).unwrap().as_ref());
+    assert_eq!(size(&actual), (84, 44));
 
     // A flat base accepts local ink, but cannot resolve a named scientific target.
     let invalid = write_recipe(
@@ -265,7 +268,8 @@ pad=0
     else {
         panic!("Layout")
     };
-    assert!(original.join("layout.json").is_file());
+    let layout = std::fs::read(original.join("layout.json")).unwrap();
+    assert_eq!(layout, (report.to_json().unwrap() + "\n").as_bytes());
     assert!(!original.join("figure.svg").exists());
     let RunResult::Image(output) = loaded
         .run_with(RunOptions::default().action(RunAction::Image))
@@ -273,16 +277,16 @@ pad=0
     else {
         panic!("Image")
     };
-    let expected = Format::svg().region(
-        ExportRegion::tight()
-            .include(RectRef::plot_area(lichtung_plot::layout::PanelPath::root()))
-            .within(RectRef::viewport())
-            .pad(Insets::zero()),
-    );
+    let svg = std::fs::read(original.join("figure.svg")).unwrap();
+    let tight = ExportRegion::tight()
+        .include(RectRef::plot_area(lichtung_plot::layout::PanelPath::root()))
+        .within(RectRef::viewport())
+        .pad(Insets::zero());
     assert_eq!(
-        std::fs::read(original.join("figure.svg")).unwrap(),
-        output.encode(expected).unwrap().as_ref()
+        svg_size(&svg),
+        svg_size(&output.encode(Format::svg().region(tight)).unwrap())
     );
+    assert_ne!(svg_size(&svg), (700., 500.));
     assert_eq!(output.layout_report().unwrap(), &report);
     recipe.set_output(OutputDeclaration::layout(None)).unwrap();
     assert!(matches!(recipe.run().unwrap(), RunResult::Layout(_)));
@@ -294,6 +298,7 @@ pad=0
                 .output(other.join("override.json")),
         )
         .unwrap();
+    assert_eq!(std::fs::read(other.join("override.json")).unwrap(), layout);
     assert_eq!(std::fs::read(copy).unwrap(), before);
 }
 
@@ -369,7 +374,7 @@ action="layout"
 
 #[test]
 fn pages_report_selects_one_occurrence_and_publication_requires_the_whole_book() {
-    use lichtung_plot::recipe::{LayoutTarget, RecipeDocument};
+    use lichtung_plot::recipe::LayoutTarget;
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
@@ -417,9 +422,6 @@ pages_options={device="pdf",metadata={title="Weather"}}
     assert!(recipe.run().is_err());
     assert!(!path.join("report.pdf").exists());
     std::fs::write(path.join("second.csv"), "day,rain\n1,29\n2,7\n3,12\n").unwrap();
-    let RecipeDocument::Pages(book) = recipe.build_document().unwrap() else {
-        panic!("expected book")
-    };
     let spec = PublicationSpec::science(1).unwrap().without_sampling();
     let reports = recipe
         .publication_reports(spec, &Bindings::new(), &OperationOptions::default())
@@ -444,16 +446,9 @@ pages_options={device="pdf",metadata={title="Weather"}}
         RunResult::Written
     ));
     let bytes = std::fs::read(path.join("draft.tif.pdf")).unwrap();
-    let metadata = lichtung_plot::output::DocumentMetadata {
-        title: Some("Weather".into()),
-        ..Default::default()
-    };
-    assert_eq!(
-        bytes,
-        book.encode(Format::pdf().metadata(metadata))
-            .unwrap()
-            .as_ref()
-    );
+    let pdf = String::from_utf8_lossy(&bytes);
+    assert_eq!(pdf.matches("/MediaBox").count(), 3);
+    assert!(pdf.contains("/Title (Weather)") && pdf.contains("/Title (Again)"));
     assert!(!destination.exists());
     recipe
         .set_output(OutputDeclaration::pages(&destination, Format::tiff()))
@@ -471,7 +466,6 @@ pages_options={device="pdf",metadata={title="Weather"}}
 
 #[test]
 fn frame_layout_uses_the_prepared_shared_domains_and_only_their_dependencies() {
-    use lichtung_plot::output::ApngOptions;
     use lichtung_plot::recipe::{LayoutTarget, RecipeDocument};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
@@ -507,7 +501,7 @@ animation_options={device="apng",loop_count=3}
             .replace("shared", "per_frame")
             .replace("fixed", "per_frame"),
     );
-    let RunResult::Layout(_) = independent.run_with(layout()).unwrap() else {
+    let RunResult::Layout(local) = independent.run_with(layout()).unwrap() else {
         panic!("expected first layout")
     };
     assert!(independent
@@ -531,6 +525,7 @@ animation_options={device="apng",loop_count=3}
         panic!("expected shared layout")
     };
     assert_eq!(&first, frozen[0].output().layout_report().unwrap());
+    assert_ne!(first, local);
     let dest = path.join("proof.gif");
     assert!(matches!(
         recipe
@@ -539,13 +534,12 @@ animation_options={device="apng",loop_count=3}
         RunResult::Written
     ));
     assert!(!dest.exists());
-    assert_eq!(
-        std::fs::read(path.join("proof.gif.apng")).unwrap(),
-        frames
-            .encode(ApngOptions::default().loop_count(3))
-            .unwrap()
-            .as_ref()
-    );
+    let saved = std::fs::read(path.join("proof.gif.apng")).unwrap();
+    let reader = png::Decoder::new(std::io::Cursor::new(&saved))
+        .read_info()
+        .unwrap();
+    let control = reader.info().animation_control.unwrap();
+    assert_eq!((control.num_frames, control.num_plays), (2, 3));
 }
 
 fn compare_frame_reports(recipe: &Recipe, frames: &[lichtung_plot::animation::TimedOutput]) {

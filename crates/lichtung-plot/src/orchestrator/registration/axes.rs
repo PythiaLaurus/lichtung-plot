@@ -125,22 +125,28 @@ impl super::PlotRegistration<'_> {
 
     pub(crate) fn component_axis_declared(&self, side: usize) -> bool {
         use crate::coordinates::AxisRef;
-        self.kind() != crate::plots::PlotKind::Drawing
-            || self
+        match self.kind() {
+            crate::plots::PlotKind::Indicator | crate::plots::PlotKind::Waffle => false,
+            crate::plots::PlotKind::Drawing => self
                 .source
                 .drawing_axes_spec()
-                .contains(&[AxisRef::X, AxisRef::Y][side])
+                .contains(&[AxisRef::X, AxisRef::Y][side]),
+            _ => true,
+        }
     }
 
     /// A Marginal supplies the measurement projection even to an axisless
     /// Drawing. Its other dimension still needs its own scientific domain.
     pub(crate) fn primary_has_domain(&self, side: usize) -> bool {
-        let super::FamilyRef::Drawing(prepared) = self.family.as_ref() else {
-            return true;
-        };
-        self.policy.linked_axes[side].is_some()
-            || [prepared.x_range, prepared.y_range][side].is_some()
-            || self.local_ticks(side).0.window.is_some()
+        match self.family.as_ref() {
+            super::FamilyRef::Indicator(_) | super::FamilyRef::Waffle(_) => false,
+            super::FamilyRef::Drawing(prepared) => {
+                self.policy.linked_axes[side].is_some()
+                    || [prepared.x_range, prepared.y_range][side].is_some()
+                    || self.local_ticks(side).0.window.is_some()
+            }
+            _ => true,
+        }
     }
 
     /// A Drawing's fallback pixel range can place artwork, but cannot
@@ -164,9 +170,12 @@ impl super::PlotRegistration<'_> {
     pub(crate) fn component_axis_visible(&self, side: usize) -> bool {
         !matches!(
             self.kind(),
-            crate::plots::PlotKind::Waterfall
+            crate::plots::PlotKind::Waffle
+                | crate::plots::PlotKind::Waterfall
+                | crate::plots::PlotKind::StageFunnel
                 | crate::plots::PlotKind::Beeswarm
                 | crate::plots::PlotKind::Drawing
+                | crate::plots::PlotKind::Indicator
         ) || (self.component_axis_declared(side) && self.local_ticks(side).1)
     }
 
@@ -489,10 +498,20 @@ impl PreparedAxisSource {
 
 #[derive(Debug)]
 pub(crate) struct PreparedCategorySource {
+    /// A shared axis appends overlay-only keys after the host's own levels.
+    pub(crate) added_levels: usize,
     pub(crate) raw: Vec<String>,
     pub(crate) keys: Vec<crate::data::RawKey>,
     pub(crate) source_displays: Vec<Option<String>>,
     pub(crate) ticks: Vec<AxisTick>,
+}
+
+impl PreparedCategorySource {
+    /// Renderer tokens are local to their source. Never look up an overlay
+    /// token in the host dictionary, even when the spellings coincide.
+    pub(crate) fn primary_levels(&self) -> &[String] {
+        &self.raw[..self.raw.len() - self.added_levels]
+    }
 }
 
 pub(crate) fn prepare_axis_source(

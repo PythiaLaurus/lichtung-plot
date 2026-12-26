@@ -597,6 +597,69 @@ positioning rather than the horizontal time axis. Use `.lane(...)`,
 `.clear_lane_extent()`, `.overlap(...)`, `.get_overlap()`, and
 `.clear_overlap()` on the returned `Timeline` owner.
 
+### UpSet intersection plots (`upset`)
+
+`upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
+constructs an exact set-membership UpSet plot (`PlotKind.UPSET`,
+`DataRole.SET_MEMBERSHIP`, `SetMembership`). Inputs support three distinct
+domains: indicator rows (`data` + `sets=cols[...]` or `set_keys` + `flags`,
+with optional nonnegative `weights` switching counts to physical mass),
+supplied exact integer `intersections` (`SetMembership.counts(...)`, never
+passing through float), and supplied nonnegative `intersection_mass`
+(`SetMembership.mass(..., unit=...)`). Set keys preserve authored order and
+typed key identity (for example `1` vs `"1"`). Inclusive supplied domains
+require every non-empty subset (and optional `()` for total population) and
+invert via exact superset Möbius inversion. Display options
+(`.intersection_mode(...)`, `.sort_by(...)`, `.min_intersection(...)`,
+`.clear_min_intersection()`, `.max_intersections(...)`, `.include_outside(...)`,
+`.include_empty_subsets(...)`, `.missing(...)`) affect display only; marginal
+`set_counts`/`set_mass`, `union_count`/`union_mass`, and
+`population_count`/`population_mass` in `UpsetResult` (`stat_result()` or
+`render_with_results()`) remain exact for the full domain. Use
+`.attribute_panel(draw)` to mount aligned attribute sub-panels via `PanelDraw`
+(indicator mode projects `s.category("intersection")` and attached columns;
+supplied counts/mass reject expansion into synthetic individuals and accept
+independent `Plot`s), addressed by `PanelPath.root().upset_attribute(i)`.
+
+### OHLC candlestick and tick plots (`ohlc`)
+
+`ohlc(data=None, *, time, open, high, low, close, style="candle", bar_width=None)`
+draws financial open-high-low-close candlesticks (`style="candle"`, emitting
+`ElementRole.WICK` and `ElementRole.CANDLE_BODY`) or traditional tick bars
+(`style="ticks"`, emitting `ElementRole.WICK`, `ElementRole.OPEN_TICK`, and
+`ElementRole.CLOSE_TICK`) at observed continuous numeric or exact temporal
+coordinates (`DataRole.TIME`, `DataRole.OPEN`, `DataRole.HIGH`, `DataRole.LOW`,
+`DataRole.CLOSE`, plus `DataRole.BAR_WIDTH` when a per-record width column is
+bound). Price invariants `low <= min(open, close) <= max(open, close) <= high`
+are validated in raw source units prior to display conversion; invalid, null, or
+non-finite rows report their original source row identity. Equal open and close
+values render as a visible horizontal crossbar, and window or axis-break cuts
+never fabricate synthetic end-caps. Use `.style(...)`, `.get_style()`,
+`.clear_style()`, `.bar_width(...)` (accepting `MarkWidth` or one of `px=`,
+`duration=`, or `data=`), `.get_bar_width()`, and `.clear_bar_width()` on the
+returned `Ohlc` owner.
+
+### Calendar heatmaps (`calendar_heatmap`)
+
+`calendar_heatmap(data=None, *, dates, values, week_start="monday", month_borders=True, aggregate=None, timezone=None, locale=None, show_values=False)`
+draws exact proleptic Gregorian year-by-week calendar heatmaps (`PlotKind.CALENDAR_HEATMAP`)
+from civil dates (`DateValues` / `datetime.date`) or instants (`TimeValues` /
+timezone-aware `datetime.datetime`, resolved into local Gregorian civil dates via
+explicit `timezone` or the source's display zone) paired with numeric `values`
+(`DataRole.TIME`, `DataRole.VALUE`). Each spanned Gregorian year occupies its own
+row panel anchored to the nearest `week_start` (`"monday"` or `"sunday"`) on or
+before January 1, separating partial-week inactive padding, unobserved in-year
+days, observed-missing (`None`) days, true zero values, and empty intermediate
+years. Duplicate local dates are rejected by default; pass
+`aggregate="sum" | "mean" | "min" | "max" | "count"` to aggregate daily duplicates
+(`"count"` drops any measurement unit). Cell identity uses `(year, date)` and
+remains invariant under `week_start` changes. Call `render_with_results()` or
+`stat_result()` for a `CalendarResult` carrying `dates`, `year`, `week`, `weekday`,
+`values`, `states`, `years`, `empty_years`, `year_bounds`, `month_borders`, and
+`members(index)`. Use `.week_start(...)`, `.month_borders(...)`, `.aggregate(...)`,
+`.timezone(...)`, `.locale(...)`, `.show_values(...)` (and matching `get_*`/`clear_*`
+methods) on the returned `CalendarHeatmap` owner.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal
@@ -2201,6 +2264,35 @@ from `lichtung_plot.theme`. Uncertainty marks keep their own strokes.
   `DataRole.BASELINE` (never forging `DataRole.DELTA` in staged mode); `stat_result()`
   reports `WaterfallField.CATEGORY`, `SERIES`, `MEASURE`, `VALUE`, `BASELINE`,
   `START`, `END`, and `BALANCE` with exact per-series `SourceMembers`.
+
+#### Stage Funnel (`stage_funnel`)
+
+`stage_funnel(data=None, *, stage, value, series=None, encoding="width", connectors=False, show_values=False, percent_labels=None)`
+builds a standalone ordered stage retention/volume funnel (`plots.StageFunnel`,
+`PlotKind.STAGE_FUNNEL`). It is strictly distinct from effect/standard-error diagnostic
+funnels:
+
+- `stage`, `value`, and optional `series` bind discrete raw keys (`DataRole.STAGE`,
+  `DataRole.SERIES`) and nonnegative additive quantities (`DataRole.VALUE`) without
+  merging distinct raw keys by display text or inventing missing stages. Rebounds and
+  zero stages are preserved; duplicate `(series, stage)` pairs, negative/nonfinite/null
+  values, null keys, empty input, non-additive physical units, and contradictory
+  per-series stage orders under `Observed` order fail explicitly.
+- `encoding`: `StageFunnelEncoding.WIDTH` (`"width"`, default) makes horizontal stage
+  width strictly proportional to quantity; `StageFunnelEncoding.AREA` (`"area"`) solves
+  true 2D frustum trapezoid areas proportional to quantity (including zeros, rebounds,
+  and large-magnitude exact normalization).
+- On-demand display controls: `.connectors(bool)`, `.show_values(bool)`,
+  `.percent_labels(denominators)` with `StageFunnelDenominator`
+  (`"initial"`, `"previous"`, `"total"`, evaluated within each series; `"previous"` is
+  absent at the first stage of a series or after a zero stage), and independent
+  `.value_format(...)` (`"stage_value"`) and `.percent_format(...)` (`"stage_percent"`).
+- Element roles & readback: emits `ElementRole.FUNNEL_STAGE`, `ElementRole.CONNECTOR`,
+  and `ElementRole.DATA_LABEL` addressed by `MemberKey.stage(...)` (and series group
+  when bound); `stat_result()` / `render_with_results()` return `plots.StageFunnelResult`
+  (`encoding`, `stages`, `series`, `values`, `ratio_to_initial`, `ratio_to_previous`,
+  `ratio_to_total`, `top_widths`, `bottom_widths`, `heights`, `area_shares`, `domains`,
+  `members`).
 
 `typography.annotations.panel_tag` is a separate text role from `panel_text`.
 When constructing `AnnotationTextRoles(...)`, omit `panel_tag` or pass `None`

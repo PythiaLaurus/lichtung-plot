@@ -41,9 +41,15 @@ fn direct_guides_preserve_native_geometry_text_and_fit() -> lichtung_plot::Resul
     )?;
     let encoded = fitted.encode(Format::svg().preserve_text(true))?;
     let svg = String::from_utf8_lossy(&encoded);
-    assert!(
-        svg.contains(">Keys</text>") && svg.contains(">alpha</text>") && svg.contains("#0A141E")
-    );
+    for token in [
+        ">Keys</text>",
+        ">alpha</text>",
+        ">beta</text>",
+        "#0A141E",
+        "#28323C",
+    ] {
+        assert_eq!(svg.matches(token).count(), 2, "{token}");
+    }
     Ok(())
 }
 
@@ -106,8 +112,7 @@ fn frozen_output_legend_copy_preserves_edits_without_callbacks() -> lichtung_plo
         )
     };
     let original = svg(&out)?;
-    assert!(original.contains(">Edited A</text>") && original.contains(">Beta</text>"));
-    assert!(original.contains("#142850"));
+    assert!(!original.contains(">A</text>"));
     drop(canvas);
     assert!(
         weak.upgrade().is_none(),
@@ -116,7 +121,10 @@ fn frozen_output_legend_copy_preserves_edits_without_callbacks() -> lichtung_plo
     let composite = out.compose([Placement::at(Legend::from_panel("profile"), (700., 60.))?])?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let copied = svg(composite.output())?;
-    assert_eq!(copied.matches(">Edited A</text>").count(), 2);
+    for part in [">Edited A</text>", ">Beta</text>", "#142850", "#090807"] {
+        assert_eq!(original.matches(part).count(), 1, "{part}");
+        assert_eq!(copied.matches(part).count(), 2, "{part}");
+    }
     assert_eq!(svg(&out)?, original);
     Ok(())
 }
@@ -260,6 +268,8 @@ fn shared_placement_keeps_native_hits_and_text_through_a_stretched_viewport(
         assert!(
             label.left() > area.left()
                 && label.left() + label.width() <= area.left() + area.width()
+                && label.top() >= area.top()
+                && label.top() + label.height() <= area.top() + area.height()
         );
         let outline = out.text_outline_in(&key, target.clone())?.bounds().unwrap();
         assert!((label.left() - outline.0).abs() < 0.01);
@@ -299,7 +309,15 @@ fn projected_legend_placement_moves_only_the_selected_mount() -> lichtung_plot::
         "key",
         Placement::at(Legend::from_panel(&b), pin)?.anchor(Anchor::Center),
     ))?;
-    assert!(moved.clone().remove_free_panels(["b"]).is_err());
+    for (panel, reason) in [
+        ("a", "placement target reference"),
+        ("b", "source reference"),
+    ] {
+        let Err(error) = moved.clone().remove_free_panels([panel]) else {
+            panic!("removed legend dependency {panel}")
+        };
+        assert!(error.to_string().contains(reason));
+    }
     let frame = moved.render_for_picking()?;
     let out = frame.output();
     let report = out.layout_report()?;
@@ -316,6 +334,11 @@ fn projected_legend_placement_moves_only_the_selected_mount() -> lichtung_plot::
     );
     let original = report.rect(&RectRef::plot_area(&a))?.width();
     assert!(report.rect(&RectRef::plot_area(&b))?.width() > original);
+    let retained = out
+        .text_metrics_in(&a, TextTarget::guide_entry(0, 0))?
+        .visible_bounds()
+        .unwrap();
+    assert!(retained.left() > key.left() + key.width());
     let restored = moved.remove_free_panels(["key"])?.render()?;
     let width = restored
         .layout_report()?
@@ -405,6 +428,13 @@ fn floating_self_legend_follows_each_projected_host_and_freezes_once() -> lichtu
             .any(|hit| hit.panel() == owner && hit.guide().is_some()));
     }
     assert!(batches.next().is_none());
+    let original = out.encode(Format::svg().preserve_text(true))?;
+    assert_eq!(
+        String::from_utf8_lossy(&original)
+            .matches(">Signal</text>")
+            .count(),
+        2
+    );
     let copied = out.compose([Placement::at(Legend::from_panel(inset), (5., 5.))?])?;
     let svg = copied.output().encode(Format::svg().preserve_text(true))?;
     assert_eq!(
@@ -471,11 +501,21 @@ fn standalone_component_hits_follow_frozen_ticks_keys_and_glyphs() -> lichtung_p
         .find(|el| el.placement_index() == Some(1))
         .unwrap();
     assert_eq!(note.role(), ElementRole::Text);
-    assert!(note.visible_bounds().unwrap().top() >= 130. && note.source_rows().is_none());
-    assert_eq!(
-        frame.output().encode(Format::svg())?,
-        plan.compose()?.output().encode(Format::svg())?
-    );
+    let ink = note.visible_bounds().unwrap();
+    assert!(ink.top() >= 130. && note.source_rows().is_none());
+    let hits = frame.hit_test_with_radius(
+        (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.),
+        4.,
+    )?;
+    assert!(hits.iter().any(|h| h.placement_index() == Some(1)
+        && h.element().is_some_and(|e| e.role() == ElementRole::Text)));
+    for output in [frame.output(), plan.compose()?.output()] {
+        let bytes = output.encode(Format::svg().preserve_text(true))?;
+        let svg = String::from_utf8_lossy(&bytes);
+        for label in [">key</text>", ">note</text>", ">1</text>"] {
+            assert_eq!(svg.matches(label).count(), 1, "{label}");
+        }
+    }
     Ok(())
 }
 
@@ -513,7 +553,9 @@ fn facet_legend_claims_follow_the_merged_or_cell_owner() -> lichtung_plot::Resul
     let label = |path: &PanelPath| out.text_metrics_in(path, TextTarget::guide_number(0, 0));
     assert_eq!(label(&a)?, label(&PanelPath::from((0, 1)))?);
     assert_eq!(label(&b)?, label(&PanelPath::from((0, 2)))?);
-    assert_ne!(label(&a)?, label(&b)?);
+    assert!(
+        label(&a)?.visible_bounds().unwrap().left() < label(&b)?.visible_bounds().unwrap().left()
+    );
     Ok(())
 }
 
@@ -544,7 +586,10 @@ fn moving_an_inset_legend_leaves_the_merged_parent_guide_in_place() -> lichtung_
         .render()?;
     let key = |path: &PanelPath| out.text_metrics_in(path, TextTarget::guide_entry(0, 0));
     assert_eq!(key(&child)?, key(&PanelPath::from((0, 1)))?);
-    assert_ne!(key(&child)?, key(&parent)?);
+    assert!(
+        key(&parent)?.visible_bounds().unwrap().left()
+            < key(&child)?.visible_bounds().unwrap().left()
+    );
 
     let root = PanelPath::root();
     let inset = root.clone().facet("b").inset(0);
@@ -564,7 +609,10 @@ fn moving_an_inset_legend_leaves_the_merged_parent_guide_in_place() -> lichtung_
     let key = |path: &PanelPath| out.text_metrics_in(path, TextTarget::guide_entry(0, 0));
     assert_eq!(key(&inset)?, key(owner)?);
     assert_eq!(key(&dest)?, key(&root)?);
-    assert_ne!(key(&dest)?, key(&inset)?);
+    assert!(
+        key(&inset)?.visible_bounds().unwrap().left()
+            < key(&dest)?.visible_bounds().unwrap().left()
+    );
     Ok(())
 }
 
@@ -631,7 +679,17 @@ fn floating_facet_legend_claims_one_merged_owner_before_callbacks() -> lichtung_
         );
     }
     // A frozen alias must still resolve the moved merged descriptor.
-    out.compose([Placement::at(Legend::from_panel(b), (10., 10.))?])?;
+    let copied = out.compose([Placement::at(Legend::from_panel(b), (10., 10.))?])?;
+    let svg = copied
+        .output()
+        .encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
+    for label in [">Dry</text>", ">Wet</text>", ">Extra</text>"] {
+        assert_eq!(
+            String::from_utf8_lossy(&svg).matches(label).count(),
+            2,
+            "{label}"
+        );
+    }
     assert_eq!(calls.load(Relaxed), 1);
     Ok(())
 }
@@ -664,9 +722,11 @@ fn native_floating_guides_follow_occupied_facets_per_mount() -> lichtung_plot::R
     let b = root.clone().facet(("b", "y"));
     assert!(heat
         .clone()
-        .component_with(pin(hole)?, a.clone())?
+        .component_with(pin(hole.clone())?, a.clone())?
         .preflight()
-        .is_err());
+        .unwrap_err()
+        .to_string()
+        .contains("no occupied facet"));
     let child = heat.component_with(pin(root)?, ViewTarget::each())?;
     let out = Canvas::grid(1, 2)?
         .panel(0, 0, &child)?
@@ -682,6 +742,9 @@ fn native_floating_guides_follow_occupied_facets_per_mount() -> lichtung_plot::R
         .collect::<lichtung_plot::Result<Vec<_>>>()?;
     for col in 0..2 {
         let base = PanelPath::from((0, col));
+        assert!(out
+            .text_metrics_in(&base.prefixed(&hole), TextTarget::guide_number(0, 0))
+            .is_err());
         for path in [&a, &b] {
             let label =
                 out.text_metrics_in(&base.prefixed(path), TextTarget::guide_number(0, 0))?;

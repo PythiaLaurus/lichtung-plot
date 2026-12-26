@@ -22,7 +22,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn is_single_scientific_area(&self) -> bool {
-        !self.has_facets() && !matches!(self.kind(), PlotKind::Matrix | PlotKind::Marginal)
+        !self.has_facets()
+            && !matches!(
+                self.kind(),
+                PlotKind::Matrix | PlotKind::Marginal | PlotKind::Upset
+            )
     }
 
     pub(crate) fn validate_inset_window_options(
@@ -189,6 +193,19 @@ impl PlotDescription {
                 "y-axis: nonlinear numeric AxisScale cannot be applied to a temporal axis".into(),
             ));
         }
+        if matches!(kind, PlotKind::Scatter | PlotKind::Line) {
+            for (is_x, role, axis) in [
+                (true, "x", self.x_axis_spec()),
+                (false, "y", self.y_axis_spec()),
+            ] {
+                if axis.scale.is_nonlinear()
+                    && (self.automatic_axis_category_values(kind, is_x).is_some()
+                        || self.automatic_axis_raw_keys(is_x).is_some())
+                {
+                    return Err(Error::Data(format!("{role}-axis: nonlinear numeric AxisScale cannot be applied to a categorical axis").into()));
+                }
+            }
+        }
         if kind == PlotKind::Forest
             && !matches!(
                 self.axis_scale_spec(),
@@ -325,7 +342,6 @@ impl PlotDescription {
         if matches!(
             kind,
             PlotKind::Stackplot
-                | PlotKind::Scatter
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory
@@ -342,10 +358,7 @@ impl PlotDescription {
                     .into(),
                 ));
             }
-            if matches!(
-                kind,
-                PlotKind::Stackplot | PlotKind::Scatter | PlotKind::LinePath | PlotKind::Line
-            ) {
+            if matches!(kind, PlotKind::Stackplot | PlotKind::LinePath) {
                 if let Some(crate::data::DataColumn::Category(values)) =
                     self.x_col().and_then(|col| self.data_column(col))
                 {
@@ -449,18 +462,20 @@ impl PlotDescription {
                 kind,
                 PlotKind::PointInterval
                     | PlotKind::Heatmap
+                    | PlotKind::ConfusionMatrix
                     | PlotKind::Bar
                     | PlotKind::HorizontalBar
                     | PlotKind::StackedBar
                     | PlotKind::StackedHorizontalBar
                     | PlotKind::Dumbbell
+                    | PlotKind::StageFunnel
             )
         {
             return Err(Error::Data(
                 format!("{kind:?}: primary category ordering is not supported").into(),
             ));
         }
-        if kind != PlotKind::Heatmap
+        if !kind.uses_heatmap()
             && (!matches!(self.x_category_order_spec(), CategoryOrder::Observed)
                 || !matches!(self.y_category_order_spec(), CategoryOrder::Observed))
         {
@@ -548,7 +563,23 @@ impl PlotDescription {
                     true,
                 )?;
             }
-            PlotKind::Heatmap => {
+            PlotKind::StageFunnel => {
+                let crate::input::PlotInput::StageFunnel { stage, .. } = self.input_ref() else {
+                    return Ok(());
+                };
+                let observed = crate::data::stable_levels(&strict_source_strings(
+                    stage,
+                    configured_source_rows,
+                    "faceted stage_funnel category order",
+                )?);
+                validate_full_explicit_order(
+                    self.category_order_spec(),
+                    &observed,
+                    "stage_funnel category order",
+                    false,
+                )?;
+            }
+            PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
                 self.validate_faceted_heatmap_category_orders(configured_source_rows)?;
             }
             _ => {}
@@ -682,6 +713,28 @@ impl PlotDescription {
                 ));
             }
         }
+        if matches!(self.kind(), PlotKind::Scatter | PlotKind::Line) {
+            for (is_x, role) in [(true, "x"), (false, "y")] {
+                if let Some(keys) = self.automatic_axis_raw_keys(is_x) {
+                    if keys.len() != expected {
+                        return Err(mismatch(
+                            keys.len(),
+                            format!(
+                                "plot value {:?} has length {}, expected {expected}",
+                                keys.name(),
+                                keys.len()
+                            ),
+                            ErrorContext::new()
+                                .with_binding(crate::data::RawKey::from(keys.name())),
+                        ));
+                    }
+                    keys.validate_discrete_keys(role)?;
+                } else if let Some(values) = self.automatic_axis_category_values(self.kind(), is_x)
+                {
+                    values.validate_discrete_keys(role)?;
+                }
+            }
+        }
         if let Some(statuses) = self.estimate_status_values() {
             if statuses.len() != expected {
                 return Err(mismatch(
@@ -747,6 +800,45 @@ impl PlotDescription {
             return Err(Error::Data(
                 format!("{kind:?}: band is supported only by Line").into(),
             ));
+        }
+        if let Some(band) = self.normal_band_spec() {
+            if kind != PlotKind::LinePath {
+                return Err(Error::Data(
+                    format!("{kind:?}: normal_band is supported only by LinePath").into(),
+                ));
+            }
+            if matches!(
+                self.input_ref(),
+                crate::input::PlotInput::LinePathFunction(_)
+            ) {
+                return Err(Error::Data(
+                    "line path: normal_band is supported only for data-backed line_path, not parametric function curves"
+                        .into(),
+                ));
+            }
+            let expected = self.row_count();
+            if band.error.len() != expected {
+                return Err(Error::Data(
+                    format!(
+                        "line path normal_band: normal_error length {} does not match path row count {expected} under metric {}",
+                        band.error.len(),
+                        band.metric
+                    )
+                    .into(),
+                ));
+            }
+            if let Some(normals) = &band.normals {
+                let [rows, cols] = normals.shape();
+                if cols != 2 || rows != expected {
+                    return Err(Error::Data(
+                        format!(
+                            "line path normal_band: normals shape [{rows}, {cols}] does not match expected [{expected}, 2] under metric {}",
+                            band.metric
+                        )
+                        .into(),
+                    ));
+                }
+            }
         }
         if matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar) {
             if self.interval_bound_cols().is_some() {
@@ -1050,11 +1142,16 @@ impl PlotDescription {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::DataEllipse
+                | PlotKind::CovarianceEllipse
+                | PlotKind::Ohlc
                 | PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::PartialDependence
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
@@ -1073,6 +1170,7 @@ impl PlotDescription {
                 | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
+                | PlotKind::StageFunnel
                 | PlotKind::Marginal
                 | PlotKind::Matrix
         );
@@ -1081,14 +1179,19 @@ impl PlotDescription {
                 format!("plot kind {kind:?}: hue column {column:?} is not supported").into(),
             ));
         }
+        if let Some(hue) = &self.payload.hue {
+            hue.validate_discrete_keys("hue")?;
+        }
         let supports_group = matches!(
             kind,
             PlotKind::Scatter
                 | PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::PartialDependence
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
@@ -1104,6 +1207,9 @@ impl PlotDescription {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::DataEllipse
+                | PlotKind::CovarianceEllipse
+                | PlotKind::Ohlc
                 | PlotKind::Marginal
                 | PlotKind::Matrix
                 | PlotKind::Bar
@@ -1116,6 +1222,7 @@ impl PlotDescription {
                 | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
+                | PlotKind::StageFunnel
                 | PlotKind::Dumbbell
         );
         if let Some(column) = self.group_col().filter(|_| !supports_group) {
@@ -1123,6 +1230,9 @@ impl PlotDescription {
                 format!("plot kind {kind:?}: graphical group column {column:?} is not supported")
                     .into(),
             ));
+        }
+        if let Some(group) = self.group_values() {
+            group.validate_discrete_keys("group")?;
         }
         if matches!(
             kind,
@@ -1185,26 +1295,31 @@ impl PlotDescription {
             ).into()));
         }
 
-        let supports_color = matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm);
+        let supports_color = kind.has_colorbar_track();
         if let Some(column) = self.color_col().filter(|_| !supports_color) {
             return Err(Error::Data(
                 format!("plot kind {kind:?}: continuous color column {column:?} is not supported")
                     .into(),
             ));
         }
-        let has_numeric_color = self.color_col().is_some()
-            || matches!(
-                self.point_color_spec(),
-                Some(crate::scales::ColorChannel::Numeric { .. })
-            );
+        if self.payload.path_color.is_some() {
+            self.path_color_indices()?;
+        }
+        if self.payload.markers_at.is_some()
+            && !self.is_function_curve()
+            && kind != PlotKind::SummaryLine
+        {
+            self.marker_plan(None)?;
+        }
+        let has_numeric_color = self.scalar_color().is_some();
         let has_numeric_color_labels = has_numeric_color
             || matches!(
-                self.point_color_spec(),
+                self.primary_color_spec(),
                 Some(crate::scales::ColorChannel::Components { .. })
             );
         let has_color_titles = has_numeric_color_labels
             || matches!(
-                self.point_color_spec(),
+                self.primary_color_spec(),
                 Some(crate::scales::ColorChannel::Categorical(_))
             );
         if (self.color_label_spec().is_provided() && !has_color_titles)
@@ -1217,6 +1332,14 @@ impl PlotDescription {
                 .into(),
             ));
         }
+        if self.point_size_legend_values_spec().is_some() && self.point_size_spec().is_none() {
+            return Err(Error::Data(
+                format!(
+                    "plot kind {kind:?}: point_size_legend values require a mapped point_size scale"
+                )
+                .into(),
+            ));
+        }
         if self.continuous_color_scale_spec().is_some() && !has_numeric_color {
             return Err(Error::Data(
                 format!(
@@ -1225,13 +1348,13 @@ impl PlotDescription {
                 .into(),
             ));
         }
-        if self.highlight_cells_col().is_some() && kind != PlotKind::Heatmap {
+        if self.highlight_cells_col().is_some() && !kind.uses_heatmap() {
             return Err(Error::Data(
                 format!("plot kind {kind:?}: a heatmap highlight column is not supported").into(),
             ));
         }
         if (self.display_mask_col().is_some() || self.annotation_values_spec().is_some())
-            && kind != PlotKind::Heatmap
+            && !kind.uses_heatmap()
         {
             return Err(Error::Data(
                 format!("plot kind {kind:?}: a heatmap display mask or annotation source is not supported")
@@ -1244,6 +1367,22 @@ impl PlotDescription {
             return Err(Error::Data(
                 format!(
                     "plot kind {kind:?}: numeric estimate labels are supported only by Coefficient"
+                )
+                .into(),
+            ));
+        }
+        if (self.bar_labels_spec().is_some() || self.bar_label_format_spec().is_some())
+            && !matches!(
+                kind,
+                PlotKind::Bar
+                    | PlotKind::HorizontalBar
+                    | PlotKind::StackedBar
+                    | PlotKind::StackedHorizontalBar
+            )
+        {
+            return Err(Error::Data(
+                format!(
+                    "plot kind {kind:?}: bar labels are supported only by Bar, HorizontalBar, StackedBar, and StackedHorizontalBar"
                 )
                 .into(),
             ));

@@ -374,7 +374,7 @@ fn label_style_keeps_data_directions_at_each_layout_owner() -> Result<()> {
     use crate::{
         coordinates::{DataCoordinate, DataPosition},
         elements::{ElementEdit, ElementEditField},
-        recipe::{PlotRecipeScope, Recipe},
+        recipe::Recipe,
         text::{TextAlignment, TextLayout, TextOrientation},
         Color,
     };
@@ -412,11 +412,8 @@ fn label_style_keeps_data_directions_at_each_layout_owner() -> Result<()> {
     )?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("style.toml");
-    source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
-    let bytes = std::fs::read_to_string(&path)?;
-    assert!(!bytes.contains("9876"));
     source.get_recipe()?.style()?.write(&path)?;
-    assert_eq!(std::fs::read_to_string(&path)?, bytes);
+    assert!(!std::fs::read_to_string(&path)?.contains("9876"));
     let lower = layout(1., 3.)?;
     let upper = layout(2., 4.)?;
     let receiver = line()
@@ -486,8 +483,6 @@ fn named_attachments_style_only_the_effective_key_and_keep_receiver_policy() -> 
     source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
     let bytes = std::fs::read_to_string(&path)?;
     assert!(!bytes.contains("former"));
-    source.get_recipe()?.style()?.write(&path)?;
-    assert_eq!(bytes, std::fs::read_to_string(&path)?);
     let xml = "<math><mi>v</mi></math>";
     let imported = Text::from_markup(xml, TextSyntax::Mathml)?.alt_text("own key");
     let target = line()

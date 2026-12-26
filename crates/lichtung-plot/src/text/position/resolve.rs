@@ -290,7 +290,7 @@ pub(crate) fn data(
                 projection,
                 side == 1,
             )?
-            .require(cat_index, Some(series_idx))
+            .project(cat_index, series_idx)
         }
     }
 }

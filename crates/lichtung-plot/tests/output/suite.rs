@@ -1,12 +1,9 @@
-use lichtung_plot::{
-    output::{PngCompression, PngOptions, PngSizing},
-    NumericValues, Plot,
-};
+use lichtung_plot::{output::PngSizing, NumericValues, Plot};
 
 #[path = "../support/visual.rs"]
 mod support;
 
-use support::{fixture_values, tempdir};
+use support::fixture_values;
 
 mod accessibility;
 mod cvd;

@@ -468,9 +468,11 @@ impl PlotIntrinsics {
     pub(crate) fn for_kind(kind: crate::plots::PlotKind) -> Self {
         let kind = match kind {
             crate::plots::PlotKind::Matrix => PlotIntrinsicKind::None,
-            crate::plots::PlotKind::Heatmap => PlotIntrinsicKind::Heatmap {
-                value: std::sync::OnceLock::new(),
-            },
+            crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::ConfusionMatrix => {
+                PlotIntrinsicKind::Heatmap {
+                    value: std::sync::OnceLock::new(),
+                }
+            }
             _ => PlotIntrinsicKind::Coordinate {
                 value: std::sync::OnceLock::new(),
             },
@@ -547,7 +549,7 @@ pub(crate) fn prepare_plot_intrinsics(
     let kind = input.registered.source.kind();
     if crate::layout::interior::InteriorRoute::classify(kind).is_coordinate() {
         coordinate_intrinsic(slot, input)?;
-    } else if kind == crate::plots::PlotKind::Heatmap {
+    } else if kind.uses_heatmap() {
         if !matches!(
             input.registered.family,
             crate::orchestrator::registration::PreparedFamily::Heatmap(_)

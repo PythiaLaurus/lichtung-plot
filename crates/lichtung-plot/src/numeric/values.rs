@@ -14,8 +14,11 @@ fn role<'a>(
     theme: &'a crate::text::TextRequestContext<'_, '_>,
 ) -> Result<&'a TextTheme> {
     match plot.kind() {
-        PlotKind::Heatmap => Ok(theme.text_contrast()?.select(Color::TRANSPARENT)),
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::StageFunnel => {
+            Ok(theme.text_contrast()?.select(Color::TRANSPARENT))
+        }
         PlotKind::Waterfall => Ok(&theme.typography.annotations.waterfall_total),
+        PlotKind::Indicator => Ok(&theme.typography.root.subtitle),
         _ => Ok(&theme.typography.annotations.estimate_detail),
     }
 }
@@ -26,7 +29,7 @@ fn sources(
     mut visit: impl FnMut(&Text) -> Result<()>,
 ) -> Result<()> {
     match plot.kind() {
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             if let Some(marks) = family(registered, "Heatmap", |family| match family {
                 PreparedFamily::Heatmap(marks) => Some(marks),
                 _ => None,
@@ -56,6 +59,26 @@ fn sources(
                 }
             }
         }
+        PlotKind::StageFunnel => {
+            if let Some(marks) = family(registered, "StageFunnel", |family| match family {
+                PreparedFamily::StageFunnel(marks) => Some(marks),
+                _ => None,
+            })? {
+                for text in marks.label_explanations() {
+                    visit(text)?;
+                }
+            }
+        }
+        PlotKind::Indicator => {
+            if let Some(marks) = family(registered, "Indicator", |family| match family {
+                PreparedFamily::Indicator(marks) => Some(marks),
+                _ => None,
+            })? {
+                for text in marks.numeric_explanations() {
+                    visit(text)?;
+                }
+            }
+        }
         _ => (),
     }
     Ok(())
@@ -75,7 +98,7 @@ fn family<'a, T>(
 fn source<'a>(context: &PlotMeasureContext<'a, '_>) -> Result<Option<&'a Text>> {
     let plot = context.registered.source;
     match plot.kind() {
-        PlotKind::Heatmap => {
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
             Ok(
                 family(Some(context.registered), "Heatmap", |family| match family {
                     PreparedFamily::Heatmap(marks) => Some(marks),
@@ -115,6 +138,28 @@ fn source<'a>(context: &PlotMeasureContext<'a, '_>) -> Result<Option<&'a Text>> 
                 y,
                 context.assignment.local.body.as_tuple(),
             ))
+        }
+        PlotKind::StageFunnel => {
+            Ok(family(
+                Some(context.registered),
+                "StageFunnel",
+                |family| match family {
+                    PreparedFamily::StageFunnel(marks) => Some(marks),
+                    _ => None,
+                },
+            )?
+            .and_then(|marks| marks.label_explanations().next()))
+        }
+        PlotKind::Indicator => {
+            Ok(family(
+                Some(context.registered),
+                "Indicator",
+                |family| match family {
+                    PreparedFamily::Indicator(marks) => Some(marks),
+                    _ => None,
+                },
+            )?
+            .and_then(crate::plots::indicator::PreparedIndicator::primary_explanation))
         }
         _ => Ok(None),
     }

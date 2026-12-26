@@ -57,7 +57,7 @@ def test_one_ns_window_callback_zero_replay_revocation_and_gc() -> None:
     # Self-referential cycle holding TimeTicks.function must be collected by GC.
     box: list[object] = []
 
-    def cyclic(ctx):
+    def cyclic(ctx, box=box):
         _ = box
         return [ctx.lower]
 
@@ -66,10 +66,10 @@ def test_one_ns_window_callback_zero_replay_revocation_and_gc() -> None:
         cyclic_policy
     )
     box.append(cyclic_plot)
-    ref = weakref.ref(cyclic_policy)
+    plot_ref, callback_ref = weakref.ref(cyclic_plot), weakref.ref(cyclic)
     del cyclic, cyclic_policy, cyclic_plot, box
     gc.collect()
-    assert ref() is None
+    assert plot_ref() is None and callback_ref() is None
 
 
 def test_dst_fallback_spring_forward_and_instant_equality() -> None:

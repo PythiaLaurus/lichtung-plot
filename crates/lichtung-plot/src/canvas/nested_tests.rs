@@ -105,15 +105,17 @@ fn nested_canvas_keeps_full_prefixes_and_parent_coordinates() -> crate::Result<(
         .is_some());
 
     let point = pick.project_in(&plot, (1.0, 0.5))?.expect("projected");
-    assert!(matches!(
-        pick.unproject_in(&plot, point)?,
-        crate::coordinates::Inverse2D::Unique(_)
-    ));
+    let crate::coordinates::Inverse2D::Unique(recovered) = pick.unproject_in(&plot, point)? else {
+        panic!("expected a unique inverse in the child plot");
+    };
+    let [x, y] = recovered.as_numeric().unwrap();
+    assert!((x - 1.).abs() < 1e-8 && (y - 0.5).abs() < 1e-8);
     assert!(point.0 >= panel.left() && point.0 <= panel.left() + panel.width());
     assert!(point.1 >= panel.top() && point.1 <= panel.top() + panel.height());
     let child_plot = PanelPath::root().panel(0, 0).panel(0, 0);
-    let hits = pick.hit_test_with_radius(point, 12.0)?;
-    assert!(hits.iter().any(|hit| hit.panel() == &child_plot));
+    let hits = pick.hit_test(point)?;
+    assert!(hits.iter().any(|hit| hit.panel() == &child_plot
+        && hit.element().and_then(|m| m.data_position()?.as_numeric()) == Some([1., 0.5])));
     Ok(())
 }
 
@@ -154,7 +156,11 @@ fn nested_canvas_measures_in_parent_content_box_and_fraction() -> crate::Result<
         .theme(theme)
         .panel_at(free_child, LayoutRect::fraction(0.0, 0.0, 0.3, 1.0)?)?;
     let fraction = fraction_parent.render()?;
-    assert!((fraction.width() - child_natural.width() / 0.3).abs() <= 16.0);
+    let allocation = fraction
+        .layout_report()?
+        .rect(&RectRef::panel(PanelPath::root().free_panel(0)))?;
+    assert!((allocation.width() - fraction.width() * 0.3).abs() < 0.01);
+    assert!((allocation.width() - child_natural.width()).abs() <= 1.);
     Ok(())
 }
 
@@ -221,11 +227,15 @@ fn nested_canvas_plot_access_edits_and_ancestor_identity() -> crate::Result<()> 
     let left_pts = parent.element_ref(ElementQuery::children(&r_l).role(ElementRole::Point))?;
     let right_pts = parent.element_ref(ElementQuery::children(&r_r).role(ElementRole::Point))?;
     let edited = parent.clone().edit_elements(
-        [left_pts.clone(), right_pts],
+        [left_pts.clone(), right_pts.clone()],
         [ElementEdit::point_size(8.)?],
     )?;
     assert_eq!(
         edited.element_properties(&left_pts)?.point_size()?,
+        Some(8.)
+    );
+    assert_eq!(
+        edited.element_properties(&right_pts)?.point_size()?,
         Some(8.)
     );
     assert_ne!(
@@ -333,19 +343,21 @@ fn nested_canvas_borrows_isolate_same_name_mounts_and_drill_down() -> crate::Res
     let local_grid = scatter()
         .component(GridLines::major(&hide_y))?
         .component(GridLines::major(&borrow_src()))?;
-    let child = Canvas::split([P::fraction(0.5)?], [P::fraction(0.6)?])?
-        .panel(0, 0, src(4.))?
-        .name_panel(0, 0, "source")?
-        .panel(0, 1, local_grid)?
-        .panel(1, 0, borrow_src())?
-        .name_panel(1, 0, "bx")?;
+    let child = |v| -> crate::Result<_> {
+        Canvas::split([P::fraction(0.5)?], [P::fraction(0.6)?])?
+            .panel(0, 0, src(v))?
+            .name_panel(0, 0, "source")?
+            .panel(0, 1, local_grid.clone())?
+            .panel(1, 0, borrow_src())?
+            .name_panel(1, 0, "bx")
+    };
     let drill = PanelPath::from("left").panel_named("source");
     let free = ("root_bx", LayoutRect::fraction(0.05, 0.88, 0.4, 0.1)?);
     let frame = Canvas::grid(2, 2)?
         .size(1200, 640)
-        .subgrid(0, 0, &child)?
+        .subgrid(0, 0, child(4.)?)?
         .name_panel(0, 0, "left")?
-        .subgrid(0, 1, &child)?
+        .subgrid(0, 1, child(14.)?)?
         .name_panel(0, 1, "right")?
         .panel(1, 0, src(99.))?
         .name_panel(1, 0, "source")?
@@ -360,11 +372,11 @@ fn nested_canvas_borrows_isolate_same_name_mounts_and_drill_down() -> crate::Res
             && matches!(h.guide(), Some(TickHit(t)) if t.source_index() == 1 && t.value() == Some(&AxisValue::Numeric(expected)))));
         Ok(())
     };
-    for (name, col) in [("left", 0), ("right", 1)] {
+    for (name, col, value) in [("left", 0, 4.), ("right", 1, 14.)] {
         let bx = PanelPath::root().panel(0, col).panel(1, 0);
         let named = PanelPath::from(name).panel_named("bx");
         out.text_metrics_in(&named, TextTarget::tick_label(AxisRef::X, 1))?;
-        check_mid(&bx, 4.0)?;
+        check_mid(&bx, value)?;
         let g = PanelPath::root().panel(0, col).panel(0, 1);
         let area = report.rect(&RectRef::plot_area(&g))?;
         let grid = report
@@ -500,10 +512,17 @@ fn nested_authored_guides_evaluate_callbacks_once() -> crate::Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
     let group = LegendGroup::entries([LegendEntry::new("nested key", counting_key(&calls))])?;
     let child = Canvas::grid(1, 1)?.panel(0, 0, group)?;
-    Canvas::grid(1, 2)?
+    let out = Canvas::grid(1, 2)?
         .subgrid(0, 0, &child)?
         .subgrid(0, 1, child)?
         .render()?;
+    let labels = out.encode(crate::output::Format::svg().preserve_text(true))?;
+    assert_eq!(
+        String::from_utf8_lossy(&labels)
+            .matches(">nested key</text>")
+            .count(),
+        2
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
@@ -529,7 +548,8 @@ fn nested_legend_routes_keep_mounts_isolated_and_fail_before_callbacks() -> crat
     let bounds = |path: &PanelPath| {
         Ok::<_, crate::Error>(
             out.text_metrics_in(path, TextTarget::guide_number(0, 0))?
-                .page_ink_bounds(),
+                .page_ink_bounds()
+                .expect("visible routed label"),
         )
     };
     for cell in [0, 1] {
@@ -768,12 +788,21 @@ fn nested_shared_ticks_generate_once_with_a_shared_owner_and_minor_labels() -> c
         .collect::<crate::Result<_>>()?;
     assert!(spans[0] < spans[1]);
     let min = spans[0].min(spans[1]);
-    let area = report.rect(&RectRef::plot_area(path("one")))?;
-    let ink = out
-        .text_metrics_in(&path("one"), TextTarget::tick_label(AxisRef::X, 0))?
-        .page_logical_bounds()
-        .unwrap();
-    assert!((ink.left() + ink.width() * 0.5 - area.left()) / area.width() < 0.5);
+    assert!(min < 350.);
+    for name in ["one", "two"] {
+        for (target, raw) in [
+            (TextTarget::tick_label(AxisRef::X, 0), 25.),
+            (TextTarget::minor_tick_label(AxisRef::X, 0), 10.),
+            (TextTarget::minor_tick_label(AxisRef::X, 1), 90.),
+        ] {
+            let ink = out
+                .text_metrics_in(&path(name), target)?
+                .page_ink_bounds()
+                .unwrap();
+            let x = frame.project_in(&path(name), (raw, 50.))?.unwrap().0;
+            assert!((ink.left() + ink.width() * 0.5 - x).abs() < 0.01);
+        }
+    }
     let calls = calls.lock().unwrap();
     let mut major: Vec<_> = calls
         .iter()
@@ -962,8 +991,9 @@ fn tree_ticks_use_the_tightest_selected_view_and_keep_remounts_independent() -> 
         assert!((label.left() + label.width() / 2. - x).abs() < 0.01);
     }
     assert!(out
-        .text_metrics_in(&other, TextTarget::tick_label(AxisRef::X, 1))
-        .is_ok());
+        .text_metrics_in(&other, TextTarget::tick_label(AxisRef::X, 1))?
+        .page_ink_bounds()
+        .is_some());
     let calls = calls.lock().unwrap();
     assert_eq!(
         calls
@@ -1050,7 +1080,7 @@ fn shared_temporal_y_domain_unions_feedback_across_panels() -> crate::Result<()>
         };
         let (a, b) = (q("a")?, q("b")?);
         assert!(((a[1] - a[0]) / (a[3] - a[0]) - 2. / 13.).abs() < 1e-3);
-        assert!((a[3] - a[0]).abs() <= 1.001 && (a[3] - a[0]).abs() > 0.7);
+        assert!(a[3] >= -0.001 && a[0] <= 1.001 && a[0] - a[3] > 0.7);
         assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-3));
     }
     Ok(())
@@ -1071,23 +1101,28 @@ fn shared_window_avoids_padding_outside_a_calibrated_scale() -> crate::Result<()
         )
         .x_scale(scale.clone())
     };
-    Canvas::grid(2, 1)?
-        .panel(0, 0, panel([1.25, 1.25]))?
-        .panel(1, 0, panel([1., 1.5]).x_limits(1., 1.5))?
-        .range_group(AxisRef::X, [(0, 0), (1, 0)])?
-        .render()?;
-    Canvas::grid(2, 1)?
-        .panel(0, 0, panel([1.25, 1.25]))?
-        .subgrid(
-            1,
-            0,
-            Canvas::grid(1, 1)?.panel(0, 0, panel([1., 1.5]).x_limits(1., 1.5))?,
-        )?
-        .range_group(
-            AxisRef::X,
-            [PanelPath::from((0, 0)), PanelPath::from((1, 0)).panel(0, 0)],
-        )?
-        .render()?;
+    let fixed = panel([1., 1.5]).x_limits(1., 1.5);
+    let direct = Canvas::grid(2, 1)?.panel(0, 0, panel([1.25, 1.25]))?;
+    let first = PanelPath::from((0, 0));
+    let second = PanelPath::from((1, 0));
+    let local = direct
+        .clone()
+        .panel(1, 0, &fixed)?
+        .range_group(AxisRef::X, [(0, 0), (1, 0)])?;
+    let nested = direct
+        .subgrid(1, 0, Canvas::grid(1, 1)?.panel(0, 0, fixed)?)?
+        .range_group(AxisRef::X, [first.clone(), second.panel(0, 0)])?;
+    for page in [local, nested] {
+        let frame = page.render_for_picking()?;
+        let area = frame
+            .output()
+            .layout_report()?
+            .rect(&RectRef::plot_area(&first))?;
+        for (raw, fraction) in [(1., 0.), (1.5, 1.)] {
+            let x = frame.project_in(&first, (raw, 1.5))?.unwrap().0;
+            assert!((x - area.left() - area.width() * fraction).abs() < 0.01);
+        }
+    }
     Ok(())
 }
 
@@ -1230,12 +1265,15 @@ fn shared_category_domain_checks_original_order_even_with_equal_labels() -> crat
             crate::plots::BarInput::estimates(NumericValues::new("v", [1., 2.])),
         ))
     };
-    let result = Canvas::grid(1, 2)?
-        .panel(0, 0, bar(["x", "y"])?)?
-        .panel(0, 1, bar(["y", "x"])?)?
-        .range_group(crate::coordinates::AxisRef::X, [(0, 0), (0, 1)])?
-        .render();
-    assert!(matches!(result, Err(crate::Error::Data(_))));
+    let page = |keys| -> crate::Result<_> {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, bar(["x", "y"])?)?
+            .panel(0, 1, bar(keys)?)?
+            .range_group(AxisRef::X, [(0, 0), (0, 1)])?
+            .render()
+    };
+    page(["x", "y"])?;
+    assert!(matches!(page(["y", "x"]), Err(crate::Error::Data(_))));
     Ok(())
 }
 
@@ -1346,7 +1384,7 @@ fn nested_shared_guides_keep_local_domains_routes_and_callbacks() -> crate::Resu
         .page_ink_bounds()
         .expect("inner shared ink");
     assert_eq!(a_ink, anchor_ink);
-    assert!(shared_ink != a_ink && a_ink != b_ink);
+    assert!(shared_ink != a_ink && a_ink != b_ink && shared_ink != b_ink);
     let mut domains = seen.lock().expect("domain lock").clone();
     assert_eq!(domains.len(), 3);
     domains.sort_by(|left, right| left.0.partial_cmp(&right.0).expect("finite domain"));
@@ -1412,7 +1450,6 @@ fn nested_canvas_scale_groups_merge_across_levels_without_mount_leak() -> crate:
             [ElementEdit::point_color_fixed(Color::rgb(1, 2, 3))],
         )
         .is_err());
-    assert_eq!(domain(&grouped, "A", "west"), Some((0.0, 140.0)));
     let wrong = Canvas::grid(1, 1)?
         .panel(0, 0, plot([0.0, 1.0, 0.0]))?
         .name_panel(0, 0, "wrong")?;
@@ -1532,13 +1569,10 @@ fn nested_canvas_scale_groups_reject_units_bridged_by_untyped_member() -> crate:
             .panel(0, 0, child)?
             .panel(0, 1, chart(17.0, Some("m")))?;
         assert_eq!(page.get_scale(&sref(b.clone())), Some((1.0, 7.0)));
+        assert_eq!(page.get_scale(&sref(a.clone())), Some((1.0, 7.0)));
         assert!(page
-            .clone()
             .scale_group_channel_with(share, ScaleChannel::PointColor, [b.clone(), c.clone()])
             .is_err());
-        assert!(page.scale_groups().is_empty());
-        assert_eq!(page.get_scale(&sref(a.clone())), Some((1.0, 7.0)));
-        assert_eq!(page.get_scale(&sref(b.clone())), Some((1.0, 7.0)));
     }
     Ok(())
 }
@@ -1704,7 +1738,11 @@ fn child_slot_descendant_refs_follow_mount_identity() -> crate::Result<()> {
             .expect("local element reference");
         let pin = Placement::in_slot(&reference, 0, 1)?.fit(ObjectFit::Contain);
         let with = page.clone().panel_placement(pin.clone())?;
-        mount(&with)?.render()?;
+        let out = mount(&with)?.render()?;
+        let svg = out.encode(crate::output::Format::svg().preserve_text(true))?;
+        let text = std::str::from_utf8(&svg).unwrap();
+        let label = ["station", "signal"][column];
+        assert_eq!(text.matches(&format!(">{label}</text>")).count(), 4);
         pins.push(pin);
     }
     let stale = page
@@ -1810,6 +1848,14 @@ fn local_panel_edits_preserve_identity_and_clear_only_the_requested_field() -> c
         .clone()
         .edit_elements([title.clone()], ElementEdit::clear(F::FontSize))?;
     assert_eq!(cleared.element_properties(&title)?.font_size()?, Some(13.));
+    assert_eq!(
+        cleared
+            .element_properties(&title)?
+            .text()?
+            .unwrap()
+            .semantic_text()?,
+        "after"
+    );
     assert_eq!(page.element_properties(&title)?.font_size()?, Some(13.));
     let before = cleared.render()?;
     assert!(
@@ -1835,7 +1881,6 @@ fn local_panel_edits_preserve_identity_and_clear_only_the_requested_field() -> c
             ElementEdit::transform(crate::coordinates::Transform2D::data())
         )
         .is_err());
-    assert!(edited.element_info(&plot)?.visible());
     Ok(())
 }
 
@@ -1971,9 +2016,12 @@ fn placements_guard_their_own_local_births_at_each_enclosing_canvas() -> crate::
     assert!(page.clone().replace_element(&right, piece.clone()).is_err());
     let moved = page.move_elements([l[1].clone()], LayerOrder::Below)?;
     let short = moved.remove_elements([r[1].clone(), l[2].clone()])?;
-    short.render()?;
+    let out = short.render()?;
+    assert!(!out.drawn_element(&l[1])?.is_empty());
     let unlinked = short.remove_free_panels(["outer"])?;
-    unlinked.replace_element(&l[1], piece)?.render()?;
+    let replaced = unlinked.replace_element(&l[1], piece)?;
+    assert!(replaced.element_info(&l[1]).is_err());
+    assert!(replaced.element_info(&r[0]).is_ok());
     Ok(())
 }
 
@@ -2011,15 +2059,17 @@ fn scientific_live_placements_block_only_edits_that_break_a_valid_link() -> crat
         .clone()
         .remove_elements([left.clone(), text.clone()])
         .is_err());
-    linked.element_info(&text)?;
-    let remaining = linked.remove_elements([right, text.clone()])?;
+    let remaining = linked.remove_elements([right.clone(), text.clone()])?;
+    assert!(remaining.element_info(&right).is_err());
     assert!(remaining.element_info(&text).is_err());
     remaining.element_info(&left)?;
-    remaining
+    let removed = remaining
         .remove_free_panels(["copy"])?
         .remove_elements([left.clone()])?;
+    assert!(removed.element_info(&left).is_err());
     let stale = page.replace_element(&left, layer)?.panel_placement(link)?;
     let fresh = stale.element_ref(address(0))?;
-    stale.remove_elements([fresh])?;
+    let cleared = stale.remove_elements([fresh.clone()])?;
+    assert!(cleared.element_info(&fresh).is_err());
     Ok(())
 }

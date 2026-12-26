@@ -239,6 +239,17 @@ fn transpose_layer(layer: &mut crate::elements::AuthoredLayer) -> Result<()> {
                     }
                 }
             }
+            ElementKind::Crossbar { spec } => {
+                spec.orientation = match spec.orientation {
+                    crate::coordinates::Orientation::Vertical => {
+                        crate::coordinates::Orientation::Horizontal
+                    }
+                    crate::coordinates::Orientation::Horizontal => {
+                        crate::coordinates::Orientation::Vertical
+                    }
+                };
+            }
+            ElementKind::Rects => {}
             ElementKind::Segment { x0, y0, x1, y1 } => {
                 swap(x0, y0);
                 swap(x1, y1);

@@ -90,6 +90,10 @@ arguments!(StemArgs {
     position: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
 });
+arguments!(HorizonArgs {
+    x: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    group: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(AreaArgs {
     x: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
@@ -178,6 +182,29 @@ pub(crate) struct TimelineArgs<'a, 'py> {
     pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
     pub(crate) group: Option<&'a Bound<'py, PyAny>>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct MembershipArgs<'a, 'py> {
+    pub(crate) membership: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) sets: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) set_keys: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) flags: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) intersections: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) intersection_mass: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) count_mode: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) unit: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) weights: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) source_rows: Option<&'a Bound<'py, PyAny>>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct OhlcArgs<'a, 'py> {
+    pub(crate) time: &'a Bound<'py, PyAny>,
+    pub(crate) open: &'a Bound<'py, PyAny>,
+    pub(crate) high: &'a Bound<'py, PyAny>,
+    pub(crate) low: &'a Bound<'py, PyAny>,
+    pub(crate) close: &'a Bound<'py, PyAny>,
+    pub(crate) style: core::plots::OhlcStyle,
+    pub(crate) bar_width: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -205,6 +232,17 @@ arguments!(HeatmapArgs {
     y: &'a Bound<'py, PyAny>, fill: &'a Bound<'py, PyAny>,
     unset: &'a Bound<'py, PyAny>,
 });
+#[derive(Clone, Copy)]
+pub(crate) struct CalendarHeatmapArgs<'a, 'py> {
+    pub(crate) dates: &'a Bound<'py, PyAny>,
+    pub(crate) values: &'a Bound<'py, PyAny>,
+    pub(crate) week_start: core::plots::WeekStart,
+    pub(crate) month_borders: bool,
+    pub(crate) aggregate: Option<core::plots::CalendarAggregate>,
+    pub(crate) timezone: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) locale: Option<&'a str>,
+    pub(crate) show_values: bool,
+}
 arguments!(BarArgs {
     category: &'a Bound<'py, PyAny>, samples: &'a Bound<'py, PyAny>,
     estimate: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -218,6 +256,11 @@ arguments!(HorizontalBarArgs {
     upper: &'a Bound<'py, PyAny>, interval: &'a Bound<'py, PyAny>, error_bar: &'a Bound<'py, PyAny>,
     statistic: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
     unset: &'a Bound<'py, PyAny>,
+});
+arguments!(BarCountsArgs {
+    category: &'a Bound<'py, PyAny>,
+    weights: Option<&'a Bound<'py, PyAny>>,
+    series: Option<&'a Bound<'py, PyAny>>,
 });
 arguments!(BarHeightsArgs {
     category: &'a Bound<'py, PyAny>, height: &'a Bound<'py, PyAny>,
@@ -303,6 +346,13 @@ arguments!(HistogramArgs {
     rug_x: &'a Bound<'py, PyAny>, rug_baseline: &'a Bound<'py, PyAny>,
     rug_top: &'a Bound<'py, PyAny>, unset: &'a Bound<'py, PyAny>,
 });
+arguments!(DataEllipseArgs {
+    x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, weights: Option<&'a Bound<'py, PyAny>>,
+    group: Option<&'a Bound<'py, PyAny>>, method: &'a str, level: Option<f64>,
+    radius: Option<f64>, radius_unit: Option<&'a str>, center: Option<[f64; 2]>,
+    nu: Option<f64>, tolerance: Option<f64>, max_iterations: Option<usize>,
+});
+arguments!(CovarianceEllipseArgs{x:&'a Bound<'py,PyAny>,y:&'a Bound<'py,PyAny>,n_std:&'a Bound<'py,PyAny>,weights:Option<&'a Bound<'py,PyAny>>,group:Option<&'a Bound<'py,PyAny>>});
 arguments!(RegressionArgs { x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny> });
 arguments!(MarginalArgs {
     x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>,
@@ -440,6 +490,17 @@ macro_rules! bind_role {
         )?
         .category(stringify!($role))
     };
+    ($source:expr, $value:expr, $roots:expr, $aliases:expr, $role:ident, discrete_key) => {
+        Scalar::prepare(
+            $source,
+            $value,
+            super::array::Role::DiscreteKey,
+            stringify!($role),
+            $roots,
+            $aliases,
+        )?
+        .discrete_key(stringify!($role))
+    };
     ($source:expr, $value:expr, $roots:expr, $aliases:expr, $role:ident, axis) => {
         columns::axis($source, $value, stringify!($role), $roots, $aliases)
     };
@@ -478,6 +539,7 @@ record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(
 record!(density_curve, DensityCurveArgs, Density, curve, (x: numeric, density: numeric), (), Plot::density_curve(x, density), (hue => initial_hue, group => initial_group));
 record!(ecdf, EcdfArgs, Ecdf, new, (samples: numeric), (), Plot::ecdf(samples), (hue => initial_hue, group => initial_group));
 record!(rugplot, RugplotArgs, Rugplot, new, (value: axis), (), Plot::rugplot(value), (hue => initial_hue, group => initial_group));
+record!(horizon,HorizonArgs,Horizon,new,(x:axis,value:numeric),(),Plot::horizon(x,value),(group=>initial_group));
 record!(area, AreaArgs, Area, new, (x: axis, value: numeric), (), Plot::area(x, value), (hue => initial_hue, group => initial_group));
 
 fn bind_where_mask(
@@ -823,6 +885,53 @@ pub(crate) fn eventplot_line_lengths(
     Ok(finish(next, staged, aliases))
 }
 
+pub(crate) fn waffle(
+    data: Option<&Bound<'_, PyAny>>,
+    category: &Bound<'_, PyAny>,
+    count: Option<&Bound<'_, PyAny>>,
+    mass: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Prepared<kind::Waffle>> {
+    required(&[("category", category)])?;
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let source = source.as_ref();
+    let category = Scalar::prepare(
+        source,
+        category,
+        super::array::Role::DiscreteKey,
+        "category",
+        &mut roots,
+        &mut aliases,
+    )?
+    .discrete_key("category")?;
+    let input = match (count, mass) {
+        (Some(n), None) => core::plots::WaffleInput::counts(
+            category,
+            super::panel::capture_id(source, n, "count", "count", &mut roots, &mut aliases)?,
+        ),
+        (None, Some(v)) => core::plots::WaffleInput::mass(
+            category,
+            bind_role!(source, v, &mut roots, &mut aliases, mass, numeric)?,
+        ),
+        _ => {
+            return Err(PyTypeError::new_err(
+                "waffle requires exactly one of count or mass",
+            ))
+        }
+    };
+    if let Some(source) = source {
+        source.verify()?;
+    }
+    Ok(finish(
+        Config {
+            native: Plot::waffle(input),
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}
+
 fn dotplot_config(
     data: Option<&Bound<'_, PyAny>>,
     source: Option<&Source<'_>>,
@@ -1069,6 +1178,90 @@ pub(crate) fn timeline(
     inputs.finish(config, roots)
 }
 
+pub(crate) fn parse_calendar_timezone(value: &Bound<'_, PyAny>) -> PyResult<core::data::TimeZone> {
+    if let Ok(tz) = value.cast::<crate::values::data::PyTimeZone>() {
+        return Ok(tz.get().native.clone());
+    }
+    if let Ok(raw) = value.extract::<String>() {
+        return super::columns::parse_tz_name(&raw);
+    }
+    if let Ok(key) = value.getattr("key").and_then(|k| k.extract::<String>()) {
+        return super::columns::parse_tz_name(&key);
+    }
+    if let Ok(offset) = value.call_method1("utcoffset", (value.py().None(),)) {
+        if !offset.is_none() {
+            let secs: f64 = offset.call_method0("total_seconds")?.extract()?;
+            if secs.is_finite() && secs.fract() == 0.0 {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "validated integral finite UTC offset in seconds"
+                )]
+                let whole = secs as i32;
+                return core::data::TimeZone::fixed_offset(whole).map_err(crate::native_error);
+            }
+        }
+    }
+    Err(PyTypeError::new_err(
+        "timezone must be a TimeZone, IANA/offset string, ZoneInfo, or fixed-offset tzinfo",
+    ))
+}
+
+pub(crate) fn calendar_heatmap(
+    data: Option<&Bound<'_, PyAny>>,
+    args: CalendarHeatmapArgs<'_, '_>,
+) -> PyResult<Prepared<kind::CalendarHeatmap>> {
+    let CalendarHeatmapArgs {
+        dates,
+        values,
+        week_start,
+        month_borders,
+        aggregate,
+        timezone,
+        locale,
+        show_values,
+    } = args;
+    required(&[("dates", dates), ("values", values)])?;
+    let mut inputs = KeyedBindings::default();
+    let (table, mut roots) = context(data)?;
+    let dates_col = bind_role!(
+        table.as_ref(),
+        dates,
+        &mut roots,
+        &mut inputs.aliases,
+        dates,
+        axis
+    )?;
+    let values_col = bind_role!(
+        table.as_ref(),
+        values,
+        &mut roots,
+        &mut inputs.aliases,
+        values,
+        numeric
+    )?;
+    let mut native = Plot::calendar_heatmap(dates_col, values_col)
+        .week_start(week_start)
+        .month_borders(month_borders)
+        .show_values(show_values);
+    if let Some(agg) = aggregate {
+        native = native.aggregate(agg);
+    }
+    if let Some(tz) = timezone {
+        native = native.timezone(parse_calendar_timezone(tz)?);
+    }
+    if let Some(loc) = locale {
+        native = native.locale(loc).map_err(crate::native_error)?;
+    }
+    let config = Config {
+        native,
+        origin: Origin::Core,
+    };
+    if let Some(source) = table {
+        source.verify()?;
+    }
+    inputs.finish(config, roots)
+}
+
 pub(crate) fn timeline_lane(
     config: &Config<kind::Timeline>,
     roots: &InputRoots,
@@ -1135,6 +1328,174 @@ pub(crate) fn timeline_lane_extent(
         .lane_extent(lower, height)
         .map_err(crate::native_error)?;
     Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn ohlc(
+    data: Option<&Bound<'_, PyAny>>,
+    args: OhlcArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Ohlc>> {
+    let OhlcArgs {
+        time,
+        open,
+        high,
+        low,
+        close,
+        style,
+        bar_width,
+    } = args;
+    let mut inputs = KeyedBindings::default();
+    let (table, mut roots) = context(data)?;
+    let times = bind_role!(
+        table.as_ref(),
+        time,
+        &mut roots,
+        &mut inputs.aliases,
+        time,
+        axis
+    )?;
+    let opens = bind_role!(
+        table.as_ref(),
+        open,
+        &mut roots,
+        &mut inputs.aliases,
+        open,
+        numeric
+    )?;
+    let highs = bind_role!(
+        table.as_ref(),
+        high,
+        &mut roots,
+        &mut inputs.aliases,
+        high,
+        numeric
+    )?;
+    let lows = bind_role!(
+        table.as_ref(),
+        low,
+        &mut roots,
+        &mut inputs.aliases,
+        low,
+        numeric
+    )?;
+    let closes = bind_role!(
+        table.as_ref(),
+        close,
+        &mut roots,
+        &mut inputs.aliases,
+        close,
+        numeric
+    )?;
+    let mut native = Plot::ohlc(times, opens, highs, lows, closes).style(style);
+    if let Some(width_any) = bar_width {
+        let width = width_any
+            .extract::<PyRef<'_, crate::values::bar::PyMarkWidth>>()
+            .map_err(|_| {
+                PyTypeError::new_err(
+                    "ohlc bar_width expects a MarkWidth (e.g. MarkWidth.px(8), MarkWidth.data(0.5), MarkWidth.duration(...)) or None",
+                )
+            })?;
+        native = native.bar_width(width.native.clone());
+    }
+    let config = Config {
+        native,
+        origin: Origin::Core,
+    };
+    if let Some(source) = table {
+        source.verify()?;
+    }
+    inputs.finish(config, roots)
+}
+
+pub(crate) struct StageFunnelArgs<'a, 'py> {
+    pub(crate) stage: &'a Bound<'py, PyAny>,
+    pub(crate) value: &'a Bound<'py, PyAny>,
+    pub(crate) series: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) encoding: core::plots::StageFunnelEncoding,
+    pub(crate) connectors: bool,
+    pub(crate) show_values: bool,
+    pub(crate) percent_labels: Vec<core::plots::StageFunnelDenominator>,
+}
+
+pub(crate) fn stage_funnel(
+    data: Option<&Bound<'_, PyAny>>,
+    args: StageFunnelArgs<'_, '_>,
+) -> PyResult<Prepared<kind::StageFunnel>> {
+    required(&[("stage", args.stage), ("value", args.value)])?;
+    let mut check_inputs = vec![args.stage, args.value];
+    if let Some(series) = args.series.filter(|v| !v.is_none()) {
+        check_inputs.push(series);
+    }
+    let native = native_call(data, &check_inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &check_inputs)?;
+    let mut aliases = Vec::new();
+    let stage = bind_role!(
+        source.as_ref(),
+        args.stage,
+        &mut roots,
+        &mut aliases,
+        stage,
+        discrete_key
+    )?;
+    let value = bind_role!(
+        source.as_ref(),
+        args.value,
+        &mut roots,
+        &mut aliases,
+        value,
+        numeric
+    )?;
+    let series = match args.series.filter(|v| !v.is_none()) {
+        Some(series_arg) => Some(bind_role!(
+            source.as_ref(),
+            series_arg,
+            &mut roots,
+            &mut aliases,
+            series,
+            discrete_key
+        )?),
+        None => None,
+    };
+    let config = if native {
+        let mut plot = Plot::stage_funnel(stage, value)
+            .encoding(args.encoding)
+            .connectors(args.connectors)
+            .show_values(args.show_values)
+            .percent_labels(args.percent_labels);
+        if let Some(series) = series {
+            plot = plot.series(series);
+        }
+        Config {
+            native: plot,
+            origin: Origin::Core,
+        }
+    } else if polars {
+        let mut adapter = pl::StageFunnel::new(stage, value)
+            .map_err(super::pl_error)?
+            .encoding(args.encoding)
+            .connectors(args.connectors)
+            .show_values(args.show_values)
+            .percent_labels(args.percent_labels);
+        if let Some(series) = series {
+            adapter = adapter.series(series).map_err(super::pl_error)?;
+        }
+        from_pl(adapter)
+    } else {
+        let mut adapter = nd::StageFunnel::new(stage, value)
+            .map_err(super::nd_error)?
+            .encoding(args.encoding)
+            .connectors(args.connectors)
+            .show_values(args.show_values)
+            .percent_labels(args.percent_labels);
+        if let Some(series) = series {
+            adapter = adapter.series(series).map_err(super::nd_error)?;
+        }
+        from_nd(adapter)
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
 }
 record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
 record!(strip, StripArgs, Strip, new, (category: axis, value: numeric), (), Plot::strip(category, value), (hue => initial_hue, group => initial_group));
@@ -1511,7 +1872,7 @@ pub(crate) fn errorbar(
     Ok(finish(config, roots, aliases))
 }
 record!(trajectory, TrajectoryArgs, Trajectory, new,
-    (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue => initial_hue));
+    (x: axis, y: numeric, group: discrete_key), (), Plot::trajectory(x, y, group), (hue => initial_hue));
 
 pub(crate) fn step(
     data: Option<&Bound<'_, PyAny>>,
@@ -1915,7 +2276,7 @@ pub(crate) fn line_path(
                 &mut roots,
                 &mut aliases,
                 group,
-                category
+                discrete_key
             )
         })
         .transpose()?;
@@ -1953,7 +2314,7 @@ pub(crate) fn line_path(
 }
 
 record!(interaction, InteractionArgs, Interaction, new,
-    (condition: category, estimate: numeric, group: category, lower: numeric, upper: numeric), (),
+    (condition: category, estimate: numeric, group: discrete_key, lower: numeric, upper: numeric), (),
     Plot::interaction(condition, estimate, group, core::data::Bounds::new(lower, upper)), (hue => initial_hue));
 record!(forest, ForestArgs, Forest, new,
     (term: category, estimate: numeric, lower: numeric, upper: numeric), (reference),
@@ -1964,6 +2325,107 @@ record!(stacked_bar, StackedBarArgs, StackedBar, new,
 record!(stacked_horizontal_bar, StackedHorizontalBarArgs, StackedHorizontalBar, new,
     (category: axis, value: numeric, series: category), (),
     Plot::stacked_horizontal_bar(category, value, series), ());
+macro_rules! ellipse_input {
+    ($constructor:ident,$family:ident,$args:ident,$spec:ident,$data:ident) => {{
+        let native = native_call($data, &[$args.x, $args.y])?;
+        let (source, mut roots) = context($data)?;
+        let polars = columns::polars_route(source.as_ref(), &[$args.x, $args.y])?;
+        let mut aliases = Vec::new();
+        let x = bind_role!(
+            source.as_ref(),
+            $args.x,
+            &mut roots,
+            &mut aliases,
+            x,
+            numeric
+        )?;
+        let y = bind_role!(
+            source.as_ref(),
+            $args.y,
+            &mut roots,
+            &mut aliases,
+            y,
+            numeric
+        )?;
+        let mut config = if native {
+            Config {
+                native: Plot::$constructor(x, y, $spec),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::$family::new(x, y, $spec).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::$family::new(x, y, $spec).map_err(super::nd_error)?)
+        };
+        if let Some(w) = $args.weights {
+            let weights = bind_role!(
+                source.as_ref(),
+                w,
+                &mut roots,
+                &mut aliases,
+                weights,
+                numeric
+            )?;
+            config.native = config.native.weights(weights);
+        }
+        let config = super::channels::initial_group(
+            config,
+            source.as_ref(),
+            &mut roots,
+            &mut aliases,
+            $args.group,
+        )?;
+        if let Some(source) = &source {
+            source.verify()?;
+        }
+        Ok(finish(config, roots, aliases))
+    }};
+}
+pub(crate) fn covariance_ellipse(
+    data: Option<&Bound<'_, PyAny>>,
+    args: CovarianceEllipseArgs<'_, '_>,
+) -> PyResult<Prepared<kind::CovarianceEllipse>> {
+    required(&[("x", args.x), ("y", args.y)])?;
+    let n_std = columns::literal(args.n_std, "n_std")?;
+    ellipse_input!(covariance_ellipse, CovarianceEllipse, args, n_std, data)
+}
+
+pub(crate) fn data_ellipse(
+    data: Option<&Bound<'_, PyAny>>,
+    args: DataEllipseArgs<'_, '_>,
+) -> PyResult<Prepared<kind::DataEllipse>> {
+    use core::stats::EllipseSpec;
+    required(&[("x", args.x), ("y", args.y)])?;
+    let mut spec = match (args.method, args.level, args.radius) {
+        ("norm", p, None) => EllipseSpec::norm(p.unwrap_or(0.95)),
+        ("t", p, None) => EllipseSpec::student_t(p.unwrap_or(0.95)),
+        ("euclid", None, Some(radius)) => EllipseSpec::euclid(radius),
+        _ => {
+            return Err(PyTypeError::new_err(
+                "choose t/norm with level or euclid with radius",
+            ))
+        }
+    }
+    .map_err(crate::native_error)?;
+    if let Some(center) = args.center {
+        spec = spec.center(center).map_err(crate::native_error)?;
+    }
+    if let Some(unit) = args.radius_unit {
+        let unit = core::units::Unit::parse(unit).map_err(crate::native_error)?;
+        spec = spec.radius_unit(unit).map_err(crate::native_error)?;
+    }
+    if let Some(value) = args.nu {
+        spec = spec.nu(value).map_err(crate::native_error)?;
+    }
+    if let Some(value) = args.tolerance {
+        spec = spec.tolerance(value).map_err(crate::native_error)?;
+    }
+    if let Some(value) = args.max_iterations {
+        spec = spec.max_iterations(value).map_err(crate::native_error)?;
+    }
+    ellipse_input!(data_ellipse, DataEllipse, args, spec, data)
+}
+
 record!(regression, RegressionArgs, Regression, new,
     (x: numeric, y: numeric), (), Plot::regression(x, y), ());
 record!(marginal, MarginalArgs, Marginal, new,
@@ -2900,6 +3362,91 @@ macro_rules! extent_bar {
         }
     };
 }
+macro_rules! counts_bar {
+    ($fn_name:ident, $kind:ident, $native:ident) => {
+        pub(crate) fn $fn_name(
+            data: Option<&Bound<'_, PyAny>>,
+            args: BarCountsArgs<'_, '_>,
+        ) -> PyResult<super::InitialPlot<kind::$kind>> {
+            required(&[("category", args.category)])?;
+            let mut inputs = vec![args.category];
+            if let Some(weights) = args.weights {
+                inputs.push(weights);
+            }
+            if let Some(series) = args.series {
+                inputs.push(series);
+            }
+            let native = native_call(data, &inputs)?;
+            let (source, mut roots) = context(data)?;
+            let polars = columns::polars_route(source.as_ref(), &inputs)?;
+            let mut aliases = Vec::new();
+            // Count cells are partitioned by the original category. Only
+            // floating columns infer a continuous position, as in bar matrices.
+            let category = columns::key_axis(
+                source.as_ref(),
+                args.category,
+                "category",
+                true,
+                &mut roots,
+                &mut aliases,
+            )?;
+            let weights = args
+                .weights
+                .map(|weights| {
+                    Scalar::prepare(
+                        source.as_ref(),
+                        weights,
+                        super::array::Role::Numeric,
+                        "weights",
+                        &mut roots,
+                        &mut aliases,
+                    )?
+                    .numeric("weights")
+                })
+                .transpose()?;
+            let config = if native {
+                let mut counts = core::plots::BarInput::counts();
+                if let Some(weights) = weights {
+                    counts = counts.weights(weights);
+                }
+                Config {
+                    native: Plot::$native(category, counts),
+                    origin: Origin::Core,
+                }
+            } else if polars {
+                let adapted = if let Some(weights) = weights {
+                    pl::$kind::counts_weighted(category, weights)
+                } else {
+                    pl::$kind::counts(category)
+                }
+                .map_err(super::pl_error)?;
+                from_pl(adapted)
+            } else {
+                let adapted = if let Some(weights) = weights {
+                    nd::$kind::counts_weighted(category, weights)
+                } else {
+                    nd::$kind::counts(category)
+                }
+                .map_err(super::nd_error)?;
+                from_nd(adapted)
+            };
+            let config = super::channels::initial_series(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                args.series,
+            )?;
+            if let Some(source) = &source {
+                source.verify()?;
+            }
+            Ok(super::InitialPlot::from(finish(config, roots, aliases)))
+        }
+    };
+}
+counts_bar!(bar_counts, Bar, bar);
+counts_bar!(horizontal_bar_counts, HorizontalBar, horizontal_bar);
+
 extent_bar!(bar_heights, bar_spans, Bar, bar);
 extent_bar!(
     horizontal_bar_heights,
@@ -2958,6 +3505,150 @@ pub(crate) fn bar_matrix(
     Ok(super::InitialPlot::from(finish(config, roots, aliases)))
 }
 
+arguments!(DependenceArgs {
+    grid: &'a Bound<'py, PyAny>,
+    individual: &'a Bound<'py, PyAny>,
+    individual_ids: &'a Bound<'py, PyAny>,
+    average: &'a Bound<'py, PyAny>,
+    weights: &'a Bound<'py, PyAny>,
+    rug_values: &'a Bound<'py, PyAny>,
+    grid_data: &'a Bound<'py, PyAny>,
+    average_data: &'a Bound<'py, PyAny>,
+    rug_data: &'a Bound<'py, PyAny>,
+});
+
+fn individual_responses(
+    source: Option<&Source<'_>>,
+    args: DependenceArgs<'_, '_>,
+    grid: core::data::AxisValues,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::plots::DependenceInput> {
+    let ids = columns::key_axis(
+        source,
+        args.individual_ids,
+        "individual_ids",
+        false,
+        roots,
+        aliases,
+    )?;
+    let polars = columns::polars_route(source, &[args.individual])?;
+    let ice = binding::prepare_series(
+        source,
+        args.individual,
+        false,
+        polars,
+        roots,
+        aliases,
+        "individual",
+    )?;
+    let columns = ice.dependence_columns()?;
+    core::plots::DependenceInput::individual_columns(grid, columns, ids)
+        .map_err(crate::native_error)
+}
+
+pub(crate) fn partial_dependence(
+    data: Option<&Bound<'_, PyAny>>,
+    args: DependenceArgs<'_, '_>,
+) -> PyResult<Prepared<kind::PartialDependence>> {
+    use core::plots::DependenceInput;
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let mut auxiliary_tables = Vec::new();
+    macro_rules! auxiliary {
+        ($table:ident,$field:ident,$role:ident) => {{
+            if args.$table.is_none() || data.is_some_and(|d| d.is(args.$table)) {
+                bind_role!(
+                    source.as_ref(),
+                    args.$field,
+                    &mut roots,
+                    &mut aliases,
+                    $field,
+                    $role
+                )?
+            } else {
+                let table = args.$table;
+                let position = roots.auxiliary.iter().position(|input| {
+                    input
+                        .source
+                        .as_ref()
+                        .is_some_and(|d| d.bind(table.py()).is(table))
+                });
+                let index = if let Some(i) = position {
+                    i
+                } else {
+                    let (other, local) = context(Some(table))?;
+                    auxiliary_tables.push(other);
+                    roots.auxiliary.push(local);
+                    roots.auxiliary.len() - 1
+                };
+                bind_role!(
+                    auxiliary_tables[index].as_ref(),
+                    args.$field,
+                    &mut roots.auxiliary[index],
+                    &mut aliases,
+                    $field,
+                    $role
+                )?
+            }
+        }};
+    }
+    if args.individual.is_none() != args.individual_ids.is_none()
+        || (args.average.is_none() && !args.average_data.is_none())
+        || (args.rug_values.is_none() && !args.rug_data.is_none())
+    {
+        return Err(PyTypeError::new_err("individual and individual_ids must occur together; auxiliary tables require their corresponding values"));
+    }
+    let grid = auxiliary!(grid_data, grid, axis);
+    let mean = if args.average.is_none() {
+        None
+    } else {
+        Some(auxiliary!(average_data, average, numeric))
+    };
+    let mut native = if args.individual.is_none() {
+        let average = mean.ok_or_else(|| {
+            PyTypeError::new_err("partial_dependence requires individual or average")
+        })?;
+        Plot::partial_dependence(
+            DependenceInput::average(grid, average).map_err(crate::native_error)?,
+        )
+    } else {
+        let input = individual_responses(source.as_ref(), args, grid, &mut roots, &mut aliases)?;
+        let mut plot = Plot::partial_dependence(input);
+        if let Some(a) = mean {
+            plot = plot.average(a).map_err(crate::native_error)?;
+        }
+        plot
+    };
+    if !args.weights.is_none() {
+        let w = bind_role!(
+            source.as_ref(),
+            args.weights,
+            &mut roots,
+            &mut aliases,
+            weights,
+            numeric
+        )?;
+        native = native.weights(w).map_err(crate::native_error)?;
+    }
+    if !args.rug_values.is_none() {
+        native = native.rug_values(auxiliary!(rug_data, rug_values, axis));
+    }
+    for table in auxiliary_tables.into_iter().flatten() {
+        table.verify()?;
+    }
+    if let Some(source) = source {
+        source.verify()?;
+    }
+    Ok(finish(
+        Config {
+            native,
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}
 arguments!(StackplotArgs {
     x: &'a Bound<'py, PyAny>,
     value: &'a Bound<'py, PyAny>,
@@ -3082,4 +3773,424 @@ pub(crate) fn stackplot(
         roots,
         aliases,
     ))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "upset constructor dispatches mutually exclusive membership, table indicator, direct indicator, count, and mass inputs in one atomic pass"
+)]
+pub(crate) fn membership_plot<K: kind::Marker>(
+    data: Option<&Bound<'_, PyAny>>,
+    args: MembershipArgs<'_, '_>,
+    build: impl FnOnce(
+        core::data::SetMembership,
+        Option<core::NumericValues>,
+        Option<core::data::SourceRows>,
+    ) -> core::Result<Plot<K>>,
+) -> PyResult<Prepared<K>> {
+    use crate::values::data::access::{
+        parse_counts_membership, parse_indicators_membership, parse_mass_membership,
+        parse_set_keys, PySetMembership,
+    };
+
+    let MembershipArgs {
+        membership,
+        sets,
+        set_keys,
+        flags,
+        intersections,
+        intersection_mass,
+        count_mode,
+        unit,
+        weights,
+        source_rows,
+    } = args;
+
+    // Allow passing a SetMembership as the positional first argument `membership plot (membership)`.
+    let (data, membership) = match (data, membership) {
+        (Some(first), None) if first.is_instance_of::<PySetMembership>() => (None, Some(first)),
+        other => other,
+    };
+
+    let data = data.filter(|d| !d.is_none());
+    let membership = membership.filter(|v| !v.is_none());
+    let sets = sets.filter(|v| !v.is_none());
+    let set_keys = set_keys.filter(|v| !v.is_none());
+    let flags = flags.filter(|v| !v.is_none());
+    let intersections = intersections.filter(|v| !v.is_none());
+    let intersection_mass = intersection_mass.filter(|v| !v.is_none());
+    let weights = weights.filter(|v| !v.is_none());
+    let source_rows = source_rows.filter(|v| !v.is_none());
+
+    let mode_count = usize::from(membership.is_some())
+        + usize::from(intersections.is_some())
+        + usize::from(intersection_mass.is_some())
+        + usize::from(flags.is_some())
+        + usize::from(data.is_some());
+    if mode_count == 0 {
+        return Err(PyTypeError::new_err(
+            "membership plot requires data, membership, (set_keys, flags), (set_keys, intersections), or (set_keys, intersection_mass)",
+        ));
+    }
+
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+
+    let resolved_membership = if let Some(m) = membership {
+        if data.is_some()
+            || sets.is_some()
+            || set_keys.is_some()
+            || flags.is_some()
+            || intersections.is_some()
+            || intersection_mass.is_some()
+            || count_mode.is_some()
+            || unit.is_some()
+        {
+            return Err(PyTypeError::new_err(
+                "membership plot (membership) cannot be combined with data, sets, set_keys, flags, intersections, intersection_mass, count_mode, or unit",
+            ));
+        }
+        m.extract::<PyRef<'_, PySetMembership>>()?.native.clone()
+    } else if let Some(counts) = intersections {
+        if data.is_some()
+            || sets.is_some()
+            || flags.is_some()
+            || intersection_mass.is_some()
+            || unit.is_some()
+        {
+            return Err(PyTypeError::new_err(
+                "membership plot counts mode accepts set_keys, intersections, and optional count_mode",
+            ));
+        }
+        let sk = set_keys.ok_or_else(|| {
+            PyTypeError::new_err(
+                "membership plot counts mode requires set_keys alongside intersections",
+            )
+        })?;
+        let py = sk.py();
+        let default_mode = pyo3::types::PyString::new(py, "exclusive");
+        let mode = count_mode.unwrap_or(default_mode.as_any());
+        parse_counts_membership(sk, counts, mode)?
+    } else if let Some(mass) = intersection_mass {
+        if data.is_some() || sets.is_some() || flags.is_some() || intersections.is_some() {
+            return Err(PyTypeError::new_err(
+                "membership plot mass mode accepts set_keys, intersection_mass, optional count_mode, and optional unit",
+            ));
+        }
+        let sk = set_keys.ok_or_else(|| {
+            PyTypeError::new_err(
+                "membership plot mass mode requires set_keys alongside intersection_mass",
+            )
+        })?;
+        let py = sk.py();
+        let default_mode = pyo3::types::PyString::new(py, "exclusive");
+        let mode = count_mode.unwrap_or(default_mode.as_any());
+        parse_mass_membership(sk, mass, mode, unit)?
+    } else if let Some(flags_arg) = flags {
+        if data.is_some() || sets.is_some() || count_mode.is_some() || unit.is_some() {
+            return Err(PyTypeError::new_err(
+                "membership plot direct indicator mode accepts set_keys and flags (with optional weights/source_rows)",
+            ));
+        }
+        let sk = set_keys.ok_or_else(|| {
+            PyTypeError::new_err("membership plot indicator mode requires set_keys alongside flags")
+        })?;
+        parse_indicators_membership(sk, flags_arg)?
+    } else {
+        if count_mode.is_some() || unit.is_some() {
+            return Err(PyTypeError::new_err(
+                "count_mode and unit apply only to supplied counts/mass modes",
+            ));
+        }
+        let table = source.as_ref().ok_or_else(|| {
+            PyTypeError::new_err("membership plot table mode requires a data source")
+        })?;
+        let selected = table.table_selection(sets)?;
+        let mut columns = Vec::with_capacity(selected.indices.len());
+        let mut inferred_keys = Vec::with_capacity(selected.indices.len());
+        for &col_idx in &selected.indices {
+            let selector = match table {
+                Source::Numpy { .. } => {
+                    let signed = isize::try_from(col_idx)
+                        .map_err(|_| crate::data_error("column index out of supported range"))?;
+                    core::data::BindingSelector::Index(signed)
+                }
+                Source::Polars { names, .. } => core::data::BindingSelector::Key(
+                    core::data::RawKey::from(names[col_idx].as_str()),
+                ),
+                Source::Pandas(t) => core::data::BindingSelector::Key(
+                    crate::values::data::capture_key(&t.keys[col_idx])?,
+                ),
+                Source::External(t) => core::data::BindingSelector::Key(core::data::RawKey::from(
+                    t.names[col_idx].as_str(),
+                )),
+            };
+            let single = binding::Selected::column(col_idx, selector);
+            let col_bool = super::channels::Booleans::selected(
+                table,
+                &single,
+                "sets",
+                &mut roots,
+                &mut aliases,
+            )?;
+            let col_values = col_bool.native()?;
+            if let Some((key, _)) = col_bool.origin().field(0) {
+                inferred_keys.push(key);
+            } else {
+                let idx = i128::try_from(col_idx).unwrap_or_default();
+                inferred_keys.push(core::data::RawKey::Integer(core::data::ExactInteger::from(
+                    idx,
+                )));
+            }
+            columns.push(col_values);
+        }
+        let raw_keys = if let Some(sk) = set_keys {
+            parse_set_keys(sk)?
+        } else {
+            core::data::RawKeyValues::new("set_keys", inferred_keys).map_err(crate::native_error)?
+        };
+        core::data::SetMembership::from_indicator_columns(raw_keys, columns)
+            .map_err(crate::native_error)?
+    };
+
+    let weights = weights
+        .map(|w| {
+            Scalar::prepare(
+                source.as_ref(),
+                w,
+                super::array::Role::Numeric,
+                "weights",
+                &mut roots,
+                &mut aliases,
+            )?
+            .numeric("weights")
+        })
+        .transpose()?;
+    let ids = source_rows
+        .map(|sr| binding::capture_rows(&mut roots, sr, &mut aliases, |_| Ok(())))
+        .transpose()?;
+    let native = build(resolved_membership, weights, ids).map_err(crate::native_error)?;
+    if let Some(source) = source {
+        source.verify()?;
+    }
+    Ok(finish(
+        Config {
+            native,
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct IndicatorArgs<'a, 'py> {
+    pub(crate) value: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) reference: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) delta: Option<&'a str>,
+    pub(crate) delta_value: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) delta_kind: Option<&'a str>,
+    pub(crate) reduction: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) reference_reduction: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) value_type: Option<&'a str>,
+    pub(crate) reference_type: Option<&'a str>,
+}
+
+fn indicator_scalar(value: &Bound<'_, PyAny>) -> PyResult<core::IndicatorScalar> {
+    use pyo3::types::{PyBool, PyInt};
+    if let Ok(quantity) = value.cast::<crate::values::units::PyQuantity>() {
+        return Ok(core::IndicatorScalar::from(&quantity.get().0));
+    }
+    if value.is_instance_of::<PyBool>()
+        || value.hasattr("__len__")? && !value.is_instance_of::<PyInt>()
+    {
+        return Err(PyTypeError::new_err(
+            "indicator requires a scalar; columns require an explicit reduction",
+        ));
+    }
+    if value.hasattr("__index__")? {
+        let integer = value.call_method0("__index__")?;
+        return Ok(core::IndicatorScalar::integer(
+            crate::values::data::exact_integer(&integer)?,
+        ));
+    }
+    core::IndicatorScalar::new(value.extract()?).map_err(crate::native_error)
+}
+
+fn indicator_reduction(value: &Bound<'_, PyAny>) -> PyResult<core::IndicatorReduction> {
+    use core::IndicatorReduction as R;
+    if let Ok(name) = value.extract::<String>() {
+        return match name.as_str() {
+            "last_valid" => Ok(R::LastValid),
+            "mean" => Ok(R::mean()),
+            "median" => Ok(R::median()),
+            "sum" => Ok(R::sum()),
+            _ => Err(PyTypeError::new_err(
+                "expected last_valid, mean, median, sum or a quantile probability",
+            )),
+        };
+    }
+    if value.is_instance_of::<pyo3::types::PyBool>() {
+        return Err(PyTypeError::new_err(
+            "quantile probability cannot be boolean",
+        ));
+    }
+    R::quantile(value.extract()?).map_err(crate::native_error)
+}
+
+enum IndicatorOperand {
+    Scalar(core::IndicatorScalar),
+    Numeric(core::NumericValues, core::IndicatorReduction),
+    Integer(core::data::IntegerValues, core::IndicatorReduction),
+}
+
+fn indicator_operand(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    reduction: Option<&Bound<'_, PyAny>>,
+    ty: Option<&str>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<IndicatorOperand> {
+    let Some(reduction) = reduction else {
+        if ty.is_some() {
+            return Err(PyTypeError::new_err(
+                "column type requires an explicit reduction",
+            ));
+        }
+        return indicator_scalar(value).map(IndicatorOperand::Scalar);
+    };
+    let reduction = indicator_reduction(reduction)?;
+    match ty {
+        Some("integer") => Ok(IndicatorOperand::Integer(
+            super::panel::capture_id(source, value, role, role, roots, aliases)?,
+            reduction,
+        )),
+        Some("numeric") | None => {
+            let bound = Scalar::prepare(
+                source,
+                value,
+                super::array::Role::Numeric,
+                role,
+                roots,
+                aliases,
+            )?
+            .numeric(role)?;
+            Ok(IndicatorOperand::Numeric(bound, reduction))
+        }
+        _ => Err(PyTypeError::new_err(
+            "expected numeric or integer column type",
+        )),
+    }
+}
+
+pub(crate) fn indicator(
+    data: Option<&Bound<'_, PyAny>>,
+    args: IndicatorArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Indicator>> {
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let parse = |name| core::Delta::parse(name).map_err(crate::native_error);
+    if args.reference.is_none()
+        && (args.reference_type.is_some() || args.reference_reduction.is_some())
+    {
+        return Err(PyTypeError::new_err(
+            "reference column options require reference",
+        ));
+    }
+    if source.is_some() && args.reduction.is_none() && args.reference_reduction.is_none() {
+        return Err(PyTypeError::new_err(
+            "indicator data requires a column reduction",
+        ));
+    }
+    let native = match (args.value, args.delta_value, args.delta_kind) {
+        (None, Some(d), Some(kind))
+            if args.reference.is_none()
+                && args.delta.is_none()
+                && args.reduction.is_none()
+                && args.value_type.is_none() =>
+        {
+            Plot::indicator_delta(indicator_scalar(d)?, parse(kind)?)
+        }
+        (Some(value), None, None) => {
+            let plot = match indicator_operand(
+                source.as_ref(),
+                value,
+                args.reduction,
+                args.value_type,
+                "value",
+                &mut roots,
+                &mut aliases,
+            )? {
+                IndicatorOperand::Scalar(v) => Plot::indicator(v),
+                IndicatorOperand::Numeric(v, r) => Plot::indicator_values(v, r),
+                IndicatorOperand::Integer(v, r) => Plot::indicator_integers(v, r),
+            };
+            match (args.reference, args.delta) {
+                (None, None) => plot,
+                (None, Some(kind)) => plot.delta_kind(parse(kind)?),
+                (Some(_), None) => return Err(PyTypeError::new_err("reference requires delta")),
+                (Some(reference), Some(kind)) => {
+                    let kind = parse(kind)?;
+                    match indicator_operand(
+                        source.as_ref(),
+                        reference,
+                        args.reference_reduction,
+                        args.reference_type,
+                        "reference",
+                        &mut roots,
+                        &mut aliases,
+                    )? {
+                        IndicatorOperand::Scalar(v) => plot.delta(v, kind),
+                        IndicatorOperand::Numeric(v, r) => plot.delta_values(v, r, kind),
+                        IndicatorOperand::Integer(v, r) => plot.delta_integers(v, r, kind),
+                    }
+                }
+            }
+        }
+        _ => {
+            return Err(PyTypeError::new_err(
+                "supply value with optional delta, or delta_value with delta_kind",
+            ))
+        }
+    };
+    if let Some(source) = source {
+        source.verify()?;
+    }
+    Ok(finish(
+        Config {
+            native,
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}
+
+pub(crate) struct PreparedWeights {
+    pub(crate) values: core::NumericValues,
+    pub(crate) roots: InputRoots,
+    pub(crate) aliases: Vec<(String, String)>,
+}
+
+pub(crate) fn membership_weights(
+    roots: &InputRoots,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<PreparedWeights> {
+    let mut staged = roots.stage(value.py())?;
+    let mut aliases = Vec::new();
+    let scalar = Scalar::fresh(
+        &mut staged,
+        value,
+        super::array::Role::Numeric,
+        "weights",
+        &mut aliases,
+    )?;
+    let values = scalar.numeric("weights")?;
+    Ok(PreparedWeights {
+        values,
+        roots: staged,
+        aliases,
+    })
 }

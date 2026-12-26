@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    binding::{ArraySource, CategoryInput, SourceRowsInput},
+    binding::{ArraySource, CategoryInput, DiscreteKeyInput, SourceRowsInput},
     formatting::Labels,
     kind,
     layout::{FacetPlotSource, FacetScales, FacetSpec},
@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod alpha;
+mod confusion;
 mod constructors;
 mod forwarding;
 mod geometry;
@@ -57,7 +58,7 @@ pub(crate) fn context<'source>(
 pub struct BindingMetadata<K: kind::Marker> {
     len: Option<usize>,
     source_ref: Option<crate::data::DataSourceRef>,
-    geometry_points: Option<usize>,
+    alpha_slots: Option<usize>,
     labels: Labels,
     grid: Option<grid::Grid>,
     expansion: Option<wide::Expansion>,
@@ -106,7 +107,7 @@ impl<K: kind::Marker> BindingMetadata<K> {
         Ok(Some(Self {
             len,
             source_ref: None,
-            geometry_points: None,
+            alpha_slots: None,
             labels: plot.get_labels().clone(),
             grid,
             expansion,
@@ -138,7 +139,7 @@ impl<K: kind::Marker> BindingMetadata<K> {
     ) -> BindingResult<crate::scales::AlphaValues> {
         crate::alpha::expand(
             values,
-            self.geometry_points.or(self.len),
+            self.alpha_slots.or(self.len),
             if rows { self.row_copies() } else { 1 },
             rows && self.cell_shape().is_some(),
         )
@@ -210,7 +211,10 @@ families!(
     Eventplot,
     Dotplot,
     Timeline,
+    Ohlc,
+    CalendarHeatmap,
     Stackplot,
+    Horizon,
     Area,
     Ribbon,
     FillBetween,
@@ -220,6 +224,7 @@ families!(
     Line,
     Step,
     Stairs,
+    PartialDependence,
     SummaryLine,
     Trajectory,
     LinePath,
@@ -229,6 +234,7 @@ families!(
     Coefficient,
     Forest,
     Dumbbell,
+    ConfusionMatrix,
     Heatmap,
     Bar,
     HorizontalBar,
@@ -239,19 +245,26 @@ families!(
     Violin,
     Ridgeline,
     Raincloud,
+    CovarianceEllipse,
+    DataEllipse,
     Regression,
     Marginal,
     MappedMarginal,
     Matrix,
     MappedMatrix,
     Beeswarm,
+    Waffle,
     Waterfall,
+    Upset,
+    Euler,
+    StageFunnel,
+    Indicator,
     Table
 );
 impl AdapterExactFamily for kind::Drawing {}
 
 impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
-    fn bound(
+    pub(crate) fn bound(
         plot: Plot<K>,
         source: Context<'source>,
         len: Option<usize>,
@@ -264,7 +277,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
             bindings: BindingMetadata {
                 len,
                 source_ref,
-                geometry_points: None,
+                alpha_slots: None,
                 labels: Labels::default(),
                 grid: None,
                 expansion: None,
@@ -312,7 +325,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
             bindings: BindingMetadata {
                 len: bindings.len,
                 source_ref: bindings.source_ref,
-                geometry_points: bindings.geometry_points,
+                alpha_slots: bindings.alpha_slots,
                 labels: bindings.labels,
                 grid: bindings.grid,
                 expansion: bindings.expansion,
@@ -331,7 +344,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         self.bindings.row_copies()
     }
     fn alpha_len(&self) -> Option<usize> {
-        self.bindings.geometry_points.or(self.bindings.len)
+        self.bindings.alpha_slots.or(self.bindings.len)
     }
     fn category_rows(
         &self,
@@ -359,6 +372,31 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
             copies,
             rows && self.bindings.cell_shape().is_some(),
             |input, source| input.bind_category_repeated(source, role, copies),
+        )?;
+        self.aligned(role, values.name(), values.len())?;
+        Ok(values)
+    }
+    fn discrete_key_rows(
+        &self,
+        values: impl DiscreteKeyInput,
+        role: &'static str,
+    ) -> BindingResult<CategoryValues> {
+        let capture = self.capture();
+        self.captured_discrete_key(&capture, values, role, self.row_copies(), true)
+    }
+    fn captured_discrete_key(
+        &self,
+        capture: &Capture<'_>,
+        values: impl DiscreteKeyInput,
+        role: &'static str,
+        copies: usize,
+        rows: bool,
+    ) -> BindingResult<crate::CategoryValues> {
+        let values = capture.bind_scoped(
+            values,
+            copies,
+            rows && self.bindings.cell_shape().is_some(),
+            |input, source| input.bind_discrete_key_repeated(source, role, copies),
         )?;
         self.aligned(role, values.name(), values.len())?;
         Ok(values)
@@ -507,30 +545,42 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
     }
 }
 impl<K: kind::Marker> PlotAdapter<'_, K> {
-    /// Bind row-scoped native hue from a column or categorical vector.
-    pub fn hue(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    /// Bind row-scoped native hue from a column or discrete key vector.
+    pub fn hue(mut self, values: impl DiscreteKeyInput) -> std::result::Result<Self, AdapterError>
     where
         K: kind::BindHue,
     {
-        let values = self.category_rows(values, "hue")?;
+        let values = self.discrete_key_rows(values, "hue")?;
         self.plot = K::bind_hue(self.plot, values)?;
         Ok(self)
     }
-    /// Bind row-scoped native group from a column or categorical vector.
-    pub fn group(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    /// Bind row-scoped native group from a column or discrete key vector.
+    pub fn group(mut self, values: impl DiscreteKeyInput) -> std::result::Result<Self, AdapterError>
     where
         K: kind::BindGroup,
     {
-        let values = self.category_rows(values, "group")?;
+        let values = self.discrete_key_rows(values, "group")?;
         self.plot = K::bind_group(self.plot, values)?;
         Ok(self)
     }
 }
 
-impl<K: kind::Series> PlotAdapter<'_, K, ()> {
+impl<K: kind::Series<SeriesMode = ()>> PlotAdapter<'_, K, ()> {
     /// Bind the series role from a column or categorical vector.
     pub fn series(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let values = self.category_rows(values, "series")?;
+        self.plot = self.plot.series(values);
+        Ok(self)
+    }
+}
+
+impl PlotAdapter<'_, kind::StageFunnel, kind::StageFunnel> {
+    /// Bind the stage-funnel series role from a column or discrete key vector.
+    pub fn series(
+        mut self,
+        values: impl DiscreteKeyInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let values = self.discrete_key_rows(values, "series")?;
         self.plot = self.plot.series(values);
         Ok(self)
     }

@@ -147,6 +147,7 @@ pub mod style;
 /// Authorable blank 2D drawing area (`Plot<kind::Drawing>`).
 pub type Drawing = Plot<kind::Drawing>;
 
+mod confusion;
 pub use builder::{InsetOptions, Plot};
 #[doc(hidden)]
 pub use canvas::PanelAtTarget;
@@ -156,11 +157,19 @@ pub use canvas::{
     CanvasPlacementAnchor, CanvasPlacementDeclaration, FreePanelReplacement,
     IntoFreePanelReplacement,
 };
+pub use confusion::{
+    ConfusionAnnotation, ConfusionDenominator, ConfusionInput, ConfusionNormalization,
+    ConfusionResult,
+};
 pub use data::{CellValueData, CellValues};
 pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;
 pub use output::value::Output;
+pub use plots::{
+    Delta, IndicatorDeltaStatus, IndicatorNumberValue, IndicatorReduction, IndicatorResult,
+    IndicatorScalar,
+};
 pub use text::{
     value::Text, FormulaBox, MathBreaks, MathDirection, MathStyle, TextLineMetrics, TextMetrics,
     TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, TextTarget,

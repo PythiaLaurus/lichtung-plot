@@ -609,11 +609,7 @@ fn collect_shared_colorbars(
             continue;
         };
         let theme = themes[index].as_ref().expect("continuous guide mount");
-        let channel = if plot.kind() == crate::spec::PlotKind::Heatmap {
-            crate::scales::ScaleChannel::FillColor
-        } else {
-            crate::scales::ScaleChannel::PointColor
-        };
+        let channel = plot.primary_color_channel();
         let mut include = |facet: Option<&crate::layout::FacetCell>,
                            rows: Option<&[usize]>|
          -> Result<(), Error> {
@@ -664,7 +660,12 @@ fn include_colorbar_identity(
 ) -> Result<(), Error> {
     use crate::decorations::legend::descriptor::incompatible_continuous_guide;
     use crate::scales::resolve::ScaleDescriptor;
-    let ScaleDescriptor::ContinuousColor { scale, .. } = &member.descriptor else {
+    let ScaleDescriptor::ContinuousColor {
+        scale,
+        observations,
+        ..
+    } = &member.descriptor
+    else {
         return Err(incompatible_continuous_guide());
     };
     let field = source
@@ -679,7 +680,12 @@ fn include_colorbar_identity(
     if member.scoped_key.0 != root {
         source.collect_normalized_color_formats_for_panel(&member.scoped_key.0, &mut formats);
     }
-    let missing = if source.kind() == crate::spec::PlotKind::Heatmap {
+    let missing = if matches!(
+        source.kind(),
+        crate::spec::PlotKind::Heatmap
+            | crate::spec::PlotKind::ConfusionMatrix
+            | crate::spec::PlotKind::CalendarHeatmap
+    ) {
         let local = source
             .payload
             .panel_themes
@@ -688,12 +694,24 @@ fn include_colorbar_identity(
                 crate::orchestrator::facets::panel_appearance(source, theme, Some(explicit))
             })
             .transpose()?;
-        crate::plots::heatmap::shared_missing_key(
-            source,
-            rows,
-            scale,
-            local.as_ref().unwrap_or(theme),
-        )?
+        let theme = local.as_ref().unwrap_or(theme);
+        if source.kind() == crate::spec::PlotKind::CalendarHeatmap {
+            observations
+                .iter()
+                .any(|v| v.is_none())
+                .then(|| {
+                    crate::plots::calendar_heatmap::missing_key(
+                        scale
+                            .get_extremes()
+                            .missing
+                            .unwrap_or_else(|| theme.marks.get_cells().get_missing_fill()),
+                        theme,
+                    )
+                })
+                .transpose()?
+        } else {
+            crate::plots::heatmap::shared_missing_key(source, rows, scale, theme)?
+        }
     } else {
         None
     };

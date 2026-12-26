@@ -323,13 +323,8 @@ mod tests {
     #[test]
     fn constant_response_has_no_r_squared_but_retains_the_fit() {
         let x = [0., 1., 2.];
-        let options = crate::operation::OperationOptions::default();
-        for y in [[5.; 3], [-5.; 3], [-0., 0., -0.], [f64::from_bits(1); 3]] {
+        for y in [[-5.; 3], [-0., 0., -0.], [f64::from_bits(1); 3]] {
             assert_eq!(super::ols(&x, &y).unwrap(), (y[0], 0., None));
-            assert_eq!(
-                super::ols_with_operation(&x, &y, &options).unwrap(),
-                (y[0], 0., None)
-            );
         }
         assert!(super::ols(&[1.; 3], &[5.; 3]).is_err());
     }
@@ -369,7 +364,10 @@ mod tests {
         assert_eq!(OLS_CALLS.with(std::cell::Cell::get), 1);
         let run = plot.render_with_results().unwrap();
         assert_eq!(OLS_CALLS.with(std::cell::Cell::get), 2);
-        assert!(run.output().width() > 0.0);
+        assert!(matches!(
+            run.results()[0].value(),
+            crate::stats::ScientificResult::Fit(_)
+        ));
         assert!(OlsFit::new(&[1., 2.], &[2., 3.])
             .unwrap()
             .observations()

@@ -141,19 +141,31 @@ fn frozen_output_is_reused_as_fixed_content_without_native_layout_aliases() {
     let source = Canvas::grid(1, 1)
         .unwrap()
         .theme(theme)
-        .size(240, 140)
+        .size(380, 290)
         .panel(
             0,
             0,
-            lichtung_plot::layout::TextPanel::new("Frozen", "Text").unwrap(),
+            Plot::scatter(
+                NumericValues::new("x", [0., 1.]),
+                NumericValues::new("y", [2., 3.]),
+            )
+            .title("Frozen")
+            .x_label("Text"),
         )
         .unwrap()
         .render()
         .unwrap();
-    let canvas = Canvas::grid(1, 1)
+    source
+        .layout_report()
         .unwrap()
-        .size(320, 240)
+        .rect(&RectRef::plot_area((0, 0)))
+        .unwrap();
+    let canvas = Canvas::grid(1, 2)
+        .unwrap()
+        .size(900, 360)
         .panel(0, 0, &source)
+        .unwrap()
+        .panel(0, 1, &source)
         .unwrap();
     let output = canvas.render().unwrap();
     assert_eq!(
@@ -169,13 +181,29 @@ fn frozen_output_is_reused_as_fixed_content_without_native_layout_aliases() {
         .elements(lichtung_plot::elements::ElementQuery::root())
         .unwrap()
         .is_empty());
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("text.svg");
-    output.svg_preserve_text(&path).unwrap();
-    let svg = std::fs::read_to_string(path).unwrap();
-    assert!(svg.contains(">Frozen</text>"));
-    assert!(svg.contains(">Text</text>"));
-    assert_unique_svg_ids(&svg);
+    let svg = output.encode(Format::svg().preserve_text(true)).unwrap();
+    let svg = std::str::from_utf8(&svg).unwrap();
+    assert_unique_svg_ids(svg);
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    for word in ["Frozen", "Text"] {
+        assert_eq!(
+            doc.descendants()
+                .filter(|n| n.has_tag_name("text") && n.text() == Some(word))
+                .count(),
+            2
+        );
+    }
+}
+
+fn embedded_image(svg: &[u8]) -> Vec<u8> {
+    let svg = std::str::from_utf8(svg).unwrap();
+    let document = roxmltree::Document::parse(svg).unwrap();
+    let image = document
+        .descendants()
+        .find(|node| node.has_tag_name("image"))
+        .unwrap();
+    let uri = data_url::DataUrl::process(image.attribute("href").unwrap()).unwrap();
+    uri.decode_to_vec().unwrap().0
 }
 
 #[test]
@@ -208,14 +236,7 @@ fn png_color_priority_and_alpha_are_device_local() {
         .compose([])
         .unwrap();
     let svg = unsupported.encode(Format::svg()).unwrap();
-    let svg = std::str::from_utf8(&svg).unwrap();
-    let document = roxmltree::Document::parse(svg).unwrap();
-    let image = document
-        .descendants()
-        .find(|node| node.has_tag_name("image"))
-        .unwrap();
-    let uri = data_url::DataUrl::process(image.attribute("href").unwrap()).unwrap();
-    assert_eq!(uri.decode_to_vec().unwrap().0, bytes);
+    assert_eq!(embedded_image(&svg), bytes);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("refused.png");
     std::fs::write(&path, b"existing").unwrap();
@@ -254,7 +275,30 @@ fn local_fragment_keeps_vector_identity_and_its_own_definitions() {
         r##"<svg xmlns="http://www.w3.org/2000/svg"><style>svg { width: 40px; height: 20px; } rect { fill: url(#paint); }</style><defs><linearGradient id="paint"><stop offset="0" stop-color="#0000FF"/><stop offset="1" stop-color="#0000FF"/></linearGradient></defs><rect width="20" height="20"/><use href="symbols.svg#sample" x="20" y="0" width="20" height="20"/></svg>"##).unwrap();
     let asset = ImageAsset::from_path(path).unwrap();
     folder.close().unwrap();
-    let pixels = asset.compose([]).unwrap().pixels().unwrap();
+    let scene = asset.compose([]).unwrap();
+    let svg = scene.encode(Format::svg().preserve_text(true)).unwrap();
+    let bytes = embedded_image(&svg);
+    let xml = std::str::from_utf8(&bytes).unwrap();
+    let doc = roxmltree::Document::parse(xml).unwrap();
+    assert_unique_svg_ids(xml);
+    let gradients: std::collections::HashSet<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("linearGradient"))
+        .map(|n| n.attribute("id").unwrap())
+        .collect();
+    assert_eq!(gradients.len(), 2);
+    let id = doc
+        .descendants()
+        .find(|n| n.has_tag_name("use"))
+        .unwrap()
+        .attribute("href")
+        .unwrap()
+        .strip_prefix('#')
+        .unwrap();
+    assert!(doc
+        .descendants()
+        .any(|n| n.has_tag_name("symbol") && n.attribute("id") == Some(id)));
+    let pixels = scene.pixels().unwrap();
     assert_eq!(sample(&pixels, 10., 10.), [0, 0, 255, 255]);
     assert_eq!(sample(&pixels, 30., 10.), [255, 0, 0, 255]);
 }
@@ -263,6 +307,19 @@ fn local_fragment_keeps_vector_identity_and_its_own_definitions() {
 fn external_svg_text_reports_the_substitute_used_for_visible_ink() {
     let asset = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="140" height="36"><text x="0" y="24" font-family="LichtungMissingExampleFont, sans-serif" font-size="18">Sample ABC</text></svg>"#).unwrap();
     let scene = asset.compose([]).unwrap();
+    let preserved = scene.encode(Format::svg().preserve_text(true)).unwrap();
+    let live = embedded_image(&preserved);
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&live).unwrap()).unwrap();
+    let text = doc.descendants().find(|n| n.has_tag_name("text")).unwrap();
+    assert_eq!(text.text(), Some("Sample ABC"));
+    assert!(text
+        .attribute("font-family")
+        .unwrap()
+        .contains("LichtungMissingExampleFont"));
+    let outlined = embedded_image(&scene.encode(Format::svg()).unwrap());
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&outlined).unwrap()).unwrap();
+    assert!(doc.descendants().any(|n| n.has_tag_name("path")));
+    assert!(!doc.descendants().any(|n| n.has_tag_name("text")));
     let substitutions = scene.output().image_font_substitutions();
     assert!(substitutions.iter().any(|entry| entry
         .requested
@@ -346,7 +403,10 @@ fn embedded_svg_filters_cross_native_tile_boundaries() {
     let pixels = asset.compose([]).unwrap().pixels().unwrap();
     let expected = sample(&pixels, 70., 40.);
     assert!(expected[3] > 0 && expected[3] < 255, "{expected:?}");
-    for x in 128..550 {
-        assert_eq!(sample(&pixels, f64::from(x), 40.), expected);
+    let halo = sample(&pixels, 70., 26.);
+    assert!(halo[3] > 0 && halo[3] < expected[3]);
+    for x in [255., 256., 511., 512.] {
+        assert_eq!(sample(&pixels, x, 40.), expected);
+        assert_eq!(sample(&pixels, x, 26.), halo);
     }
 }

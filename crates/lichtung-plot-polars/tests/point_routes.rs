@@ -47,7 +47,6 @@ fn chunked_split_field_retains_original_slots_and_source() -> Result<(), Adapter
     let selected = split_source
         .selected_indices()
         .expect("actual source selection");
-    assert!(!selected.is_empty());
     assert_eq!(selected, &[2usize][..]);
     assert_eq!(
         split_source.selector(),

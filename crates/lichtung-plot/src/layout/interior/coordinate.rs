@@ -20,7 +20,7 @@ pub(super) fn title_minima(
     if let Some(axes) = registered
         .axes
         .coordinate()
-        .filter(|_| registered.source.kind() != crate::plots::PlotKind::Heatmap)
+        .filter(|_| !registered.source.kind().uses_heatmap())
     {
         for (side, span) in spans.iter_mut().enumerate() {
             if !registered.component_axis_declared(side) {
@@ -407,7 +407,8 @@ impl InteriorRoute {
                 !has_categories[usize::from(orient == crate::coordinates::Orientation::Vertical)]
             }
             Self::StandardCoordinate(
-                StandardCoordinate::Area
+                StandardCoordinate::Horizon
+                | StandardCoordinate::Area
                 | StandardCoordinate::Ribbon
                 | StandardCoordinate::FillBetween,
             ) => {
@@ -419,9 +420,13 @@ impl InteriorRoute {
             }
             // Both a categorical observation clock and keyed lanes are valid.
             Self::StandardCoordinate(StandardCoordinate::Eventplot) => true,
-            Self::StandardCoordinate(StandardCoordinate::Dotplot) => {
-                !has_categories[0] && !has_categories[1]
-            }
+            Self::StandardCoordinate(StandardCoordinate::Scatter) => !logarithmic,
+            Self::StandardCoordinate(
+                StandardCoordinate::Dotplot
+                | StandardCoordinate::DataEllipse
+                | StandardCoordinate::CovarianceEllipse
+                | StandardCoordinate::Ohlc,
+            ) => !has_categories[0] && !has_categories[1],
             Self::StandardCoordinate(StandardCoordinate::Timeline) => !has_categories[0],
             Self::StandardCoordinate(family) => {
                 !logarithmic
@@ -429,8 +434,10 @@ impl InteriorRoute {
                     && (!has_categories[0]
                         || matches!(
                             family,
-                            StandardCoordinate::Trajectory
+                            StandardCoordinate::Line
+                                | StandardCoordinate::Trajectory
                                 | StandardCoordinate::Step
+                                | StandardCoordinate::PartialDependence
                                 | StandardCoordinate::SummaryLine
                         ))
             }

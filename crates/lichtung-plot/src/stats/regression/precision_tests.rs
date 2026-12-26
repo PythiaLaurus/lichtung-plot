@@ -118,6 +118,7 @@ fn repeated_metre_positions_have_a_flat_band_only_for_an_exact_line() -> crate::
     assert_eq!(fit.source_coefficients()?, (1., 2000.));
     assert_eq!(fit.r_squared, Some(1.));
     assert_eq!(fit.residual_sum_squares(), Some(0.));
+    assert_eq!(fit.observations().unwrap().len(), y.len());
     for (row, value) in fit.observations().unwrap().iter().zip(y) {
         assert_eq!((row.fitted, row.residual), (value, 0.));
     }
@@ -133,6 +134,11 @@ fn repeated_metre_positions_have_a_flat_band_only_for_an_exact_line() -> crate::
         panic!("expected the rendered fit");
     };
     let predictions = result.groups()[0].predictions();
+    assert!(predictions
+        .fitted()
+        .iter()
+        .flatten()
+        .any(|v| v > 3. && v < 5.));
     let bounds = predictions.bounds().unwrap();
     assert!(predictions.fitted().iter().eq(bounds.lower().iter()));
     assert!(predictions.fitted().iter().eq(bounds.upper().iter()));

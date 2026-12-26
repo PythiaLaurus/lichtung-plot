@@ -97,10 +97,13 @@ fn a_borrowed_secondary_axis_uses_the_selected_facets_direction() -> Result<()> 
         AxisOptions::new().reversed(true),
     )?;
     let out = Canvas::grid(1, 1)?.panel(0, 0, source)?.render()?;
-    let ruler = Axis::from_panel(PanelPath::from((0, 0)).facet("b"), second);
-    let copy = super::copy_axis(&out, ruler, 400., 80.)?;
-    let hit = super::copied_tick(&copy, (320., 40.), 41.)?;
-    assert_eq!(hit.value(), Some(&AxisValue::Numeric(2.)));
+    for (facet, x) in [("a", 80.), ("b", 320.)] {
+        let ruler = Axis::from_panel(PanelPath::from((0, 0)).facet(facet), second.clone());
+        let copy = super::copy_axis(&out, ruler, 400., 80.)?;
+        let hit = super::copied_tick(&copy, x)?;
+        assert_eq!(hit.axis(), &second);
+        assert_eq!(hit.value(), Some(&AxisValue::Numeric(2.)));
+    }
     Ok(())
 }
 
@@ -122,7 +125,7 @@ fn an_unoccupied_cross_cannot_supply_a_live_axis() -> Result<()> {
     )?;
     let error = page.preflight().unwrap_err().to_string();
     assert!(
-        error.contains("Axis::from_panel") && error.contains("facet"),
+        error.contains("Axis::from_panel") && error.contains("no occupied facet"),
         "{error}"
     );
     Ok(())

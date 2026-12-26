@@ -252,7 +252,16 @@ fn replacing_the_point_keeps_the_owning_layers_binding() -> Result<()> {
     let recipe = plot.get_recipe()?;
     let mut inputs = Bindings::new();
     for b in recipe.bindings() {
-        inputs = inputs.bind(b.name(), x.clone())?;
+        let values = if b
+            .requirements()
+            .iter()
+            .any(|r| r.role().ends_with(".point_size.values"))
+        {
+            N::new("r", [7., 11.])
+        } else {
+            x.clone()
+        };
+        inputs = inputs.bind(b.name(), values)?;
     }
     let RecipeFigure::MappedMarginal(plot) = recipe.build_with(&inputs)? else {
         panic!()
@@ -262,7 +271,7 @@ fn replacing_the_point_keeps_the_owning_layers_binding() -> Result<()> {
         .element_properties(&fresh)?
         .point_size_mapped()?
         .unwrap();
-    assert_eq!(mapped.0.get(1), Some(Some(2.)));
+    assert_eq!(mapped.0.iter().collect::<Vec<_>>(), [Some(7.), Some(11.)]);
     let fixed = plot
         .edit_elements([fresh], ElementEdit::point_size(9.)?)?
         .get_recipe()?;

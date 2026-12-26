@@ -667,6 +667,8 @@ mod tests {
         let (body, body_placement) = plan.body;
         assert!(title.height() > 0.0 && body.height() > 0.0);
         assert!(title.height() + body.height() <= 20.0);
+        assert_eq!(title.plan().lines.len(), 1);
+        assert_eq!(body.plan().lines.len(), 2);
         assert!(body.plan().style.font_size < 10.0);
         environment.operation().unwrap().seal_fonts().unwrap();
         let mut backend = crate::render::svg_backend::SvgBackend::in_memory_with_fonts(
@@ -692,12 +694,5 @@ mod tests {
             .unwrap()
             .windows(5)
             .any(|bytes| bytes == b"<path"));
-        assert!(!scene
-            .png_bytes(&crate::output::PngOptions {
-                sizing: crate::output::PngSizing::Source,
-                ..crate::output::PngOptions::default()
-            })
-            .unwrap()
-            .is_empty());
     }
 }

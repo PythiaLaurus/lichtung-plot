@@ -24,7 +24,12 @@ fn a_cut_in_a_painted_space_leaves_the_next_round_cap_intact() -> Result<()> {
         );
     let frame = base
         .edit_elements([road.clone()], [ElementEdit::stroke(stroke)])?
-        .add(Element::pathtext(&road, " ").at(11.)?.gap(0.)?)?
+        .add(
+            Element::pathtext(&road, " ")
+                .align(lichtung_plot::text::PathAlign::End)
+                .at(16.5)?
+                .gap(0.)?,
+        )?
         .render_for_picking()?;
     let (x, y) = frame.project((1., 5.))?.unwrap();
     let hit = |station| -> Result<bool> {
@@ -35,7 +40,7 @@ fn a_cut_in_a_painted_space_leaves_the_next_round_cap_intact() -> Result<()> {
     };
     // Within a natural space the cut removes the second paint. The
     // untouched round cap at 17.5 still projects back to 15.5.
-    assert!(!hit(12.)? && hit(15.75)?);
+    assert!(!hit(15.)? && hit(15.75)?);
     Ok(())
 }
 

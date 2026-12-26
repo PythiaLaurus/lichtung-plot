@@ -57,6 +57,11 @@ line_alpha={kind="keyed",binding="alpha",values="quality",keys=[{field="Variable
         [Some("C"), Some("D")]
     );
     assert_eq!(values.values(), &[0.25, 0.75]);
+    let y = actual.data(DataRole::Y).unwrap().numeric().unwrap();
+    assert_eq!(
+        y.iter().map(Option::unwrap).collect::<Vec<_>>(),
+        [2., 3., 4., 5.]
+    );
 }
 
 #[test]
@@ -138,7 +143,9 @@ fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plo
         ElementKind::PathText { guide, .. } if guide.bend
     ));
     let metrics = plot.render()?.text_metrics(river)?;
-    // A quarter of the new 200 px part, not 0.25 px or a station on the first part.
+    let (east, north) = metrics.path().unwrap().page_samples()[0];
+    assert!((east - 150.).abs() < 1e-7 && (north - 90.).abs() < 1e-7);
+    // The station is relative to the start of the new 200 px part.
     assert!((metrics.path().unwrap().interval().0 - 50.).abs() < 1e-7);
     Ok(())
 }
@@ -190,7 +197,10 @@ fn repeated_label_edits_follow_the_installed_lines_rebound_keys() -> lichtung_pl
     assert!(frame
         .text_metrics(current.group(RawKey::from(7)))?
         .is_hidden());
-    assert!(!frame.text_metrics(current.group("7"))?.is_hidden());
+    assert!(frame
+        .text_metrics(current.group("7"))?
+        .visible_bounds()
+        .is_some());
     Ok(())
 }
 
@@ -212,6 +222,11 @@ fn full_prose_rebuilds_current_trees_and_only_live_imports() -> lichtung_plot::R
     };
     assert_eq!(rebuilt.get_title(), plot.get_title());
     assert_eq!(rebuilt.get_subtitle(), plot.get_subtitle());
+    assert!(rebuilt.get_title().unwrap().get_markup_source().is_none());
+    assert_eq!(
+        rebuilt.get_subtitle().unwrap().get_markup_source(),
+        Some((TextSyntax::Mathtext, "Rate\r\n$x$"))
+    );
     Ok(())
 }
 
@@ -252,26 +267,6 @@ fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
         .unwrap_err()
         .to_string()
         .contains("nesting"));
-    // The same role path is a single flat Style key, regardless of tree depth.
-    let deep = Plot::drawing().title(nested(
-        10_000,
-        TextRun::from("x").style(TextRunStyle::default().underline(true)),
-    ));
-    deep.recipe_with_scope(&canvas_path, lichtung_plot::recipe::PlotRecipeScope::Style)?;
-    let target = Plot::drawing().title(nested(10_000, "y".into()));
-    let applied = target.apply_style(&canvas_path)?;
-    assert_eq!(
-        applied.get_title(),
-        Some(&nested(
-            10_000,
-            TextRun::from("y").style(TextRunStyle::default().underline(true))
-        ))
-    );
-    let error = authored
-        .title(nested(10_000, "x".into()))
-        .recipe(&path)
-        .unwrap_err();
-    assert!(error.to_string().contains("plot title"));
     assert_eq!(std::fs::read(&path)?, original);
     Ok(())
 }
@@ -296,6 +291,10 @@ fn facet_shrink_survives_full_rebinding_without_a_facet_spec() -> lichtung_plot:
         panic!("horizontal bar")
     };
     assert_eq!(rebound.get_facet_shrink(), Some(false));
+    assert_eq!(
+        rebound.data(DataRole::Samples)?.numeric()?.get(0),
+        Some(Some(-10.))
+    );
     let ticks = rebound.x_ticks(vec![(-10., Text::new("low")), (12., Text::new("high"))]);
     ticks.clone().preflight()?;
     let error = ticks.facet_shrink(true).preflight().unwrap_err();

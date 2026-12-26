@@ -43,16 +43,22 @@ fn bent_ports_cut_one_glyph_and_its_counter_before_wrapping() -> Result<()> {
     // Each cut discards ink that would otherwise wrap into the counter.
     for x in [-5_f64, 5.] {
         let (s, c) = (x / radius).sin_cos();
-        let mut would_wrap = false;
+        let mut counter = None;
+        let mut stroke = None;
         for i in -33..0 {
             let y = f64::from(i) + 0.25;
             let point = (100. + (radius - y) * s, 100. - (radius - y) * c);
             let ink = |u| pen.contains_point((u + advance / 2., y), pen.get_fill_rule());
-            let hit = ink(x);
-            would_wrap |= !hit && ink(x - length.copysign(x));
-            assert_eq!(!frame.hit_test(point)?.is_empty(), hit, "{x} {y}");
+            if ink(x) {
+                stroke = Some(point);
+            } else if ink(x - length.copysign(x)) {
+                counter = Some(point);
+            }
         }
-        assert!(would_wrap, "missing overlap from the opposite port at {x}");
+        assert!(frame
+            .hit_test(counter.expect("opposite port overlaps the counter"))?
+            .is_empty());
+        assert!(!frame.hit_test(stroke.expect("retained stroke"))?.is_empty());
     }
     let excess = (advance - length) / 2.;
     let [(x, y), _] = unit.page_baseline();
@@ -69,9 +75,8 @@ fn arc_uses_both_endpoint_normals_on_the_unsplit_shifted_cluster() -> Result<()>
         ArcEnd::sweep(12.),
         AngleUnit::Degree,
     )?;
-    let run = TextRun::from("O").style(TextRunStyle::default().font_size(48.)?.offset(3., 2.)?);
+    let run = red_box()?.style(TextRunStyle::default().offset(3., 2.)?);
     let text = Text::runs(vec![run]);
-    let pen = text.outline()?;
     let item = Element::pathtext(guide, clipped(text))
         .transform(Transform2D::figure_px())
         .align(PathAlign::Center)
@@ -79,7 +84,7 @@ fn arc_uses_both_endpoint_normals_on_the_unsplit_shifted_cluster() -> Result<()>
         .upright(true)
         .normal_offset(5.)?;
     let clip =
-        DataClip::path(Path2D::rect(0., 0., 126., 180.)?)?.transform(Transform2D::figure_px())?;
+        DataClip::path(Path2D::rect(0., 0., 126.5, 180.)?)?.transform(Transform2D::figure_px())?;
     let plot = Plot::drawing()
         .size(240, 180)
         .add_named(Element::from(item).clip(clip), "arc")?;
@@ -91,33 +96,17 @@ fn arc_uses_both_endpoint_normals_on_the_unsplit_shifted_cluster() -> Result<()>
     assert!(path.is_flipped());
     assert!((path.length() - 55. * 12_f64.to_radians()).abs() < 1e-7);
     assert_eq!(path.units()[0].interval(), (0., path.length()));
-    // The full pen reads rightwards at the top of the radius-55 arc.
-    // A constant-width strip in that frame would miss the upper flares.
-    let left = 120. - m.lines()[0].advance() / 2.;
-    let mut counts = [0; 3];
-    for x in (100..127).step_by(3) {
-        for y in (43..90).step_by(3) {
-            let p = (f64::from(x) + 0.25, f64::from(y) + 0.25);
-            let inside = (p.0 - 120.).abs() < (140. - p.1) * 6_f64.to_radians().tan();
-            let hit =
-                p.0 < 126. && pen.contains_point((p.0 - left, p.1 - 85.), pen.get_fill_rule());
-            if hit {
-                counts[if !inside {
-                    0
-                } else if p.0 < 114. {
-                    1
-                } else {
-                    2
-                }] += 1;
-            }
-            assert_eq!(!frame.hit_test(p)?.is_empty(), hit && inside, "{p:?}");
-        }
+    // The shifted box spans x=113..133. The two normals allow 6.94 px
+    // either side at y=74 but only 6.10 at y=82.
+    for x in [113.75, 126.25] {
+        assert!(!frame.hit_test((x, 74.))?.is_empty());
+        assert!(frame.hit_test((x, 82.))?.is_empty());
     }
-    assert!(counts.iter().all(|&n| n > 0), "{counts:?}");
+    assert!(frame.hit_test((126.75, 74.))?.is_empty());
     let piece = out.drawn_element(&reference)?;
     assert_eq!(piece.ink_bounds(), m.visible_bounds());
     let b = m.visible_bounds().unwrap();
-    assert!((b.left() + b.width() - 126.).abs() < 1e-6);
+    assert!((b.left() + b.width() - 126.5).abs() < 1e-6);
     assert!(m.page_ink_bounds().unwrap().width() > b.width());
     Ok(())
 }

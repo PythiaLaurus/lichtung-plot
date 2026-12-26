@@ -440,7 +440,7 @@ pub(super) fn strip_widths(
 }
 
 pub(super) fn strip_requirement(
-    axes: &crate::layout::AxisSystemPlan,
+    measured: &crate::spec::PlotRenderResult,
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     cell: &FacetCell,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -448,12 +448,19 @@ pub(super) fn strip_requirement(
     scope: &crate::layout::fit::FitScope,
 ) -> Result<crate::layout::canvas::EdgeSpaceRequirements, crate::layout::fit::PlanError> {
     let plot = registered.source;
-    let mut requirement = if registered.policy.gutter_owner
-        == crate::orchestrator::registration::GutterOwner::LocalPanel
-    {
-        crate::layout::canvas::EdgeSpaceRequirements::default()
-    } else {
-        crate::layout::canvas::EdgeSpaceRequirements::measure_header(axes, theme)?
+    // Self-managed panels include their axis labels in the measured body.
+    // The outer facet strip still owns space above every such panel.
+    let mut requirement = match &measured.axes {
+        Some(axes)
+            if registered.policy.gutter_owner
+                != crate::orchestrator::registration::GutterOwner::LocalPanel =>
+        {
+            crate::layout::canvas::EdgeSpaceRequirements::measure_header(axes, theme)?
+        }
+        None if measured.decoration_mode != crate::spec::DecorationMode::SelfManaged => {
+            return Err(Error::Render("facet panel is missing its measured axes".into()).into())
+        }
+        _ => crate::layout::canvas::EdgeSpaceRequirements::default(),
     };
     requirement.top = requirement
         .top

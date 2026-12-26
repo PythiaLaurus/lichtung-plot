@@ -1416,7 +1416,10 @@ mod tests {
         assert!(components_to_opaque(ColorSpace::Oklch, oog, GamutPolicy::Error).is_err());
         let rc = components_to_opaque(ColorSpace::Oklch, oog, GamutPolicy::ReduceChroma).unwrap();
         let cl = components_to_opaque(ColorSpace::Oklch, oog, GamutPolicy::ClipRgb).unwrap();
-        assert_ne!(rc, cl);
+        // At L=0.7 and h=150°, red reaches zero at C≈0.19278.
+        // Clipping C=0.4 instead loses both red and blue.
+        assert_eq!(rc, OpaqueColor::rgb(0, 190, 88));
+        assert_eq!(cl, OpaqueColor::rgb(0, 214, 0));
 
         // Unrepresentable neutral lightness rejected even under ReduceChroma
         assert!(components_to_opaque(

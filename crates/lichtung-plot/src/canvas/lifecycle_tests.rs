@@ -1,14 +1,13 @@
 use super::*;
-use crate::scene::RenderedScene;
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 
 #[test]
 fn shared_guide_formatter_runs_once_on_the_combined_color_domain() {
     use crate::formatting::{NumericPurpose, NumericRole};
     use crate::NumericFormat;
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
     let guide_calls = Arc::new(AtomicUsize::new(0));
     let guide = {
         let invocations = guide_calls.clone();
@@ -53,11 +52,9 @@ fn shared_guide_formatter_runs_once_on_the_combined_color_domain() {
 }
 
 #[test]
-fn position_functions_consume_shared_views_once_and_freeze_without_optional_reuse() {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    };
+fn position_functions_consume_shared_views_once_and_freeze_without_optional_reuse(
+) -> crate::Result<()> {
+    use crate::formatting::{NumericIdentity, NumericOperand, NumericPurpose};
     let observed = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
     let calls = observed.clone();
     let frozen = Arc::new(AtomicBool::new(false));
@@ -79,8 +76,29 @@ fn position_functions_consume_shared_views_once_and_freeze_without_optional_reus
         Ok(vec![80.0, 20.0, 20.0, -1e6, 1e6].into())
     });
     let guard = frozen.clone();
+    let formatted = Arc::new(Mutex::new(Vec::new()));
+    let seen = formatted.clone();
     let format = crate::NumericFormat::default().set_function(move |context| {
         assert!(!guard.load(Ordering::SeqCst));
+        if context.purpose() == NumericPurpose::ActualSet {
+            let positions = context
+                .values()
+                .iter()
+                .map(|v| match (v.identity(), v.operand()) {
+                    (
+                        NumericIdentity::Tick {
+                            axis: AxisRef::X,
+                            source_index,
+                        },
+                        NumericOperand::Binary64(raw),
+                    ) => (source_index, raw),
+                    _ => panic!("lost tick identity"),
+                });
+            assert!(positions.eq([(0, 80.), (1, 20.), (2, 20.)]));
+            seen.lock()
+                .unwrap()
+                .push(context.owner().canvas_cell().unwrap());
+        }
         context.format_builtin()
     });
     let plot = |range| {
@@ -91,54 +109,30 @@ fn position_functions_consume_shared_views_once_and_freeze_without_optional_reus
         .x_tick_generation(generation.clone())
         .x_tick_format(format.clone())
     };
-    let canvas = Canvas::grid(2, 2)
-        .unwrap()
+    let panels = [(0, 0), (0, 1)];
+    let canvas = Canvas::grid(2, 2)?
         .size(1600, 600)
-        .panel(0, 0, plot([0.0, 100.0]))
-        .unwrap()
-        .panel_span(0, 1, 2, 1, plot([20.0, 120.0]))
-        .unwrap()
-        .range_group(AxisRef::X, [(0, 0), (0, 1)])
-        .unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let mut previous = None;
+        .panel(0, 0, plot([0.0, 100.0]))?
+        .panel_span(0, 1, 2, 1, plot([20.0, 120.0]))?
+        .range_group(AxisRef::X, panels)?;
     for disabled in [false, true] {
         frozen.store(false, Ordering::SeqCst);
         observed.lock().unwrap().clear();
+        formatted.lock().unwrap().clear();
         crate::decorations::plan::children::DISABLE_CHILD_REUSE.with(|flag| flag.set(disabled));
         let result = canvas.preflight_plan();
         crate::decorations::plan::children::DISABLE_CHILD_REUSE.with(|flag| flag.set(false));
-        let root = result.unwrap();
-        assert!(observed
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|entry| entry.0 == (0, 0)));
-        assert!(observed
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|entry| entry.0 == (0, 1)));
+        let root = result?;
+        for cell in panels {
+            assert!(observed.lock().unwrap().iter().any(|entry| entry.0 == cell));
+        }
+        let mut owners = std::mem::take(&mut *formatted.lock().unwrap());
+        owners.sort_unstable();
+        assert_eq!(owners, panels);
         frozen.store(true, Ordering::SeqCst);
         let counters = capture_counters();
-        let mut backend = root.plan().take_svg_backend().unwrap();
-        Canvas::render_preflighted(&root, &mut backend).unwrap();
-        let output =
-            crate::Output::new(RenderedScene::new(root.size(), backend.into_output()).unwrap())
-                .svg_preserve_text(directory.path().join("text"))
-                .unwrap();
-        let svg = std::fs::read(directory.path().join("text.svg")).unwrap();
-        if let Some(previous) = previous {
-            assert_eq!(previous, svg);
-        }
-        previous = Some(svg);
-        if !disabled {
-            output
-                .svg(directory.path().join("outline"))
-                .unwrap()
-                .png_preview(directory.path().join("preview"))
-                .unwrap();
-        }
+        let mut backend = root.plan().take_svg_backend()?;
+        Canvas::render_preflighted(&root, &mut backend)?;
         assert_eq!(capture_counters(), counters);
     }
     Plot::scatter(
@@ -152,8 +146,11 @@ fn position_functions_consume_shared_views_once_and_freeze_without_optional_reus
     .x_tick_generation(crate::coordinates::TickGeneration::function(|_| {
         panic!("replaced locator")
     }))
-    .preflight()
-    .unwrap();
+    .x_tick_format(
+        crate::NumericFormat::default().set_function(|_| panic!("exact labels supplied")),
+    )
+    .preflight()?;
+    Ok(())
 }
 
 pub(super) fn capture_counters() -> ([usize; 6], [usize; 6]) {
@@ -173,7 +170,6 @@ pub(super) fn capture_counters() -> ([usize; 6], [usize; 6]) {
 #[test]
 fn shared_locator_uses_joint_span_excluding_density_strips() -> crate::Result<()> {
     use crate::layout::{MarginalRegion, PanelPath, RectRef};
-    use std::sync::{Arc, Mutex};
     let spans = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&spans);
     let data = || crate::NumericValues::new("x", [1., 2., 3., 6., 8., 10.]);

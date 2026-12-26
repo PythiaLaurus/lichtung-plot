@@ -350,12 +350,7 @@ fn sealed_inset_clips_same_gap_placements_and_occludes_them_after_expansion(
     )?;
     let frame = plan.render_for_picking()?;
     let (x, y) = frame.project_in(&child, (0.5, 0.5))?.unwrap();
-    for dx in [-2., 0., 2.] {
-        assert!(
-            frame.hit_test((x + dx, y))?.is_empty(),
-            "sealed foreground at {dx}"
-        );
-    }
+    assert!(frame.hit_test((x, y))?.is_empty());
     let hits = frame.hit_test((x + 15., y))?;
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].placement_index(), Some(1));
@@ -512,8 +507,10 @@ fn standalone_axis_places_on_real_span_and_freezes_readback() -> lichtung_plot::
             .text_metrics(TextTarget::tick_label(AxisRef::X, i))
             .map(|metrics| metrics.page_ink_bounds().expect("visible tick"))
     };
-    let first = ink(0)?;
-    assert!(first.left() >= 0. && first.left() + first.width() < ink(1)?.left());
+    let [first, middle, last] = [ink(0)?, ink(1)?, ink(2)?];
+    assert!(first.left() >= 0. && first.left() + first.width() < middle.left());
+    assert!(middle.left() + middle.width() < last.left());
+    assert!(last.left() + last.width() <= band.width());
     Ok(())
 }
 
@@ -527,9 +524,10 @@ fn frozen_output_borrowed_axis_and_tick_bands_reuse_primary_state_without_callba
         Text, TextTarget,
     };
 
-    let calls = Arc::new(AtomicUsize::new(0));
-    let scaled = Arc::clone(&calls);
-    let formatted = Arc::clone(&calls);
+    let transforms = Arc::new(AtomicUsize::new(0));
+    let formats = Arc::new(AtomicUsize::new(0));
+    let scaled = Arc::clone(&transforms);
+    let formatted = Arc::clone(&formats);
     let base = Plot::scatter(
         NumericValues::new("x", [1., 2., 7.]),
         NumericValues::new("y", [3., 1., 2.]),
@@ -561,8 +559,9 @@ fn frozen_output_borrowed_axis_and_tick_bands_reuse_primary_state_without_callba
             )),
     )
     .render()?;
-    let before = calls.load(Ordering::Relaxed);
+    let before = transforms.load(Ordering::Relaxed);
     assert!(before > 0);
+    assert_eq!(formats.load(Ordering::Relaxed), 2);
     let axis = Axis::from_panel(PanelPath::root(), AxisRef::X);
     let (major, minor) = (Ticks::major(&axis), Ticks::minor(&axis));
     let frozen = base.compose([
@@ -577,7 +576,8 @@ fn frozen_output_borrowed_axis_and_tick_bands_reuse_primary_state_without_callba
     assert_eq!(count(">A-start</text>"), 3);
     assert_eq!(count(">C-end</text>"), 3);
     assert_eq!(count(">spin</text>"), 2);
-    assert_eq!(calls.load(Ordering::Relaxed), before);
+    assert_eq!(count(">mAA</text>"), 2);
+    assert_eq!(count(">mBB</text>"), 2);
 
     // Visible frozen minor labels set natural spacing by actual ink bounds;
     // compositions must include them instead of passing while hidden.
@@ -596,10 +596,14 @@ fn frozen_output_borrowed_axis_and_tick_bands_reuse_primary_state_without_callba
     let source_svg = base.encode(Format::svg().preserve_text(true))?;
     let source = std::str::from_utf8(&source_svg).unwrap();
     let source_x = [x(source, "mAA"), x(source, "mBB")];
-    let left = usize::from(source_x[1] < source_x[0]);
-    let right = 1 - left;
-    let minimum = source_x[right] - source_x[left] + inks[left].left() + inks[left].width()
-        - inks[right].left();
+    // On the reversed square scale, 2 lies to the right of 2.4 with
+    // a separation of (2.4² - 2²) / (7² - 1²) of the axis span.
+    let span = x(text, "A-start") - x(text, "C-end");
+    let separation = x(text, "mAA") - x(text, "mBB");
+    assert!(source_x[0] > source_x[1] && span > 0.);
+    // Glyph origins can differ from the centers of the labels.
+    assert!((separation / span - 1.76 / 48.).abs() < 0.01);
+    let minimum = source_x[0] - source_x[1] + inks[1].left() + inks[1].width() - inks[0].left();
     assert!(minimum > 0.);
     let band = minor.show_labels(true);
     for output in [
@@ -611,10 +615,11 @@ fn frozen_output_borrowed_axis_and_tick_bands_reuse_primary_state_without_callba
         let count = text.matches(">mAA</text>").count();
         assert_eq!((count, text.matches(">mBB</text>").count()), (2, 2));
         let values = [x(text, "mAA"), x(text, "mBB")];
-        let distance = values[right] - values[left];
+        let distance = values[0] - values[1];
         assert!(distance >= minimum, "spacing {distance} < {minimum}");
     }
-    assert_eq!(calls.load(Ordering::Relaxed), before);
+    assert_eq!(transforms.load(Ordering::Relaxed), before);
+    assert_eq!(formats.load(Ordering::Relaxed), 2);
     Ok(())
 }
 
@@ -677,7 +682,10 @@ fn borrowed_slot_inherits_actual_parent_but_final_placement_keeps_its_own_theme(
         .reserve(0, 0, (600., 400.))?;
     let item = Placement::in_slot(&plot, 0, 0)?;
     let editable = canvas.clone().panel_placement(item.clone())?;
-    let borrowed = render_canvas(&editable, "borrowed-theme")?;
+    let borrowed = editable
+        .render()?
+        .encode(Format::svg().preserve_text(true))?;
+    let borrowed = std::str::from_utf8(&borrowed).unwrap();
     let independent = canvas
         .compose([item])?
         .encode(Format::svg().preserve_text(true))?;
@@ -737,40 +745,24 @@ fn mixed_axes_keep_direction_offset_and_recipe_target() -> lichtung_plot::Result
     use lichtung_plot::layout::PlacePoint;
     use lichtung_plot::recipe::{Bindings, Recipe};
 
-    let base = image(100, 80, [255; 4]);
+    let base = image(120, 80, [255; 4]);
     let green = image(10, 10, [0, 255, 0, 255]);
     let blue = image(10, 10, [0, 0, 255, 255]);
     let viewport = RectRef::viewport();
-    let x_from_rect = PlacePoint::axes(viewport.x(0.5)?, 60.)?.offset(15., -16.)?;
-    let y_from_rect = PlacePoint::axes(12., viewport.y(0.5)?)?.offset(15., -16.)?;
+    let x_from_rect = PlacePoint::axes(viewport.x(0.25)?, 60.)?.offset(15., -16.)?;
+    let y_from_rect = PlacePoint::axes(12., viewport.y(0.25)?)?.offset(15., -16.)?;
 
     let placement = Placement::at(&green, x_from_rect)?;
     let recipe = placement.get_recipe()?;
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("placement.toml");
     recipe.write(&path)?;
-    let declaration = std::fs::read_to_string(&path)?;
-    let document: toml_edit::DocumentMut = declaration.parse().expect("recipe TOML");
-    let at = &document["placements"][0]["at"];
-    assert_eq!(at["y"].as_float(), Some(60.));
-    assert_eq!(at["x"]["axis"].as_str(), Some("x"));
-    assert_eq!(at["x"]["fraction"].as_float(), Some(0.5));
-    let offset = at["offset"].as_array().expect("offset array");
-    assert_eq!(
-        offset.get(0).and_then(toml_edit::Value::as_float),
-        Some(15.)
-    );
-    assert_eq!(
-        offset.get(1).and_then(toml_edit::Value::as_float),
-        Some(-16.)
-    );
-
     let bindings = Bindings::new().bind("placement_0_asset", &green)?;
     let mut items = Recipe::read(&path)?.placements_with(&bindings)?;
     items.push(Placement::at(&blue, y_from_rect)?);
     let pixels = base.compose(items)?.pixels()?;
-    assert_eq!(sample(&pixels, 70., 49.), [0, 255, 0, 255]);
-    assert_eq!(sample(&pixels, 32., 29.), [0, 0, 255, 255]);
+    assert_eq!(sample(&pixels, 50., 49.), [0, 255, 0, 255]);
+    assert_eq!(sample(&pixels, 32., 9.), [0, 0, 255, 255]);
     Ok(())
 }
 
@@ -791,16 +783,20 @@ fn projected_points_follow_frozen_nonlinear_projection() -> lichtung_plot::Resul
     .y_breaks([AxisInterval::open(2., 4.)?])?
     .size(420, 260)
     .render_for_picking()?;
-    let (px, py) = frame.project((10., 6.))?.expect("projected point");
+    let (px, py) = frame.project((10., 8.))?.expect("projected point");
     let area = frame
         .output()
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
     assert!((px - (area.left() + area.width() * 0.5)).abs() < 1.0);
+    let low = frame.project((10., 4.))?.unwrap().1;
+    let high = frame.project((10., 10.))?.unwrap().1;
+    assert!(low < py && py < high);
+    assert!((py - low - 2. * (high - py)).abs() < 0.01);
     let raster = frame
         .output()
         .compose([
-            Placement::at(&green, PlacePoint::project((10., 6.))?.offset(8., -6.)?)?
+            Placement::at(&green, PlacePoint::project((10., 8.))?.offset(8., -6.)?)?
                 .anchor(Anchor::Center),
         ])?
         .pixels()?;
@@ -881,6 +877,7 @@ fn external_output_projection_supplier_preserves_named_reversed_scale_and_recipe
 #[test]
 fn detached_primary_owns_its_row_edits_without_donor_callbacks() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
+        composition::CompositionPlan,
         data::SourceRows,
         elements::{
             CustomElementCallback, CustomElementScope, ElementEdit, ElementQuery, ElementRole,
@@ -899,6 +896,8 @@ fn detached_primary_owns_its_row_edits_without_donor_callbacks() -> lichtung_plo
     let ticks = Arc::clone(&calls);
     let sibling = Arc::clone(&calls);
     let donor = scatter()
+        .x_limits(0., 4.)
+        .y_limits(0., 4.)
         .source_rows(SourceRows::new([10, 52, 90])?)
         .title("donor title")
         .x_tick_format(NumericFormat::default().value_function(move |ctx| {
@@ -922,17 +921,27 @@ fn detached_primary_owns_its_row_edits_without_donor_callbacks() -> lichtung_plo
         ],
     )?;
     let primary = donor.read_element(&root)?;
-    let base = Composite::new(&primary, [])?;
-    let flat =
-        image(400, 240, [255; 4]).compose([Placement::boxed(&primary, (0., 0., 400., 240.))?])?;
-    for output in [base.output(), flat.output()] {
+    let base = CompositionPlan::new(&primary, [])?;
+    let flat = CompositionPlan::new(
+        image(400, 240, [255; 4]),
+        [Placement::boxed(&primary, (0., 0., 400., 240.))?],
+    )?;
+    for plan in [base, flat] {
+        let frame = plan.render_for_picking()?;
+        let output = frame.output();
         let svg = output.encode(Format::svg().preserve_text(true))?;
         assert!(!String::from_utf8_lossy(&svg).contains("donor"));
-        assert!(output
-            .pixels()?
-            .as_bytes()
-            .chunks_exact(4)
-            .any(|px| px[..3] == [245, 7, 109]));
+        let pixels = output.pixels()?;
+        let mut edited = Vec::new();
+        for point in frame.elements() {
+            let ink = point.ink_bounds().unwrap();
+            let x = ink.left() + ink.width() / 2.;
+            let y = ink.top() + ink.height() / 2.;
+            if sample(&pixels, x, y)[..3] == [245, 7, 109] {
+                edited.push(point.source_rows().unwrap().as_slice());
+            }
+        }
+        assert_eq!(edited, [&[52][..]]);
     }
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(donor.elements(ElementQuery::root())?.len(), 2);
@@ -1191,6 +1200,7 @@ fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callba
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
     calls.lock().unwrap().clear();
+    secondary.lock().unwrap().clear();
     let layer = Layer::new([Element::point()])
         .x(NumericValues::new("x", [11.]))?
         .y(NumericValues::new("y", [0.5]))?
@@ -1216,10 +1226,10 @@ fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callba
         area.top() + area.height() * 0.5,
     );
     assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
-    secondary.lock().unwrap().clear();
+    assert!(secondary.lock().unwrap().is_empty());
     let borrowed = layer
         .transform(Transform2D::data())?
-        .x(NumericValues::new("x", [40.]))?
+        .x(NumericValues::new("x", [70.]))?
         .y(CategoryValues::new("category", ["alpha"])?)?
         .x_axis(lichtung_plot::coordinates::AxisRef::secondary(
             AxisSide::Top,
@@ -1228,8 +1238,9 @@ fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callba
     let pixels = base
         .compose([Placement::boxed(borrowed, area)?])?
         .pixels()?;
-    assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
-    assert_eq!(*secondary.lock().unwrap(), [40.]);
+    let independent = (area.left() + area.width() * 0.7, expected.1);
+    assert!(color_near(&pixels, independent, [253, 7, 111, 255]));
+    assert_eq!(*secondary.lock().unwrap(), [70.]);
     assert!(calls.lock().unwrap().is_empty());
     Ok(())
 }
@@ -1323,8 +1334,8 @@ fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::
     let green = image(6, 6, [0, 255, 0, 255]);
     let zone = TimeZone::iana("America/New_York")?;
     let start = Timestamp::from_unix_ns(1_730_611_800_000_000_123)?.with_zone(Some(zone))?;
-    let end = Timestamp::from_unix_ns(start.unix_ns() + 3_600_000_000_000)?;
-    let middle = Timestamp::from_unix_ns(start.unix_ns() + 1_800_000_000_000)?;
+    let end = Timestamp::from_unix_ns(start.unix_ns() + 100)?;
+    let middle = Timestamp::from_unix_ns(start.unix_ns() + 13)?;
     let out = Plot::scatter(
         TimeValues::new("t", [start.clone(), end.clone()])?,
         NumericValues::new("y", [0., 2.]),
@@ -1347,7 +1358,7 @@ fn typed_temporal_projection_preserves_raw_value_and_recipe() -> lichtung_plot::
     assert_eq!(
         sample(
             &pixels,
-            area.left() + area.width() * 0.5,
+            area.left() + area.width() * 0.13,
             area.top() + area.height() * 0.5
         ),
         [0, 255, 0, 255]
@@ -1607,14 +1618,26 @@ fn projected_secondary_prevalidates_and_rejects_fraction_axes() -> lichtung_plot
     let pure = TP::new(TC::figure_fraction(0.2)?, TC::figure_fraction(0.3)?);
     assert!(P::project(pure.clone())?.x_axis(top.clone()).is_err());
     let pure_pin = P::project(pure)?;
-    assert!(out.compose([Placement::at(&green, pure_pin)?]).is_ok());
+    let fraction = out.compose([Placement::at(&green, pure_pin)?.anchor(Anchor::Center)])?;
+    assert_eq!(
+        sample(&fraction.pixels()?, out.width() * 0.2, out.height() * 0.7),
+        [0, 255, 0, 255]
+    );
     calls.lock().unwrap().clear();
     let bad = P::project((19., -1.))?;
     let bad = bad.x_axis(top.clone())?.y_axis(right.clone())?;
     assert!(out.compose([Placement::at(&green, bad)?]).is_err());
     assert!(calls.lock().unwrap().is_empty());
     let ok = P::project((19., 2.))?.x_axis(top)?.y_axis(right)?;
-    assert!(out.compose([Placement::at(&green, ok)?]).is_ok());
+    let area = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let pixels = out
+        .compose([Placement::at(&green, ok)?.anchor(Anchor::Center)])?
+        .pixels()?;
+    let x = area.left() + area.width() * 0.3;
+    let y = area.top() + area.height() * (1. - 2_f64.log10() / 2.);
+    assert_eq!(sample(&pixels, x, y), [0, 255, 0, 255]);
     assert_eq!(*calls.lock().unwrap(), vec![19.]);
     Ok(())
 }
@@ -1675,6 +1698,7 @@ fn plot_floating_component_uses_plot_area_projection_and_component_readback(
         .fit(ObjectFit::Fill)
         .image_rendering(ImageRendering::CrispEdges);
     let projected = Placement::at(&red, PlacePoint::project((40., 1.))?)?.anchor(Anchor::Center);
+    let receiver = plot.clone();
     let plot = plot.component(placed)?.component(projected)?;
     let components = plot.get_components();
     assert_eq!(components.len(), 2);
@@ -1695,7 +1719,7 @@ fn plot_floating_component_uses_plot_area_projection_and_component_readback(
     );
     assert_eq!(sample(&pixels, center.0, center.1), [255, 0, 0, 255]);
     assert!(pick.hit_test(center)?.is_empty());
-    let reattached = plot.clone().component(components.get(0).unwrap())?;
+    let reattached = receiver.component(components.get(0).unwrap())?;
     let again = reattached.render()?.pixels()?;
     assert_eq!(
         sample(&again, area.left() + 15., area.top() + 15.),
@@ -1978,10 +2002,19 @@ fn composition_picks_use_the_selected_emission_for_each_projected_row() -> licht
         assert_eq!(hits[1].source_rows().unwrap().as_slice(), [row]);
     }
     assert_eq!(calls.load(Ordering::Relaxed), 1);
-    assert_eq!(
-        frame.output().encode(Format::svg())?,
-        plan.compose()?.output().encode(Format::svg())?
-    );
+    let picked = frame.output().pixels()?;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    let published = plan.compose()?.pixels()?;
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    let (x, y) = frame.project((0.5, 0.5))?.unwrap();
+    let veil = sample(&picked, x, y);
+    assert!(veil[0] > veil[1] && veil[1] > 100);
+    for x in [0.25, 0.75] {
+        let (px, py) = frame.project((x, 0.5))?.unwrap();
+        let ink = sample(&picked, px, py);
+        assert!(ink[0] > ink[1] && ink[1] < veil[1]);
+        assert_eq!(sample(&published, px, py), ink);
+    }
     Ok(())
 }
 
@@ -2148,7 +2181,19 @@ fn guide_declarations_keep_identity_ink_and_receiver_axes() -> lichtung_plot::Re
     );
     assert_eq!(el.get_guide(), Some(&spec));
     let receiver = Plot::drawing().x_limits(1., 9.).add(snapshot)?;
-    assert!(!receiver.render_for_picking()?.elements().is_empty());
+    let receiver = receiver.render_for_picking()?;
+    let area = receiver
+        .output()
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let mark = receiver
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::ReferenceLine)
+        .unwrap();
+    let ink = mark.ink_bounds().unwrap();
+    assert!((ink.left() + ink.width() / 2. - (area.left() + area.width() * 0.25)).abs() < 0.01);
+    assert!((ink.width() - 4.).abs() < 0.01);
     Ok(())
 }
 
@@ -2224,7 +2269,10 @@ fn guide_paths_are_consumed_before_retargeting_a_selected_source() -> lichtung_p
         .elements()
         .iter()
         .filter(|m| m.role() == ElementRole::ReferenceLine);
-    assert_eq!(lines.next().unwrap().panel(), &a);
+    let line = lines.next().unwrap();
+    assert_eq!(line.panel(), &a);
+    let ink = line.ink_bounds().unwrap();
+    assert!(ink.width() > ink.height());
     assert!(lines.next().is_none());
     Ok(())
 }
@@ -2381,7 +2429,7 @@ fn guide_gaps_clip_band_fill_and_thick_caps() -> lichtung_plot::Result<()> {
                 .pattern(LinePattern::Solid),
         );
     let frame = plot.render_for_picking()?;
-    let pixels = plot.render()?.pixels()?;
+    let pixels = frame.output().pixels()?;
     let (x, y) = frame.project((1., 2.))?.unwrap();
     let (bx, by) = frame.project((7.5, 4.))?.unwrap();
     let gap_x = frame

@@ -19,10 +19,21 @@ fn free_and_grid_panels_cannot_claim_the_same_address() -> lichtung_plot::Result
         .panel(0, 0, scatter())?
         .name_panel(0, 0, "data")?;
     let bounds = LayoutRect::fraction(0., 0., 1., 1.)?;
-    assert!(sheet
+    let error = sheet
         .place_panel_at(Text::new("note"), ("data", bounds))
-        .is_err());
-    sheet.place_panel_at(Text::new("note"), ("label", bounds))?;
+        .unwrap_err();
+    assert!(error.to_string().contains("already belongs to anchor"));
+    let name = sheet.place_panel_at(Text::new("note"), ("label", bounds))?;
+    let frame = sheet.render_for_picking()?;
+    assert_eq!(
+        frame.project_in(&"data".into(), (0.5, 0.5))?.unwrap(),
+        frame.project_in(&(0, 0).into(), (0.5, 0.5))?.unwrap()
+    );
+    let report = frame.output().layout_report()?;
+    assert_eq!(
+        report.rect(&RectRef::panel(name))?,
+        report.rect(&RectRef::panel("label"))?
+    );
     Ok(())
 }
 
@@ -41,7 +52,9 @@ fn fractional_free_panel_starts_below_the_page_title() -> lichtung_plot::Result<
         .find(|node| node.role() == LayoutRole::Title)
         .unwrap()
         .allocated();
+    assert!(title.height() > 0.);
     assert!(panel.top() >= title.top() + title.height() - 1e-6);
+    assert!(panel.top() + panel.height() <= 320. && panel.height() > 0.);
     Ok(())
 }
 
@@ -51,12 +64,19 @@ fn moving_a_panel_changes_which_overlapping_point_is_picked() -> lichtung_plot::
     let mut sheet = Canvas::free().size(360, 260);
     let first = sheet.place_panel_at(scatter(), ("first", bounds))?;
     let second = sheet.place_panel_at(scatter(), ("second", bounds))?;
+    let owner = sheet.element_ref(
+        ElementQuery::root()
+            .panel(first.clone())
+            .slot(LayerSlot::Primary),
+    )?;
     let before = sheet.render_for_picking()?;
     let center = before.project_in(&first, (0.5, 0.5))?.unwrap();
     assert_eq!(before.hit_test(center)?[0].panel(), &second);
-    let after = sheet
-        .move_free_panels(["first"], PanelOrder::Above)?
-        .render_for_picking()?;
+    let reordered = sheet.move_free_panels(["first"], PanelOrder::Above)?;
+    reordered.element_info(&owner)?;
+    let after = reordered.render_for_picking()?;
+    assert_eq!(after.project_in(&"first".into(), (0.5, 0.5))?, Some(center));
+    assert_eq!(before.hit_test(center)?[0].panel(), &second);
     assert_eq!(after.hit_test(center)?[0].panel(), &first);
     Ok(())
 }
@@ -64,18 +84,23 @@ fn moving_a_panel_changes_which_overlapping_point_is_picked() -> lichtung_plot::
 #[test]
 fn reusing_a_name_does_not_reactivate_deleted_element_handles() -> lichtung_plot::Result<()> {
     let rect = LayoutRect::fraction(0., 0., 1., 1.)?;
-    let page = Canvas::free().panel_at(scatter(), ("plot", rect))?;
+    let mut page = Canvas::free();
+    let removed = page.place_panel_at(scatter(), ("plot", rect))?;
     let query = || {
         ElementQuery::root()
             .slot(LayerSlot::Primary)
             .panel("plot".into())
     };
     let old = page.element_ref(query())?;
-    let next = page
-        .remove_free_panels(["plot"])?
-        .panel_at(scatter(), ("plot", rect))?;
+    let mut next = page.remove_free_panels(["plot"])?;
+    let inserted = next.place_panel_at(scatter(), ("plot", rect))?;
+    assert_ne!(removed, inserted);
     next.element_info(&next.element_ref(query())?)?;
     assert!(next.element_info(&old).is_err());
+    let frame = next.render_for_picking()?;
+    let at = frame.project_in(&inserted, (0.5, 0.5))?.unwrap();
+    assert_eq!(frame.hit_test(at)?[0].panel(), &inserted);
+    assert!(frame.project_in(&removed, (0.5, 0.5)).is_err());
     Ok(())
 }
 
@@ -91,9 +116,15 @@ fn a_slot_depends_on_the_chart_only_when_it_borrows_an_axis() -> lichtung_plot::
     let slot = Pin::in_slot(&layer, 0, 0)?;
     page.clone()
         .panel_placement(slot.clone())?
-        .remove_free_panels(["chart"])?;
+        .remove_free_panels(["chart"])?
+        .preflight()?;
     let borrowed = page.panel_placement(slot.y_axis(AxisRef::Y)?)?;
-    assert!(borrowed.remove_free_panels(["chart"]).is_err());
+    let Err(error) = borrowed.remove_free_panels(["chart"]) else {
+        panic!("removed the donor of a borrowed axis")
+    };
+    assert!(error
+        .to_string()
+        .contains("required by implicit unique-panel projection"));
     Ok(())
 }
 
@@ -130,8 +161,10 @@ fn hidden_shared_legend_does_not_invoke_the_color_formatter() -> lichtung_plot::
             Legend::shared(),
             ("key", LayoutRect::fraction(0.5, 0.0, 0.5, 1.0).unwrap()),
         )?;
-    canvas.render()?;
+    canvas.clone().render()?;
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    canvas.legend_policy(CanvasLegendPolicy::Shared).render()?;
+    assert!(calls.load(Ordering::SeqCst) > 0);
     Ok(())
 }
 
@@ -143,9 +176,27 @@ fn implicit_projection_ignores_an_axisless_drawing() -> lichtung_plot::Result<()
         .panel_at(Plot::drawing(), ("paper", rect))?
         .panel_at(scatter(), ("source", rect))?
         .panel_at(Element::text("pin"), PlacePoint::project((1., 0.5))?)?;
-    page.preflight()?;
-    assert!(page.clone().remove_free_panels(["source"]).is_err());
-    page.remove_free_panels(["paper"])?;
+    let projection = |page: &Canvas| -> lichtung_plot::Result<_> {
+        let frame = page.render_for_picking()?;
+        let pos = frame.project_in(&"source".into(), (1., 0.5))?.unwrap();
+        let text = frame
+            .elements()
+            .iter()
+            .find(|e| e.role() == lichtung_plot::elements::ElementRole::Text)
+            .unwrap()
+            .visible_bounds()
+            .unwrap();
+        assert!((pos.1 - text.top()).abs() < 1. / 1024.);
+        Ok((pos, text.left()))
+    };
+    let before = projection(&page)?;
+    let Err(error) = page.clone().remove_free_panels(["source"]) else {
+        panic!("removed the only projection")
+    };
+    assert!(error
+        .to_string()
+        .contains("implicit unique-panel projection"));
+    assert_eq!(projection(&page.remove_free_panels(["paper"])?)?, before);
     Ok(())
 }
 
@@ -171,7 +222,13 @@ fn plot_floating_target_protects_only_its_nested_scientific_frame() -> lichtung_
     let root = page.element_ref(ElementQuery::root().panel(path))?;
     let other =
         page.element_ref(ElementQuery::root().panel(PanelPath::from("other").panel_named("spot")))?;
-    assert!(page.clone().remove_elements([root.clone()]).is_err());
-    page.remove_elements([other])?;
+    let Err(error) = page.clone().remove_elements([root.clone()]) else {
+        panic!("removed a nested placement target")
+    };
+    assert!(error.to_string().contains("required by a placement target"));
+    let edited = page.remove_elements([other.clone()])?;
+    edited.element_info(&root)?;
+    assert!(edited.element_info(&other).is_err());
+    edited.preflight()?;
     Ok(())
 }

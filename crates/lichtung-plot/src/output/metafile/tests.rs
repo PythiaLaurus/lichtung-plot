@@ -40,6 +40,13 @@ fn wmf_rejects_a_page_beyond_its_signed_grid_before_writing() -> Result<()> {
     let err = sheet.write_to(&mut bytes, Format::wmf()).unwrap_err();
     assert!(err.to_string().contains("units_per_inch"), "{err}");
     assert_eq!(bytes, b"prefix");
+    // At 480 units per inch the same page spans 10925 units.
+    let compact = sheet.encode(crate::output::WmfOptions::default().units_per_inch(480))?;
+    assert_eq!(
+        i16::from_le_bytes(compact[10..12].try_into().unwrap()),
+        10925
+    );
+    assert_eq!(u16::from_le_bytes(compact[14..16].try_into().unwrap()), 480);
     Ok(())
 }
 

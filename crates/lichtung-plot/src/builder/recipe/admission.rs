@@ -189,11 +189,10 @@ pub(super) fn read_axis_order(
 
 fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     use Capability as Cap;
-    [
+    let mut permissions: Vec<(bool, &'static [&'static str])> = [
         (Cap::SourceRows, &["source_rows"][..]),
         (Cap::Hue, &["hue"]),
         (Cap::Group, &["group"]),
-        (Cap::Series, &["series"]),
         (Cap::SeriesKey, &["series_key"]),
         (Cap::Gaps, &["gaps"]),
         (
@@ -208,14 +207,19 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
             Cap::HeatmapOptions,
             &[
                 "heatmap_null_row_annotations",
-                "highlight_cells",
-                "keyed_display_mask",
                 "keyed_annotation_values",
-                "display_mask",
                 "annotation_values",
                 "annotation_kind",
                 "heatmap_layout",
                 "heatmap_annotations",
+            ],
+        ),
+        (
+            Cap::CellOptions,
+            &[
+                "highlight_cells",
+                "keyed_display_mask",
+                "display_mask",
                 "cell_value_format",
                 "x_order",
                 "y_order",
@@ -240,7 +244,11 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         (Cap::ZeroLine, &["zero_line"]),
         (Cap::IntervalArms, &["interval_selection"]),
         (Cap::EstimateStatus, &["estimate_status"]),
-        (Cap::Markers, &["markers_visible"]),
+        (
+            Cap::Markers,
+            &["markers_visible", "markers_at", "marker_distance"],
+        ),
+        (Cap::PathStroke, &["line_color"]),
         (Cap::CategoricalScale, &["categorical_color_scale"]),
         (
             Cap::TextAnnotation,
@@ -267,8 +275,22 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
     ]
     .into_iter()
     .map(|(capability, names)| (capability.admits(kind), names))
-    .collect()
+    .collect();
+    permissions.push((
+        Cap::Series.admits(kind) && kind != PlotKind::StageFunnel,
+        &["series"],
+    ));
+    permissions
 }
+
+const STAGE_FUNNEL_FIELDS: &[&str] = &[
+    "encoding",
+    "stage_funnel_connectors",
+    "stage_funnel_show_values",
+    "stage_funnel_percent_labels",
+    "stage_value_format",
+    "stage_percent_format",
+];
 
 const WATERFALL_FIELDS: &[&str] = &[
     "waterfall_labels",
@@ -276,6 +298,14 @@ const WATERFALL_FIELDS: &[&str] = &[
     "waterfall_terminal_total",
     "waterfall_direction_cues",
     "total_format",
+];
+
+const INDICATOR_FIELDS: &[&str] = &[
+    "unit",
+    "reference_unit",
+    "target_unit",
+    "number_format",
+    "delta_format",
 ];
 
 const RIDGELINE_FIELDS: &[&str] = &[
@@ -360,12 +390,7 @@ const ERRORBAR_FIELDS: &[&str] = &[
     "y_interval_selection",
 ];
 
-fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
-    let mut permissions = capability_permissions(kind);
-    let filled_region = matches!(
-        kind,
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
-    );
+fn bar_and_distribution_fields(kind: PlotKind) -> [(bool, &'static [&'static str]); 10] {
     let bars = matches!(
         kind,
         PlotKind::Bar
@@ -373,13 +398,28 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             | PlotKind::StackedBar
             | PlotKind::StackedHorizontalBar
     );
-    permissions.extend([
+    [
+        (kind != PlotKind::Horizon, &["group"][..]),
         (
             bars,
-            &["bar_spacing", "bar_width", "bar_align", "bar_point_layers"][..],
+            &[
+                "bar_spacing",
+                "bar_align",
+                "bar_labels",
+                "bar_label_format",
+                "bar_point_layers",
+            ][..],
         ),
         (
-            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem | PlotKind::Area),
+            kind == PlotKind::ConfusionMatrix,
+            &["proportion_format"][..],
+        ),
+        (bars || kind == PlotKind::Ohlc, &["bar_width"]),
+        (
+            bars || matches!(
+                kind,
+                PlotKind::Stairs | PlotKind::Stem | PlotKind::Horizon | PlotKind::Area
+            ),
             &["baseline"],
         ),
         (kind == PlotKind::Histogram, HISTOGRAM_FIELDS),
@@ -387,9 +427,113 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::Density, DENSITY_FIELDS),
         (
             kind == PlotKind::Stackplot,
-            &["alignment", "normalization", "stack_baseline"],
+            &["alignment", "stack_baseline"],
         ),
-        (kind == PlotKind::Qq, &["qq_line"]),
+        (
+            matches!(
+                kind,
+                PlotKind::Stackplot | PlotKind::StackedBar | PlotKind::StackedHorizontalBar
+            ),
+            &["normalization"],
+        ),
+    ]
+}
+
+fn specialized_fields(kind: PlotKind) -> [(bool, &'static [&'static str]); 18] {
+    [
+        (
+            kind == PlotKind::Euler,
+            &[
+                "mode",
+                "shape",
+                "seed",
+                "max_iterations",
+                "area_tolerance",
+                "allow_approximate",
+                "region_labels",
+                "boundaries",
+            ],
+        ),
+        (
+            matches!(kind, PlotKind::Upset | PlotKind::Euler),
+            &["missing"],
+        ),
+        (kind == PlotKind::Timeline, &["overlap"]),
+        (kind == PlotKind::Ohlc, &["style"]),
+        (
+            kind == PlotKind::Upset,
+            &[
+                "intersection_mode",
+                "sort_by",
+                "min_intersection",
+                "max_intersections",
+                "include_outside",
+                "include_empty_subsets",
+                "attribute_panels",
+            ],
+        ),
+        (
+            kind == PlotKind::CalendarHeatmap,
+            &[
+                "week_start",
+                "month_borders",
+                "aggregate",
+                "timezone",
+                "locale",
+                "show_values",
+            ],
+        ),
+        (
+            matches!(kind, PlotKind::Line | PlotKind::LinePath),
+            &["connection"],
+        ),
+        (kind == PlotKind::Step, &["step_where"]),
+        (
+            kind == PlotKind::Stairs,
+            &["stairs_orientation", "stairs_fill", "stairs_close_chord"],
+        ),
+        (
+            !matches!(kind, PlotKind::Matrix | PlotKind::Marginal),
+            &["connectors"],
+        ),
+        (kind == PlotKind::Marginal, &["marginal"]),
+        (
+            kind == PlotKind::Matrix,
+            &[matrix_numbers::FIELD, super::matrix_units::FIELD, "matrix"],
+        ),
+        (kind == PlotKind::Drawing, &["drawing_axes"]),
+        (
+            kind == PlotKind::Interaction,
+            &["interaction_connectors", "interaction_styles"],
+        ),
+        (
+            kind == PlotKind::Waffle,
+            &[
+                "rows",
+                "columns",
+                "order",
+                "start",
+                "gap",
+                "unit_value",
+                "unit_value_unit",
+                "rounding",
+            ],
+        ),
+        (kind == PlotKind::Waterfall, WATERFALL_FIELDS),
+        (kind == PlotKind::StageFunnel, STAGE_FUNNEL_FIELDS),
+        (kind == PlotKind::Indicator, INDICATOR_FIELDS),
+    ]
+}
+
+fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
+    let mut permissions = capability_permissions(kind);
+    let filled_region = matches!(
+        kind,
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+    );
+    permissions.extend(bar_and_distribution_fields(kind));
+    permissions.extend([
+        (kind == PlotKind::Qq, &["qq_line"][..]),
         (
             kind.admits_pairwise_significance(),
             &["significance_layout"],
@@ -418,7 +562,17 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
                 ),
             &["orientation"],
         ),
-        (filled_region, &["interpolate"]),
+        (filled_region || kind == PlotKind::Horizon, &["interpolate"]),
+        (
+            kind == PlotKind::Horizon,
+            &[
+                "bands",
+                "band_width",
+                "band_width_unit",
+                "negative",
+                "saturate",
+            ],
+        ),
         (kind == PlotKind::FillBetween, &["condition"]),
         (
             kind == PlotKind::Rugplot,
@@ -426,32 +580,8 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (kind == PlotKind::Eventplot, &["event_length"]),
         (kind == PlotKind::Dotplot, DOTPLOT_FIELDS),
-        (kind == PlotKind::Timeline, &["overlap"]),
-        (
-            matches!(kind, PlotKind::Line | PlotKind::LinePath),
-            &["connection"],
-        ),
-        (kind == PlotKind::Step, &["step_where"]),
-        (
-            kind == PlotKind::Stairs,
-            &["stairs_orientation", "stairs_fill", "stairs_close_chord"],
-        ),
-        (
-            !matches!(kind, PlotKind::Matrix | PlotKind::Marginal),
-            &["connectors"],
-        ),
-        (kind == PlotKind::Marginal, &["marginal"]),
-        (
-            kind == PlotKind::Matrix,
-            &[matrix_numbers::FIELD, super::matrix_units::FIELD, "matrix"],
-        ),
-        (kind == PlotKind::Drawing, &["drawing_axes"]),
-        (
-            kind == PlotKind::Interaction,
-            &["interaction_connectors", "interaction_styles"],
-        ),
-        (kind == PlotKind::Waterfall, WATERFALL_FIELDS),
     ]);
+    permissions.extend(specialized_fields(kind));
     permissions
 }
 pub(super) fn permits(kind: PlotKind, name: &str) -> bool {
@@ -522,7 +652,8 @@ fn text_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (Cap::YAxisText, &["y_tick"]),
         (Cap::Facet, &["facet_row", "facet_column"]),
         (Cap::Legend, &["guide_title", "guide_entry", "guide_number"]),
-        (Cap::HeatmapOptions, &["value", "null_row"]),
+        (Cap::HeatmapOptions, &["null_row"]),
+        (Cap::CellOptions, &["value"]),
         (Cap::EstimateDetailText, &["estimate"]),
         (Cap::SignificanceStyle, &["significance"]),
     ]

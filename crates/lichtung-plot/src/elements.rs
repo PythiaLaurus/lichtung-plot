@@ -13,8 +13,11 @@ pub use crate::significance::{
 pub use crate::spec::{PanelTagOptions, PlotTextAnnotation, SignificanceMarkStyle};
 
 mod interval;
-pub use interval::{IntervalDomain, IntervalRule, IntervalSelection, IntervalStride};
+pub use interval::{
+    IntervalDomain, IntervalRule, IntervalSelection, IntervalStride, MarkerSelection,
+};
 mod bracket;
+mod crossbar;
 pub(crate) mod mapping;
 pub use mapping::{
     after_scale, after_stat, stage, AestheticProperty, ElementMapping, IntoElementFill,
@@ -24,6 +27,7 @@ pub use mapping::{
 pub(crate) use mapping::{project_mappings, Computed, MappingTable};
 pub(crate) mod measurements;
 pub use bracket::{BracketShape, BracketSide, BracketSpec};
+pub use crossbar::{CrossbarSpec, DEFAULT_NOTCH_WIDTH_RATIO};
 mod connector;
 pub use connector::ConnectorSpec;
 pub(crate) mod drawn;
@@ -51,8 +55,8 @@ pub use model::{
 };
 pub use overlay::{DomainUse, LayerKey, Overlay, OverlayAxisTarget, ViewTarget};
 pub use path::{
-    AngleUnit, ArcEnd, ArcSegment, CurveShape, Geometry2D, MultiPolygon, Path2D, PathCommand,
-    Polygon,
+    AngleUnit, ArcEnd, ArcSegment, CurveShape, Geometry2D, KeyedEllipses, KeyedPolygons,
+    MultiPolygon, Path2D, PathCommand, Polygon,
 };
 pub use picking::{
     CellHit, CellRole, FrameId, Hit, PickAxisKind, PickFrame, PickedElement, PickedPart,

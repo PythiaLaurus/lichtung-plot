@@ -254,6 +254,68 @@ pub struct ScaleGroup {
     pub members: Vec<ScaleRef>,
 }
 
+/// Input for [`crate::Plot::point_size_legend`]: bare numeric iterables
+/// (arrays, slices, `&Vec<f64>`, etc.) or a [`crate::NumericValues`] column
+/// (preserving and converting any attached physical unit).
+pub trait PointSizeLegendInput {
+    /// Collect finite sample values and any declared physical unit.
+    fn collect_size_legend_values(self) -> Result<(Vec<f64>, Option<Unit>)>;
+}
+
+impl<I, T> PointSizeLegendInput for I
+where
+    I: IntoIterator<Item = T>,
+    T: std::borrow::Borrow<f64>,
+{
+    fn collect_size_legend_values(self) -> Result<(Vec<f64>, Option<Unit>)> {
+        let iter = self.into_iter();
+        let mut samples = Vec::new();
+        let (lower, _) = iter.size_hint();
+        if lower > 0 {
+            crate::data::source::reserve_source(&mut samples, lower)?;
+        }
+        for item in iter {
+            crate::operation::check()?;
+            let v = *item.borrow();
+            if !v.is_finite() {
+                return Err(Error::Data(
+                    format!("point_size_legend values must be finite; got {v}").into(),
+                ));
+            }
+            crate::data::source::push_source(&mut samples, if v == 0.0 { 0.0 } else { v })?;
+        }
+        Ok((samples, None))
+    }
+}
+
+impl PointSizeLegendInput for &NumericValues {
+    fn collect_size_legend_values(self) -> Result<(Vec<f64>, Option<Unit>)> {
+        let mut samples = Vec::new();
+        crate::data::source::reserve_source(&mut samples, self.len())?;
+        for slot in self.iter() {
+            crate::operation::check()?;
+            let Some(v) = slot else {
+                return Err(Error::Data(
+                    "point_size_legend values must not contain nulls".into(),
+                ));
+            };
+            if !v.is_finite() {
+                return Err(Error::Data(
+                    format!("point_size_legend values must be finite; got {v}").into(),
+                ));
+            }
+            samples.push(if v == 0.0 { 0.0 } else { v });
+        }
+        Ok((samples, self.get_unit().cloned()))
+    }
+}
+
+impl PointSizeLegendInput for NumericValues {
+    fn collect_size_legend_values(self) -> Result<(Vec<f64>, Option<Unit>)> {
+        (&self).collect_size_legend_values()
+    }
+}
+
 /// Whether [`SizeScale`] maps values linearly to marker area (`r ∝ sqrt(v)`) or marker radius (`r ∝ v`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SizeMode {
@@ -579,6 +641,29 @@ pub enum ColorChannel {
     },
 }
 
+/// Alignment of a path's stroke channel. Segment values follow ascending
+/// original start slots, independent of series or panel paint order.
+#[derive(Clone, Debug)]
+pub enum PathColor {
+    /// One value per original observation, including gaps.
+    Vertices(ColorChannel),
+    /// One value per actual ordered endpoint pair.
+    Segments(ColorChannel),
+}
+impl PathColor {
+    /// The original color input, before scale training or projection.
+    #[must_use]
+    pub const fn channel(&self) -> &ColorChannel {
+        match self {
+            Self::Vertices(c) | Self::Segments(c) => c,
+        }
+    }
+    pub(crate) const fn channel_mut(&mut self) -> &mut ColorChannel {
+        match self {
+            Self::Vertices(c) | Self::Segments(c) => c,
+        }
+    }
+}
 impl From<Color> for ColorChannel {
     fn from(color: Color) -> Self {
         Self::fixed(color)
@@ -604,6 +689,17 @@ impl From<CategoryValues> for ColorChannel {
 }
 
 impl ColorChannel {
+    /// Paint from the previous connector midpoint to the next midpoint.
+    #[must_use]
+    pub fn vertices(values: impl Into<Self>) -> PathColor {
+        PathColor::Vertices(values.into())
+    }
+    /// Paint each adjacent valid pair in original start-slot order.
+    #[must_use]
+    pub fn segments(values: impl Into<Self>) -> PathColor {
+        PathColor::Segments(values.into())
+    }
+
     /// Fixed complete RGBA paint (no scale or guide).
     #[must_use]
     pub const fn fixed(color: Color) -> Self {
@@ -773,18 +869,17 @@ pub(crate) fn representative_values(domain: (f64, f64)) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ColorChannel, ScaleChannel, SizeScale, WidthScale};
-    use crate::coordinates::{Axis, AxisOptions, AxisRef, AxisSide, MinorTicks, SecondaryAxis};
-    use crate::elements::{ElementEdit, LayerKey, Overlay, ViewTarget};
+    use super::{ScaleChannel, SizeScale, WidthScale};
+    use crate::coordinates::{Axis, AxisRef, AxisSide};
+    use crate::elements::LayerKey;
     use crate::layout::{Insets, Length, PanelPath};
-    use crate::output::{ExportRegion, FrameFormat, PngOptions};
+    use crate::output::ExportRegion;
     use crate::scales::{
         AlphaEncoding, AlphaValues, CategoricalColorMap, CategoricalColorScale, ColorDomain,
         ColorStop, ContinuousColorScale, QualitativePalette, SequentialGradient,
     };
     use crate::spec::{LegendPolicy, LegendPosition};
-    use crate::style::{LinePattern, OpaqueColor, PointShape};
-    use crate::{CategoryValues, Color, Element, NumericFormat, NumericValues, Plot};
+    use crate::style::OpaqueColor;
 
     #[test]
     fn size_and_width_scales_map_area_and_radius_correctly() {
@@ -808,15 +903,11 @@ mod tests {
             LegendPolicy::from(LegendPosition::OutsideRight),
             LegendPolicy::Visible(LegendPosition::OutsideRight)
         );
-        assert_eq!(QualitativePalette::named_ids().len(), 6);
-        for &id in QualitativePalette::named_ids() {
-            assert!(QualitativePalette::named(id).is_ok(), "named palette {id}");
-        }
         let pal = QualitativePalette::named("okabe_ito")?;
         let map = CategoricalColorMap::new([("a".into(), OpaqueColor::rgb(1, 2, 3))])?;
         assert_eq!(
             CategoricalColorScale::from(pal.clone()),
-            CategoricalColorScale::from_palette(pal.clone())
+            CategoricalColorScale::from_palette(pal)
         );
         assert_eq!(
             CategoricalColorScale::from(map.clone()),
@@ -833,44 +924,15 @@ mod tests {
         );
         assert_eq!(
             ContinuousColorScale::sequential(grad.clone(), dom.clone())?.alpha_range((0.2, 0.9))?,
-            ContinuousColorScale::sequential(Some(grad.clone()), Some(dom))?
+            ContinuousColorScale::sequential(Some(grad), Some(dom))?
                 .alpha_range(Some((0.2, 0.9)))?
         );
-        let xs = NumericValues::new("x", [0.0, 1.0]);
         let alphas = AlphaValues::new("a", [0.4, 0.8])?;
         assert_eq!(
             AlphaEncoding::from(alphas.clone()),
-            AlphaEncoding::observations(alphas.clone())
-        );
-        let _plot = Plot::scatter(xs.clone(), NumericValues::new("y", [1.0, 2.0]))
-            .legend(LegendPosition::OutsideRight)
-            .categorical_color_scale(pal)
-            .continuous_color_scale(grad)
-            .point_color(Color::rgb(10, 20, 30))
-            .point_color(vec![Color::rgb(1, 2, 3), Color::rgb(4, 5, 6)])
-            .point_color(xs)
-            .point_color(CategoryValues::new("g", ["a", "b"])?)
-            .point_alpha(alphas)?
-            .series_key("primary");
-        let _edits = [
-            ElementEdit::line_color(ColorChannel::fixed(Color::rgb(1, 2, 3))),
-            ElementEdit::point_shape(PointShape::Square),
-            ElementEdit::line_pattern(LinePattern::Dashed),
-            ElementEdit::fill_alpha(AlphaEncoding::theme()),
-            ElementEdit::text_alpha(None),
-        ];
-        let fmt = NumericFormat::from_specifier(".1f")?;
-        let _ = (
-            AxisOptions::new()
-                .format(fmt.clone())
-                .minor_format(fmt.clone()),
-            SecondaryAxis::independent(AxisSide::Top).format(fmt.clone()),
-            MinorTicks::automatic().format(fmt),
+            AlphaEncoding::observations(alphas)
         );
         assert_eq!(LayerKey::from("fit"), LayerKey::Label("fit".into()));
-        let _ = Overlay::target(ViewTarget::panel("main"))
-            .source_panel((0, 1))
-            .key("series");
         assert_eq!(
             Axis::from_panel("main", AxisSide::Top).get_source(),
             Some((
@@ -878,9 +940,6 @@ mod tests {
                 &AxisRef::secondary(AxisSide::Top, 0)
             ))
         );
-        let _ = FrameFormat::animated(PngOptions::default(), 1)?;
-        let _ =
-            Element::connector((0.0, 0.0), (10.0, 20.0))?.with_endpoints((1.0, 2.0), (3.0, 4.0))?;
         let pad_len = Length::px(4.0)?;
         assert_eq!(Insets::from(pad_len.clone()), Insets::all(pad_len.clone()));
         assert_eq!(

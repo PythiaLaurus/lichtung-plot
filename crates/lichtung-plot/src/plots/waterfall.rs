@@ -44,7 +44,7 @@ pub(crate) struct PreparedWaterfall {
     spans: Vec<WaterfallSpan>,
     show_connectors: bool,
     show_direction_cues: bool,
-    total_candidates: Vec<(f64, crate::Text)>,
+    total_candidates: Vec<totals::Candidate>,
     total_variants: Vec<(Vec<bool>, totals::TotalVariant)>,
 }
 
@@ -915,8 +915,7 @@ fn prepare_deltas(
     let final_base = spans[0].start;
     let final_end = spans.last().expect("nonempty contributions").end;
     let total_candidates = if chart.waterfall_terminal_total() {
-        let [base_label, terminal_label] = waterfall_total_labels(chart)?;
-        vec![(final_base, base_label), (final_end, terminal_label)]
+        totals::Candidate::endpoints(final_base, final_end, waterfall_total_labels(chart)?)
     } else {
         Vec::new()
     };
@@ -1212,25 +1211,29 @@ fn prepare_stages(
     };
 
     let total_candidates = if chart.waterfall_terminal_total() {
-        let [base_label, terminal_label] = waterfall_total_labels(chart)?;
+        let names = waterfall_total_labels(chart)?;
         if series_labels.is_empty() {
-            let group_base = accs[0].base.unwrap_or(0.0);
-            let final_end = accs[0].last_end;
-            vec![(group_base, base_label), (final_end, terminal_label)]
+            totals::Candidate::endpoints(accs[0].base.unwrap_or(0.0), accs[0].last_end, names)
         } else {
-            let mut out = Vec::new();
-            for ((s_label, acc), &present) in series_display.iter().zip(&accs).zip(&observed_series)
-            {
-                if !present {
-                    continue;
-                }
-                let text = crate::Text::from(crate::data::source::copy_source_string(&format!(
-                    "{s_label} {}",
-                    terminal_label.as_str()
-                ))?);
-                out.push((acc.last_end, text));
-            }
-            out
+            crate::data::source::collect_source(
+                series_display
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, _)| observed_series[*index])
+                    .map(|(ordinal, mut prefix)| {
+                        crate::data::source::reserve_source_string(&mut prefix, 1)?;
+                        prefix.push(' ');
+                        Ok(totals::Candidate {
+                            value: accs[ordinal].last_end,
+                            target: totals::Target::Series {
+                                ordinal,
+                                key: crate::data::GroupKey::single(series_keys[ordinal].clone()),
+                            },
+                            name: names[1].try_copy()?,
+                            prefix: Some(prefix),
+                        })
+                    }),
+            )?
         }
     } else {
         Vec::new()
@@ -1595,13 +1598,14 @@ pub(crate) fn measure(
         last_by_series[span.series_index] = Some((index, right, (bottom, top)));
     }
 
-    let references: Vec<([Point2D; 2], LineStyle)> = prepared
+    let references = prepared
         .total_candidates
         .iter()
-        .map(|(value, _)| {
-            let (x, y0) = layout.projection.project(*value, 0.0);
-            let (_, y1) = layout.projection.project(*value, labels.len() as f64);
+        .map(|item| {
+            let (x, y0) = layout.projection.project(item.value, 0.0);
+            let (_, y1) = layout.projection.project(item.value, labels.len() as f64);
             (
+                item.target.clone(),
                 [Point2D::new(x, y0), Point2D::new(x, y1)],
                 theme
                     .marks
@@ -1617,23 +1621,24 @@ pub(crate) fn measure(
         items, baselines, ..
     } = annotations;
     let mut text = Vec::new();
-    let mut text_targets = Vec::new();
     crate::data::source::reserve_source(&mut text, items.len())?;
-    crate::data::source::reserve_source(&mut text_targets, items.len())?;
     for annotation in items {
-        text_targets.push(annotation.target);
         let text_plan = annotation.text_plan;
         let mut placement = annotation.placement;
         placement.position.x += annotation.x;
         placement.position.y +=
             layout.projection.panel_box().y1 + annotation.row.map_or(0.0, |row| baselines[row]);
-        text.push(PlacedText {
-            placement,
-            plan: text_plan.translate_paint_region(
-                annotation.x,
-                layout.projection.panel_box().y1 + annotation.row.map_or(0.0, |row| baselines[row]),
-            ),
-        });
+        text.push((
+            annotation.target,
+            PlacedText {
+                placement,
+                plan: text_plan.translate_paint_region(
+                    annotation.x,
+                    layout.projection.panel_box().y1
+                        + annotation.row.map_or(0.0, |row| baselines[row]),
+                ),
+            },
+        ));
     }
     let mut payload = WaterfallPayload {
         clip: layout.projection.panel_box(),
@@ -1645,7 +1650,6 @@ pub(crate) fn measure(
         cues,
         references,
         text,
-        text_targets,
         domain_expansions: [None; 2],
     };
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
@@ -1659,13 +1663,13 @@ pub(crate) fn measure(
     for (points, style) in &payload.cues {
         geometry.line(points, style, Some(clip))?;
     }
-    for (points, style) in &payload.references {
+    for (_, points, style) in &payload.references {
         geometry.line(points, style, Some(clip))?;
     }
     let mut label_ink = crate::render::geometry::GeometrySnapshot::new();
 
     let raw_windows = context.registered.raw_windows();
-    for (index, text) in payload.text.iter_mut().enumerate() {
+    for (target, text) in &mut payload.text {
         let bounds = crate::layout::text::placement::footprint(text.placement, &text.plan)?;
         let region = PixelRect::new(
             if raw_windows[0].is_some() {
@@ -1685,13 +1689,13 @@ pub(crate) fn measure(
             text.plan.clone(),
             text.placement,
             region,
-            &context.fit_scope().child(payload.text_targets[index], 0)?,
+            &target.scope(context.fit_scope())?,
         )?;
         let mut one = crate::render::geometry::GeometrySnapshot::new();
         one.text(text.placement, &text.plan, None)?;
         label_ink.append(&one)?;
     }
-    for text in &payload.text {
+    for (_, text) in &payload.text {
         geometry.text(text.placement, &text.plan, None)?;
     }
     let mut full = crate::render::geometry::GeometrySnapshot::new();
@@ -1720,7 +1724,7 @@ pub(crate) fn measure(
                 .into());
         }
     }
-    for (points, style) in &payload.references {
+    for (_, points, style) in &payload.references {
         full.line(points, style, None)?;
     }
     if pair[0].can_expand() {
@@ -1734,8 +1738,8 @@ pub(crate) fn measure(
                 let totals = prepared
                     .total_candidates
                     .iter()
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (v, _)| {
-                        (lo.min(*v), hi.max(*v))
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), item| {
+                        (lo.min(item.value), hi.max(item.value))
                     });
                 let requests = crate::layout::interior::automatic_absolute_ink_expansions(
                     [totals, (0.0, labels.len() as f64)],
@@ -1776,7 +1780,7 @@ pub(crate) fn measure(
         .numeric_presentation
         .clone_from(&selected_totals.numeric);
     result.producer_text =
-        crate::data::source::collect_source(payload.text.iter().map(|text| Ok(text.clone())))?;
+        crate::data::source::collect_source(payload.text.iter().map(|(_, text)| Ok(text.clone())))?;
     result.marks = Some(crate::data::source::source_arc(
         crate::layout::interior::SelectedMarkPlan {
             payload: crate::layout::interior::MarkPayload::Waterfall(payload),
@@ -1901,12 +1905,13 @@ pub(crate) fn measure_overlay_marks(
         }
         last_by_series[span.series_index] = Some((index, right, (bottom, top)));
     }
-    let references: Vec<([Point2D; 2], LineStyle)> = prepared
+    let references = prepared
         .total_candidates
         .iter()
-        .map(|(value, _)| {
-            let (x, _) = projection.project(*value, 0.5);
+        .map(|item| {
+            let (x, _) = projection.project(item.value, 0.5);
             (
+                item.target.clone(),
                 [Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)],
                 theme
                     .marks
@@ -1927,7 +1932,6 @@ pub(crate) fn measure_overlay_marks(
         cues,
         references,
         text: Vec::new(),
-        text_targets: Vec::new(),
         domain_expansions: [None; 2],
     };
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
@@ -1941,7 +1945,7 @@ pub(crate) fn measure_overlay_marks(
     for (points, style) in &payload.cues {
         geometry.line(points, style, Some(clip))?;
     }
-    for (points, style) in &payload.references {
+    for (_, points, style) in &payload.references {
         geometry.line(points, style, Some(clip))?;
     }
     Ok(crate::data::source::source_arc(
@@ -1976,9 +1980,8 @@ pub(crate) struct WaterfallPayload {
     connectors: Vec<([Point2D; 2], LineStyle)>,
     connector_meta: Vec<ConnectorMeta>,
     cues: Vec<([Point2D; 2], LineStyle)>,
-    references: Vec<([Point2D; 2], LineStyle)>,
-    text: Vec<PlacedText>,
-    text_targets: Vec<crate::layout::AddressRole>,
+    references: Vec<(totals::Target, [Point2D; 2], LineStyle)>,
+    text: Vec<(totals::Target, PlacedText)>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
 
@@ -2029,23 +2032,26 @@ impl WaterfallPayload {
                     |b| b.draw_line(points, style),
                 )?;
             }
-            for (index, (points, style)) in self.references.iter().enumerate() {
+            for (target, points, style) in &self.references {
                 with_mark_tag(
                     backend,
-                    &PrimaryMarkTag::role(ElementRole::ReferenceLine).with_row(index, None),
+                    &PrimaryMarkTag::role(ElementRole::ReferenceLine)
+                        .with_row(target.slot(), None)
+                        .with_group(target.group()),
                     |b| b.draw_line(points, style),
                 )?;
             }
             Ok(())
         })?;
-        for (index, (target, text)) in self.text_targets.iter().zip(&self.text).enumerate() {
-            let (slot, level) = match target {
-                crate::layout::AddressRole::WaterfallBaseLabel => (0, "base"),
-                crate::layout::AddressRole::WaterfallTerminalLabel => (index, "terminal"),
-                _ => unreachable!("waterfall total target"),
+        for (target, text) in &self.text {
+            let level = if matches!(target, totals::Target::Base) {
+                "base"
+            } else {
+                "terminal"
             };
             PrimaryMarkTag::role(ElementRole::DataLabel)
-                .with_row(slot, None)
+                .with_row(target.slot(), None)
+                .with_group(target.group())
                 .with_member(MemberKey::level(level)?)
                 .draw_label(backend, text)?;
         }
@@ -2054,7 +2060,7 @@ impl WaterfallPayload {
 }
 
 struct Annotation {
-    target: crate::layout::AddressRole,
+    target: totals::Target,
     text_plan: ResolvedTextPlan,
     x: f64,
     placement: PlannedTextPlacement,
@@ -2073,16 +2079,8 @@ struct ShelfRow {
     below: i64,
 }
 
-fn total_target(index: usize, count: usize) -> crate::layout::AddressRole {
-    if index == 0 && count == 2 {
-        crate::layout::AddressRole::WaterfallBaseLabel
-    } else {
-        crate::layout::AddressRole::WaterfallTerminalLabel
-    }
-}
-
 fn measure_totals(
-    candidates: &[(f64, Option<crate::Text>)],
+    candidates: &[totals::Label],
     theme: &crate::text::TextRequestContext<'_, '_>,
     width: Option<f64>,
     scope: &crate::layout::fit::FitScope,
@@ -2091,18 +2089,17 @@ fn measure_totals(
         candidates
             .iter()
             .enumerate()
-            .filter(|(_, (_, text))| text.is_some())
+            .filter(|(_, item)| item.text.is_some())
             .map(|(index, _)| Ok(index)),
     )?;
     let mut plans = vec![None; candidates.len()];
-    let count = candidates.len();
     for &index in &eligible {
-        let text = candidates[index].1.as_ref().expect("eligible total");
+        let text = candidates[index].text.as_ref().expect("eligible total");
         let appearance = text.appearance(
             crate::text::TextAppearance::from(&theme.typography.annotations.waterfall_total)
                 .layout(theme.text_layouts.total.as_ref()),
         );
-        let owner = if index == 0 && count == 2 {
+        let owner = if matches!(candidates[index].target, totals::Target::Base) {
             "waterfall base annotation"
         } else {
             "waterfall terminal annotation"
@@ -2127,7 +2124,7 @@ fn measure_totals(
                 text.resolved_alignment(crate::text::TextAlignment::Center)
                     .into(),
                 owner,
-                &scope.child(total_target(index, count), index)?,
+                &candidates[index].target.scope(scope)?,
                 (index, &eligible),
             ),
         )?);
@@ -2153,7 +2150,7 @@ fn plan_annotations(
     projection: &crate::layout::Projection,
     panel: PixelRect,
     source_y: f64,
-    candidates: &[(f64, Option<crate::Text>)],
+    candidates: &[totals::Label],
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<AnnotationPlan, crate::layout::fit::PlanError> {
@@ -2180,8 +2177,8 @@ fn plan_annotations(
         .quanta();
     for (index, plan) in plans.into_iter().enumerate() {
         let Some(text_plan) = plan else { continue };
-        let target = total_target(index, count);
-        let value = candidates[index].0;
+        let target = candidates[index].target.clone();
+        let value = candidates[index].value;
         let width = text_plan.occupied_size().0;
         let required_width = metrics
             .padding
@@ -2195,7 +2192,7 @@ fn plan_annotations(
                 .and_then(|request| request.instructions().overflow.as_ref())
                 .is_none_or(|overflow| overflow.failure == crate::text::TextFailure::Error)
         {
-            crate::layout::fit::FitFailure::retain_least(&mut miss, scope.child(target, index)?.failure(crate::layout::fit::FitKind::Text, format!(
+            crate::layout::fit::FitFailure::retain_least(&mut miss, target.scope(scope)?.failure(crate::layout::fit::FitKind::Text, format!(
                 "waterfall: total annotation {:?} requires {:.0}px but only {:.0}px is available; increase chart width or shorten the configured label",
                 text_plan.original_source(),
                 required_width,

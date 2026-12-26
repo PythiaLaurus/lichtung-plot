@@ -83,15 +83,25 @@ fn frozen_connector_uses_both_panel_windows_and_owns_the_gap() -> Result<()> {
 #[test]
 fn connector_rejects_conflicting_targets_and_reports_the_failed_endpoint() -> Result<()> {
     let mut canvas = page(100.)?;
-    assert!(canvas
+    let err = canvas
         .place_panel_placement(Placement::connector(link()?)?)
-        .is_err());
+        .err()
+        .unwrap();
+    assert!(
+        err.to_string().contains("do not allocate a free panel"),
+        "{err}"
+    );
     let base = canvas.render()?;
-    assert!(Placement::connector(link()?)?
+    let err = Placement::connector(link()?)?
         .fit(ObjectFit::Fill)
         .validate()
-        .is_err());
-    assert!(Placement::at(link()?, (0., 0.))?.validate().is_err());
+        .unwrap_err();
+    assert!(err.to_string().contains("only a paint boundary"), "{err}");
+    let err = Placement::at(link()?, (0., 0.))?.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("require Placement::connector"),
+        "{err}"
+    );
     let missing = link()?.with_endpoints(anchor("A")?, anchor("missing")?)?;
     let err = base
         .compose([Placement::connector(missing)?])
@@ -142,14 +152,20 @@ fn canvas_connector_belongs_to_each_mount_and_survives_as_frozen_ink() -> Result
     let ElementSnapshot::Element(link) = page.read_element(&a)? else {
         panic!("expected connector")
     };
-    assert!(page
+    let bad = page
         .clone()
         .replace_element(
             &a,
             link.clone()
-                .with_endpoints(anchor("A")?, anchor("missing")?)?
+                .with_endpoints(anchor("A")?, anchor("missing")?)?,
         )
-        .is_err());
+        .err()
+        .unwrap();
+    let bad = bad.to_string();
+    assert!(
+        bad.contains("connector end") && bad.contains("missing"),
+        "{bad}"
+    );
     let page = page.replace_element(&a, link.with_endpoints(anchor("B")?, anchor("A")?)?)?;
     let fresh = page.element_ref(query(top.clone()))?;
     assert!(page.read_element(&a).is_err());
@@ -166,24 +182,30 @@ fn canvas_connector_belongs_to_each_mount_and_survives_as_frozen_ink() -> Result
     let piece = frame.output().drawn_element(&fresh)?;
     let changed = page.remove_elements([fresh.clone()])?;
     assert!(changed.read_element(&fresh).is_err());
-    assert!(changed.read_element(&b).is_ok());
+    assert_eq!(changed.element_properties(&b)?.line_width()?, Some(3.));
     assert!(piece.width() > 200.);
     let flat = lichtung_plot::composition::ImageAsset::from_png_bytes(&super::assets::rgba_png(
         900,
         300,
         &vec![255; 900 * 300 * 4],
     ))?;
-    assert!(flat
+    let err = flat
         .compose([Placement::connector(self::link()?)?])
-        .is_err());
+        .err()
+        .unwrap();
+    let err = err.to_string();
+    assert!(
+        err.contains("connector start") && err.contains("scientific projection"),
+        "{err}"
+    );
     let pasted = flat.compose([Placement::at(&piece, (5., 5.))?])?;
-    assert_ne!(
+    assert_eq!(
         super::assets::sample(
             &pasted.pixels()?,
             5. + piece.width() / 2.,
             5. + piece.height() / 2.
         ),
-        [255; 4]
+        [195, 23, 65, 255]
     );
     Ok(())
 }
@@ -213,7 +235,11 @@ fn live_copy_waits_for_the_root_connector_and_protects_its_birth() -> Result<()>
     let out = page.render()?;
     let copy = out.layout_report()?.rect(&RectRef::panel("copy"))?;
     assert!((copy.width() - out.drawn_element(&root)?.width()).abs() < 1e-6);
-    assert!(page.remove_elements([root]).is_err());
+    let err = page.remove_elements([root]).err().unwrap();
+    assert!(
+        err.to_string().contains("required by placement \"copy\""),
+        "{err}"
+    );
     Ok(())
 }
 
@@ -247,13 +273,19 @@ fn facet_connector_is_one_parent_component_not_a_repeated_float() -> Result<()> 
     let ElementSnapshot::Element(link) = plot.read_element(&owner)? else {
         panic!("expected link")
     };
-    assert!(plot
+    let bad = plot
         .clone()
         .replace_element(
             &owner,
-            link.clone().with_endpoints(point("A")?, point("absent")?)?
+            link.clone().with_endpoints(point("A")?, point("absent")?)?,
         )
-        .is_err());
+        .err()
+        .unwrap();
+    let bad = bad.to_string();
+    assert!(
+        bad.contains("connector end") && bad.contains("absent"),
+        "{bad}"
+    );
     let plot = plot.replace_element(&owner, link.with_endpoints(point("B")?, point("A")?)?)?;
     let fresh = plot.element_ref(query())?;
     assert_ne!(fresh, owner);
@@ -272,6 +304,7 @@ fn facet_connector_is_one_parent_component_not_a_repeated_float() -> Result<()> 
     let (x1, y1) = center("B")?.unwrap();
     let hits = frame.hit_test((x0.midpoint(x1), y0.midpoint(y1)))?;
     assert_eq!(hits[0].element().unwrap().reference(), Some(&fresh));
+    assert!(hits[0].source_rows().is_none());
     assert_eq!(
         frame.output().drawn_element(&fresh)?.panel(),
         &PanelPath::root()
@@ -312,8 +345,12 @@ fn nested_plot_connector_paints_over_both_inset_surfaces_in_its_local_scope() ->
     let center = |index| frame.project_in(&local.clone().inset(index), (0.5, 0.5));
     let (x0, y0) = center(0)?.unwrap();
     let (x1, y1) = center(1)?.unwrap();
+    let pixels = frame.output().pixels()?;
     for fraction in [0.05, 0.5, 0.95] {
-        let hits = frame.hit_test((x0 + fraction * (x1 - x0), y0 + fraction * (y1 - y0)))?;
+        let x = x0 + fraction * (x1 - x0);
+        let y = y0 + fraction * (y1 - y0);
+        assert_eq!(super::assets::sample(&pixels, x, y), [5, 19, 132, 255]);
+        let hits = frame.hit_test((x, y))?;
         assert_eq!(
             hits.first().and_then(|h| h.element()?.reference()),
             Some(&owner)

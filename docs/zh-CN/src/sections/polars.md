@@ -79,9 +79,14 @@ Polars 内部缓存。受支持类型的空列和全空列保持为空或全空�
 | `Eventplot::from_data(&frame, "time")?.lane("lane")?` / `Eventplot::sets(sets)?.line_offsets(&o)?.line_lengths(&l)?` | 绑定平表或异长原键事件轨（保留空轨与原键），支持独立逐轨中心 `line_offsets`、全长 `line_lengths`、`orientation` 与样式 `length`。 |
 | `Dotplot::from_data(&frame, "value")` / `Dotplot::bins_from_data(&frame, "c", "n")` / `Dotplot::bin_edges(&e, &n)` / `Dotplot::quantiles_from_data(&frame, "p", "q")` | 绑定样本点图（`dotdensity`/`histodot`、`bin_scope`、`.quantiles(k)?`）、给定精确整数计数箱或给定等概率分位点，支持 `stack`/`weave`/`swarm`、`stack_direction`、`dot_size`、`stack_ratio` 与 `orientation`。 |
 | `Timeline::from_data(&frame, "s", "e")?.lane("lane")?` / `Timeline::durations_from_data(&frame, "s", "dt")?.lane_extent("lo", "ht")?` | 从数据框列绑定 `start`+`end` 或 `start`+`duration` 水平时间区间，支持分类 `.lane(...)`／`.overlap(...)` 或与之互斥的成对逐段 `.lane_extent("lo", "ht")?`。 |
+| `Euler::indicators_from_data(&frame, ["A", "B"])?.weights("w")?` | 沿用 UpSet 的布尔指标、`counts` 或 `mass` 入口。传入按键构造的 `Geometry2D` 测量已有边界，或用 `.mode(EulerMode::Venn)` 绘制示意图。用 `.stat_result()?` 读取实际面积和误差。 |
+| `Upset::indicators_from_data(&frame, ["A", "B"])?.weights("w")?.attribute_panel(...)` | 从 Polars 数据框绑定可空布尔指标列（保持列顺序与原键）或给定 `counts`/`mass`，并支持针对同一数据框解析额外属性列的 `PanelDraw` 属性子板。 |
+| `Ohlc::from_data(&frame, "t", "o", "h", "l", "c")?.style(OhlcStyle::Ticks).bar_width((WidthUnit::Duration, "w"))?` | 从数据框列绑定开高低收蜡烛图或刻线图，按原量校验四价并支持标量或列 `bar_width`（`px`/`data`/`duration`）。 |
+| `StageFunnel::from_data(&frame, "stage", "value")?.series("channel")?.encoding(StageFunnelEncoding::Area)` | 从数据框列以离散原键绑定有序阶段漏斗的 `stage` 与可选 `.series(...)`，转发 `.encoding(...)`、`.connectors(...)`、`.show_values(...)`、`.percent_labels(...)`、`.value_format(...)`、`.percent_format(...)` 与 `.stat_result()`。 |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])` 及 Violin、Raincloud 对应方法 | 列标签是类别，单元格是样本；`numeric_columns_from_data` 显式发现数值列。 |
 | `Bar::heights_from_data(&frame, "x", "h")?.baseline("b")?.bar_width((WidthUnit::Data, "w"))?` | 按数据框字段绑定有符号高度／跨度、基线和宽／间隙控制；`heights_matrix_from_data(&frame, "cat", ["u", "v"])` 与 `estimates_matrix_from_data` 绑定有序矩阵列。 |
 | `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | 矩形数据加上独立的行显示标签；`records_from_data` 则绑定分类坐标的单元格记录。 |
+| `CalendarHeatmap::from_data(&frame, "date", "value")?.week_start(WeekStart::Monday)` | 从 Polars `Date` 或带时区 `Datetime` 列与数值列构建公历日历热图，转发 `.week_start(...)`、`.month_borders(...)`、`.aggregate(...)`、`.timezone(...)`、`.locale(...)` 与 `.show_values(...)`。 |
 | `Matrix::from_data(&frame, ["b", "a"])?.column_labels(["B", "A"])?` | 有序散点矩阵变量及独立显示标签，不从矩形数据推断热图。 |
 
 `Line::connection` 与 `LinePath::connection` 转发核心共用的

@@ -48,17 +48,17 @@ fn edit_same_gap_order_and_move_rename() -> Result<()> {
     let b = entry_ref("B");
     let c = entry_ref("C");
     let content = LegendContent::edit([
-        LegendEdit::insert(LegendAnchor::after(a), [note("after-a")])?,
+        LegendEdit::insert(LegendAnchor::after(a.clone()), [note("after-a")])?,
         LegendEdit::insert(LegendAnchor::before(b.clone()), [note("before-b")])?,
-        LegendEdit::move_to(c.clone(), LegendAnchor::after(b)),
+        LegendEdit::move_to(c.clone(), LegendAnchor::before(a)),
         LegendEdit::update(c).label("C-moved").into(),
     ])?;
     let out = hue_plot(&["A", "A", "B", "B", "C", "C"])?
         .legend_content(content)
         .render()?;
     assert_eq!(
-        texts(&out, &["A", "after-a", "before-b", "B", "C-moved"])?,
-        ["A", "after-a", "before-b", "B", "C-moved"]
+        texts(&out, &["A", "after-a", "before-b", "B", "C", "C-moved"])?,
+        ["C-moved", "A", "after-a", "before-b", "B"]
     );
     Ok(())
 }
@@ -108,7 +108,6 @@ fn shared_edit_resolves_merged_member_and_rejects_child_edit() -> Result<()> {
         .panel(0, 1, hue_plot(&["B", "B", "B", "B"])?)?
         .render()?;
     let shown = texts(&out, &["A", "B", "shared-B"])?;
-    assert_eq!(shown.len(), 2, "{shown:?}");
-    assert!(shown.contains(&"A".into()) && shown.contains(&"shared-B".into()));
+    assert_eq!(shown, ["A", "shared-B"]);
     Ok(())
 }

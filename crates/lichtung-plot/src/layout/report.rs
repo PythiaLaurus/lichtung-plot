@@ -1668,7 +1668,11 @@ impl LayoutReport {
                 && steps.starts_with(prefix)
                 && matches!(
                     steps.last(),
-                    Some(PanelStep::Matrix(_, _) | PanelStep::Marginal(_))
+                    Some(
+                        PanelStep::Matrix(_, _)
+                            | PanelStep::Marginal(_)
+                            | PanelStep::UpsetAttribute(_),
+                    )
                 )
             {
                 return Ok(true);

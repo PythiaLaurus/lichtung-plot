@@ -328,7 +328,7 @@ fn matrix_pairs_use_occupied_original_pairs_for_layout_results_and_hits() -> Res
 fn matrix_only_requires_scott_support_for_surviving_same_source_diagonals() -> Result<()> {
     use crate::{stats::distribution::KDE_CALLS, NumericValues, Plot};
 
-    let t = NumericValues::new("t", [0., 1., 2.]);
+    let t = NumericValues::new("t", [0., 0., 2.]);
     let v = NumericValues::new("v", [2.; 3]);
     let w = NumericValues::new("w", [5.; 3]);
     let grid = Plot::matrix_pairs(vec![t.clone(), v.clone()], vec![v.clone(), w.clone()]);
@@ -339,12 +339,13 @@ fn matrix_only_requires_scott_support_for_surviving_same_source_diagonals() -> R
     Plot::matrix_pairs(vec![v.clone()], vec![w]).render()?;
     assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 0);
     assert!(Plot::matrix(vec![t.clone()]).render().is_err());
-    let density = Plot::matrix_pairs(vec![t.clone()], vec![t]);
+    let density = Plot::matrix_pairs(vec![t.clone()], vec![t.clone()]);
     assert_eq!(density.render_with_results()?.results().len(), 1);
 
-    let changed = NumericValues::new("v", [2., 3., 2.]).with_source(v.get_source().clone())?;
-    for other in [changed, v.select(&[1, 0, 2])?] {
-        assert!(Plot::matrix_pairs(vec![v.clone()], vec![other])
+    // Both inputs admit Scott bandwidth. Swapping equal values changes only slots.
+    let changed = NumericValues::new("t", [0., 1., 2.]).with_source(t.get_source().clone())?;
+    for other in [changed, t.select(&[1, 0, 2])?] {
+        assert!(Plot::matrix_pairs(vec![t.clone()], vec![other])
             .render()
             .is_err());
     }

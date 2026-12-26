@@ -60,6 +60,7 @@ fn inherited_window_reads_only_current_context_until_a_local_window_is_chosen() 
         styled.get_zoom_regions()[0].get_inherit_axes(),
         [AxisRef::Y]
     );
+    assert!((fraction(&styled.render_for_picking()?, "zoom")?.1 - y).abs() < 1e-6);
     let independent = styled.axis_in((0, 1), AxisRef::Y, AxisOptions::new().limits(0., 4.)?)?;
     assert!(independent.get_zoom_regions()[0]
         .get_inherit_axes()
@@ -97,6 +98,12 @@ fn projected_band_and_two_links_follow_real_frames_and_freeze_without_rows() -> 
     let (right, bottom) = p("context", 20., 1.)?;
     let piece = frame.output().drawn_element(&band)?;
     assert!((piece.width() - (right - left)).abs() < 3.);
+    assert!((piece.height() - (bottom - top)).abs() < 3.);
+    assert!(frame
+        .hit_test((left.midpoint(right), top.midpoint(bottom)))?
+        .iter()
+        .any(|h| h.source_rows().is_none()
+            && h.element().is_some_and(|e| e.reference() == Some(&band))));
     for (index, start_y, y) in [(0, bottom, 1.), (1, top, 3.)] {
         let (end_x, end_y) = p("zoom", 20., y)?;
         let hits = frame.hit_test((left.midpoint(end_x), start_y.midpoint(end_y)))?;
@@ -126,12 +133,19 @@ fn broken_context_leaves_gap_unpainted_and_inheritance_rejects_cycles() -> Resul
         .y_limits(0., 4.);
     let page = Canvas::facet_zoom(input, FacetZoom::x(2., 16.)?.connectors(false))?.size(1100, 450);
     let reverse = ZoomRegion::new("zoom", (0, 0)).inherit_axes([AxisRef::Y])?;
-    assert!(page.clone().set_zoom_region(reverse).is_err());
+    let Err(cycle) = page.clone().set_zoom_region(reverse) else {
+        panic!("accepted cyclic window inheritance")
+    };
+    assert!(cycle
+        .to_string()
+        .contains("cycle in zoom Y axis inheritance"));
     assert!(page
         .clone()
         .range_group(AxisRef::Y, ["context", "zoom"])
         .and_then(|p| p.preflight())
-        .is_err());
+        .unwrap_err()
+        .to_string()
+        .contains("cannot also participate in a range group"));
     let frame = page.render_for_picking()?;
     let point = |x| {
         frame
@@ -147,11 +161,19 @@ fn broken_context_leaves_gap_unpainted_and_inheritance_rejects_cycles() -> Resul
         }))
     };
     assert!(band(point(4.)?)?);
+    assert!(band(point(14.)?)?);
+    assert!(!band(point(19.)?)?);
     assert!(!band((x0.midpoint(x1), y))?);
-    assert!(page
-        .remove_zoom_region((0, 0), "zoom")?
-        .get_zoom_regions()
-        .is_empty());
+    let detached = page.remove_zoom_region((0, 0), "zoom")?;
+    assert!(detached.get_zoom_regions().is_empty());
+    let after = detached.render_for_picking()?;
+    for name in ["context", "zoom"] {
+        assert!(after.project_in(&name.into(), (13., 2.))?.is_some());
+    }
+    assert!(!after
+        .elements()
+        .iter()
+        .any(|e| e.role() == ElementRole::ReferenceBand));
     Ok(())
 }
 
@@ -184,15 +206,27 @@ fn temporal_reader_follows_exact_context_inside_a_nested_mount() -> Result<()> {
     let links = nested.elements(root(ElementRole::Connector).panel(parent))?;
     assert_eq!(links.len(), 2);
     let frame = nested.render_for_picking()?;
-    for panel in [context, detail] {
+    for panel in [&context, &detail] {
         let rect = frame
             .output()
             .layout_report()?
-            .rect(&RectRef::plot_area(&panel))?;
-        let (x, _) = frame.project_in(&panel, (at(6)?, 5.))?.unwrap();
+            .rect(&RectRef::plot_area(panel))?;
+        let (x, _) = frame.project_in(panel, (at(6)?, 5.))?.unwrap();
         assert!((x - rect.left() - rect.width() / 2.).abs() < 1e-5);
     }
-    assert!(frame.output().drawn_element(&links[0])?.height() > 0.);
+    let mut found = Vec::new();
+    for offset in [5, 7] {
+        let (x0, y0) = frame.project_in(&context, (at(offset)?, 6.))?.unwrap();
+        let (x1, y1) = frame.project_in(&detail, (at(offset)?, 4.))?.unwrap();
+        let hits = frame.hit_test((x0.midpoint(x1), y0.midpoint(y1)))?;
+        let link = hits
+            .iter()
+            .filter_map(|h| h.element()?.reference())
+            .find(|reference| links.contains(reference))
+            .unwrap();
+        found.push(link.clone());
+    }
+    assert_ne!(found[0], found[1]);
     Ok(())
 }
 
@@ -220,9 +254,20 @@ fn zoom_preserves_both_theme_slots_and_uses_ordinary_editable_tracks() -> Result
     };
     assert!(template.get_zoom_regions().is_empty());
     assert_eq!(template.get_column_track(1), page.get_column_track(1));
-    template
+    let edited = template
         .panel_named("context", &source)?
-        .panel_named("zoom", &source)?;
+        .panel_named("zoom", &source)?
+        .size(1100, 480)
+        .render_for_picking()?;
+    let context = fraction(&edited, "context")?;
+    let zoom = fraction(&edited, "zoom")?;
+    for (x, y) in [context, zoom] {
+        assert!((x - 13. / 30.).abs() < 1e-5 && (y - 0.5).abs() < 1e-5);
+    }
+    assert!(!edited.elements().iter().any(|e| matches!(
+        e.role(),
+        ElementRole::ReferenceBand | ElementRole::Connector
+    )));
     Ok(())
 }
 

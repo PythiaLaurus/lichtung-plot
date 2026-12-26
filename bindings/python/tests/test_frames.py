@@ -12,7 +12,10 @@ from lichtung_plot.coordinates import AxisScale
 
 
 def test_detached_frame_keeps_its_scale_callback_after_replacement():
+    evaluated = []
+
     def forward(x):
+        evaluated.append(x)
         return x * 2
 
     ref = weakref.ref(forward)
@@ -25,6 +28,9 @@ def test_detached_frame_keeps_its_scale_callback_after_replacement():
     frames.replace(0, lp.Drawing())
     gc.collect()
     assert ref() is not None
+    evaluated.clear()
+    copy.render()
+    assert evaluated
     del copy
     gc.collect()
     assert ref() is None

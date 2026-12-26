@@ -137,7 +137,7 @@ impl PlotInput {
     /// heatmap records can have the same keys without owning a rectangle.
     pub(crate) fn grid_primary(&self) -> crate::Result<Option<&crate::NumericValues>> {
         use crate::data::BindingGeneration::GridPosition;
-        let Self::Heatmap { x, y, fill } = self else {
+        let Self::Heatmap { x, y, fill, .. } = self else {
             return Ok(None);
         };
         // Gathering a subset as records retains the provenance of the
@@ -300,7 +300,16 @@ impl PlotDescription {
         Ok(theme)
     }
 
+    /// A confusion grid is indexed by cells. Prediction IDs belong to
+    /// the original pairs, even when both domains have the same length.
     pub(crate) fn source_row_map(&self) -> Option<&crate::data::SourceRows> {
+        if self.input_ref().confusion().is_some() {
+            return None;
+        }
+        self.bound_row_ids()
+    }
+
+    pub(crate) fn bound_row_ids(&self) -> Option<&crate::data::SourceRows> {
         self.payload
             .source_rows
             .as_ref()
@@ -324,6 +333,22 @@ impl PlotDescription {
     }
 
     pub(crate) fn configured_source_rows(&self) -> Result<Option<&crate::data::SourceRows>, Error> {
+        if let (Some(input), Some(rows)) = (self.input_ref().confusion(), self.bound_row_ids()) {
+            let pairs = input.pairs.as_ref().ok_or_else(|| {
+                Error::Data("confusion_matrix: source rows require prediction records".into())
+            })?;
+            if pairs.actual.len() != rows.len() {
+                return Err(Error::Data(
+                    format!(
+                        "confusion_matrix: {} row IDs for {} predictions",
+                        rows.len(),
+                        pairs.actual.len()
+                    )
+                    .into(),
+                ));
+            }
+            return Ok(None);
+        }
         if let Some(rows) = self.source_row_map() {
             if rows.len() != self.row_count() {
                 return Err(Error::Data(
@@ -343,21 +368,12 @@ impl PlotDescription {
         matches!(
             self.payload.input.as_ref(),
             PlotInput::Line {
-                x: AxisValues::Keys(_),
-                ..
-            } | PlotInput::Line {
                 y: AxisValues::Keys(_),
                 ..
             } | PlotInput::Trajectory {
                 x: AxisValues::Keys(_),
                 ..
             } | PlotInput::Trajectory {
-                y: AxisValues::Keys(_),
-                ..
-            } | PlotInput::Scatter {
-                x: AxisValues::Keys(_),
-                ..
-            } | PlotInput::Scatter {
                 y: AxisValues::Keys(_),
                 ..
             } | PlotInput::Errorbar {
@@ -523,9 +539,11 @@ impl PlotDescription {
             }
         }
         let axis = match (self.payload.input.as_ref(), x) {
+            (PlotInput::PartialDependence(input), true) => &input.grid,
             (PlotInput::Stackplot(input), true) => &input.x,
             (
-                PlotInput::Area { x, .. }
+                PlotInput::Horizon { x, .. }
+                | PlotInput::Area { x, .. }
                 | PlotInput::Ribbon { x, .. }
                 | PlotInput::FillBetween { x, .. },
                 is_x,
@@ -591,6 +609,7 @@ impl PlotDescription {
             ) => values,
             (input @ PlotInput::Eventplot { .. }, x) => input.event_axis(usize::from(!x))?,
             (input @ PlotInput::Timeline { .. }, x) => input.timeline_axis(usize::from(!x))?,
+            (PlotInput::Ohlc { time, .. }, true) => time,
             _ => return None,
         };
         axis.temporal_kind().map(|_| axis)
@@ -1274,7 +1293,7 @@ impl PlotDescription {
             .or(self.payload.series.as_ref())
     }
 
-    fn group_values(&self) -> Option<&crate::CategoryValues> {
+    pub(crate) fn group_values(&self) -> Option<&crate::CategoryValues> {
         self.payload
             .input
             .required_group()
@@ -1469,12 +1488,15 @@ impl PlotDescription {
                     crate::coordinates::Orientation::Horizontal => Role::Value,
                 },
                 PlotKind::Density if self.is_supplied_density() => Role::X,
-                PlotKind::Density | PlotKind::Qq | PlotKind::Beeswarm | PlotKind::Rugplot => {
-                    Role::Value
-                }
+                PlotKind::Density
+                | PlotKind::Qq
+                | PlotKind::Beeswarm
+                | PlotKind::Rugplot
+                | PlotKind::StageFunnel => Role::Value,
                 PlotKind::Eventplot => self.event_axis_role(0),
                 PlotKind::Dotplot => self.dotplot_axis_role(0)?,
                 PlotKind::Timeline => Role::Start,
+                PlotKind::Ohlc => Role::Time,
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
                 }
@@ -1494,6 +1516,7 @@ impl PlotDescription {
             },
             Y => match self.kind() {
                 PlotKind::PointInterval | PlotKind::Beeswarm => Role::Category,
+                PlotKind::StageFunnel => Role::Stage,
                 PlotKind::Stem => match self.stem_orientation_spec() {
                     crate::coordinates::Orientation::Vertical => Role::Value,
                     crate::coordinates::Orientation::Horizontal => Role::Position,
@@ -1507,7 +1530,11 @@ impl PlotDescription {
                 PlotKind::Interaction => Role::Estimate,
                 PlotKind::Dumbbell => Role::Left,
                 PlotKind::Bar | PlotKind::HorizontalBar => {
-                    if self.bar_input()?.is_samples() {
+                    let input = self.bar_input()?;
+                    if input.is_counts() {
+                        input.count_weights()?;
+                        Role::Weights
+                    } else if input.is_samples() {
                         Role::Samples
                     } else {
                         Role::Estimate
@@ -1522,8 +1549,10 @@ impl PlotDescription {
                         Role::Lane
                     }
                 }
+                PlotKind::Ohlc => Role::Close,
                 PlotKind::Rugplot
                 | PlotKind::Stackplot
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
@@ -1547,7 +1576,14 @@ impl PlotDescription {
             HUE => Role::Hue,
             GROUP => Role::Group,
             SERIES => Role::Series,
-            COLOR if self.kind() == PlotKind::Heatmap => Role::Fill,
+            COLOR
+                if matches!(
+                    self.kind(),
+                    PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::CalendarHeatmap
+                ) =>
+            {
+                Role::Fill
+            }
             COLOR => Role::Color,
             HIGHLIGHT_CELLS => Role::HighlightCells,
             DISPLAY_MASK => Role::DisplayMask,
@@ -1615,9 +1651,10 @@ impl PlotDescription {
     )]
     pub(crate) fn x_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
-            PlotInput::Regression { x, .. } | PlotInput::Marginal { x, .. } => {
-                Some(DataColumn::Numeric(x))
-            }
+            PlotInput::EllipseSamples { x, .. }
+            | PlotInput::Regression { x, .. }
+            | PlotInput::DensityCurve { x, .. }
+            | PlotInput::Marginal { x, .. } => Some(DataColumn::Numeric(x)),
             PlotInput::Scatter { x, .. }
             | PlotInput::Errorbar { x, .. }
             | PlotInput::Line { x, .. }
@@ -1625,8 +1662,10 @@ impl PlotDescription {
             | PlotInput::SummaryLine { x, .. }
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
+            PlotInput::PartialDependence(input) => Self::axis_column(&input.grid),
             PlotInput::Stackplot(input) => Self::axis_column(&input.x),
-            PlotInput::Area { x, value: first }
+            PlotInput::Horizon { x, value: first }
+            | PlotInput::Area { x, value: first }
             | PlotInput::Ribbon {
                 x, upper: first, ..
             }
@@ -1651,11 +1690,11 @@ impl PlotDescription {
             PlotInput::Eventplot { .. } => self.event_time_column(0),
             PlotInput::Dotplot(input) => self.dotplot_axis_column(input, 0),
             PlotInput::Timeline { start, .. } => Self::axis_column(start),
+            PlotInput::Ohlc { time, .. } => Self::axis_column(time),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
             | PlotInput::Qq { values } => Some(DataColumn::Numeric(values)),
-            PlotInput::DensityCurve { x, .. } => Some(DataColumn::Numeric(x)),
             PlotInput::PointInterval { estimate, .. } | PlotInput::Forest { estimate, .. } => {
                 Some(DataColumn::Numeric(estimate))
             }
@@ -1663,6 +1702,7 @@ impl PlotDescription {
             PlotInput::Interaction { condition, .. } | PlotInput::Heatmap { x: condition, .. } => {
                 Some(DataColumn::Category(condition))
             }
+            PlotInput::CalendarHeatmap { dates, .. } => Self::axis_column(dates),
             PlotInput::Waterfall { input } => Some(DataColumn::Category(input.category())),
             PlotInput::Dumbbell {
                 category: condition,
@@ -1723,10 +1763,17 @@ impl PlotDescription {
                 .samples_input()
                 .and_then(|(category, _)| category.groups(self.payload.native_scale).ok())
                 .map(DataColumn::Category),
-            PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
-            PlotInput::Drawing
+            PlotInput::StageFunnel { value, .. } | PlotInput::Beeswarm { value, .. } => {
+                Some(DataColumn::Numeric(value))
+            }
+            PlotInput::SuppliedEllipse { .. }
+            | PlotInput::Drawing
+            | PlotInput::Indicator(_)
+            | PlotInput::Waffle(_)
             | PlotInput::Table(_)
             | PlotInput::Matrix { .. }
+            | PlotInput::Euler { .. }
+            | PlotInput::Upset { .. }
             | PlotInput::LineFunction(_)
             | PlotInput::LinePathFunction(_) => None,
         }
@@ -1734,8 +1781,10 @@ impl PlotDescription {
 
     pub(crate) fn y_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
+            PlotInput::PartialDependence(input) => input.mean.as_ref().map(DataColumn::Numeric),
             PlotInput::Stackplot(input) => Some(DataColumn::Numeric(&input.value)),
-            PlotInput::Area { x, value: first }
+            PlotInput::Horizon { x, value: first }
+            | PlotInput::Area { x, value: first }
             | PlotInput::Ribbon {
                 x, upper: first, ..
             }
@@ -1748,7 +1797,10 @@ impl PlotDescription {
             | PlotInput::Line { y, .. }
             | PlotInput::Trajectory { y, .. }
             | PlotInput::LinePath { y, .. } => Self::axis_column(y),
-            PlotInput::Step { y, .. }
+            PlotInput::Ohlc { close: y, .. }
+            | PlotInput::Step { y, .. }
+            | PlotInput::EllipseSamples { y, .. }
+            | PlotInput::DensityCurve { density: y, .. }
             | PlotInput::Regression { y, .. }
             | PlotInput::Marginal { y, .. } => Some(DataColumn::Numeric(y)),
             PlotInput::Stairs { edges, values, .. } => match self.payload.stairs_orientation {
@@ -1778,31 +1830,23 @@ impl PlotDescription {
                     .ok()
                     .map(DataColumn::Category)
             }
-            PlotInput::Coefficient { term: category, .. }
+            PlotInput::StageFunnel {
+                stage: category, ..
+            }
+            | PlotInput::Heatmap { y: category, .. }
+            | PlotInput::Coefficient { term: category, .. }
             | PlotInput::Forest { term: category, .. } => Some(DataColumn::Category(category)),
-            PlotInput::Interaction { estimate, .. }
-            | PlotInput::SummaryLine {
-                value: estimate, ..
+            PlotInput::Interaction {
+                estimate: value, ..
             }
-            | PlotInput::Dumbbell { left: estimate, .. }
-            | PlotInput::StackedBar {
-                value: estimate, ..
-            }
-            | PlotInput::StackedHorizontalBar {
-                value: estimate, ..
-            }
-            | PlotInput::Boxplot {
-                value: estimate, ..
-            }
-            | PlotInput::Boxenplot {
-                value: estimate, ..
-            }
-            | PlotInput::Violin {
-                value: estimate, ..
-            }
-            | PlotInput::Ridgeline {
-                value: estimate, ..
-            } => Some(DataColumn::Numeric(estimate)),
+            | PlotInput::SummaryLine { value, .. }
+            | PlotInput::Dumbbell { left: value, .. }
+            | PlotInput::StackedBar { value, .. }
+            | PlotInput::StackedHorizontalBar { value, .. }
+            | PlotInput::Boxplot { value, .. }
+            | PlotInput::Boxenplot { value, .. }
+            | PlotInput::Violin { value, .. }
+            | PlotInput::Ridgeline { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Waterfall { input } => Some(DataColumn::Numeric(input.numeric())),
             PlotInput::ViolinCurves { profiles, .. }
             | PlotInput::RidgelineCurves { profiles, .. } => {
@@ -1820,15 +1864,19 @@ impl PlotDescription {
             PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
                 bar_value_column(input)
             }
-            PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
-            PlotInput::DensityCurve { density, .. } => Some(DataColumn::Numeric(density)),
-            PlotInput::Drawing
+            PlotInput::CalendarHeatmap { values, .. } => Some(DataColumn::Numeric(values)),
+            PlotInput::SuppliedEllipse { .. }
+            | PlotInput::Drawing
+            | PlotInput::Indicator(_)
+            | PlotInput::Waffle(_)
             | PlotInput::Table(_)
             | PlotInput::Histogram { .. }
             | PlotInput::Density { .. }
             | PlotInput::Ecdf { .. }
             | PlotInput::Qq { .. }
             | PlotInput::Matrix { .. }
+            | PlotInput::Euler { .. }
+            | PlotInput::Upset { .. }
             | PlotInput::LineFunction(_)
             | PlotInput::LinePathFunction(_) => None,
         }
@@ -1886,6 +1934,8 @@ impl PlotDescription {
                 }
                 PlotKind::Interaction
                 | PlotKind::Heatmap
+                | PlotKind::Scatter
+                | PlotKind::ConfusionMatrix
                 | PlotKind::Bar
                 | PlotKind::StackedBar
                 | PlotKind::Boxplot
@@ -1893,10 +1943,12 @@ impl PlotDescription {
                 | PlotKind::Line
                 | PlotKind::Errorbar
                 | PlotKind::Step
+                | PlotKind::PartialDependence
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
@@ -1915,18 +1967,23 @@ impl PlotDescription {
         } else {
             match kind {
                 PlotKind::PointInterval
+                | PlotKind::Scatter
                 | PlotKind::Errorbar
                 | PlotKind::Coefficient
                 | PlotKind::Forest
                 | PlotKind::Beeswarm
                 | PlotKind::Heatmap
+                | PlotKind::ConfusionMatrix
                 | PlotKind::Stem
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
                 | PlotKind::Rugplot
                 | PlotKind::Strip
-                | PlotKind::Timeline => self.y_data_column(),
+                | PlotKind::Timeline
+                | PlotKind::Ohlc
+                | PlotKind::StageFunnel => self.y_data_column(),
                 PlotKind::Eventplot => self.eventplot_axis_column(1),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
@@ -1953,6 +2010,17 @@ impl PlotDescription {
                 | DataColumn::Duration(_),
             )
             | None => None,
+        }
+    }
+
+    pub(crate) fn automatic_axis_raw_keys(
+        &self,
+        x_axis: bool,
+    ) -> Option<&crate::data::RawKeyValues> {
+        match (self.input_ref(), x_axis) {
+            (PlotInput::Scatter { x, .. } | PlotInput::Line { x, .. }, true) => x.get_keys(),
+            (PlotInput::Scatter { y, .. }, false) => y.get_keys(),
+            _ => None,
         }
     }
 
@@ -2043,7 +2111,35 @@ impl PlotDescription {
                         .chain(Self::axis_column(&extent.height))
                 }))
                 .collect(),
-            PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
+            PlotInput::Ohlc {
+                time,
+                open,
+                high,
+                low,
+                close,
+                ..
+            } => Self::axis_column(time)
+                .into_iter()
+                .chain([
+                    DataColumn::Numeric(open),
+                    DataColumn::Numeric(high),
+                    DataColumn::Numeric(low),
+                    DataColumn::Numeric(close),
+                ])
+                .collect(),
+            PlotInput::EllipseSamples {
+                x,
+                y,
+                weights: Some(w),
+                ..
+            } => vec![
+                DataColumn::Numeric(x),
+                DataColumn::Numeric(y),
+                DataColumn::Numeric(w),
+            ],
+            PlotInput::EllipseSamples { x, y, .. }
+            | PlotInput::Regression { x, y }
+            | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
             PlotInput::Histogram { input } => input
@@ -2099,6 +2195,9 @@ impl PlotDescription {
                 }
                 columns
             }
+            PlotInput::PartialDependence(input) => {
+                Self::axis_column(&input.grid).into_iter().collect()
+            }
             PlotInput::Stackplot(input) => Self::axis_column(&input.x)
                 .into_iter()
                 .chain([
@@ -2106,7 +2205,7 @@ impl PlotDescription {
                     DataColumn::Category(&input.series),
                 ])
                 .collect(),
-            PlotInput::Area { x, value } => Self::axis_column(x)
+            PlotInput::Horizon { x, value } | PlotInput::Area { x, value } => Self::axis_column(x)
                 .into_iter()
                 .chain(std::iter::once(DataColumn::Numeric(value)))
                 .collect(),
@@ -2172,15 +2271,26 @@ impl PlotDescription {
                 DataColumn::Numeric(left),
                 DataColumn::Numeric(right),
             ],
-            PlotInput::Heatmap { x, y, fill } => vec![
+            PlotInput::Heatmap { x, y, fill, .. } => vec![
                 DataColumn::Category(x),
                 DataColumn::Category(y),
                 DataColumn::Numeric(fill),
             ],
+            PlotInput::CalendarHeatmap { dates, values } => {
+                let mut cols = Vec::with_capacity(2);
+                if let Some(col) = Self::axis_column(dates) {
+                    cols.push(col);
+                }
+                cols.push(DataColumn::Numeric(values));
+                cols
+            }
             PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
                 let mut columns = vec![Self::position_column(category)?];
                 if let Some(column) = bar_value_column(input) {
                     columns.push(column);
+                }
+                if let Some(weights) = input.count_weights() {
+                    columns.push(DataColumn::Numeric(weights));
                 }
                 if let Some(bounds) = input.bounds() {
                     columns.push(DataColumn::Numeric(bounds.lower()));
@@ -2233,6 +2343,13 @@ impl PlotDescription {
             PlotInput::Matrix { variables } => {
                 variables.columns().map(DataColumn::Numeric).collect()
             }
+            PlotInput::Waffle(input) => {
+                let mut cols = vec![DataColumn::Category(input.categories())];
+                if let Some(m) = input.mass_values() {
+                    cols.push(DataColumn::Numeric(m));
+                }
+                cols
+            }
             PlotInput::Waterfall { input } => {
                 let mut cols = vec![
                     DataColumn::Category(input.category()),
@@ -2243,6 +2360,56 @@ impl PlotDescription {
                 }
                 cols
             }
+            PlotInput::Euler {
+                membership,
+                weights,
+                ..
+            }
+            | PlotInput::Upset {
+                membership,
+                weights,
+                ..
+            } => {
+                let mut cols: Vec<DataColumn<'_>> = Vec::new();
+                if let Some(ind_cols) = membership.indicator_columns() {
+                    cols.extend(ind_cols.iter().map(DataColumn::Boolean));
+                }
+                if let Some(w) = weights {
+                    cols.push(DataColumn::Numeric(w));
+                }
+                cols
+            }
+            PlotInput::StageFunnel {
+                stage,
+                value,
+                series,
+            } => {
+                let mut cols = vec![DataColumn::Category(stage), DataColumn::Numeric(value)];
+                if let Some(series) = series {
+                    cols.push(DataColumn::Category(series));
+                }
+                cols
+            }
+            PlotInput::Indicator(input) => match input {
+                crate::input::indicator::IndicatorInput::Value {
+                    value: crate::input::indicator::IndicatorSource::NumericColumn { values, .. },
+                    reference,
+                    ..
+                } => {
+                    let mut cols = vec![DataColumn::Numeric(values)];
+                    if let Some(crate::input::indicator::IndicatorSource::NumericColumn {
+                        values: ref_values,
+                        ..
+                    }) = reference
+                    {
+                        if ref_values.len() == values.len() {
+                            cols.push(DataColumn::Numeric(ref_values));
+                        }
+                    }
+                    cols
+                }
+                _ => Vec::new(),
+            },
             PlotInput::BoxplotSummary { .. }
             | PlotInput::BoxenplotSummary { .. }
             | PlotInput::ViolinCurves { .. }
@@ -2250,6 +2417,7 @@ impl PlotDescription {
             | PlotInput::LinePathFunction(_)
             | PlotInput::RidgelineCurves { .. }
             | PlotInput::Drawing
+            | PlotInput::SuppliedEllipse { .. }
             | PlotInput::Table(_) => Vec::new(),
         };
         columns.extend(self.payload.series.iter().map(DataColumn::Category));
@@ -2327,13 +2495,16 @@ impl PlotDescription {
     ) -> Result<crate::theme::ContinuousColorScale, crate::Error> {
         use crate::theme::ContinuousColorScale;
         let family = match self.kind() {
-            crate::plots::PlotKind::Heatmap => "heatmap",
+            crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::ConfusionMatrix => "heatmap",
+            crate::plots::PlotKind::CalendarHeatmap => "calendar_heatmap",
             crate::plots::PlotKind::Beeswarm => "beeswarm",
             crate::plots::PlotKind::Scatter => "scatter",
             crate::plots::PlotKind::Strip => "strip",
+            crate::plots::PlotKind::Line => "line",
+            crate::plots::PlotKind::LinePath => "line_path",
             _ => {
                 return Err(crate::Error::Render(
-                    "continuous selection requires Heatmap, Beeswarm, or Scatter".into(),
+                    "continuous selection requires a supported scalar color channel".into(),
                 ))
             }
         };
@@ -2348,7 +2519,12 @@ impl PlotDescription {
             default = ContinuousColorScale::sequential(None, None)?;
             &default
         };
-        let role = if self.kind() == crate::plots::PlotKind::Heatmap {
+        let role = if matches!(
+            self.kind(),
+            crate::plots::PlotKind::Heatmap
+                | crate::plots::PlotKind::ConfusionMatrix
+                | crate::plots::PlotKind::CalendarHeatmap
+        ) {
             crate::theme::ContinuousColorRole::Area
         } else {
             crate::theme::ContinuousColorRole::Point
@@ -2359,7 +2535,41 @@ impl PlotDescription {
     /// Requested heatmap annotation policy.
     #[must_use]
     pub(crate) fn heatmap_annotations_spec(&self) -> bool {
-        self.payload.heatmap_annotations
+        self.input_ref()
+            .confusion()
+            .map_or(self.payload.heatmap_annotations, |input| {
+                input.label() != crate::ConfusionAnnotation::None
+            })
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_week_start_spec(&self) -> crate::spec::WeekStart {
+        self.payload.calendar_week_start
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_month_borders_spec(&self) -> bool {
+        self.payload.calendar_month_borders
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_aggregate_spec(&self) -> Option<crate::spec::CalendarAggregate> {
+        self.payload.calendar_aggregate
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_timezone_spec(&self) -> Option<&crate::data::TimeZone> {
+        self.payload.calendar_timezone.as_ref()
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_locale_spec(&self) -> Option<&str> {
+        self.payload.calendar_locale.as_deref()
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_show_values_spec(&self) -> bool {
+        self.payload.calendar_show_values
     }
 
     /// Caller-owned annotations for fully-null heatmap rows.
@@ -2450,11 +2660,7 @@ impl PlotDescription {
                         return Some(v.as_ref());
                     }
                 }
-                let primary_ch = if self.kind() == PlotKind::Heatmap {
-                    crate::scales::ScaleChannel::FillColor
-                } else {
-                    crate::scales::ScaleChannel::PointColor
-                };
+                let primary_ch = self.primary_color_channel();
                 if norm.panel().steps().is_empty()
                     && norm.slot() == crate::elements::LayerSlot::Primary
                     && norm.channel() == primary_ch
@@ -2472,9 +2678,15 @@ impl PlotDescription {
                 };
                 return data.formats.get(key).map(Arc::as_ref);
             }
+            Target::ConfusionProportion => &payload.proportion_format,
             Target::CellValue => &payload.cell_value_format,
             Target::EstimateLabel => &payload.estimate_label_format,
+            Target::BarLabel => &payload.bar_label_format,
             Target::Total => &payload.total_format,
+            Target::StageValue => &payload.stage_value_format,
+            Target::StagePercent => &payload.stage_percent_format,
+            Target::IndicatorNumber => &payload.indicator.number_format,
+            Target::IndicatorDelta => &payload.indicator.delta_format,
             Target::AlphaLabel(target) => &payload.alpha_label_formats[target.index()],
             Target::MatrixTick(variable) => {
                 return payload.matrix_tick_formats.get(variable).map(Arc::as_ref);
@@ -2517,12 +2729,11 @@ impl PlotDescription {
                 .any(|f| f.name.as_deref() == Some(name.as_str())),
             Target::ColorLabel => {
                 Capability::ContinuousColor.admits(kind)
-                    && (self.color_col().is_some()
-                        || self
-                            .payload
-                            .point_color
-                            .as_ref()
-                            .is_some_and(crate::scales::ColorChannel::is_numeric))
+                    && (self.scalar_color().is_some()
+                        || matches!(
+                            self.point_color_spec(),
+                            Some(crate::scales::ColorChannel::Components { .. })
+                        ))
             }
             Target::ColorLabelFor(scale_ref) => {
                 crate::scales::resolve::resolve_plot_scale(self, scale_ref).is_ok_and(|r| {
@@ -2556,9 +2767,19 @@ impl PlotDescription {
                     false
                 }
             }
-            Target::CellValue => Capability::HeatmapOptions.admits(kind),
+            Target::ConfusionProportion => kind == PlotKind::ConfusionMatrix,
+            Target::CellValue => Capability::CellOptions.admits(kind),
             Target::EstimateLabel => Capability::CoefficientOptions.admits(kind),
+            Target::BarLabel => matches!(
+                kind,
+                PlotKind::Bar
+                    | PlotKind::HorizontalBar
+                    | PlotKind::StackedBar
+                    | PlotKind::StackedHorizontalBar
+            ),
             Target::Total => kind == PlotKind::Waterfall,
+            Target::StageValue | Target::StagePercent => kind == PlotKind::StageFunnel,
+            Target::IndicatorNumber | Target::IndicatorDelta => kind == PlotKind::Indicator,
             Target::AlphaLabel(target) => [
                 Capability::PointAlpha,
                 Capability::LineAlpha,
@@ -2759,6 +2980,18 @@ impl PlotDescription {
         self.payload.line_band.is_some()
     }
 
+    pub(crate) fn normal_band_spec(&self) -> Option<&crate::input::NormalBandInput> {
+        self.payload.normal_band.as_ref()
+    }
+
+    pub(crate) fn normal_band_configured(&self) -> bool {
+        self.payload.normal_band.is_some()
+    }
+
+    pub(crate) fn normal_metric_spec(&self) -> Option<crate::plots::NormalMetric> {
+        self.payload.normal_band.as_ref().map(|b| b.metric)
+    }
+
     pub(crate) fn bar_input(&self) -> Option<&BarInput> {
         match self.payload.input.as_ref() {
             PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => Some(input),
@@ -2902,6 +3135,19 @@ impl PlotDescription {
 
     pub(crate) fn point_size_legend_spec(&self) -> bool {
         self.payload.point_size_legend
+    }
+
+    pub(crate) fn point_size_legend_values_spec(&self) -> Option<&[f64]> {
+        self.payload
+            .point_size_legend_values
+            .as_ref()
+            .map(|entry| entry.values.as_slice())
+    }
+
+    pub(crate) fn point_size_legend_values_entry(
+        &self,
+    ) -> Option<&super::description::PointSizeLegendValues> {
+        self.payload.point_size_legend_values.as_ref()
     }
 
     pub(crate) fn point_size_label_spec(&self) -> &crate::Text {
@@ -3101,6 +3347,34 @@ impl PlotDescription {
         self.payload.total_format.as_ref()
     }
 
+    pub(crate) fn stage_funnel_encoding(&self) -> crate::plots::StageFunnelEncoding {
+        self.payload.stage_funnel_display.encoding
+    }
+
+    pub(crate) fn stage_funnel_connectors(&self) -> bool {
+        self.payload.stage_funnel_display.connectors
+    }
+
+    pub(crate) fn stage_funnel_show_values(&self) -> bool {
+        self.payload.stage_funnel_display.show_values
+    }
+
+    pub(crate) fn stage_funnel_percent_labels(&self) -> &[crate::plots::StageFunnelDenominator] {
+        &self.payload.stage_funnel_display.percent_labels
+    }
+
+    pub(crate) fn stage_value_format_spec(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::numeric::format::NumericFormat>> {
+        self.payload.stage_value_format.as_ref()
+    }
+
+    pub(crate) fn stage_percent_format_spec(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::numeric::format::NumericFormat>> {
+        self.payload.stage_percent_format.as_ref()
+    }
+
     pub(crate) fn dumbbell_right_col(&self) -> Option<&'static str> {
         matches!(self.payload.input.as_ref(), PlotInput::Dumbbell { .. }).then_some(DUMBBELL_RIGHT)
     }
@@ -3265,6 +3539,7 @@ impl PlotDescription {
             self.kind(),
             PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
@@ -3293,6 +3568,7 @@ impl PlotDescription {
             PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::LinePath
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
@@ -3569,19 +3845,29 @@ impl PlotDescription {
             label.validate_content("color guide title")?;
             return label.try_copy();
         }
+        if self.kind() == PlotKind::CalendarHeatmap
+            && self.calendar_aggregate_spec() == Some(crate::spec::CalendarAggregate::Count)
+        {
+            return self.prepare_color_title(policy, Some("Count"), None);
+        }
         let Some(values) = self.color_values() else {
             return omitted_color_title(&self.payload.color_label);
         };
         let labels = policy.unwrap_or(&self.payload.labels);
         let mut source = Some(values.raw_name());
-        if self.kind() == PlotKind::Heatmap
+        if self.kind().uses_heatmap()
             && self.payload.input.grid_primary()?.is_some()
             && values.name() == "Value"
             && labels.resolve_color_source(values.raw_name())? == "Value"
         {
             source = None;
         }
-        let unit = values.get_unit();
+        let unit = self
+            .payload
+            .calendar_color_map
+            .as_ref()
+            .map(crate::units::Converter::target)
+            .or_else(|| values.get_unit());
         self.prepare_color_title(policy, source, unit)
     }
 
@@ -3659,6 +3945,9 @@ impl PlotDescription {
     }
 
     pub(crate) fn legend_hue_values(&self) -> Option<&crate::CategoryValues> {
+        if let PlotInput::Waffle(input) = self.input_ref() {
+            return Some(input.categories());
+        }
         if let Some(input) = self.raincloud_geometry_input() {
             return input.data.hue.as_ref();
         }
@@ -3764,6 +4053,9 @@ impl PlotDescription {
     }
 
     pub(crate) fn hue_dimension_key(&self) -> Option<&str> {
+        if let PlotInput::Waffle(input) = self.input_ref() {
+            return Some(input.categories().name());
+        }
         self.hue_name()
             .or_else(|| {
                 self.raincloud_geometry_input()
@@ -3819,6 +4111,9 @@ impl PlotDescription {
     }
 
     pub(crate) fn categorical_field(&self) -> Option<crate::data::category::RawField> {
+        if let PlotInput::Waffle(input) = self.input_ref() {
+            return Some(input.categories().raw_field());
+        }
         self.hue_field()
             .or_else(|| {
                 self.raincloud_geometry_input()
@@ -3949,6 +4244,32 @@ impl PlotDescription {
         }
     }
 
+    pub(crate) fn ohlc_style_spec(&self) -> crate::plots::OhlcStyle {
+        match self.payload.input.as_ref() {
+            PlotInput::Ohlc { style, .. } => *style,
+            _ => crate::plots::OhlcStyle::Candle,
+        }
+    }
+
+    pub(crate) fn indicator_input(&self) -> Option<&crate::input::indicator::IndicatorInput> {
+        match self.payload.input.as_ref() {
+            PlotInput::Indicator(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn indicator_spec(&self) -> &crate::plots::indicator::IndicatorSpec {
+        &self.payload.indicator
+    }
+
+    pub(crate) fn indicator_number_format_spec(&self) -> Option<&Arc<NumericFormat>> {
+        self.payload.indicator.number_format.as_ref()
+    }
+
+    pub(crate) fn indicator_delta_format_spec(&self) -> Option<&Arc<NumericFormat>> {
+        self.payload.indicator.delta_format.as_ref()
+    }
+
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {
         &self.payload.axes[1]
     }
@@ -4008,6 +4329,14 @@ impl PlotDescription {
 
     pub(crate) fn bar_baseline_spec(&self) -> Option<&crate::plots::Baseline> {
         self.payload.bar_baseline.as_ref()
+    }
+
+    pub(crate) fn bar_labels_spec(&self) -> Option<&crate::plots::BarLabels> {
+        self.payload.bar_labels.as_ref()
+    }
+
+    pub(crate) fn bar_label_format_spec(&self) -> Option<&Arc<NumericFormat>> {
+        self.payload.bar_label_format.as_ref()
     }
 
     pub(crate) fn stairs_orientation_spec(&self) -> crate::coordinates::Orientation {
@@ -4117,29 +4446,15 @@ impl PlotDescription {
     ) -> crate::scales::ScaleRef {
         use crate::scales::ScaleChannel;
         let concrete = match scale_ref.channel() {
-            ScaleChannel::Color => {
-                let kind = match scale_ref.slot() {
-                    crate::elements::LayerSlot::Primary => Some(self.kind()),
-                    crate::elements::LayerSlot::Added(slot_id) => {
-                        self.payload.added_layers.iter().find_map(|e| {
-                            if e.slot != slot_id {
-                                return None;
-                            }
-                            match &e.content {
-                                crate::builder::AddedLayerContent::Scientific(s) => {
-                                    Some(s.source.kind())
-                                }
-                                crate::builder::AddedLayerContent::Authored(_) => None,
-                            }
-                        })
+            ScaleChannel::Color => match scale_ref.slot() {
+                crate::elements::LayerSlot::Primary => self.primary_color_channel(),
+                slot => match self.layer_content(slot) {
+                    Some(crate::builder::AddedLayerContent::Scientific(layer)) => {
+                        layer.source.primary_color_channel()
                     }
-                };
-                if kind == Some(PlotKind::Heatmap) {
-                    ScaleChannel::FillColor
-                } else {
-                    ScaleChannel::PointColor
-                }
-            }
+                    _ => ScaleChannel::PointColor,
+                },
+            },
             ScaleChannel::Size => ScaleChannel::PointSize,
             ScaleChannel::Width => ScaleChannel::LineWidth,
             other => other,
@@ -4162,11 +4477,7 @@ impl PlotDescription {
     ) {
         if panel.steps().is_empty() {
             if let Some(fmt) = &self.payload.color_label_format {
-                let primary_ch = if self.kind() == PlotKind::Heatmap {
-                    crate::scales::ScaleChannel::FillColor
-                } else {
-                    crate::scales::ScaleChannel::PointColor
-                };
+                let primary_ch = self.primary_color_channel();
                 out.insert(
                     (crate::elements::LayerSlot::Primary, primary_ch, None),
                     Arc::clone(fmt),
@@ -4248,6 +4559,24 @@ impl<K: crate::kind::Facet> Plot<K> {
 }
 
 impl<K: crate::kind::ObservationPoints> Plot<K> {
+    /// Fixed point marker radius in CSS pixels, if configured via `point_radius`.
+    #[must_use]
+    pub fn get_point_radius(&self) -> Option<f64> {
+        self.description.point_size_fixed_spec()
+    }
+
+    /// Whether the proportional point-size legend guide is enabled.
+    #[must_use]
+    pub fn get_show_point_size_legend(&self) -> bool {
+        self.description.payload.point_size_legend
+    }
+
+    /// Borrow explicit representative values configured for the point-size legend guide.
+    #[must_use]
+    pub fn get_point_size_legend_values(&self) -> Option<&[f64]> {
+        self.description.point_size_legend_values_spec()
+    }
+
     /// Borrow the authored `point_size_label` declaration, excluding automatic defaults.
     #[must_use]
     pub fn get_point_size_label(&self) -> Option<&crate::Text> {
@@ -4343,7 +4672,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         use crate::data::CapturedCollection;
         let input = self.description.payload.input.as_ref();
         match input {
-            PlotInput::Heatmap { x, y, fill } if input.grid_primary().ok()?.is_some() => {
+            PlotInput::Heatmap { x, y, fill, .. } if input.grid_primary().ok()?.is_some() => {
                 Some(CapturedCollection::Grid {
                     source: fill.get_source(),
                     x,

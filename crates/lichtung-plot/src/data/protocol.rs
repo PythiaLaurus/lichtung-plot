@@ -58,6 +58,11 @@ impl From<String> for DataSelector {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DomainSlot {
     Observations,
+    Segments,
+    DependenceGrid,
+    DependenceRows,
+    DependenceAverage,
+    DependenceRug,
     HistogramBins,
     EvaluationGrid,
     HistogramKde,
@@ -69,6 +74,9 @@ pub(crate) enum DomainSlot {
     IntervalCells,
     IntervalWide,
     IntervalRecords,
+    BoundaryKeys,
+    SetKeys,
+    SetEntries,
     BoxSummary,
     BoxSummaryOutliers,
     LetterValueCenters,
@@ -85,6 +93,9 @@ pub(crate) enum DomainSlot {
     Cells(DataRole),
     Alpha(DataRole),
     Variable(DataRole, usize),
+    IndicatorValue,
+    IndicatorReference,
+    IndicatorDelta,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -500,6 +511,44 @@ impl DataComponentInfo {
         }
     }
 
+    pub(crate) fn numeric_scalar(
+        path: Vec<ComponentPathPart>,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            name: None,
+            value_type: DataValueType::NumericScalar,
+            array_type: None,
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from([]),
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: unit.cloned().map(Arc::new),
+        }
+    }
+
+    pub(crate) fn integer_scalar(
+        path: Vec<ComponentPathPart>,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            name: None,
+            value_type: DataValueType::IntegerScalar,
+            array_type: None,
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from([]),
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: unit.cloned().map(Arc::new),
+        }
+    }
+
     pub(crate) fn boolean_scalar(path: Vec<ComponentPathPart>) -> Self {
         Self {
             path: path.into(),
@@ -722,6 +771,31 @@ impl DataComponentInfo {
         )
     }
 
+    pub(crate) fn observation_matrix(
+        path: Vec<ComponentPathPart>,
+        flags: &super::NdArray<bool, 2>,
+    ) -> Self {
+        let [n, cols] = flags.shape();
+        let has_nulls = (0..n).any(|r| (0..cols).any(|c| flags.get([r, c]) == Some(None)));
+        Self {
+            path: path.into(),
+            name: Some("indicators".to_owned()),
+            value_type: DataValueType::Array,
+            array_type: Some(super::ArrayValues::BoolD2(flags.clone()).array_type()),
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from([n, cols]),
+            nullable: true,
+            has_nulls,
+            unit: None,
+            relation: Some(SourceRelation {
+                source: VectorSource::direct(n),
+                field: None,
+                length: n,
+            }),
+        }
+    }
+
     pub(crate) fn statuses(binding: &EstimateStatusBinding) -> Self {
         if let Some(values) = binding.get_boolean() {
             return Self::boolean(vec!["get_boolean".into()], values);
@@ -776,8 +850,30 @@ impl DataComponentInfo {
         )
     }
 
+    fn unbound(
+        path: Vec<ComponentPathPart>,
+        value_type: DataValueType,
+        shape: Arc<[usize]>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            name: None,
+            value_type,
+            array_type: None,
+            axis_type: None,
+            cf_reference: None,
+            shape,
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: None,
+        }
+    }
+
     pub(crate) fn captured_at(path: Vec<ComponentPathPart>, value: &DataPayload) -> Result<Self> {
         let mut component = match value {
+            DataPayload::NumericScalar(_) => Self::numeric_scalar(path, None),
+            DataPayload::IntegerScalar(_) => Self::integer_scalar(path, None),
             DataPayload::Numeric(values) => Self::numeric(path, values),
             DataPayload::Date(values) => Self::date(path, values),
             DataPayload::Instant(values) => Self::instant(path, values),
@@ -794,62 +890,60 @@ impl DataComponentInfo {
                 AxisValues::Instant(values) => Self::instant(path, values),
                 AxisValues::Duration(values) => Self::duration(path, values),
             },
-            DataPayload::Array(array) => {
-                let mut component = Self {
-                    path: path.into(),
-                    name: None,
-                    value_type: DataValueType::Array,
-                    array_type: Some(array.array_type()),
-                    axis_type: None,
-                    cf_reference: None,
-                    shape: array.shape().into(),
-                    nullable: true,
-                    has_nulls: false,
-                    relation: None,
-                    unit: None,
-                };
-                component.value_type = value.value_type();
-                component.axis_type = payload_axis_type(value);
-                return Ok(component);
+            DataPayload::Array(array) => Self {
+                array_type: Some(array.array_type()),
+                nullable: true,
+                ..Self::unbound(path, value.value_type(), array.shape().into())
+            },
+            DataPayload::EstimateStatuses(statuses) => {
+                Self::unbound(path, value.value_type(), Arc::from([statuses.len()]))
             }
-            DataPayload::EstimateStatuses(statuses) => Self {
-                path: path.into(),
-                name: None,
-                value_type: DataValueType::EstimateStatuses,
-                array_type: None,
-                axis_type: None,
-                cf_reference: None,
-                shape: Arc::from([statuses.len()]),
-                nullable: false,
-                has_nulls: false,
-                relation: None,
-                unit: None,
-            },
-            DataPayload::Measures(measures) => Self {
-                path: path.into(),
-                name: None,
-                value_type: DataValueType::Measures,
-                array_type: None,
-                axis_type: None,
-                cf_reference: None,
-                shape: Arc::from([measures.len()]),
-                nullable: false,
-                has_nulls: false,
-                relation: None,
-                unit: None,
-            },
+            DataPayload::Colors(colors) => {
+                Self::unbound(path, value.value_type(), Arc::from([colors.len()]))
+            }
+            DataPayload::Measures(measures) => {
+                Self::unbound(path, value.value_type(), Arc::from([measures.len()]))
+            }
             DataPayload::IntervalBands(bands) => Self {
-                path: path.into(),
-                name: None,
-                value_type: DataValueType::IntervalBands,
-                array_type: None,
-                axis_type: None,
-                cf_reference: None,
-                shape: Arc::from([bands.level_count(), bands.len()]),
                 nullable: true,
                 has_nulls: bands.has_nulls(),
-                relation: None,
                 unit: bands.get_unit().cloned().map(Arc::new),
+                ..Self::unbound(
+                    path,
+                    value.value_type(),
+                    Arc::from([bands.level_count(), bands.len()]),
+                )
+            },
+            DataPayload::Geometry2D(geometry) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::Geometry2D,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: Arc::from([geometry.len()]),
+                nullable: false,
+                has_nulls: false,
+                relation: None,
+                unit: geometry.get_unit().cloned().map(Arc::new),
+            },
+            DataPayload::SetMembership(membership) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::SetMembership,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: membership.get_indicators().map_or_else(
+                    || Arc::from([membership.entry_count().unwrap_or(0)]),
+                    |f| Arc::from(f.shape()),
+                ),
+                nullable: membership.get_indicators().is_some(),
+                has_nulls: membership
+                    .get_indicators()
+                    .is_some_and(super::NdArray::has_nulls),
+                relation: None,
+                unit: membership.get_unit().cloned().map(Arc::new),
             },
             DataPayload::ErrorArms(arms) => Self {
                 path: path.into(),
@@ -960,6 +1054,16 @@ pub struct DataDomainInfo {
 }
 
 impl DataDomainInfo {
+    pub(crate) fn scalar(reference: DataDomainRef, component: DataComponentInfo) -> Self {
+        Self {
+            reference,
+            shape: Arc::from([]),
+            keys: None,
+            source_rows: None,
+            components: Arc::from([component]),
+        }
+    }
+
     pub(crate) fn bound(
         reference: DataDomainRef,
         length: usize,
@@ -1358,6 +1462,22 @@ impl DataValue {
     /// The actual immutable native payload.
     pub fn value(&self) -> &DataPayload {
         &self.value
+    }
+
+    /// Read a true rank-0 numeric scalar payload.
+    pub fn numeric_scalar(&self) -> Result<f64> {
+        match self.value() {
+            DataPayload::NumericScalar(value) => Ok(*value),
+            _ => Err(self.incompatible(DataValueType::NumericScalar)),
+        }
+    }
+
+    /// Read a true rank-0 exact integer scalar payload.
+    pub fn integer_scalar(&self) -> Result<super::ExactInteger> {
+        match self.value() {
+            DataPayload::IntegerScalar(value) => Ok(value.clone()),
+            _ => Err(self.incompatible(DataValueType::IntegerScalar)),
+        }
     }
 
     /// Read an actual unique numeric vector.
@@ -2095,6 +2215,44 @@ impl SourceMembers {
         accumulator.finish().map(Some)
     }
 
+    /// Each vector row contributes its actual cells alongside the scalar
+    /// observation fields. Deduplicate only within one endpoint.
+    pub(crate) fn from_vector_rows(
+        observations: &[&DataValue],
+        vectors: &DataValue,
+        slots: [usize; 2],
+    ) -> Result<Self> {
+        let [cells] = vectors.info.domains() else {
+            return Err(Error::Render("expected one vector domain".into()));
+        };
+        let [_, width] = cells.shape() else {
+            return Err(Error::Render("expected a rectangular vector domain".into()));
+        };
+        let mut accumulator = MemberAccumulator::default();
+        for slot in slots {
+            accumulator.begin_observation();
+            for value in observations {
+                let [domain] = value.info.domains() else {
+                    return Err(Error::Render("expected one observation domain".into()));
+                };
+                accumulator.append(domain, slot)?;
+            }
+            let rows = observations
+                .first()
+                .and_then(|v| v.info.domains().first())
+                .ok_or_else(|| Error::Render("missing vector observation domain".into()))?;
+            for column in 0..*width {
+                let cell = cells.resolve(&MemberAddress::Index(vec![slot, column]))?;
+                for component in cells.components() {
+                    if let Some(entry) = component.origin_at(rows, cell, Some(slot)) {
+                        accumulator.append_entry(&entry)?;
+                    }
+                }
+            }
+        }
+        accumulator.finish()
+    }
+
     pub(crate) fn from_slots(
         values: &[&DataValue],
         slots: impl IntoIterator<Item = usize>,
@@ -2363,6 +2521,16 @@ struct OriginalAddress {
 
 impl DataComponentInfo {
     fn origin(&self, bound: &DataDomainInfo, member: usize) -> Option<SourceMembersEntry> {
+        self.origin_at(bound, member, None)
+    }
+
+    // A matrix cell and its owning observation have different logical slots.
+    fn origin_at(
+        &self,
+        bound: &DataDomainInfo,
+        member: usize,
+        vector_row: Option<usize>,
+    ) -> Option<SourceMembersEntry> {
         let relation = self.relation.as_ref()?;
         let OriginalAddress {
             coordinate,
@@ -2372,21 +2540,37 @@ impl DataComponentInfo {
             field_key,
             field_position,
         } = relation.original_address(member)?;
+        // One original boundary record owns both coordinates of each pair.
+        // Its source address remains positional; expose the authored key too.
+        let key = if matches!(
+            &bound.reference.0,
+            DomainIdentity::Bound {
+                slot: DomainSlot::BoundaryKeys,
+                ..
+            }
+        ) {
+            bound.keys()?.get(member).flatten().cloned()
+        } else {
+            key
+        };
         let info = relation.source.info();
         let mut row_id = None;
         let mut rows = None;
         let mut row_identity = None;
         let row_member = matches!(coordinate, SourceCoordinate::Rows | SourceCoordinate::Array);
         if row_member
-            && relation.source.has_distinct_rows()
+            && (vector_row.is_some() || relation.source.has_distinct_rows())
             && info.generation().is_none()
             && info.grid_axis().is_none()
         {
-            row_id = bound.source_rows().and_then(|rows| rows.get(member));
+            row_id = bound
+                .source_rows()
+                .and_then(|rows| rows.get(vector_row.unwrap_or(member)));
             if coordinate == SourceCoordinate::Rows
-                && relation.source.preserves_original_row_order()
-                && info.member_shape().first() == Some(&relation.length)
-                && shape.as_slice() == [relation.length]
+                && (vector_row.is_some()
+                    || (relation.source.preserves_original_row_order()
+                        && info.member_shape().first() == Some(&relation.length)
+                        && shape.as_slice() == [relation.length]))
                 && bound.shape() == shape.as_slice()
             {
                 rows = bound.source_rows().cloned();

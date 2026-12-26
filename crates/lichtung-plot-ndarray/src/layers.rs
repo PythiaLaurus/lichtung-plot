@@ -394,6 +394,81 @@ impl From<BarPointLayerAdapter<'_>> for BarPointLayer {
     }
 }
 
+// Bind geometry and all subsequent layer edits to the same source identity.
+macro_rules! shapes {
+    ($factory:ident, $from:ident, $bind:ident, $($field:ident),+) => {
+        impl<'source> LayerAdapter<'source> {
+            #[doc=concat!("Capture direct ",stringify!($factory)," coordinates as one geometry role.")]
+            pub fn $factory($($field:impl AxisInput),+)->BindingResult<Self> {
+                Self::$bind(None,$($field),+)
+            }
+
+            #[doc=concat!("Resolve ",stringify!($factory)," coordinates against the original table.")]
+            pub fn $from(source:impl ArraySource + 'source,$($field:impl AxisInput),+)->BindingResult<Self>{
+                Self::$bind(context(source)?,$($field),+)
+            }
+
+            fn $bind(source:Context<'source>,$($field:impl AxisInput),+)->BindingResult<Self>{
+                let cap=Capture::new(source.as_deref());
+                $(let $field=cap.bind($field,1,|value,s|value.bind_axis(s,stringify!($field)))?;)+
+                let shapes=crate::elements::Geometry2D::$factory($($field),+)?;
+                let layer=crate::Layer::geometry(shapes)?;
+                let source_ref=cap.reference();
+                Ok(Self{layer,source,source_ref})
+            }
+        }
+
+        impl<'source> crate::PlotAdapter<'source,crate::kind::Drawing>{
+            #[doc=concat!("Draw independent ",stringify!($factory)," from direct coordinates.")]
+            pub fn $factory($($field:impl AxisInput),+)->BindingResult<Self>{
+                LayerAdapter::$factory($($field),+)?.into_geometry()
+            }
+
+            #[doc=concat!("Draw independent ",stringify!($factory)," from selected or direct coordinates.")]
+            pub fn $from(source:impl ArraySource + 'source,$($field:impl AxisInput),+)->BindingResult<Self>{
+                LayerAdapter::$from(source,$($field),+)?.into_geometry()
+            }
+        }
+    }
+}
+
+shapes!(points, points_from_data, bind_points, x, y);
+shapes!(segments, segments_from_data, bind_segments, x0, y0, x1, y1);
+shapes!(rects, rects_from_data, bind_rects, x0, x1, y0, y1);
+
+impl<'source> LayerAdapter<'source> {
+    /// Bind a complete, already owned native geometry.
+    pub fn geometry(shapes: crate::elements::Geometry2D) -> BindingResult<Self> {
+        Ok(Self::new(crate::Layer::geometry(shapes)?))
+    }
+
+    /// Mount this layer on two trainable axes and retain its source context.
+    pub fn into_geometry(self) -> BindingResult<crate::Geometry<'source>> {
+        use crate::coordinates::AxisRef;
+        let plot = crate::Plot::drawing()
+            .axes([AxisRef::X, AxisRef::Y])?
+            .add(self.layer)?;
+        Ok(crate::Geometry::bound(
+            plot,
+            self.source,
+            None,
+            self.source_ref,
+        ))
+    }
+}
+
+impl crate::PlotAdapter<'static, crate::kind::Drawing> {
+    /// Draw a supplied native geometry as the first authored layer.
+    pub fn new(shapes: crate::elements::Geometry2D) -> BindingResult<Self> {
+        Ok(Self::bound(
+            crate::Plot::geometry(shapes)?,
+            None,
+            None,
+            None,
+        ))
+    }
+}
+
 /// An authored native [`crate::Layer`] bound to an optional borrowed ndarray lookup source (`01`).
 ///
 /// Converting via `From<LayerAdapter<'_>> for Layer` (or `ElementSnapshot`)
@@ -581,19 +656,25 @@ impl<'source> LayerAdapter<'source> {
         self.layer.get_sampling_units()
     }
 
-    /// Bind categorical hue keys.
-    pub fn hue(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+    /// Bind discrete hue keys.
+    pub fn hue(
+        mut self,
+        input: impl crate::binding::DiscreteKeyInput,
+    ) -> std::result::Result<Self, AdapterError> {
         let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
-        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer hue"))?;
+        let vals = cap.bind(input, 1, |i, s| i.bind_discrete_key(s, "layer hue"))?;
         self.source_ref = cap.reference();
         self.layer = self.layer.hue(vals)?;
         Ok(self)
     }
 
-    /// Bind graphical group keys.
-    pub fn group(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+    /// Bind discrete graphical group keys.
+    pub fn group(
+        mut self,
+        input: impl crate::binding::DiscreteKeyInput,
+    ) -> std::result::Result<Self, AdapterError> {
         let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
-        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer group"))?;
+        let vals = cap.bind(input, 1, |i, s| i.bind_discrete_key(s, "layer group"))?;
         self.source_ref = cap.reference();
         self.layer = self.layer.group(vals)?;
         Ok(self)
@@ -644,6 +725,47 @@ impl<'source> LayerAdapter<'source> {
         let vals = cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer upper"))?;
         self.source_ref = cap.reference();
         self.layer = self.layer.upper(vals)?;
+        Ok(self)
+    }
+
+    /// Bind crossbar middle values.
+    pub fn middle(mut self, input: impl NumericInput) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer middle"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.middle(vals)?;
+        Ok(self)
+    }
+
+    /// Atomically bind crossbar `(notch_lower, notch_upper)` values.
+    pub fn notches(
+        mut self,
+        lower: impl NumericInput,
+        upper: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let lo = cap.bind(lower, 1, |i, s| i.bind_numeric(s, "layer notch_lower"))?;
+        let hi = cap.bind(upper, 1, |i, s| i.bind_numeric(s, "layer notch_upper"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.notches(lo, hi)?;
+        Ok(self)
+    }
+
+    /// Set the explicit full body width (`MarkWidth`) for crossbar elements in this layer.
+    pub fn body_width(
+        mut self,
+        width: crate::plots::MarkWidth,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.body_width(width)?;
+        Ok(self)
+    }
+
+    /// Attach a position adjustment (such as `Position::dodge()`) to this layer.
+    pub fn position(
+        mut self,
+        position: impl Into<crate::plots::Positions>,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.position(position)?;
         Ok(self)
     }
 

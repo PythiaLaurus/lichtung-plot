@@ -94,6 +94,7 @@ fn mixed_rails_rebind_exact_cells_after_host_facets_change_order() -> Result<()>
         restored.get_column_alignment(),
         table.get_column_alignment()
     );
+    assert_eq!(restored.cell(0, 0)?.value(), &rows[0][0].into());
     assert_eq!(restored.cell(0, 1)?.value(), &rows[0][1].into());
     let note = components.get(2).unwrap();
     assert_eq!(
@@ -157,6 +158,7 @@ fn rail_style_preserves_receiving_geometry_defaults_and_content() -> Result<()> 
         let connector = middle.get_placement().unwrap().get_connector().unwrap();
         assert_eq!(connector.get_name(), Some("local"));
         let second = components.get(2).unwrap();
+        assert_eq!(second.get_side(), Some(AxisSide::Bottom));
         let note = second.get_text_panel().unwrap();
         assert_eq!(note.get_title(), &styled("local"));
         assert_eq!(note.body(), "body");
@@ -168,9 +170,7 @@ fn rail_style_preserves_receiving_geometry_defaults_and_content() -> Result<()> 
 fn a_rail_cannot_also_request_a_floating_position() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("conflict.toml");
-    std::fs::write(
-        &path,
-        r#"
+    let declaration = r#"
 recipe_version="0.7.0"
 [plot]
 kind="drawing"
@@ -179,10 +179,11 @@ primary_present=false
 [[plot.components]]
 side="bottom"
 plot={kind="table",input={empty={rows=1,columns=1}}}
-at=[1,2]
-"#,
-    )?;
-    let error = Recipe::read(path).unwrap_err().to_string();
+"#;
+    std::fs::write(&path, declaration)?;
+    Recipe::read(&path)?.check()?;
+    std::fs::write(&path, format!("{declaration}at=[1,2]"))?;
+    let error = Recipe::read(&path).unwrap_err().to_string();
     assert!(
         error.contains("components[0]") && error.contains("\"at\""),
         "{error}"
@@ -217,23 +218,26 @@ fn native_rail_rebinds_the_selected_snapshot_and_preserves_guide_roles() -> Resu
         .unwrap_err()
         .to_string()
         .contains("components[0]"));
-    let model = Bindings::new().bind("rail", Plot::table([[42]])?)?;
+    let model = Bindings::new()
+        .bind("decoy", Plot::table([[17]])?)?
+        .bind("rail", Plot::table([[42]])?)?;
     let RecipeFigure::Drawing(plot) = recipe.build_with([("models", &model)])? else {
         panic!()
     };
     let view = plot.get_components().get(0).unwrap();
-    assert_eq!(view.get_table().unwrap().table_shape(), (1, 1));
+    assert_eq!(view.get_table().unwrap().cell(0, 0)?.value(), &42.into());
     assert_eq!(view.get_side(), Some(AxisSide::Top));
     assert_eq!(view.get_gap().to_bits(), 3_f64.to_bits());
     let mut full = Plot::drawing().component(view)?.get_recipe()?;
     let entry = LegendEntry::new("A", LegendSymbol::point(None));
-    let group = LegendGroup::entries([entry.clone()])?;
-    let legend = Legend::groups([group.clone()])?;
+    let group = LegendGroup::entries([LegendEntry::new("B", LegendSymbol::point(None))])?;
+    let legend = Legend::groups([group.clone().title("C")])?;
+    let note = TextPanel::new("title", "body")?;
     for (i, model) in [
-        Bindings::new().bind("rail", entry)?,
-        Bindings::new().bind("rail", group)?,
-        Bindings::new().bind("rail", legend)?,
-        Bindings::new().bind("rail", TextPanel::new("title", "body")?)?,
+        Bindings::new().bind("rail", entry.clone())?,
+        Bindings::new().bind("rail", group.clone())?,
+        Bindings::new().bind("rail", legend.clone())?,
+        Bindings::new().bind("rail", note.clone())?,
     ]
     .iter()
     .enumerate()
@@ -247,12 +251,12 @@ fn native_rail_rebinds_the_selected_snapshot_and_preserves_guide_roles() -> Resu
             panic!()
         };
         let rail = next.get_components().get(0).unwrap();
-        assert!(match i {
-            0 => rail.get_legend_entry().is_some(),
-            1 => rail.get_legend_group().is_some(),
-            2 => rail.get_legend().is_some(),
-            _ => rail.get_text_panel().is_some(),
-        });
+        match i {
+            0 => assert_eq!(rail.get_legend_entry(), Some(&entry)),
+            1 => assert_eq!(rail.get_legend_group(), Some(&group)),
+            2 => assert_eq!(rail.get_legend(), Some(&legend)),
+            _ => assert_eq!(rail.get_text_panel(), Some(&note)),
+        }
         assert!(next
             .get_recipe_with_scope(PlotRecipeScope::Style)?
             .bindings()
@@ -280,7 +284,21 @@ fn native_rail_edits_recapture_the_installed_element() -> Result<()> {
         )?
         .get_recipe_with_scope(PlotRecipeScope::Style)?;
     let styled = plot.clone().apply_style(&style)?;
-    assert_eq!(plot.get_recipe()?.bindings().len(), 1);
+    // Only the untouched copy should still observe a replacement binding.
+    let other = Bindings::new().bind("rail", Element::text("outside"))?;
+    let RecipeFigure::Drawing(fresh) = plot.get_recipe()?.build_with([("models", &other)])? else {
+        panic!()
+    };
+    assert_eq!(
+        fresh
+            .get_components()
+            .get(0)
+            .unwrap()
+            .get_element()
+            .unwrap()
+            .get_text(),
+        Some(&Text::from("outside"))
+    );
     for (chart, text, opacity) in [(edited, "new", None), (styled, "old", Some(0.5))] {
         let full = chart.get_recipe()?;
         assert!(full.bindings().is_empty());
@@ -291,6 +309,8 @@ fn native_rail_edits_recapture_the_installed_element() -> Result<()> {
         let element = rail.get_element().unwrap();
         assert_eq!(element.get_text(), Some(&Text::from(text)));
         assert_eq!(element.get_opacity(), opacity);
+        assert_eq!(rail.get_side(), Some(AxisSide::Top));
+        assert_eq!(rail.get_gap().to_bits(), 3_f64.to_bits());
     }
     Ok(())
 }
@@ -298,7 +318,7 @@ fn native_rail_edits_recapture_the_installed_element() -> Result<()> {
 #[test]
 fn native_rail_rejects_non_rail_content_without_fallback() -> Result<()> {
     let recipe = native_rail()?;
-    for model in [
+    let invalid = [
         Bindings::new().bind("rail", Plot::drawing())?,
         Bindings::new().bind("rail", lichtung_plot::Canvas::grid(1, 1)?)?,
         Bindings::new().bind(
@@ -312,13 +332,23 @@ fn native_rail_rejects_non_rail_content_without_fallback() -> Result<()> {
                 .y(NumericValues::new("y", [2.]))?,
         )?,
         Bindings::new().bind("rail", Plot::drawing().render()?)?,
-    ] {
+    ];
+    for (model, reason) in invalid.iter().zip([
+        "drawing",
+        "incompatible native",
+        "local elements",
+        "scientific Layer",
+        "Frozen",
+    ]) {
         let error = recipe
-            .build_with([("models", &model)])
+            .build_with([("models", model)])
             .err()
             .expect("invalid rail")
             .to_string();
-        assert!(error.contains("components[0]"), "{error}");
+        assert!(
+            error.contains("components[0]") && error.contains(reason),
+            "{error}"
+        );
     }
     Ok(())
 }

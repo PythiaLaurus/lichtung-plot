@@ -31,7 +31,7 @@ pub(super) fn levels<'a>(
 }
 
 impl<'a> Level<'a> {
-    fn get(self, point: &LinePoint) -> Option<(f64, f64)> {
+    pub(super) fn get(self, point: &LinePoint) -> Option<(f64, f64)> {
         match self {
             Self::Single => point.interval,
             Self::Probability(b, i, _) => b.bounds_at(i, point.alpha.slot).flatten(),
@@ -114,8 +114,9 @@ impl<'a> Projector<'a> {
                 polygon,
                 style: style.clone(),
                 group_key: group.key.clone(),
-                member_key: member_key.clone(),
+                member_key: member_key.clone().map(Box::new),
                 members: members.clone(),
+                member_rows: None,
             }));
         }
         Ok(())

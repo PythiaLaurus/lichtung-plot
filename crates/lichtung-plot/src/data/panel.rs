@@ -79,6 +79,16 @@ impl PanelRows {
         if !distinct_slots(&slots)? {
             return Err(Error::Data("duplicate panel observation slot".into()));
         }
+        Self::from_slots_unchecked(slots)
+    }
+
+    /// Inclusive set-intersection projections may associate one observation
+    /// with multiple displayed intersections without duplicating source columns.
+    pub(crate) fn from_slots_allowing_repeats(slots: Vec<usize>) -> Result<Arc<Self>> {
+        Self::from_slots_unchecked(slots)
+    }
+
+    fn from_slots_unchecked(slots: Vec<usize>) -> Result<Arc<Self>> {
         source_arc(Self {
             alignment: DataSourceRef::capture(),
             original_len: None,
@@ -209,6 +219,10 @@ pub(crate) const ORIGINAL_PANEL_ROLES: &[(DataRole, &[PanelColumnKind])] = &[
         &[PanelColumnKind::Numeric, PanelColumnKind::TextValues],
     ),
     (
+        DataRole::LineColor,
+        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
+    ),
+    (
         DataRole::PointColor,
         &[PanelColumnKind::Numeric, PanelColumnKind::Category],
     ),
@@ -300,7 +314,7 @@ impl Column {
         }
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match self {
             Self::Numeric(v) => v.len(),
             Self::Date(v) => v.len(),
@@ -346,7 +360,7 @@ impl Column {
         self.source().panel_key(field, name)
     }
 
-    fn project(&self, indices: &[usize], rows: &Arc<PanelRows>) -> Result<Column> {
+    pub(crate) fn project(&self, indices: &[usize], rows: &Arc<PanelRows>) -> Result<Column> {
         Ok(match self {
             Self::Numeric(v) => Self::Numeric(v.project(indices, rows)?),
             Self::Category(v) => Self::Category(v.project(indices, rows)?),

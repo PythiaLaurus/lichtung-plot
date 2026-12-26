@@ -44,7 +44,7 @@ use std::sync::Arc;
 
 pub(crate) mod channel_titles;
 pub(crate) mod titles;
-use channel_titles::{numeric_title, ChannelText, Key, Kind};
+use channel_titles::{numeric_title, point_size_title, ChannelText, Key, Kind};
 
 const SECONDARY_AXIS_STRIDE_PX: f64 = 64.0;
 const MAX_INSET_FRACTION: f64 = 0.6;
@@ -176,16 +176,13 @@ fn push_plot_channel_blocks<'a>(
             plot.line_width_label_spec().provided(),
         ));
     }
-    if let Some(ch) = plot.point_color_spec() {
+    if let Some(ch) = plot.primary_color_spec() {
         let local_categories = local_point_color_count(plot, ch, rows, prepared);
         if let Some(h) = estimate_color_channel_height(ch, local_categories) {
             blocks.push((h, plot.color_label_spec().provided()));
         }
     } else if native_overlay
-        && matches!(
-            plot.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-        )
+        && plot.kind().has_colorbar_track()
         && plot.color_dimension_key().is_some()
     {
         blocks.push((
@@ -211,7 +208,7 @@ fn push_registered_channels<'a>(
         .scales
         .categorical_channel(
             crate::elements::LayerSlot::Primary,
-            ScaleChannel::PointColor,
+            source.primary_color_channel(),
             None,
         )
         .map(Arc::as_ref);
@@ -390,18 +387,14 @@ fn push_guide_format_census(
     Ok(())
 }
 
-fn push_plot_source_guide_census(
-    host: &PlotDescription,
+fn push_size_and_width_guide_census(
     desc: &PlotDescription,
-    include_native_color: bool,
     slot: crate::elements::LayerSlot,
-    channel: Option<&PreparedCategoryChannel>,
     push: &mut impl FnMut(ChannelText<'_>, &[char]) -> Result<()>,
 ) -> Result<()> {
-    let root = PanelPath::root();
     if let Some((vals, _)) = desc.point_size_spec() {
         if desc.point_size_legend_spec() {
-            let title = numeric_title(desc.point_size_label_spec(), vals)?;
+            let title = point_size_title(desc.point_size_label_spec(), desc.get_labels(), vals)?;
             push(
                 ChannelText::Title(&title, slot, Kind::Size, None),
                 GUIDE_NUMERIC_ALPHABET,
@@ -419,7 +412,20 @@ fn push_plot_source_guide_census(
             push_guide_format_census(push, desc.line_width_label_format_spec())?;
         }
     }
-    if let Some(ch) = desc.point_color_spec() {
+    Ok(())
+}
+
+fn push_plot_source_guide_census(
+    host: &PlotDescription,
+    desc: &PlotDescription,
+    include_native_color: bool,
+    slot: crate::elements::LayerSlot,
+    channel: Option<&PreparedCategoryChannel>,
+    push: &mut impl FnMut(ChannelText<'_>, &[char]) -> Result<()>,
+) -> Result<()> {
+    let root = PanelPath::root();
+    push_size_and_width_guide_census(desc, slot, push)?;
+    if let Some(ch) = desc.primary_color_spec() {
         match ch {
             ColorChannel::Numeric { values, unit } => {
                 let title = desc.prepare_numeric_color_label(None, values, unit.as_ref())?;
@@ -429,8 +435,13 @@ fn push_plot_source_guide_census(
                 )?;
                 push_guide_format_census(
                     push,
-                    host.effective_color_format_for(&root, slot, ScaleChannel::PointColor, None)
-                        .or_else(|| desc.color_label_format_spec().map(std::sync::Arc::as_ref)),
+                    host.effective_color_format_for(
+                        &root,
+                        slot,
+                        desc.primary_color_channel(),
+                        None,
+                    )
+                    .or_else(|| desc.color_label_format_spec().map(std::sync::Arc::as_ref)),
                 )?;
             }
             ColorChannel::Categorical(cats) => {
@@ -468,12 +479,7 @@ fn push_plot_source_guide_census(
             }
             ColorChannel::Fixed(_) | ColorChannel::Literal(_) => {}
         }
-    } else if include_native_color
-        && matches!(
-            desc.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-        )
-    {
+    } else if include_native_color && desc.kind().has_colorbar_track() {
         if let Some(col) = desc.color_col() {
             if let Some(crate::data::DataColumn::Numeric(_)) = desc.data_column(col) {
                 let title = desc.prepare_color_label(None)?;
@@ -481,11 +487,7 @@ fn push_plot_source_guide_census(
                     ChannelText::Title(&title, slot, Kind::Color, None),
                     GUIDE_NUMERIC_ALPHABET,
                 )?;
-                let concrete = if desc.kind() == crate::spec::PlotKind::Heatmap {
-                    ScaleChannel::FillColor
-                } else {
-                    ScaleChannel::PointColor
-                };
+                let concrete = desc.primary_color_channel();
                 push_guide_format_census(
                     push,
                     host.effective_color_format_for(&root, slot, concrete, None)
@@ -521,7 +523,7 @@ pub(crate) fn collect_channel_guide_census_texts(
             .scales
             .categorical_channel(
                 crate::elements::LayerSlot::Primary,
-                ScaleChannel::PointColor,
+                source.primary_color_channel(),
                 None,
             )
             .map(Arc::as_ref);
@@ -3720,21 +3722,34 @@ impl GuideColumnCursor {
     }
 }
 
-#[derive(Clone, PartialEq)]
-struct EmittedFullGuide {
+// Explicit samples belong to the source for the entire panel pass. Compare
+// them in place; a large sample list must not generate a second string key.
+#[derive(PartialEq)]
+enum FullMapping<'a> {
+    Signature(String),
+    Size(crate::scales::SizeScale, Option<&'a [f64]>),
+}
+
+impl From<String> for FullMapping<'_> {
+    fn from(signature: String) -> Self {
+        Self::Signature(signature)
+    }
+}
+
+struct EmittedFullGuide<'a> {
     group_id: usize,
     kind: &'static str,
-    mapping_sig: String,
+    mapping: FullMapping<'a>,
     domains: Vec<(f64, f64)>,
     titles: Vec<crate::Text>,
     formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
 }
 
-fn should_dedup_full(
-    seen: &mut Vec<EmittedFullGuide>,
+fn should_dedup_full<'a>(
+    seen: &mut Vec<EmittedFullGuide<'a>>,
     group_id: Option<usize>,
     kind: &'static str,
-    mapping_sig: String,
+    mapping: impl Into<FullMapping<'a>>,
     domains: Vec<(f64, f64)>,
     titles: Vec<crate::Text>,
     formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
@@ -3745,7 +3760,7 @@ fn should_dedup_full(
     let candidate = EmittedFullGuide {
         group_id: gid,
         kind,
-        mapping_sig,
+        mapping: mapping.into(),
         domains,
         titles,
         formats,
@@ -3753,7 +3768,7 @@ fn should_dedup_full(
     if seen.iter().any(|existing| {
         existing.group_id == candidate.group_id
             && existing.kind == candidate.kind
-            && existing.mapping_sig == candidate.mapping_sig
+            && existing.mapping == candidate.mapping
             && existing.domains.len() == candidate.domains.len()
             && existing
                 .domains
@@ -3795,19 +3810,10 @@ fn emit_channel_guides(
         GuideColumnCursor::new(origin_x, y0, y1, root_box, snap.texts.len(), theme)?;
     let mut seen_full: Vec<EmittedFullGuide> = Vec::new();
 
-    if host.payload.primary_present
-        && matches!(
-            host.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-        )
-    {
+    if host.payload.primary_present && host.kind().has_colorbar_track() {
         if let Some(col) = host.color_col() {
             if let Some(crate::data::DataColumn::Numeric(nv)) = host.data_column(col) {
-                let concrete = if host.kind() == crate::spec::PlotKind::Heatmap {
-                    ScaleChannel::FillColor
-                } else {
-                    ScaleChannel::PointColor
-                };
+                let concrete = host.primary_color_channel();
                 if let Some(gid) = host_registered.scope.scales.full_group(
                     crate::elements::LayerSlot::Primary,
                     concrete,
@@ -3938,13 +3944,13 @@ fn emit_channel_guides(
     clippy::too_many_lines,
     reason = "emits bubble size, line width, numeric/categorical/component color guides for one PlotDescription owner"
 )]
-fn emit_plot_source_channel_guides(
-    source: &PlotDescription,
+fn emit_plot_source_channel_guides<'a>(
+    source: &'a PlotDescription,
     scales: &crate::orchestrator::registration::EffectiveScaleOverrides,
     include_native_color: bool,
     root_height: f64,
     layout_cursor: &mut GuideColumnCursor,
-    seen_full: &mut Vec<EmittedFullGuide>,
+    seen_full: &mut Vec<EmittedFullGuide<'a>>,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -3961,16 +3967,18 @@ fn emit_plot_source_channel_guides(
                 .or_else(|| size_scale.get_domain())
                 .or_else(|| finite_numeric_domain(values))
                 .unwrap_or((0.0, 1.0));
-            let title = numeric_title(source.point_size_label_spec(), values)?;
+            let title =
+                point_size_title(source.point_size_label_spec(), source.get_labels(), values)?;
             let fmt = source
                 .point_size_label_format_spec()
                 .map(|f| f.try_copy().map(std::sync::Arc::new))
                 .transpose()?;
+            let explicit_samples = source.point_size_legend_values_spec();
             if !should_dedup_full(
                 seen_full,
                 scales.full_group(primary, ScaleChannel::PointSize, None),
                 "size",
-                format!("{size_scale:?}"),
+                FullMapping::Size(size_scale.clone(), explicit_samples),
                 vec![domain],
                 vec![title.try_copy()?],
                 vec![fmt],
@@ -3980,6 +3988,7 @@ fn emit_plot_source_channel_guides(
                     &title,
                     size_scale,
                     domain,
+                    explicit_samples,
                     source.point_size_label_format_spec(),
                     layout_cursor,
                     request,
@@ -4028,25 +4037,28 @@ fn emit_plot_source_channel_guides(
         }
     }
 
-    if let Some(ColorChannel::Numeric { values, unit }) = source.point_color_spec() {
-        let selection =
-            scales.continuous_selection(source, theme.color_scales(), ScaleChannel::PointColor)?;
+    if let Some(ColorChannel::Numeric { values, unit }) = source.primary_color_spec() {
+        let selection = scales.continuous_selection(
+            source,
+            theme.color_scales(),
+            source.primary_color_channel(),
+        )?;
         let domain = resolve_numeric_color_domain(
             source,
             Some(scales),
             primary,
-            ScaleChannel::PointColor,
+            source.primary_color_channel(),
             values,
             &selection,
         )?;
         let title = source.prepare_numeric_color_label(None, values, unit.as_ref())?;
         let fmt_arc = scales
-            .color_format(primary, ScaleChannel::PointColor, None)
+            .color_format(primary, source.primary_color_channel(), None)
             .cloned()
             .or_else(|| source.color_label_format_spec().cloned());
         if !should_dedup_full(
             seen_full,
-            scales.full_group(primary, ScaleChannel::PointColor, None),
+            scales.full_group(primary, source.primary_color_channel(), None),
             "color_num",
             format!("{selection:?}"),
             vec![domain],
@@ -4054,7 +4066,7 @@ fn emit_plot_source_channel_guides(
             vec![fmt_arc.clone()],
         ) {
             emit_numeric_colorbar_block(
-                ScaleChannel::PointColor,
+                source.primary_color_channel(),
                 &title,
                 &selection,
                 domain,
@@ -4068,19 +4080,10 @@ fn emit_plot_source_channel_guides(
                 snap,
             )?;
         }
-    } else if include_native_color
-        && matches!(
-            source.kind(),
-            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-        )
-    {
+    } else if include_native_color && source.kind().has_colorbar_track() {
         if let Some(col) = source.color_col() {
             if let Some(crate::data::DataColumn::Numeric(values)) = source.data_column(col) {
-                let concrete = if source.kind() == crate::spec::PlotKind::Heatmap {
-                    ScaleChannel::FillColor
-                } else {
-                    ScaleChannel::PointColor
-                };
+                let concrete = source.primary_color_channel();
                 let selection =
                     scales.continuous_selection(source, theme.color_scales(), concrete)?;
                 let domain = resolve_numeric_color_domain(
@@ -4124,17 +4127,17 @@ fn emit_plot_source_channel_guides(
         }
     }
 
-    if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
+    if let Some(ColorChannel::Categorical(cats)) = source.primary_color_spec() {
         let title = source.prepare_categorical_color_label(None, cats)?;
         let channel = scales
-            .categorical_channel(primary, ScaleChannel::PointColor, None)
+            .categorical_channel(primary, source.primary_color_channel(), None)
             .ok_or_else(|| {
                 Error::Render("categorical point_color mapping was not prepared".into())
             })?;
         if !channel.entries().is_empty()
             && !should_dedup_full(
                 seen_full,
-                scales.full_group(primary, ScaleChannel::PointColor, None),
+                scales.full_group(primary, source.primary_color_channel(), None),
                 "color_cat",
                 channel.dedup_signature(),
                 Vec::new(),
@@ -4147,10 +4150,14 @@ fn emit_plot_source_channel_guides(
                     source, theme,
                 );
             emit_categorical_color_block(
-                ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointColor),
+                ScaleGuide::new(binding.owner.layer_slot, source.primary_color_channel()),
                 channel,
                 use_auxiliary_point_shape,
-                None,
+                source
+                    .payload
+                    .path_color
+                    .is_some()
+                    .then_some(PaintGuideMaterial::Line),
                 &title,
                 layout_cursor,
                 theme,
@@ -4161,7 +4168,7 @@ fn emit_plot_source_channel_guides(
         }
     }
 
-    if let Some(ColorChannel::Components { values, scale, .. }) = source.point_color_spec() {
+    if let Some(ColorChannel::Components { values, scale, .. }) = source.primary_color_spec() {
         let mut domains = scale.train_numeric_domains(values, 0..values[0].len())?;
         for (idx, dom) in domains.iter_mut().enumerate() {
             if let Some(shared) = scales
@@ -4227,7 +4234,7 @@ fn emit_authored_layer_channel_guides(
     guides: crate::orchestrator::scientific_overlay::stat::GuideViews<'_>,
     root_height: f64,
     layout_cursor: &mut GuideColumnCursor,
-    seen_full: &mut Vec<EmittedFullGuide>,
+    seen_full: &mut Vec<EmittedFullGuide<'_>>,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -4246,7 +4253,7 @@ fn emit_authored_layer_channel_guides(
             seen_full,
             host_scales.full_group(slot, ScaleChannel::PointSize, None),
             "size",
-            format!("{size_scale:?}"),
+            FullMapping::Size(size_scale.clone(), None),
             vec![domain],
             vec![title.try_copy()?],
             vec![None],
@@ -4261,6 +4268,7 @@ fn emit_authored_layer_channel_guides(
                 &title,
                 size_scale,
                 domain,
+                None,
                 None,
                 layout_cursor,
                 request,
@@ -4479,7 +4487,7 @@ fn emit_prepared_paint_guide(
     slot: crate::elements::LayerSlot,
     guide: &PreparedPaintGuide,
     layout_cursor: &mut GuideColumnCursor,
-    seen_full: &mut Vec<EmittedFullGuide>,
+    seen_full: &mut Vec<EmittedFullGuide<'_>>,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -4565,6 +4573,7 @@ fn emit_size_guide_block(
     title: &crate::Text,
     size_scale: &crate::scales::SizeScale,
     domain: (f64, f64),
+    explicit_samples: Option<&[f64]>,
     format: Option<&crate::numeric::format::NumericFormat>,
     layout_cursor: &mut GuideColumnCursor,
     request: &TextRequestContext<'_, '_>,
@@ -4572,15 +4581,21 @@ fn emit_size_guide_block(
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
-    let reps = crate::scales::channels::representative_values(domain);
+    let auto_reps;
+    let reps: &[f64] = if let Some(samples) = explicit_samples {
+        samples
+    } else {
+        auto_reps = crate::scales::channels::representative_values(domain);
+        &auto_reps
+    };
     let (base_x, numbers, key) = layout_cursor.start_block(
         title,
-        Key::Size(size_scale, domain, &reps),
+        Key::Size(size_scale, domain, reps),
         guide,
         request,
         scope,
         snap,
-        || format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, &reps),
+        || format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, reps),
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
 
@@ -5378,7 +5393,7 @@ pub(crate) fn finite_numeric_domain(values: &crate::NumericValues) -> Option<(f6
     (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
-fn resolve_numeric_color_domain(
+pub(crate) fn resolve_numeric_color_domain(
     source: &PlotDescription,
     scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
     slot: crate::elements::LayerSlot,

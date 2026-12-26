@@ -940,6 +940,28 @@ impl<'a> Resolver<'a> {
         self.project_rows(reference, values)
     }
 
+    pub(crate) fn integer_matrix_2d(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<crate::data::NdArray<crate::data::ExactInteger, 2>> {
+        let (selection, info) = self.selected(reference, true)?;
+        let (_, fields) = selection.value.table_fields()?;
+        for field in fields {
+            crate::operation::check()?;
+            if field.object().has_declared_unit()? {
+                return Err(invalid("confusion counts require unitless integers"));
+            }
+        }
+        let rectangle = Rectangle::new(&selection, info.clone())?;
+        let (rows, cols) = rectangle.shape();
+        let values = rectangle.integer(&selection.value, "counts")?;
+        Ok(crate::data::NdArray::nullable(
+            [rows, cols],
+            crate::data::source::collect_source(values.iter().map(|v| Ok(v.cloned())))?,
+        )?
+        .with_source(info))
+    }
+
     /// Resolve a two-dimensional `[rows, cols]` numeric matrix binding
     /// (rejecting 1D vectors, non-numeric columns, or ragged tables) while
     /// retaining its bound `DataSourceInfo`.
@@ -1007,6 +1029,33 @@ impl<'a> Resolver<'a> {
             );
         }
         let values = self.vector(reference, super::bindings::Column::category_values)?;
+        self.project_rows(reference, values)
+    }
+
+    pub(crate) fn discrete_keys(&mut self, reference: &DataReference) -> Result<CategoryValues> {
+        if reference.scope == Some(ValueScope::Cells) {
+            let (rectangle, object) = self.selected_rectangle(reference, false)?;
+            return rectangle.discrete_keys(
+                &object,
+                reference.value_name.as_deref().unwrap_or("Category"),
+                &mut self.projection,
+            );
+        }
+        let (selection, info) = self.selected(reference, false)?;
+        if selection.value.has_declared_unit()? {
+            return Err(invalid(
+                "measured numeric column with a physical unit cannot be used as a discrete key",
+            ));
+        }
+        let values = Self::convert_vector(
+            reference,
+            &selection,
+            info,
+            &mut self.projection,
+            self.inputs.panel.is_some(),
+            super::bindings::Column::discrete_key_category,
+        )?;
+        let values = self.gather_vector(values)?;
         self.project_rows(reference, values)
     }
 

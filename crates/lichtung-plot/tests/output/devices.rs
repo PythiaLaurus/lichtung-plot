@@ -180,6 +180,9 @@ impl DeviceSession for Session<'_> {
     }
     fn finish(&mut self) -> Result<()> {
         self.host.events.push("finish");
+        if let Some(w) = &mut self.stream {
+            w.write_all(b"end")?;
+        }
         Err(io::Error::from_raw_os_error(28).into())
     }
     fn abort(&mut self) -> Result<()> {
@@ -225,7 +228,12 @@ fn first_failure_preserves_phase_progress_and_secondary_cleanup() -> Result<()> 
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("book.test");
     std::fs::write(&path, b"previous")?;
-    assert!(pages.save_with(&path, &mut host).is_err());
+    let Err(Error::Operation(failed)) = pages.save_with(&path, &mut host) else {
+        panic!("staged device failure")
+    };
+    assert_eq!(failed.effect(), &OperationEffect::Unchanged);
+    assert_eq!(failed.phase(), OperationPhase::Write);
+    assert!(matches!(failed.cause(), Error::Io(e) if e.raw_os_error()==Some(28)));
     assert_eq!(std::fs::read(path)?, b"previous");
     host.events.clear();
     host.fail_finish = true;
@@ -236,13 +244,13 @@ fn first_failure_preserves_phase_progress_and_secondary_cleanup() -> Result<()> 
     assert_eq!(
         error.effect(),
         &OperationEffect::StreamPrefix {
-            confirmed_bytes: 12,
+            confirmed_bytes: 15,
             may_have_more: false
         }
     );
     assert!(matches!(error.cause(), Error::Io(e) if e.raw_os_error()==Some(28)));
     assert!(error.cleanup_error().is_some());
-    assert_eq!(stream, b"headerinkink");
+    assert_eq!(stream, b"headerinkinkend");
     assert_eq!(
         host.events,
         ["begin", "page", "draw", "end", "page", "draw", "end", "finish", "abort"]

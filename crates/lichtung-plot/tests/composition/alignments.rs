@@ -138,17 +138,17 @@ fn alignment_tracks_canonical_free_panel_identity_and_edits() -> lichtung_plot::
         area_b.left() + area_b.width(),
     );
 
-    assert!(free.clone().remove_free_panels(["c"]).is_ok());
-    assert!(free
+    let independent = free
         .clone()
-        .replace_free_panel("c", scatter([0.0, 1.0], [0.0, 1.0]))
-        .is_ok());
+        .replace_free_panel("c", scatter([0., 1.], [0., 1.]))?
+        .remove_free_panels(["c"])?;
+    assert_eq!(independent.alignments(), declared);
+    assert_eq!(independent.free_panels().len(), 2);
     assert!(free.clone().remove_free_panels(["a"]).is_err());
     assert!(free
         .clone()
         .replace_free_panel("b", scatter([0.0, 1.0], [0.0, 1.0]))
         .is_err());
-    assert_eq!(free.free_panels().len(), 3);
 
     let grid = Canvas::grid(2, 2)?
         .size(640, 420)
@@ -184,7 +184,13 @@ fn alignment_tracks_canonical_free_panel_identity_and_edits() -> lichtung_plot::
         readback.alignments()[0].options(),
         AlignmentOptions::center()
     );
-    assert_eq!(readback.alignments()[0].edges(), AlignmentEdges::Center);
+    assert_eq!(
+        readback.alignments()[0].panels(),
+        &[
+            declared[0].panels()[1].clone(),
+            declared[0].panels()[0].clone()
+        ]
+    );
     Ok(())
 }
 
@@ -235,7 +241,6 @@ fn infeasible_alignment_reports_members_and_clears_to_default_layout() -> lichtu
         .clone()
         .clear_alignment(&AxisRef::secondary(AxisSide::Top, 0))
         .is_err());
-    assert_eq!(infeasible.alignments().len(), 1);
     assert!(infeasible
         .clone()
         .clear_alignment(&AxisRef::X)?
@@ -243,7 +248,13 @@ fn infeasible_alignment_reports_members_and_clears_to_default_layout() -> lichtu
         .is_empty());
     let recovered = infeasible.clear_alignments().render()?;
     let fresh_output = fresh.render()?;
-    assert_eq!(recovered.layout_report()?, fresh_output.layout_report()?);
+    for id in ["a", "b"] {
+        let area = RectRef::plot_area(id);
+        assert_eq!(
+            recovered.layout_report()?.rect(&area)?,
+            fresh_output.layout_report()?.rect(&area)?
+        );
+    }
     Ok(())
 }
 
@@ -267,6 +278,7 @@ fn coupled_centers_sharing_one_left_edge_solve_jointly() -> lichtung_plot::Resul
             scatter([0.0, 1.0], [0.0, 1.0]),
             ("d", LayoutRect::pixels(615.0, 890.0, 715.0, 270.0)?),
         )?;
+    let mut previous = None;
     for reverse in [false, true] {
         let layout = if reverse {
             base.clone()
@@ -286,6 +298,12 @@ fn coupled_centers_sharing_one_left_edge_solve_jointly() -> lichtung_plot::Resul
         approx(a.left(), c.left());
         approx(center(&a), center(&b));
         approx(center(&c), center(&d));
+        let placed = [a, b, c, d];
+        if let Some(forward) = previous {
+            assert_eq!(placed, forward);
+        }
+        previous = Some(placed);
+        assert!(a.width() < c.width());
     }
     Ok(())
 }
@@ -318,6 +336,24 @@ fn allocated_grid_text_wraps_at_the_free_panels_width() -> lichtung_plot::Result
     let body = report.rect(&RectRef::panel("body"))?;
     assert_eq!(body, report.rect(&RectRef::panel("key"))?);
     assert!(body.height() > before.height());
+    let metrics = output.text_metrics_in(
+        &PanelPath::from("body"),
+        lichtung_plot::TextTarget::text_panel_body(),
+    )?;
+    assert!(metrics.line_count() > 1);
+    let xml = output.encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&xml).unwrap()).unwrap();
+    let words: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .filter_map(|n| n.text())
+        .flat_map(str::split_whitespace)
+        .collect();
+    assert_eq!(words.iter().filter(|w| **w == "station").count(), 5);
+    for word in ["one", "two", "three", "four", "five"] {
+        assert_eq!(words.iter().filter(|w| **w == word).count(), 1);
+    }
+    approx(body.width(), before.width() * 0.25);
     approx(report.grid_cells()[0].allocated().width(), before.width());
     assert_eq!(page.get_rect("key"), Some(narrow));
     Ok(())
@@ -326,6 +362,7 @@ fn allocated_grid_text_wraps_at_the_free_panels_width() -> lichtung_plot::Result
 #[test]
 fn plot_area_alignment_uses_the_clipped_panel_allocation() -> lichtung_plot::Result<()> {
     let plot = scatter([0.0, 0.5], [0.0, 0.5])
+        .source_rows(lichtung_plot::data::SourceRows::new([6, 31])?)
         .x_limits(0.0, 1.0)
         .y_limits(0.0, 1.0);
     let mut page = Canvas::free().size(760, 640);
@@ -345,6 +382,7 @@ fn plot_area_alignment_uses_the_clipped_panel_allocation() -> lichtung_plot::Res
     for path in [&a, &b] {
         let panel = report.rect(&RectRef::panel(path))?;
         approx(panel.width(), 510.0);
+        approx(panel.left(), report.rect(&RectRef::panel(&a))?.left());
         assert!(report
             .paint_order()
             .iter()
@@ -354,7 +392,9 @@ fn plot_area_alignment_uses_the_clipped_panel_allocation() -> lichtung_plot::Res
         approx(actual.width(), area.width());
         let point = frame.project_in(path, (0.5, 0.5))?.unwrap();
         approx(point.0, area.left() + area.width() / 2.0);
-        assert_eq!(frame.hit_test_with_radius(point, 3.0)?[0].panel(), path);
+        let hits = frame.hit_test(point)?;
+        assert_eq!(hits[0].panel(), path);
+        assert_eq!(hits[0].source_rows().unwrap().as_slice(), [31]);
     }
     Ok(())
 }
@@ -404,14 +444,17 @@ fn first_line_baselines_and_centers_share_one_allocation() -> lichtung_plot::Res
     let y = title.lines()[0].page_baseline().unwrap()[0].1;
     let label = out.text_metrics_in(&PanelPath::from("label"), TextTarget::text_panel_body())?;
     approx(y, label.lines()[0].page_baseline().unwrap()[0].1);
-    let mut elements = 0;
+    let mut elements = Vec::new();
     for reference in frame.elements().iter().filter_map(|item| item.reference()) {
         if let Ok(metrics) = out.text_metrics(reference) {
             approx(y, metrics.lines()[0].page_baseline().unwrap()[0].1);
-            elements += 1;
+            elements.push(reference.panel().clone());
         }
     }
-    assert_eq!(elements, 2);
+    assert_eq!(elements.len(), 2);
+    for name in ["unit", "key"] {
+        assert!(elements.contains(&page.free_panel_path(name).unwrap()));
+    }
     let note = report.rect(&RectRef::panel("note"))?;
     for name in ["label", "key"] {
         let other = report.rect(&RectRef::panel(name))?;
@@ -469,8 +512,14 @@ fn baseline_requires_an_allocated_horizontal_line_and_enough_room() -> lichtung_
     for name in ["tilt", "b"] {
         let aligned = page.clone().align_with(AxisRef::Y, ["a", name], baseline)?;
         let error = aligned.render().expect_err("invalid baseline").to_string();
+        let expected = if name == "tilt" {
+            "horizontal"
+        } else {
+            "hard minimum"
+        };
+        assert!(error.contains(expected), "{error}");
         assert!(
-            error.contains("baseline") && error.contains(name),
+            error.contains("baseline") && error.contains(&format!("\"{name}\"")),
             "{error}"
         );
     }

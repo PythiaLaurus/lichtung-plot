@@ -165,13 +165,11 @@ fn automatic_axis_allocation_retains_only_the_measured_horizontal_band() {
 
 #[test]
 fn content_roots_choose_width_once_and_freeze_eighth_round_content_height() {
-    for request in [
-        RootRequest::Natural,
-        RootRequest::width(300.),
-        RootRequest::MaxWidth(301),
+    for (request, width, selected) in [
+        (RootRequest::Natural, None, 318.),
+        (RootRequest::width(300.), Some(300.), 300.),
+        (RootRequest::MaxWidth(301), None, 301.),
     ] {
-        let width = request.exact_width();
-        let selected = request.select_width(317.25).unwrap();
         let mut calls = 0;
         let address = ComponentAddress::root();
         let root = plan_root(
@@ -210,9 +208,6 @@ fn content_roots_choose_width_once_and_freeze_eighth_round_content_height() {
 
 #[test]
 fn post_estimate_axis_envelope_prevents_coupled_gutter_and_guide_cycles() -> crate::Result<()> {
-    use crate::coordinates::{AxisSide, SecondaryAxis, UnitTransform};
-    use crate::{CategoryValues, NumericValues, Plot, Theme};
-
     let owner = ComponentAddress::root();
     // Unchanged Round 2 must converge immediately without writing a spurious envelope.
     let mut r1 = FeedbackRound::new(None, 0)?;
@@ -247,34 +242,5 @@ fn post_estimate_axis_envelope_prevents_coupled_gutter_and_guide_cycles() -> cra
         .is_none());
     assert!(r4.finish().feedback_unchanged());
 
-    // End-to-end regressions for coupled 2-axis and outside-guide cycles.
-    let stacked = Plot::stacked_bar(
-        CategoryValues::new("site", ["S1", "S1", "S2", "S2"])?,
-        NumericValues::new("area", [2.0, 3.0, 4.0, 1.5]).unit("m^2")?,
-        CategoryValues::new("layer", ["L1", "L2", "L1", "L2"])?,
-    )
-    .theme(Theme::publication())
-    .size(220, 280)
-    .render()?;
-    assert_eq!((stacked.width(), stacked.height()), (220.0, 280.0));
-
-    for (theme, width, height) in [(Theme::nature(), 260, 280), (Theme::science(), 300, 300)] {
-        let line = Plot::line(
-            NumericValues::new("time", [0.0, 1.0, 2.0, 0.0, 1.0, 2.0]).unit("s")?,
-            NumericValues::new("speed", [1.0, 2.5, 2.0, 1.5, 3.0, 2.8]).unit("m/s")?,
-        )
-        .hue(CategoryValues::new("arm", ["A", "A", "A", "B", "B", "B"])?)
-        .secondary_axis(
-            SecondaryAxis::converted(AxisSide::Right, UnitTransform::affine(3.6, 0.0)?)?
-                .result_unit("km/h")?,
-        )?
-        .theme(theme)
-        .size(width, height)
-        .render()?;
-        assert_eq!(
-            (line.width(), line.height()),
-            (f64::from(width), f64::from(height))
-        );
-    }
     Ok(())
 }

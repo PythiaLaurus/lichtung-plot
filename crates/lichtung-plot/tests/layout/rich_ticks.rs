@@ -103,11 +103,22 @@ fn exact_facet_ticks_use_the_shared_window_but_cannot_escape_a_free_axis() -> Re
     .size(1200, 500)
     .x_ticks(vec![(1.5, Text::new("near")), (101.5, Text::new("far"))]);
     // Neither local seed contains both positions. Both panels must publish them.
-    let out = plot.clone().facet(split.clone()).render()?;
+    let frame = plot.clone().facet(split.clone()).render_for_picking()?;
+    let out = frame.output();
+    let display = svg(out)?;
+    for label in ["near", "far"] {
+        assert_eq!(display.matches(&format!(">{label}</text>")).count(), 2);
+    }
     for key in ["A", "B"] {
         let panel = PanelPath::root().facet(key);
-        for index in 0..2 {
-            out.text_metrics_in(&panel, TextTarget::tick_label(AxisRef::X, index))?;
+        for (index, x) in [(0, 1.5), (1, 101.5)] {
+            let label = out.text_metrics_in(&panel, TextTarget::tick_label(AxisRef::X, index))?;
+            let ink = label.page_ink_bounds().unwrap();
+            let at = frame.project_in(&panel, (x, 1.5))?.unwrap().0;
+            assert!(
+                (ink.left() + ink.width() * 0.5 - at).abs() < 0.01,
+                "{key} {index}: {ink:?} {at}"
+            );
         }
     }
     let err = plot
@@ -179,7 +190,19 @@ fn natural_columns_reserve_the_wrapped_vertical_title_before_width_selection() -
             .filter_map(|node| node.text())
             .collect::<String>();
         assert!(text.contains(name) && text.contains("mW"), "{text}");
-        assert!(chart.width(15).render().is_err());
+        let title = out.text_metrics(TextTarget::axis_title(AxisRef::Y))?;
+        let bounds = title.page_ink_bounds().unwrap();
+        let panel = out
+            .layout_report()?
+            .rect(&RectRef::plot_area(PanelPath::root()))?;
+        assert_eq!(title.visible_bounds(), Some(bounds));
+        assert!(bounds.left() >= 0. && bounds.left() + bounds.width() < panel.left());
+        assert!(
+            bounds.top() >= panel.top()
+                && bounds.top() + bounds.height() <= panel.top() + panel.height()
+        );
+        let err = chart.width(15).render().unwrap_err();
+        assert!(err.to_string().contains("plot content width"), "{err}");
     }
     Ok(())
 }

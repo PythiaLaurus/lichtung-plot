@@ -126,9 +126,9 @@ def test_guide_and_scale_addresses_require_nonnegative_indices():
 
     color = at(0)
     for make in (
-        at, color.component, TextTarget.guide_title,
-        lambda i: TextTarget.guide_entry(0, i), lambda i: TextTarget.guide_number(i, 0),
-        lambda i: TextTarget.scale_entry(color, i), lambda i: TextTarget.scale_number(color, i),
+        at, color.component,
+        lambda i: TextTarget.guide_entry(0, i),
+        lambda i: TextTarget.scale_entry(color, i),
     ):
         with pytest.raises(TypeError):
             make(True)

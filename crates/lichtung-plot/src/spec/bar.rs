@@ -41,6 +41,9 @@ pub(crate) enum BarSource {
         end: AxisValues,
         error: Option<BarErrorSpec>,
     },
+    Counts {
+        weights: Option<crate::stats::FitWeights>,
+    },
 }
 
 /// Supplied error endpoints or signed relative offsets for a bar entity.
@@ -66,6 +69,13 @@ pub(crate) struct BarMatrix {
 }
 
 impl BarInput {
+    /// Count observations per category (and optional series/facet cell),
+    /// optionally summing additive non-negative weights.
+    #[must_use]
+    pub fn counts() -> BarCounts {
+        BarCounts { weights: None }
+    }
+
     /// Use raw observations, rendering each cell's selected summary statistic.
     ///
     /// The default statistic is the arithmetic mean. The default error bar is a
@@ -238,6 +248,7 @@ impl BarInput {
                 AxisValues::Numeric(values) => Some(values),
                 _ => None,
             },
+            BarSource::Counts { .. } => self.count_weights(),
             _ => self.numeric_values(),
         }
     }
@@ -262,7 +273,7 @@ impl BarInput {
                 values: AxisValues::Numeric(values),
                 ..
             } => Some(values),
-            BarSource::Heights { .. } | BarSource::Spans { .. } => None,
+            BarSource::Heights { .. } | BarSource::Spans { .. } | BarSource::Counts { .. } => None,
         }
     }
 
@@ -314,6 +325,9 @@ impl BarInput {
         match &self.source {
             BarSource::Heights { values, .. } => values.raw_name(),
             BarSource::Spans { end, .. } => end.raw_name(),
+            BarSource::Counts { .. } => self
+                .count_weights()
+                .map_or("count", NumericValues::raw_name),
             _ => self
                 .numeric_values()
                 .map_or("value", crate::NumericValues::raw_name),
@@ -341,31 +355,70 @@ impl BarInput {
         }
     }
 
+    pub(crate) fn declared_weights(&self) -> Option<&crate::stats::FitWeights> {
+        match &self.source {
+            BarSource::Counts { weights } => weights.as_ref(),
+            _ => self.weights(),
+        }
+    }
+
+    pub(crate) fn count_weights(&self) -> Option<&NumericValues> {
+        match &self.source {
+            BarSource::Counts { weights } => weights.as_ref()?.get_numeric(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn set_weights(
         &mut self,
         binding: Option<(crate::stats::FitWeights, crate::stats::WeightKind)>,
         rows: Option<&crate::data::SourceRows>,
     ) -> crate::Result<()> {
-        let BarSource::Samples {
-            weights, values, ..
-        } = &mut self.source
-        else {
-            return Err(Error::Data("weights require raw bar samples".into()));
-        };
-        *weights = if let Some((column, kind)) = binding {
-            if kind == crate::stats::WeightKind::Precision {
-                return Err(Error::Data("bar samples accept case or frequency weights; precision requires a fitted model".into()));
+        match &mut self.source {
+            BarSource::Samples {
+                weights, values, ..
+            } => {
+                *weights = if let Some((column, kind)) = binding {
+                    if kind == crate::stats::WeightKind::Precision {
+                        return Err(Error::Data("bar samples accept case or frequency weights; precision requires a fitted model".into()));
+                    }
+                    column.validate(kind, values.len(), rows)?;
+                    Some(crate::data::source::source_arc(column)?)
+                } else {
+                    None
+                };
+                Ok(())
             }
-            column.validate(kind, values.len(), rows)?;
-            Some(crate::data::source::source_arc(column)?)
-        } else {
-            None
-        };
-        Ok(())
+            BarSource::Counts { weights } => {
+                *weights = if let Some((column, kind)) = binding {
+                    if kind != crate::stats::WeightKind::Case {
+                        return Err(Error::Data(
+                            "bar counts accept additive numeric weights, not frequency or precision weights".into(),
+                        ));
+                    }
+                    let crate::stats::FitWeights::Numeric(values) = column else {
+                        return Err(Error::Data(
+                            "bar counts accept additive numeric weights, not integer frequency weights".into(),
+                        ));
+                    };
+                    Some(values.into())
+                } else {
+                    None
+                };
+                Ok(())
+            }
+            _ => Err(Error::Data(
+                "weights require raw bar samples or bar counts".into(),
+            )),
+        }
     }
 
     pub(crate) const fn is_samples(&self) -> bool {
         matches!(&self.source, BarSource::Samples { .. })
+    }
+
+    pub(crate) const fn is_counts(&self) -> bool {
+        matches!(&self.source, BarSource::Counts { .. })
     }
 
     pub(crate) const fn is_heights(&self) -> bool {
@@ -381,6 +434,32 @@ impl BarInput {
             &self.source,
             BarSource::Heights { .. } | BarSource::Spans { .. }
         )
+    }
+}
+
+/// Explicit cell counts or additive weight sums for ordinary bar plots.
+#[derive(Debug, Clone)]
+pub struct BarCounts {
+    weights: Option<NumericValues>,
+}
+
+impl BarCounts {
+    /// Sum additive non-negative weights in each cell instead of counting rows.
+    #[must_use]
+    pub fn weights(mut self, values: NumericValues) -> Self {
+        self.weights = Some(values);
+        self
+    }
+}
+
+impl From<BarCounts> for BarInput {
+    fn from(counts: BarCounts) -> Self {
+        Self {
+            source: BarSource::Counts {
+                weights: counts.weights.map(Into::into),
+            },
+            matrix: None,
+        }
     }
 }
 

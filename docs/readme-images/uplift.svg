@@ -22,8 +22,8 @@ Station</title>
 <polyline points="124.49609375,198.412109375 124.49609375,193.00390625" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
 <polygon points="190.689453125,177.8828125 149.9189453125,177.8828125 149.9189453125,164.359375 190.689453125,164.359375" fill="#15739F" stroke="#000000" stroke-opacity="0" stroke-width="0" stroke-linejoin="miter" stroke-miterlimit="4.0"/>
 <polyline points="136.62109375,171.12109375 159.9990234375,171.12109375" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="136.62109375,173.8251953125 136.62109375,168.4169921875" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="159.9990234375,173.8251953125 159.9990234375,168.4169921875" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="136.62109375,173.826171875 136.62109375,168.416015625" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="159.9990234375,173.826171875 159.9990234375,168.416015625" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
 <polygon points="190.689453125,153.2958984375 163.7607421875,153.2958984375 163.7607421875,139.7734375 190.689453125,139.7734375" fill="#43A9A5" stroke="#000000" stroke-opacity="0" stroke-width="0" stroke-linejoin="miter" stroke-miterlimit="4.0"/>
 <polyline points="148.7099609375,146.5341796875 170.03515625,146.5341796875" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="148.7099609375,149.23828125 148.7099609375,143.830078125" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
@@ -38,8 +38,8 @@ Station</title>
 <polyline points="225.771484375,100.0654296875 225.771484375,94.6572265625" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
 <polygon points="190.689453125,79.5361328125 237.3388671875,79.5361328125 237.3388671875,66.0126953125 190.689453125,66.0126953125" fill="#ED9128" stroke="#000000" stroke-opacity="0" stroke-width="0" stroke-linejoin="miter" stroke-miterlimit="4.0"/>
 <polyline points="218.2177734375,72.7744140625 246.0947265625,72.7744140625" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="218.2177734375,75.478515625 218.2177734375,70.0703125" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="246.0947265625,75.478515625 246.0947265625,70.0703125" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="218.2177734375,75.4794921875 218.2177734375,70.0693359375" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="246.0947265625,75.4794921875 246.0947265625,70.0693359375" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
 <polygon points="190.689453125,54.94921875 260.283203125,54.94921875 260.283203125,41.4267578125 190.689453125,41.4267578125" fill="#D7582D" stroke="#000000" stroke-opacity="0" stroke-width="0" stroke-linejoin="miter" stroke-miterlimit="4.0"/>
 <polyline points="246.123046875,48.1875 274.0126953125,48.1875" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="246.123046875,50.8916015625 246.123046875,45.4833984375" fill="none" stroke="#282828" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>

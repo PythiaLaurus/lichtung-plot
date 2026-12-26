@@ -134,7 +134,16 @@ difference conversions into the target axis unit. Spans convert both absolute
 endpoints independently. Baselines retain their original point value and target
 display value; a nonpositive log baseline reports the actual source/display value.
 Time-axis heights require exact duration deltas and a matching explicit baseline;
-time spans keep exact temporal endpoints. Stacked bars sum additive contributions. Convert readings of independent
+time spans keep exact temporal endpoints.
+
+Numeric bar labels evaluate `endpoint` and `segment` from the prepared
+scientific bar in target coordinates rather than reconstructing values from
+screen pixels. `endpoint` formats the converted point endpoint; `segment`
+converts the original signed segment delta with a difference converter when one
+exists (avoiding affine point offsets such as `+32 °F` on temperature
+differences), and uses the displayed target span difference under nonlinear
+conversions. Per-entity bar-label padding represents CSS pixels and accepts
+unitless or `CSS_px` values, rejecting physical measurement units. Stacked bars sum additive contributions. Convert readings of independent
 powers to a common linear unit before grouping or stacking them. A change
 of logarithmic reference can be affine while the readings remain levels:
 the zero point in dBm represents 1 mW. Temperature points also require a
@@ -528,6 +537,48 @@ solely from vertical positioning (`lane_lower` as point, `lane_height` as
 positive difference or `DurationValues`), never from the X time axis, following
 the same source-endpoint-first conversion rule before Y projection.
 
+## OHLC price and bar-width units
+
+`Plot::ohlc(time, open, high, low, close)` keeps raw time and price columns in
+their source units until price ordering (`low <= min(open, close) <= max(open, close) <= high`),
+rising/falling classification, and horizontal bar edges `[t - w/2, t + w/2]` are
+computed. All four price columns must share one compatible physical dimension
+and convert as absolute point quantities (including affine temperature scales or
+decreasing equivalencies) to the Y display unit after raw validation. Numeric
+`MarkWidth::data` widths convert strictly as difference units (`Unit::difference`,
+including temperature differences) into the X source unit before computing raw
+left/right edges and projecting both edges to the X display unit. Temporal
+`MarkWidth::duration` widths and automatic local positive spacings compute exact
+integer differences relative to the prepared temporal axis origin before
+display projection, preserving precision under large origins and narrow time
+intervals.
+
+## Calendar heatmap value units
+
+`Plot::calendar_heatmap(dates, values)` preserves the measurement unit of
+`values` on `CalendarResult::unit()` and across daily `Sum`, `Mean`, `Min`, and
+`Max` aggregations. `Sum` requires additive units, as for sample bars. A
+color target or equivalency converts each reduced daily value once before
+training the scale, including when several panels share the scale.
+`CalendarAggregate::Count` counts nonmissing measurements and has no
+measurement unit on either the result or the fill scale.
+
+## Stage funnel additive ratio-scale units
+
+`Plot::stage_funnel(stage, value)` models nonnegative quantities whose ratios,
+stacked sums, widths, and polygon areas require an additive ratio scale with a
+true physical zero. Source and display units on the horizontal value axis must
+be additive (`Unit::is_additive()`: linear ratio quantities and explicit
+difference scales; offset temperature points such as `degC` and logarithmic
+levels such as `dBm` are rejected). Conversions via `x_target_unit` or recipe
+source rebinding require a positive zero-preserving linear conversion
+(`is_affine()`, `convert(0.0) == 0.0`, `convert(1.0) > 0.0`), leaving all
+per-series ratios and width/area proportions invariant while presenting stage
+labels and `StageFunnelResult::values` in the effective named display unit.
+Compute stage ordering, ratios and geometry from the supplied quantities
+before display conversion. Rounding converted stage labels must never
+change which stages compare equal or any of the three denominators.
+
 ## Function curve source-quantity evaluation and display units
 
 Univariate function lines (`Plot::line_function`) and 2D parametric curves
@@ -612,3 +663,74 @@ column keeps its column unit without double conversion. Captured scalar
 references are preserved across target edits, target clears, orientation
 changes, and recipe round trips without rewriting the authored scalar value,
 and recipes reject contradictory scalar-unit baseline declarations.
+
+## Euler boundary coordinates and area shares
+
+`Geometry2D::keyed_ellipses` uses `[n,2]` centers and positive semi-axes
+in one optional planar unit. `rotation_deg` measures degrees from positive
+x toward positive y. Equal semi-axes define a circle. The same planar unit
+applies to all vertices and holes of `keyed_polygons`. Returned `areas`
+use its square; omitting the unit gives dimensionless coordinates.
+`get_keyed_ellipses()` and `get_keyed_polygons()` preserve the authored
+order and unit. The independent target mass follows the UpSet rules below.
+Share errors, numerical uncertainty and stress are dimensionless.
+
+## UpSet counts, weighted mass, and unit preservation
+
+`Plot::upset` separates dimensionless exact integer counts from measured
+physical mass. Unweighted indicator rows and `SetMembership::counts` stay in
+exact arbitrary-precision integer arithmetic (`ExactInteger`) with no unit and
+never round through `f64`. Attaching nonnegative finite `weights` with a unit
+to indicator rows, or supplying `SetMembership::mass` with `.unit(...)`, switches
+intersection totals, marginal set totals, union, population, and outside mass to
+`f64` mass preserving the source unit (`UpsetResult::mass_unit()`), while
+indicator-mode `member_counts` remain exact observation counts. Unit-bearing
+weights and supplied mass preserve their units across display filtering,
+`UpsetResult` readback, and recipe capture/rebinding.
+
+### Paired scatter
+
+The center uses axis point units. Matrix entries use difference products
+(xx, xy, yy). For an affine unit change with diagonal scale A and shift b,
+the center becomes Aμ+b and the covariance becomes A S Aᵀ. Supplied
+matrices require affine conversions. Principal radii are numerical lengths
+in the declared coordinate basis; unequal dimensions have no shared length.
+
+A Euclidean radius uses the specified difference unit or the original
+horizontal difference unit. Both axes must admit that common distance
+(or both be unitless). Converting the radius to each displayed difference
+unit independently may give unequal numerical radii. A supplied center
+uses the original point units. Neither canvas shape nor scale reversal
+participates in the metric.
+
+## Horizon differences
+
+Resolve response and baseline as points in a common source unit before
+subtraction. Width, signed deviation, folded height and per-band thickness
+are differences. A measured fixed width keeps its declaration unit across
+rebinding and converts as a difference. Changing the display unit applies
+only the scale factor to folded heights, including for offset temperatures.
+The folded axis requires a linear scale and increasing affine conversion.
+Reject unrepresentable deviations or a nonzero trained width that rounds to
+zero. Threshold comparisons use the unrounded source differences.
+
+## Indicator differences and ratios
+
+A common `unit` declaration covers bare value and reference operands;
+`reference_unit` can declare a different compatible source representation.
+An intrinsically measured value requires a measured or explicitly declared
+reference. `target_unit` selects display coordinates. Interpret absolute
+change as signed subtraction in those coordinates, with
+`target.difference()` for the change. Convert both operands before rounding
+the difference. For example 20 °C compared with 32 °F yields 20 Δ°C.
+A supplied absolute change must already use a linear or difference unit;
+temperature points and log positions are invalid.
+
+Relative change is (value − reference) / reference on compatible ratio
+scales. Reject affine units with nonzero origin, unspecified temperature
+roles and logarithmic positions on either source or the display target.
+To compare thermodynamic temperatures relatively, supply both as absolute
+temperatures on a zero-origin scale. Differences may be compared to other
+differences. An exact zero reference makes only the ratio unavailable.
+Computed ratios have unit one. A supplied relative change must be
+dimensionless and retains its declared scale unless converted explicitly.

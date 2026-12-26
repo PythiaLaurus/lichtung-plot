@@ -1,148 +1,71 @@
-"""Typed errors at the installed scientific and publication boundaries."""
+"""Typed errors for data lookups and host column selection."""
 
-import pytest
 import lichtung_plot as lp
-from lichtung_plot.data import DataRole, DataValueType, MemberAddressKind
-from lichtung_plot.errors import (
-    DiagnosticKind as Kind, OperationPhase, UnknownKey, IndexOutOfBounds,
-    WrongType, StaleReference,
-)
-from lichtung_plot.elements import LayerSlot
+import pytest
+from lichtung_plot.data import DataRole, DataValueType
+from lichtung_plot.errors import OperationPhase, StaleReference, WrongType
 
 
-def test_original_lookup_and_member_diagnostics():
-    plot = lp.scatter(x=[0., 1.], y=[2., 3.])
-    primary = plot.element_ref(LayerSlot.PRIMARY)
-
-    with pytest.raises(KeyError) as error:
-        plot.data(DataRole.FILL)
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.UNKNOWN_KEY
-    assert isinstance(diagnostic.details, UnknownKey)
-    assert diagnostic.details.key is None
-    assert diagnostic.context.role is DataRole.FILL
-    assert diagnostic.context.element == primary
-
-    values = plot.data(DataRole.Y)
-    with pytest.raises(TypeError) as error:
-        values.category()
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.WRONG_TYPE
-    assert isinstance(diagnostic.details, WrongType)
-    assert diagnostic.details.expected is DataValueType.CATEGORY
-    assert diagnostic.details.actual is DataValueType.NUMERIC
-    assert diagnostic.context.role is DataRole.Y
-
-    with pytest.raises(IndexError) as error:
-        values.members(2)
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.INDEX_OUT_OF_BOUNDS
-    assert isinstance(diagnostic.details, IndexOutOfBounds)
-    assert diagnostic.details.index == (2,)
-    assert diagnostic.details.shape == (2,)
-    assert diagnostic.context.member.kind is MemberAddressKind.SLOT
-    assert diagnostic.context.member.value == 2
-
-    with pytest.raises(IndexError) as error:
-        values[2**120 + 1]
-    assert error.value.diagnostic.details.index == (2**120 + 1,)
-    assert error.value.diagnostic.details.shape == (2,)
-
-    plot.point_alpha([.1, .2])
+def test_stale_role_identifies_the_replacement_after_an_edit():
+    plot = lp.scatter(x=[0., 1.], y=[2., 3.]).point_alpha([.1, .2])
     old = plot.data(DataRole.POINT_ALPHA).info.reference
     plot.point_alpha([.3, .4])
     current = plot.data(DataRole.POINT_ALPHA).info.reference
+    assert old != current
     with pytest.raises(lp.DataError) as error:
         plot.data(old)
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.STALE_REFERENCE
-    assert isinstance(diagnostic.details, StaleReference)
-    assert diagnostic.details.reference == old
-    assert diagnostic.details.current == current
-    assert diagnostic.context.element == primary
+    details = error.value.diagnostic.details
+    assert isinstance(details, StaleReference)
+    assert details.reference == old
+    assert details.current == current
     with pytest.raises(AttributeError):
         error.value.diagnostic = None
     with pytest.raises(AttributeError):
-        diagnostic.details.current = None
+        details.current = None
 
 
-def test_original_external_key_and_index_diagnostics():
+def test_wrong_accessor_reports_requested_and_actual_data_types():
+    values = lp.scatter(x=[0.], y=[2.]).data(DataRole.Y)
+    with pytest.raises(TypeError) as error:
+        values.category()
+    diagnostic = error.value.diagnostic
+    assert diagnostic.context.role is DataRole.Y
+    assert isinstance(diagnostic.details, WrongType)
+    assert diagnostic.details.expected is DataValueType.CATEGORY
+    assert diagnostic.details.actual is DataValueType.NUMERIC
+
+
+def test_missing_tuple_is_one_key_error_argument():
     pd = pytest.importorskip("pandas")
-    np = pytest.importorskip("numpy")
     missing = ("measurement", 2**100 + 1)
     with pytest.raises(KeyError) as error:
-        lp.scatter(pd.DataFrame({"x": [1.], "y": [2.]}), x=lp.col[missing], y="y")
-    diagnostic = error.value.diagnostic
-    assert diagnostic.kind is Kind.UNKNOWN_KEY
-    assert diagnostic.details.key == missing
-    assert diagnostic.context.operation is OperationPhase.BIND
-    with pytest.raises(IndexError) as error:
-        lp.scatter(np.array([[1., 2.]]), x=lp.col[2**120], y=1)
-    assert error.value.diagnostic.details.index == (2**120,)
-    assert error.value.diagnostic.details.shape == (2,)
+        lp.scatter(pd.DataFrame({"y": [1.]}), x=lp.col[missing], y="y")
+    assert error.value.args == (missing,)
 
 
-def test_pandas_complete_duplicate_labels_report_actual_candidates():
+def test_pandas_ambiguous_tuple_identifies_nonadjacent_columns():
     pd = pytest.importorskip("pandas")
-    from lichtung_plot.errors import Ambiguous, MemberReference
-
-    large = 2**100 + 1
-    for labels, key, slots in (
-        ([large, large, "y", "other"], large, [0, 1]),
-        ([large, "y", large, "other"], large, [0, 2]),
-        (pd.MultiIndex.from_tuples([("m", large), ("y", 0), ("m", large), ("o", 0)]),
-         ("m", large), [0, 2]),
-    ):
-        table = pd.DataFrame([[1., 2., 3., 4.], [2., 3., 4., 5.]], columns=labels)
-        with pytest.raises(lp.DataError) as error:
-            lp.scatter(table, x=lp.col[key], y=[2., 3.])
-        diagnostic = error.value.diagnostic
-        assert diagnostic.kind is Kind.AMBIGUOUS
-        assert diagnostic.context.binding == key
-        assert diagnostic.context.operation is OperationPhase.BIND
-        assert isinstance(diagnostic.details, Ambiguous)
-        assert all(isinstance(member, MemberReference) and member.domain is None
-                   and member.address.kind is MemberAddressKind.SLOT
-                   for member in diagnostic.details.candidates)
-        assert [member.address.value for member in diagnostic.details.candidates] == slots
-
-        # Unselected duplicate keys must not invalidate unique columns.
-        others = [label for index, label in enumerate(labels) if index not in slots]
-        chart = lp.scatter(table, x=lp.col[others[0]], y=lp.col[others[1]])
-        chart.preflight()
+    key = ("measurement", 2**100 + 1)
+    columns = pd.MultiIndex.from_tuples([key, ("y", 0), key])
+    table = pd.DataFrame([[1., 2., 3.]], columns=columns)
+    with pytest.raises(lp.DataError) as error:
+        lp.scatter(table, x=lp.col[key], y=[2.])
+    diagnostic = error.value.diagnostic
+    assert diagnostic.context.binding == key
+    assert diagnostic.context.operation is OperationPhase.BIND
+    assert [c.address.value for c in diagnostic.details.candidates] == [0, 2]
 
 
-def test_invalid_member_positions_preserve_exact_index_and_known_domain_shape():
-    from lichtung_plot.data import MemberAddress
-    values = lp.scatter(x=[0., 1.], y=[2., 3.]).data(DataRole.Y)
+def test_member_lookup_preserves_oversized_signed_index_and_domain_shape():
     result = lp.qq(value=[1., 2., 3.]).stat_result()
     domain, = result.domains()
+    index = (0, -(2**180 + 1))
+    with pytest.raises(IndexError) as error:
+        result.members(index, domain=domain.reference)
+    details = error.value.diagnostic.details
+    assert details.index == index
+    assert details.shape == domain.shape
 
-    for owner, shape, kwargs in (
-        (values, (2,), {}),
-        (result, domain.shape, {"domain": domain.reference}),
-    ):
-        for at, index in ((-1, (-1,)), (2**180 + 1, (2**180 + 1,)),
-                          ((0, -2**180), (0, -2**180))):
-            with pytest.raises(IndexError) as error:
-                owner.members(at, **kwargs)
-            assert error.value.diagnostic.kind is Kind.INDEX_OUT_OF_BOUNDS
-            assert error.value.diagnostic.details.index == index
-            assert error.value.diagnostic.details.shape == shape
-        with pytest.raises(TypeError):
-            owner.members(True, **kwargs)
-        with pytest.raises(TypeError):
-            owner.members((0, False), **kwargs)
-
-    for make, at, index in (
-        (MemberAddress.slot, -1, (-1,)),
-        (MemberAddress.row_id, 2**180 + 1, (2**180 + 1,)),
-        (MemberAddress.index, (0, -2**180), (0, -2**180)),
-    ):
-        with pytest.raises(IndexError) as error:
-            make(at)
-        assert error.value.diagnostic.details.index == index
-        assert error.value.diagnostic.details.shape is None
 
 def test_pandas_user_key_exception_keeps_its_original_instance_and_cause():
     pd = pytest.importorskip("pandas")

@@ -31,7 +31,7 @@ impl Categories {
                 collect_source(column.levels().iter().map(|s| Ok(RawKey::from(s))))?
             }
             KeyValues::Raw(column) => collect_source(column.levels().iter().map(|key| {
-                validate_key(key)?;
+                key.validate_category().map_err(|e| e.with_prefix(NAME))?;
                 Ok(key.clone())
             }))?,
         };
@@ -39,23 +39,6 @@ impl Categories {
             keys,
             ..Self::default()
         }))
-    }
-}
-
-fn validate_key(key: &RawKey) -> Result<()> {
-    match key {
-        RawKey::Unavailable(value) => Err(Error::Data(
-            format!("{NAME}: unavailable category key: {}", value.reason()).into(),
-        )),
-        RawKey::Float(value) if !value.is_finite() => Err(Error::Data(
-            format!("{NAME}: nonfinite category key {value}").into(),
-        )),
-        RawKey::Tuple(keys) => keys.iter().try_for_each(validate_key),
-        RawKey::Interval(interval) => {
-            validate_key(interval.left())?;
-            validate_key(interval.right())
-        }
-        _ => Ok(()),
     }
 }
 

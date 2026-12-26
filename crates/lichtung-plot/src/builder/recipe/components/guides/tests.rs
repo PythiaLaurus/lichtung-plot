@@ -169,7 +169,13 @@ fn legend_rail_roles_survive_rebinding_and_style() -> Result<()> {
     let items = plot.get_components();
     assert!(items.get(0).unwrap().get_legend().is_some());
     assert!(items.get(1).unwrap().get_legend_group().is_some());
-    assert!(items.get(2).unwrap().get_legend_entry().is_some());
+    assert_eq!(
+        items.get(2).unwrap().get_legend_entry(),
+        Some(&LegendEntry::new(
+            "source",
+            LegendSymbol::image(&replacement)
+        ))
+    );
     assert!(items.get(3).unwrap().get_legend_symbol().is_some());
     assert_eq!(
         plot.get_recipe()?.bindings()[0].requirements()[0].role(),

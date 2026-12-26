@@ -262,7 +262,19 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::Waffle(marks) => {
+                for value in marks.observed_hue_levels() {
+                    include(value)?;
+                }
+            }
             F::Waterfall(marks) => {
+                if let Some(binding) = registered.categorical.as_ref() {
+                    for value in marks.observed_hue_levels(binding.local_values()) {
+                        include(value)?;
+                    }
+                }
+            }
+            F::StageFunnel(marks) => {
                 if let Some(binding) = registered.categorical.as_ref() {
                     for value in marks.observed_hue_levels(binding.local_values()) {
                         include(value)?;
@@ -323,7 +335,7 @@ pub(crate) fn guide_sources(
                 operation,
             )
         }
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Fills { marks, .. } => Some(marks),
                 _ => None,
@@ -389,7 +401,11 @@ pub(crate) fn guide_sources(
             let order = marks.group_order(binding)?;
             marks.guide_entries_in_order(chart, binding, theme, operation, &order)
         }
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::PartialDependence
+        | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::Trajectory
+        | PlotKind::LinePath => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Line { marks, .. } => Some(marks),
                 _ => None,
@@ -541,6 +557,18 @@ pub(crate) fn guide_sources(
             })?;
             crate::plots::dumbbell::DumbbellData::guide_entries(chart, theme)
         }
+        PlotKind::Waffle => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Waffle(marks) => Some(marks),
+                _ => None,
+            })?;
+            marks.guide_entries(
+                chart,
+                categorical.expect("waffle color binding"),
+                theme,
+                operation,
+            )
+        }
         PlotKind::Waterfall => {
             let Some(binding) = categorical else {
                 return Ok(Vec::new());
@@ -551,13 +579,31 @@ pub(crate) fn guide_sources(
             })?;
             marks.guide_entries(chart, binding, theme, operation)
         }
+        PlotKind::StageFunnel => {
+            let Some(binding) = categorical else {
+                return Ok(Vec::new());
+            };
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::StageFunnel(marks) => Some(marks),
+                _ => None,
+            })?;
+            marks.guide_entries(chart, binding, theme, operation)
+        }
         PlotKind::Qq
+        | PlotKind::DataEllipse
+        | PlotKind::CovarianceEllipse
+        | PlotKind::Ohlc
         | PlotKind::Stairs
         | PlotKind::PointInterval
         | PlotKind::Coefficient
         | PlotKind::Forest
         | PlotKind::Heatmap
+        | PlotKind::CalendarHeatmap
+        | PlotKind::ConfusionMatrix
         | PlotKind::Beeswarm
+        | PlotKind::Euler
+        | PlotKind::Upset
+        | PlotKind::Indicator
         | PlotKind::Drawing
         | PlotKind::Table => Ok(Vec::new()),
         PlotKind::Matrix => Err(Error::Render(
@@ -635,19 +681,14 @@ pub(crate) fn prepare_guide_contribution(
             &mut keys,
         )?;
         let continuous = if let Some(mut descriptor) = shared_continuous.cloned() {
-            let channel = if source.kind() == PlotKind::Heatmap {
-                crate::scales::ScaleChannel::FillColor
-            } else {
-                crate::scales::ScaleChannel::PointColor
-            };
+            let channel = source.primary_color_channel();
             descriptor.channel = Some(channel);
             bind_continuous_source(scope, &mut descriptor, channel)?;
             Some(crate::data::source::source_arc(descriptor)?)
         } else {
             continuous_source(source, scope, family, appearance)?
         };
-        let facet_shared_alpha =
-            source.has_facets() && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm);
+        let facet_shared_alpha = source.has_facets() && !source.kind().has_colorbar_track();
         let defer_local_alpha = policy.discrete_guide_use
             == crate::decorations::legend::discrete::scoped::GuideUse::Local
             && (content.is_replace() || (content.has_edits() && !facet_shared_alpha));
@@ -703,6 +744,11 @@ fn append_series_key(
             if source.kind() == PlotKind::Line && marks.checked_primary_mark_count()? > 0 =>
         {
             source.line_band_configured() && marks.complete_band()
+        }
+        F::Line { marks, .. }
+            if source.kind() == PlotKind::LinePath && marks.checked_primary_mark_count()? > 0 =>
+        {
+            source.normal_band_configured() && marks.complete_band()
         }
         _ => return Ok(()),
     };
@@ -998,10 +1044,7 @@ fn finalize_discrete_guides(
     let shared = registered
         .first()
         .is_some_and(|panel| panel.policy.discrete_guide_use == GuideUse::SharedSuppressed);
-    if facet_theme.is_some()
-        && !shared
-        && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)
-    {
+    if facet_theme.is_some() && !shared && chart.kind().has_colorbar_track() {
         // Native color bodies belong to each actual facet. Their domains,
         // missing blocks and alpha members are not a parent-wide union.
         if !content.is_auto() {
@@ -1105,11 +1148,20 @@ pub(crate) fn continuous_source(
         return Ok(None);
     };
     let mut descriptor = match chart.kind() {
-        PlotKind::Heatmap => family_marks(family, scope, chart.kind(), |family| match family {
-            F::Heatmap(marks) => Some(marks),
-            _ => None,
-        })?
-        .guide_descriptor(field, theme)?,
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => {
+            family_marks(family, scope, chart.kind(), |family| match family {
+                F::Heatmap(marks) => Some(marks),
+                _ => None,
+            })?
+            .guide_descriptor(field, theme)?
+        }
+        PlotKind::CalendarHeatmap => {
+            family_marks(family, scope, chart.kind(), |family| match family {
+                F::CalendarHeatmap(marks) => Some(marks),
+                _ => None,
+            })?
+            .guide_descriptor(field, theme)?
+        }
         PlotKind::Beeswarm => family_marks(family, scope, chart.kind(), |family| match family {
             F::Beeswarm(marks) => Some(marks),
             _ => None,
@@ -1142,6 +1194,10 @@ fn bind_continuous_source(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive per-family alpha-guide source dispatch"
+)]
 pub(crate) fn alpha_sources(
     chart: &crate::builder::PlotDescription,
     scope: &Scope,
@@ -1176,7 +1232,11 @@ pub(crate) fn alpha_sources(
         }
         PlotKind::Qq => standard!(F::Qq(marks) => marks),
         PlotKind::Regression => standard!(F::Regression(marks) => marks),
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::PartialDependence
+        | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::Trajectory
+        | PlotKind::LinePath => {
             standard!(F::Line { marks, .. } => marks);
         }
         PlotKind::Stem => standard!(F::Stem(marks) => marks),
@@ -1194,8 +1254,9 @@ pub(crate) fn alpha_sources(
         }
         PlotKind::Dotplot => standard!(F::Dotplot(marks) => marks),
         PlotKind::Timeline => standard!(F::Timeline(marks) => marks),
+        PlotKind::Ohlc => standard!(F::Ohlc(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             standard!(F::Fills { marks, .. } => marks);
         }
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),
@@ -1232,9 +1293,19 @@ pub(crate) fn alpha_sources(
             standard!(F::Distribution { marks, .. } => marks);
         }
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),
-        PlotKind::Heatmap => standard!(F::Heatmap(marks) => marks),
+        PlotKind::Heatmap | PlotKind::ConfusionMatrix => standard!(F::Heatmap(marks) => marks),
+        PlotKind::CalendarHeatmap => standard!(F::CalendarHeatmap(marks) => marks),
         PlotKind::Waterfall => standard!(F::Waterfall(marks) => marks),
-        PlotKind::Stackplot | PlotKind::Drawing | PlotKind::Table => {}
+        PlotKind::StageFunnel => standard!(F::StageFunnel(marks) => marks),
+        PlotKind::DataEllipse
+        | PlotKind::CovarianceEllipse
+        | PlotKind::Stackplot
+        | PlotKind::Euler
+        | PlotKind::Upset
+        | PlotKind::Indicator
+        | PlotKind::Drawing
+        | PlotKind::Waffle
+        | PlotKind::Table => {}
         PlotKind::Marginal => match family {
             F::Marginal(marks) => Some(marks),
             _ => None,

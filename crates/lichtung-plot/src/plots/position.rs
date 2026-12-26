@@ -299,6 +299,12 @@ impl Position {
         self.kind
     }
 
+    /// Whether dodge slots pack only groups present at each anchor.
+    #[must_use]
+    pub(crate) const fn is_compact(&self) -> bool {
+        self.compact
+    }
+
     /// The declared x and y operands, before any defaults are applied.
     #[must_use]
     pub const fn offsets(&self) -> [Option<PositionOffset>; 2] {

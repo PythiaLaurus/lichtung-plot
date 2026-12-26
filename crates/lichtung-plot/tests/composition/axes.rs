@@ -144,7 +144,14 @@ fn natural_axis_only_locates_on_assigned_spans_and_freezes_the_selection() -> Re
     let gap = Axis::right((0., 10.))?
         .options(AxisOptions::new().breaks([AxisInterval::open(4., 6.)?])?)
         .major(MajorTicks::exact([AxisTick::new(5., "gap")]));
-    assert!(page.place_panel_named("time", gap, true).is_err());
+    let error = page.place_panel_named("time", gap, true).unwrap_err();
+    assert!(error.to_string().contains("inside a break"), "{error}");
+    assert_eq!(
+        page.render()?
+            .text_metrics_in(&panel, TextTarget::axis_title(AxisRef::X))?
+            .line_count(),
+        2
+    );
     assert_eq!(
         page.layout_report()?.grid_cells()[1].state(),
         GridCellState::Covered
@@ -242,7 +249,17 @@ fn category_admission_checks_the_complete_domain_before_replacement() -> Result<
     let mut page = Canvas::grid(1, 2)?
         .panel_span(0, 0, 1, 2, original)?
         .name_panel(0, 0, "groups")?;
-    let before = page.render()?.encode(Format::svg())?;
+    let labels = |page: &Canvas| -> Result<Vec<String>> {
+        let svg = page.render()?.encode(Format::svg().preserve_text(true))?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+        Ok(doc
+            .descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .filter_map(|n| n.text().map(str::to_owned))
+            .collect())
+    };
+    let before = labels(&page)?;
+    assert!(before.concat().contains("WWWWWWWWWW"));
     let collision = axis
         .clone()
         .category_label(1, Text::new("1").alt_text("integer"))?;
@@ -259,11 +276,12 @@ fn category_admission_checks_the_complete_domain_before_replacement() -> Result<
         AxisOptions::new().time_generation(TimeTicks::function(|_| panic!("time locator"))),
     ] {
         let invalid = axis.clone().options(options.visible(false));
-        assert!(page.place_panel_named("groups", invalid, true).is_err());
+        let error = page.place_panel_named("groups", invalid, true).unwrap_err();
+        assert!(error.to_string().contains("categor"), "{error}");
     }
-    assert_eq!(page.render()?.encode(Format::svg())?, before);
+    assert_eq!(labels(&page)?, before);
     page.place_panel_named("groups", axis, true)?;
-    page.render()?;
+    assert_eq!(labels(&page)?, ["integer"]);
     Ok(())
 }
 
@@ -279,15 +297,18 @@ fn hiding_tick_strokes_preserves_the_spine_discontinuity() -> Result<()> {
         .encode(Format::svg())?;
     assert!(tick_positions(&svg, true).is_empty());
     let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    assert!(doc.descendants().any(|node| {
-        let Some(points) = node.attribute("points") else {
-            return false;
-        };
-        let mut ends = points
-            .split_whitespace()
-            .filter_map(|point| point.split_once(','));
-        matches!((ends.next(), ends.next()), (Some((x, y)), Some((u, v))) if x != u && y != v)
-    }));
+    let slashes = doc
+        .descendants()
+        .filter_map(|node| {
+            let points = node.attribute("points")?;
+            let mut ends = points
+                .split_whitespace()
+                .filter_map(|pair| pair.split_once(','));
+            let ((x, y), (u, v)) = (ends.next()?, ends.next()?);
+            (x != u && y != v).then_some(x)
+        })
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(slashes.len(), 2);
     Ok(())
 }
 
@@ -328,7 +349,8 @@ fn minor_band_subdivides_one_unformatted_major_lattice() -> Result<()> {
             panel.owner(),
             TextTarget::minor_tick_label(AxisRef::Y, index),
         )?;
-        assert!(label.visible_bounds().is_some());
+        let ink = label.page_ink_bounds().unwrap();
+        assert!(ink.top() < pixel && ink.top() + ink.height() > pixel);
     }
     assert!(out
         .text_metrics_in(panel.owner(), TextTarget::tick_label(AxisRef::Y, 0))
@@ -392,13 +414,30 @@ fn data_axis_shares_automatic_raw_and_scaled_limits_with_minor_labels() -> Resul
             .minor_ticks(MinorTicks::positions([10., 1000.])?.show_labels(true))
             .minor_format(Some(NumericFormat::default().set_function(move |set| {
                 check(set.domain().unwrap());
-                set.format_builtin()
+                Ok(lichtung_plot::formatting::NumericLabels::new(vec![
+                    "ten".into(),
+                    "thousand".into(),
+                ]))
             }))),
     );
     assert_eq!(axis.get_values().unwrap().get_numeric(), Some(&values));
     assert_eq!(axis.get_options().get_axis_limits(), None);
     let out = Canvas::grid(1, 1)?.panel(0, 0, axis)?.render()?;
-    out.text_metrics_in(&(0, 0).into(), TextTarget::minor_tick_label(AxisRef::X, 1))?;
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    for word in ["ten", "thousand"] {
+        assert!(doc
+            .descendants()
+            .any(|n| n.has_tag_name("text") && n.text() == Some(word)));
+    }
+    let spine = rulers(out.layout_report()?)[0].children()[0].allocated();
+    let mut ticks = tick_positions(&svg, true);
+    ticks.sort_by(f64::total_cmp);
+    assert_eq!(ticks.len(), 5);
+    for (pixel, power) in ticks.iter().zip(0..=4) {
+        let expected = spine.left() + spine.width() * (f64::from(power) + 0.2) / 4.4;
+        assert!((pixel - expected).abs() <= 1. / 1024.);
+    }
     Ok(())
 }
 
@@ -427,6 +466,11 @@ fn independent_time_axis_keeps_nanoseconds_and_places_context_above_the_title() 
             .page_ink_bounds()
             .unwrap()
     };
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let ticks = tick_positions(&svg, true);
+    assert_eq!(ticks.len(), 3);
+    assert!(ticks[0] < ticks[1] && ticks[1] < ticks[2]);
+    assert!((ticks[1] - ticks[0].midpoint(ticks[2])).abs() <= 1. / 1024.);
     let note = ink(TextTarget::time_context(AxisRef::X));
     let title = ink(TextTarget::axis_title(AxisRef::X));
     assert!(note.top() + note.height() < title.top());
@@ -619,21 +663,21 @@ fn copy_axis(
     CompositionPlan::new(base, [item])?.render_for_picking()
 }
 
-// Each probe spans the band height but stays inside one tick interval.
+// Follow a single column through the 80px placement. A circular probe
+// spanning the full band can also hit a misplaced tick in a nearby column.
 fn copied_tick(
     frame: &lichtung_plot::elements::PickFrame,
-    point: (f64, f64),
-    radius: f64,
+    x: f64,
 ) -> Result<lichtung_plot::guides::AxisTickHit> {
-    let hits = frame.hit_test_with_radius(point, radius)?;
-    let [hit] = hits.as_slice() else {
-        panic!("expected one copied tick at {point:?}, got {hits:?}")
-    };
-    assert_eq!(hit.placement_index(), Some(0));
-    let Some(lichtung_plot::guides::GuideHit::AxisTick(tick)) = hit.guide() else {
-        panic!("expected copied tick")
-    };
-    Ok(tick.clone())
+    for y in 0..80 {
+        for hit in frame.hit_test((x, f64::from(y)))? {
+            if let Some(lichtung_plot::guides::GuideHit::AxisTick(tick)) = hit.guide() {
+                assert_eq!(hit.placement_index(), Some(0));
+                return Ok(tick.clone());
+            }
+        }
+    }
+    panic!("missing copied tick at x={x}");
 }
 
 fn panel_tick_hit(
@@ -716,7 +760,7 @@ fn copying_an_axis_keeps_the_frozen_nonlinear_projection() -> Result<()> {
     frozen.store(true, Ordering::Relaxed);
     let copy = copy_axis(&base, Axis::from_panel((0, 0), AxisRef::X), 400., 80.)?;
     // 25 is halfway from 1 to 49 on the squared scale.
-    let hit = copied_tick(&copy, (200., 40.), 41.)?;
+    let hit = copied_tick(&copy, 200.)?;
     assert_eq!(hit.value(), Some(&AxisValue::Numeric(5.)));
     Ok(())
 }
@@ -739,9 +783,10 @@ fn replacing_a_source_invalidates_the_borrowed_axis_direction() -> Result<()> {
             .unwrap();
         Ok((ink.left() + ink.width() * 0.5 - spine.left()) / spine.width())
     };
-    assert!((fraction(&page.render()?)? - 0.25).abs() < 0.01);
+    let frozen = page.render()?;
     page.place_panel_named("source", plot.x_reversed(true), true)?;
     assert!((fraction(&page.render()?)? - 0.75).abs() < 0.01);
+    assert!((fraction(&frozen)? - 0.25).abs() < 0.01);
     Ok(())
 }
 
@@ -840,7 +885,7 @@ fn a_copied_time_tick_retains_its_nanoseconds() -> Result<()> {
         .render()?;
     let copied = copy_axis(&base, Axis::from_panel((0, 0), AxisRef::X), 400., 80.)?;
     assert_eq!(
-        copied_tick(&copied, (80., 40.), 41.)?.value(),
+        copied_tick(&copied, 80.)?.value(),
         Some(&AxisValue::Instant(tick))
     );
     Ok(())
@@ -864,7 +909,7 @@ fn an_unlabelled_borrowed_category_still_has_its_typed_key() -> Result<()> {
         .panel(0, 0, bar)?
         .render()?;
     let copied = copy_axis(&out, Axis::from_panel((0, 0), AxisRef::X), 400., 80.)?;
-    let tick = copied_tick(&copied, (300., 40.), 41.)?;
+    let tick = copied_tick(&copied, 300.)?;
     assert_eq!(tick.category_key(), Some(&RawKey::from(1)));
     Ok(())
 }
@@ -879,19 +924,29 @@ fn borrowed_axis_rejects_conflicts_and_covered_cells() -> Result<()> {
     );
     let ax = Axis::from_panel((0, 0), AxisRef::X);
     let conflict = ax.clone().options(AxisOptions::new().reversed(true));
-    assert!(Canvas::grid(2, 1)?
+    let error = Canvas::grid(2, 1)?
         .panel(0, 0, &bar)?
         .panel(1, 0, conflict)
-        .is_err());
-    assert!(Canvas::grid(2, 2)?
+        .err()
+        .expect("conflicting direction");
+    assert!(error.to_string().contains("cannot override"), "{error}");
+    let error = Canvas::grid(2, 2)?
         .panel_span(0, 0, 1, 2, &bar)?
         .panel(1, 0, Axis::from_panel((0, 1), AxisRef::Y))?
         .render()
-        .is_err());
-    Canvas::grid(1, 2)?
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("covered by anchor (0, 0)"),
+        "{error}"
+    );
+    let valid = Canvas::grid(1, 2)?
         .panel(0, 0, &bar)?
         .panel(0, 1, Axis::from_panel((0, 0), AxisRef::Y))?
         .render()?;
+    assert!(valid
+        .text_metrics_in(&(0, 1).into(), TextTarget::tick_label(AxisRef::Y, 0))?
+        .visible_bounds()
+        .is_some());
     Ok(())
 }
 
@@ -958,7 +1013,8 @@ fn grid_canvas(
 }
 
 #[test]
-fn canvas_grid_lines_reuse_callbacks_and_self_borrow() -> Result<()> {
+fn canvas_grid_lines_borrow_reprojects_and_clips() -> Result<()> {
+    use lichtung_plot::layout::{InkExtent, PaintRole, Rect, RectRef};
     use std::sync::{
         atomic::{AtomicUsize, Ordering::Relaxed},
         Arc,
@@ -967,22 +1023,10 @@ fn canvas_grid_lines_reuse_callbacks_and_self_borrow() -> Result<()> {
     grid_canvas(false, &counts)?.render()?;
     let base = counts.each_ref().map(|a| a.swap(0, Relaxed));
     assert!(base[0] > 0 && base[1] > 0 && base[2] == 0);
-    grid_canvas(true, &counts)?
-        .render_for_picking()?
-        .output()
-        .layout_report()?;
+    let frame = grid_canvas(true, &counts)?.render_for_picking()?;
     let after = counts.each_ref().map(|a| a.load(Relaxed));
     assert_eq!(after[..2], base[..2]);
     assert_eq!(after[2], 1);
-    Ok(())
-}
-
-#[test]
-fn canvas_grid_lines_borrow_reprojects_and_clips() -> Result<()> {
-    use lichtung_plot::layout::{InkExtent, PaintRole, Rect, RectRef};
-    use std::sync::{atomic::AtomicUsize, Arc};
-    let counts = Arc::new([0; 3].map(|_| AtomicUsize::new(0)));
-    let frame = grid_canvas(true, &counts)?.render_for_picking()?;
     let report = frame.output().layout_report()?;
     let area = report.rect(&RectRef::plot_area((0, 0)))?;
     let order = report.paint_order();
@@ -1013,11 +1057,8 @@ fn canvas_grid_lines_borrow_reprojects_and_clips() -> Result<()> {
     };
     assert!((src_ink.left() - at(src_area, 9.)).abs() <= 1.);
     assert!((src_ink.left() + src_ink.width() - at(src_area, 3.)).abs() <= 1.);
-    let mid = (
-        area.left() + area.width() / 2.,
-        area.top() + area.height() / 2.,
-    );
-    assert!(frame.hit_test_with_radius(mid, 1.5)?.is_empty());
+    let on_grid = (at(area, 5.), area.top() + area.height() / 2.);
+    assert!(frame.hit_test_with_radius(on_grid, 1.5)?.is_empty());
     Ok(())
 }
 
@@ -1044,7 +1085,8 @@ fn a_copied_converted_axis_reports_the_secondary_quantity_and_original_slot() ->
     let axis = Axis::from_panel((0, 0), AxisRef::secondary(AxisSide::Top, 0));
     let copy = copy_axis(&base, axis, 400., 80.)?;
     // Secondary value 4 is at primary x=8. Value 24 is outside the panel.
-    let tick = copied_tick(&copy, (320., 40.), 41.)?;
+    let tick = copied_tick(&copy, 320.)?;
+    assert_eq!(tick.axis(), &AxisRef::secondary(AxisSide::Top, 0));
     assert_eq!(
         (tick.source_index(), tick.value()),
         (1, Some(&AxisValue::Numeric(4.)))
@@ -1066,8 +1108,13 @@ fn frozen_secondary_band_reuses_minor_labels_inherited_from_a_range_peer() -> Re
     );
     let top = AxisRef::secondary(AxisSide::Top, 0);
     let peer = SecondaryAxis::independent(AxisSide::Top);
+    let frozen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let guard = frozen.clone();
     let minor = MinorTicks::positions([25.])?.show_labels(true).format(Some(
-        NumericFormat::default().value_function(|_| Ok("shared-minor".into())),
+        NumericFormat::default().value_function(move |_| {
+            assert!(!guard.load(std::sync::atomic::Ordering::Relaxed));
+            Ok("shared-minor".into())
+        }),
     ));
     let authored = peer
         .clone()
@@ -1080,18 +1127,19 @@ fn frozen_secondary_band_reuses_minor_labels_inherited_from_a_range_peer() -> Re
         .panel(0, 1, plot.secondary_axis(authored)?)?
         .range_group_with(top.clone(), RangeShare::Ticks, [(0, 0), (0, 1)])?
         .render()?;
+    frozen.store(true, std::sync::atomic::Ordering::Relaxed);
     let copy = Ticks::minor(&Axis::from_panel((0, 0), top)).show_labels(true);
     let composed = base.compose([Placement::at(&copy, (10., 100.))?])?;
-    let svg = composed
-        .output()
-        .encode(Format::svg().preserve_text(true))?;
-    assert_eq!(
-        std::str::from_utf8(&svg)
-            .unwrap()
-            .matches("shared-minor")
-            .count(),
-        3
-    );
+    let count = |out: &lichtung_plot::Output| -> Result<usize> {
+        let svg = out.encode(Format::svg().preserve_text(true))?;
+        let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+        Ok(xml
+            .descendants()
+            .filter(|n| n.has_tag_name("text") && n.text() == Some("shared-minor"))
+            .count())
+    };
+    assert_eq!(count(&base)?, 2);
+    assert_eq!(count(composed.output())?, 3);
     Ok(())
 }
 
@@ -1111,6 +1159,7 @@ fn a_borrowed_secondary_axis_distinguishes_the_two_folds_of_local_time() -> Resu
         )
     };
     let (lo, hi) = (at(1, 0, 0)?, at(2, 0, 1)?);
+    let early = at(1, 30, 0)?;
     let later = at(1, 30, 1)?;
     let top = AxisRef::secondary(AxisSide::Top, 0);
     let line = Plot::line(
@@ -1119,7 +1168,7 @@ fn a_borrowed_secondary_axis_distinguishes_the_two_folds_of_local_time() -> Resu
     )
     .x_limits(lo, hi)
     .x_ticks(vec![
-        (at(1, 30, 0)?, Text::new("early")),
+        (early.clone(), Text::new("early")),
         (later.clone(), Text::new("late")),
     ]);
     let plot = Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.]))
@@ -1128,10 +1177,12 @@ fn a_borrowed_secondary_axis_distinguishes_the_two_folds_of_local_time() -> Resu
         .size(500, 300)
         .panel(0, 0, plot)?
         .render()?;
-    let copy = copy_axis(&base, Axis::from_panel((0, 0), top), 400., 80.)?;
-    assert_eq!(
-        copied_tick(&copy, (300., 40.), 41.)?.value(),
-        Some(&AxisValue::Instant(later))
-    );
+    let copy = copy_axis(&base, Axis::from_panel((0, 0), top.clone()), 400., 80.)?;
+    for (slot, x, instant) in [(0, 100., early), (1, 300., later)] {
+        let tick = copied_tick(&copy, x)?;
+        assert_eq!(tick.axis(), &top);
+        assert_eq!(tick.source_index(), slot);
+        assert_eq!(tick.value(), Some(&AxisValue::Instant(instant)));
+    }
     Ok(())
 }

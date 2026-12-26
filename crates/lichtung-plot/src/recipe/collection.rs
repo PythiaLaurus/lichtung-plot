@@ -415,6 +415,43 @@ impl Rectangle {
         values.with_source(self.origin.clone())
     }
 
+    pub(super) fn discrete_keys(
+        &self,
+        object: &BindingObject<'_>,
+        name: &str,
+        projection: &mut KeyProjection,
+    ) -> Result<CategoryValues> {
+        let columns = self.columns(object, |input, name| {
+            if input.has_declared_unit()? {
+                return Err(invalid(
+                    "measured numeric column with a physical unit cannot be used as a discrete key",
+                ));
+            }
+            input.column()?.discrete_key_category(name, projection)
+        })?;
+        let keys = self.flatten(&columns, CategoryValues::key_at)?;
+        let tokens = self.flatten(&columns, |column, row| {
+            column.get(row).flatten().map(str::to_owned)
+        })?;
+        let plain = keys
+            .iter()
+            .zip(&tokens)
+            .all(|(key, token)| match (key, token) {
+                (None, None) => true,
+                (Some(RawKey::String(key)), Some(token)) => key == token,
+                _ => false,
+            });
+        let values = CategoryValues::nullable(name, tokens)?;
+        let values = if plain {
+            values
+        } else {
+            values.with_key_values(KeyValues::Raw(crate::data::RawKeyValues::nullable(
+                name, keys,
+            )?))?
+        };
+        values.with_source(self.origin.clone())
+    }
+
     pub(super) fn grid_axes(
         &self,
         projection: &mut KeyProjection,
@@ -668,6 +705,13 @@ impl CategoryRequest {
     pub(crate) fn category(&self, resolver: &mut Resolver<'_>) -> Result<CategoryValues> {
         match self {
             Self::Bound(binding) => binding.category(resolver),
+            Self::Generated => resolver.generated_categories(),
+        }
+    }
+
+    pub(crate) fn discrete_keys(&self, resolver: &mut Resolver<'_>) -> Result<CategoryValues> {
+        match self {
+            Self::Bound(binding) => binding.discrete_keys(resolver),
             Self::Generated => resolver.generated_categories(),
         }
     }

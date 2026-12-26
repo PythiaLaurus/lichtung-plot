@@ -28,6 +28,7 @@ fn polars_datetime_distinguishes_the_folds_of_the_same_wall_clock() {
         bound.default_display_zone(),
         TimeZone::iana("America/New_York").unwrap()
     );
+    assert_eq!(bound.len(), ns.len());
     for (value, (raw, fold)) in bound.iter().zip(ns.into_iter().zip([0, 1])) {
         let ts = value.unwrap();
         assert_eq!(ts.unix_ns(), i128::from(raw));

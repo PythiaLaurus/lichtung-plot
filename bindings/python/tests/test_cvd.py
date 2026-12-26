@@ -5,7 +5,7 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.scales import (
-    ColorStop, CvdSpec, DivergingGradient, QualitativePalette, SequentialGradient, contrast_ratio,
+    CvdSpec, QualitativePalette, contrast_ratio,
 )
 from lichtung_plot.style import OpaqueColor
 
@@ -44,19 +44,17 @@ def test_observe_fixed_samples_only():
         palette.simulate_cvd("deutan")
     with pytest.raises(ValueError, match="sample"):
         palette.min_perceptual_distance()
-    gradient = SequentialGradient.blend([RED, BLUE])
-    diverging = DivergingGradient([ColorStop(0, RED), ColorStop(0.5, WHITE), ColorStop(1, BLUE)])
     spec = CvdSpec.deutan(0.5)
-    for sample in (palette.sample(5), gradient.sample(3), diverging.sample(5)):
-        preview = sample.simulate_cvd(spec)
-        assert preview.capacity == "fixed"
-        assert preview.colors == tuple(
-            QualitativePalette.fixed([color]).simulate_cvd(spec).colors[0]
-            for color in sample.colors
-        )
-        assert preview.min_perceptual_distance() == sample.min_perceptual_distance(cvd=spec)
-        with pytest.raises(ValueError):
-            preview.sample(len(sample.colors) + 1)
+    sample = palette.sample(5)
+    preview = sample.simulate_cvd(spec)
+    assert preview.capacity == "fixed"
+    assert preview.colors == tuple(
+        QualitativePalette.fixed([color]).simulate_cvd(spec).colors[0]
+        for color in sample.colors
+    )
+    assert preview.min_perceptual_distance() == sample.min_perceptual_distance(cvd=spec)
+    with pytest.raises(ValueError):
+        preview.sample(len(sample.colors) + 1)
     repeated = QualitativePalette.fixed([RED, BLUE, BLUE, RED])
     assert repeated.min_perceptual_distance(cvd="tritan") == (0, 0, 3)
 

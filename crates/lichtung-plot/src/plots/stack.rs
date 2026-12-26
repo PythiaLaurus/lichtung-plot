@@ -21,6 +21,20 @@ pub enum StackNorm {
     Sign,
 }
 
+impl StackNorm {
+    /// The logical share axis, before the plot's axis order is applied.
+    pub(crate) fn share_axis(self, kind: super::PlotKind) -> Option<usize> {
+        if self == Self::None {
+            return None;
+        }
+        match kind {
+            super::PlotKind::StackedHorizontalBar => Some(0),
+            super::PlotKind::StackedBar | super::PlotKind::Stackplot => Some(1),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) fn rounded(q: &Q) -> Result<f64> {
     crate::numeric::binary::signed_ratio(q.numer().clone(), q.denom().magnitude().clone())
 }

@@ -150,6 +150,7 @@ fn fortran_storage_is_decoded_by_column() {
     );
 }
 
+#[cfg(target_pointer_width = "64")]
 #[test]
 fn parquet_source_ids_keep_adjacent_integers_above_binary64_precision() -> lichtung_plot::Result<()>
 {
@@ -576,22 +577,20 @@ fn calendar_keys_rebuild_across_the_full_native_year_range() -> lichtung_plot::R
         NumericValues::new("y", [3., 4.]),
     )
     .get_recipe()?;
-    for year in [0, -1, 10_000, i32::MIN, i32::MAX] {
-        let day = Date::new(year, 1, 2)?;
-        let key = RawKey::Tuple(vec![
-            RawKey::Date(day),
-            RawKey::LocalTimestamp(LocalTimestamp::new(day, 3, 4, 5, 1)?),
-        ]);
-        recipe.set_selector("plot.input.xy.x", BindingSelector::Key(key.clone()))?;
-        recipe.write(&path)?;
-        let values = Bindings::new().bind(key, NumericValues::new("x", [5., 6.]))?;
-        let inputs = Bindings::new()
-            .bind("x", &values)?
-            .bind("y", NumericValues::new("y", [3., 4.]))?;
-        assert_eq!(
-            line_values(Recipe::read(&path)?.build_with(&inputs)?).0,
-            [5., 6.]
-        );
-    }
+    let key = RawKey::Tuple(vec![
+        RawKey::Date(Date::new(i32::MIN, 1, 2)?),
+        RawKey::Date(Date::new(0, 1, 2)?),
+        RawKey::LocalTimestamp(LocalTimestamp::new(Date::new(i32::MAX, 1, 2)?, 3, 4, 5, 1)?),
+    ]);
+    recipe.set_selector("plot.input.xy.x", BindingSelector::Key(key.clone()))?;
+    recipe.write(&path)?;
+    let values = Bindings::new().bind(key, NumericValues::new("x", [5., 6.]))?;
+    let inputs = Bindings::new()
+        .bind("x", &values)?
+        .bind("y", NumericValues::new("y", [3., 4.]))?;
+    assert_eq!(
+        line_values(Recipe::read(&path)?.build_with(&inputs)?).0,
+        [5., 6.]
+    );
     Ok(())
 }

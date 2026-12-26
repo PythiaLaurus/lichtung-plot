@@ -46,7 +46,9 @@ fn cell_hits_keep_the_bound_anchor_and_original_value_under_identical_labels() -
     assert_eq!(body.cell().value(), &value.into());
     assert_eq!(body.cell().source_slot(), Some(0));
     assert_eq!(body.cell().source(), old.source());
-    assert_ne!(body.cell().source(), edited.cell(0, 0)?.source());
+    let replacement = edited.cell(0, 0)?;
+    assert_ne!(body.cell().source(), replacement.source());
+    assert_eq!(replacement.value(), &(value - 1).into());
     let row = find(CellRole::RowHeader);
     assert_eq!((row.row_id(), row.column_slot()), (Some(71), None));
     let column = find(CellRole::ColumnHeader);
@@ -87,8 +89,10 @@ fn cell_hits_follow_the_winning_edge_and_span_while_holes_reveal_nested_ink() ->
         .layout_report()?
         .rect(&RectRef::panel(&front))?;
     for (x, owner, anchor) in [
+        (25., &front, 0),
         (75., &front, 0),
         (99., &front, 2),
+        (101., &front, 2),
         (175., &back.panel(0, 0), 0),
     ] {
         let hits = frame.hit_test((area.left() + x, area.top() + 25.))?;
@@ -130,5 +134,8 @@ fn detached_cell_fills_its_new_box_without_bringing_neighboring_tracks_or_paper(
         assert_eq!(mounted.cell().get_span(), (1, 1));
     }
     assert_eq!(source.get_span(), (2, 3));
+    for point in [(67., 50.), (264., 52.), (74., 37.), (80., 144.)] {
+        assert!(frame.hit_test(point)?.is_empty());
+    }
     Ok(())
 }

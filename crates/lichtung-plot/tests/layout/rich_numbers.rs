@@ -177,10 +177,12 @@ fn matrix_titles_and_explanations_belong_to_the_emitting_outer_edges() -> Result
     assert!(end.1 < start.1 && (end.0 - start.0).abs() < 1e-9);
     let target = TextTarget::axis_explanation(AxisRef::X);
     assert!(out.text_metrics(target.clone()).is_err());
-    assert!(out
-        .text_metrics_in(&cell, target)?
-        .visible_bounds()
-        .is_some());
+    let vertical = TextTarget::axis_explanation(AxisRef::Y);
+    assert!(out.text_metrics_in(&first, target.clone()).is_err());
+    assert!(out.text_metrics_in(&right, vertical.clone()).is_err());
+    for (panel, note) in [(&cell, target), (&first, vertical)] {
+        assert!(out.text_metrics_in(panel, note)?.visible_bounds().is_some());
+    }
     let display = selectable(&out)?;
     for alt in ["column", "row"] {
         assert_eq!(display.matches(&format!("aria-label=\"{alt}\"")).count(), 1);
@@ -252,7 +254,23 @@ fn shared_legend_moves_one_merged_set_to_the_claiming_span() -> Result<()> {
         .panel(0, 0, &source)?
         .panel(1, 0, source)?
         .panel_span(0, 1, 2, 1, Legend::shared())?;
-    let report = page.layout_report()?;
+    let rendered = page.render()?;
+    let display = selectable(&rendered)?;
+    for key in ["A", "B"] {
+        assert_eq!(display.matches(&format!(">{key}</text>")).count(), 1);
+    }
+    let report = rendered.layout_report()?;
+    let destination = report.rect(&lichtung_plot::layout::RectRef::panel((0, 1)))?;
+    for index in 0..2 {
+        let entry = rendered
+            .text_metrics_in(&(0, 1).into(), TextTarget::guide_entry(0, index))?
+            .visible_bounds()
+            .unwrap();
+        assert!(
+            entry.left() >= destination.left()
+                && entry.left() + entry.width() <= destination.left() + destination.width()
+        );
+    }
     let batches = report
         .paint_order()
         .iter()
@@ -272,7 +290,7 @@ fn shared_legend_moves_one_merged_set_to_the_claiming_span() -> Result<()> {
     let hidden = page
         .legend_policy(CanvasLegendPolicy::Hidden)
         .layout_report()?;
-    assert_eq!(grid(&report), grid(&hidden));
+    assert_eq!(grid(report), grid(&hidden));
     Ok(())
 }
 
@@ -363,11 +381,16 @@ fn log_locator_formats_only_visible_raw_decades() -> Result<()> {
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(powers, [1., 3.]);
+                return Ok(NumericLabels::new(vec!["U".into(), "V".into()]));
             }
             ctx.format_builtin()
         }))
         .size(990, 630)
         .render()?;
+    let display = selectable(&out)?;
+    for name in ["U", "V"] {
+        assert_eq!(display.matches(&format!(">{name}</text>")).count(), 1);
+    }
     assert!(out
         .text_metrics(TextTarget::tick_label(AxisRef::X, 1))?
         .visible_bounds()
@@ -405,7 +428,14 @@ fn log_positions_filter_in_their_source_space_before_formatting() -> Result<()> 
                 }
             }
         }
-        Ok(NumericLabels::new((0..ctx.values().len()).map(|i|i.to_string()).collect()))
+        let labels = if ctx.purpose() != NumericPurpose::ActualSet {
+            return ctx.format_builtin();
+        } else if ctx.owner().plot_kind().is_some() {
+            ["a", "b", "c", "d"]
+        } else {
+            ["A", "B", "C", "D"]
+        };
+        Ok(NumericLabels::new(labels.map(str::to_owned).into()))
     });
     let gap = AxisInterval::open(10., 1000.)?;
     let chart = plot()
@@ -426,8 +456,20 @@ fn log_positions_filter_in_their_source_space_before_formatting() -> Result<()> 
         .panel(1, 0, ruler)?
         .size(900, 640)
         .render()?;
-    for row in 0..2 {
-        out.text_metrics_in(&(row, 0).into(), TextTarget::tick_label(AxisRef::X, 3))?;
+    let display = selectable(&out)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    for (row, name) in [(0, "d"), (1, "D")] {
+        let text = doc
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(name))
+            .unwrap();
+        let coord = |attr| text.attribute(attr).unwrap().parse::<f64>().unwrap();
+        let metrics =
+            out.text_metrics_in(&(row, 0).into(), TextTarget::tick_label(AxisRef::X, 3))?;
+        assert_eq!(
+            metrics.lines()[0].page_baseline().unwrap()[0],
+            (coord("x"), coord("y"))
+        );
     }
     Ok(())
 }
@@ -634,7 +676,10 @@ fn fitted_explanation_owns_real_gutter_and_an_explicit_layout_reset() -> Result<
 #[test]
 fn callback_structure_is_checked_even_if_hidden_and_disabled_owners_never_run() -> Result<()> {
     use lichtung_plot::{formatting::NumericTarget, scales::SizeScale};
-    let invalid = NumericFormat::default().set_function(|ctx| {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let invalid = NumericFormat::default().set_function(move |ctx| {
+        observed.fetch_add(1, Ordering::SeqCst);
         Ok(ctx.format_builtin()?.explanation(
             Text::math(r"\frac{1}")
                 .alt_text("covered")
@@ -647,8 +692,10 @@ fn callback_structure_is_checked_even_if_hidden_and_disabled_owners_never_run() 
             SizeScale::default(),
         )
         .numeric_format(&invalid, NumericTarget::POINT_SIZE_LABEL)?;
-    figure.clone().point_size_legend(false).preflight()?;
+    figure.clone().show_point_size_legend(false).preflight()?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     let error = figure.preflight().unwrap_err().to_string();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(
         error.contains("PointSizeLabels") && error.contains("numeric function explanation"),
         "{error}"

@@ -96,9 +96,16 @@ fn reordering_label_inputs_moves_the_edit_with_its_source_id() -> Result<()> {
         panic!("expected scatter")
     };
     let group = labels(&rebound)?;
+    let output = rebound.render()?;
+    assert_ne!(
+        output
+            .text_metrics(group.row_slot(0))?
+            .font_size()
+            .to_bits(),
+        22_f64.to_bits()
+    );
     assert_eq!(
-        rebound
-            .render()?
+        output
             .text_metrics(group.row_slot(1))?
             .font_size()
             .to_bits(),
@@ -177,8 +184,10 @@ fn leader_starts_at_the_outside_of_the_point_outline() -> Result<()> {
         .ink_bounds()
         .unwrap();
     let entry = &frame.output().layout_report()?.label_repels()[0];
-    let (x, _, end, _) = entry.leader().unwrap().bounds().unwrap();
-    let edge = if end > x {
+    let crate::elements::PathCommand::MoveTo(x, _) = entry.leader().unwrap().commands()[0] else {
+        panic!("missing leader start");
+    };
+    let edge = if entry.box_rect().unwrap().left() > entry.anchor()[0] {
         point.left() + point.width()
     } else {
         point.left()

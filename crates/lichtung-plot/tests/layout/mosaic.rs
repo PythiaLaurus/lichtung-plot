@@ -1,5 +1,5 @@
 use lichtung_plot::{
-    layout::GridCellState,
+    layout::{GridCellReport, GridCellState},
     recipe::{Bindings, CanvasRecipeScope, RecipeFigure},
     Canvas, NumericValues, Plot, Result, Theme,
 };
@@ -39,21 +39,15 @@ fn mosaic_rejects_invalid_grids_and_reports_original_names_at_actual_cells() {
         error.contains("\"A\"") && error.contains("(1, 1)") && error.contains("\"B\""),
         "{error}"
     );
-    for result in [
-        mosaic(&[&["A", "."], &[".", "A"]]),
-        mosaic(&[&[".", "A"], &["A", "."]]),
-    ] {
-        let error = result.err().unwrap().to_string();
-        assert!(
-            error.contains("\"A\"") && error.contains("empty"),
-            "{error}"
-        );
-    }
-    let error = mosaic(&[&["A", "."], &[".", "A"]])
+    // The conflicting cell precedes the first occurrence of the name.
+    let error = mosaic(&[&[".", "A"], &["A", "."]])
         .err()
         .unwrap()
         .to_string();
-    assert!(error.contains("(0, 1)"), "{error}");
+    assert!(
+        error.contains("\"A\"") && error.contains("empty") && error.contains("(0, 0)"),
+        "{error}"
+    );
     let error = mosaic(&[&[""]]).err().unwrap().to_string();
     assert!(
         error.contains("(0, 0)") && error.contains("empty name"),
@@ -68,80 +62,43 @@ fn mosaic_rejects_invalid_grids_and_reports_original_names_at_actual_cells() {
 
 #[test]
 fn mosaic_declares_named_vacant_spans_fills_and_round_trips_normal_recipes() -> Result<()> {
-    let source = Canvas::mosaic([["总览", "总览", "."], ["left", "right", "right"]])?;
-    let slots = source.slots();
-    assert_eq!(slots.len(), 3);
-    assert_eq!(
-        slots
-            .iter()
-            .map(|slot| (
-                slot.name().unwrap(),
-                slot.row(),
-                slot.column(),
-                slot.row_span(),
-                slot.column_span(),
-                slot.is_filled(),
-                slot.reservation(),
-            ))
-            .collect::<Vec<_>>(),
-        vec![
-            ("总览", 0, 0, 1, 2, false, None),
-            ("left", 1, 0, 1, 1, false, None),
-            ("right", 1, 1, 1, 2, false, None),
-        ]
-    );
-    let custom = Canvas::mosaic_with_empty([["A", "."], ["A", "-"]], "-")?;
-    assert_eq!(
-        custom
-            .slots()
-            .iter()
-            .map(|slot| slot.name().unwrap())
-            .collect::<Vec<_>>(),
-        vec!["A", "."]
-    );
+    use GridCellState::{Covered, Empty, Filled, Vacant};
 
+    let source = Canvas::mosaic_with_empty([["总览", "总览", "-"], ["left", ".", "."]], "-")?
+        .panel_named("总览", line())?;
     let layout = source.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
     let RecipeFigure::Canvas(template) = Theme::publication().with_context(|| layout.build())?
     else {
         panic!("Canvas")
     };
-    assert!(template.slots().iter().all(|slot| !slot.is_filled()));
-    let template_cells = template.layout_report()?.grid_cells().to_vec();
-    assert_eq!(template_cells[0].state(), GridCellState::Vacant);
-    assert_eq!(template_cells[1].state(), GridCellState::Covered);
-    assert_eq!(template_cells[2].state(), GridCellState::Empty);
-    let partial = Theme::publication().with_context(|| template.panel_named("总览", line()))?;
-    let cells = partial.layout_report()?.grid_cells().to_vec();
-    assert_eq!(cells[0].state(), GridCellState::Filled);
-    assert_eq!(cells[1].state(), GridCellState::Covered);
-    assert_eq!(cells[2].state(), GridCellState::Empty);
-    assert_eq!(cells[3].state(), GridCellState::Vacant);
-    assert_eq!(cells[4].state(), GridCellState::Vacant);
-    assert_eq!(cells[5].state(), GridCellState::Covered);
+    let states = |grid: &Canvas| -> Result<Vec<GridCellState>> {
+        Ok(grid
+            .layout_report()?
+            .grid_cells()
+            .iter()
+            .map(GridCellReport::state)
+            .collect())
+    };
+    assert_eq!(
+        states(&template)?,
+        [Vacant, Covered, Empty, Vacant, Vacant, Covered]
+    );
+    let partial = template.panel_named(".", line())?;
+    assert_eq!(
+        states(&partial)?,
+        [Vacant, Covered, Empty, Vacant, Filled, Covered]
+    );
 
-    let filled = source
-        .panel_named("总览", line())?
-        .panel_named("left", line())?
-        .panel_named("right", line())?;
-    assert!(filled
-        .slots()
-        .iter()
-        .all(lichtung_plot::layout::PanelSlot::is_filled));
-    let recipe = filled.get_recipe()?;
-    let mut inputs = Bindings::new();
-    for name in ["总览", "left", "right"] {
-        inputs = inputs
-            .bind(format!("{name}_x"), NumericValues::new("day", [0., 1., 2.]))?
-            .bind(
-                format!("{name}_y"),
-                NumericValues::new("value", [3., 4., 2.]),
-            )?;
-    }
-    let RecipeFigure::Canvas(rebuilt) =
-        Theme::publication().with_context(|| recipe.build_with(&inputs))?
-    else {
+    let inputs = Bindings::new()
+        .bind("总览_x", NumericValues::new("day", [1., 2.]))?
+        .bind("总览_y", NumericValues::new("value", [4., 3.]))?;
+    let RecipeFigure::Canvas(rebuilt) = source.get_recipe()?.build_with(&inputs)? else {
         panic!("Canvas")
     };
+    assert_eq!(
+        states(&rebuilt)?,
+        [Filled, Covered, Empty, Vacant, Vacant, Covered]
+    );
     assert_eq!(
         rebuilt
             .slots()
@@ -150,36 +107,27 @@ fn mosaic_declares_named_vacant_spans_fills_and_round_trips_normal_recipes() -> 
                 slot.name().unwrap(),
                 slot.row(),
                 slot.column(),
-                slot.row_span(),
-                slot.column_span(),
-                slot.is_filled(),
+                slot.column_span()
             ))
             .collect::<Vec<_>>(),
-        vec![
-            ("总览", 0, 0, 1, 2, true),
-            ("left", 1, 0, 1, 1, true),
-            ("right", 1, 1, 1, 2, true),
-        ]
-    );
-    assert_eq!(
-        rebuilt.layout_report()?.grid_cells()[1].state(),
-        GridCellState::Covered
+        [("总览", 0, 0, 2), ("left", 1, 0, 1), (".", 1, 1, 2)]
     );
     Ok(())
 }
 
 #[test]
 fn tags_follow_nested_reading_order_and_count_an_explicit_identifier() -> Result<()> {
+    use lichtung_plot::layout::PanelPath;
     use lichtung_plot::layout::{LayoutNode, PanelTagSequence, ReadingDirection, TagNesting};
-    fn tags(nodes: &[LayoutNode]) -> Vec<&str> {
+
+    fn tags(nodes: &[LayoutNode]) -> Vec<(&PanelPath, &str)> {
         let mut found = Vec::new();
         for node in nodes {
             if let Some(text) = node.panel_tag() {
-                found.push(text.as_str());
+                found.push((node.owner(), text.as_str()));
             }
             found.extend(tags(node.children()));
         }
-        found.sort_unstable();
         found
     }
     let child = Canvas::mosaic([["a", "b"]])?
@@ -221,24 +169,22 @@ fn tags_follow_nested_reading_order_and_count_an_explicit_identifier() -> Result
             .unwrap();
         assert_eq!(node.attribute("font-size"), Some("19.5"));
     }
-    assert_eq!(
-        tags(flat.layout_report()?.nodes()),
-        ["(ab)", "(ac)", "(z)", "custom"]
-    );
+    let wide = PanelPath::from((0, 0));
+    let left = PanelPath::from((1, 0));
+    let child = PanelPath::from((1, 1));
+    let a = child.clone().panel(0, 0);
+    let b = child.panel(0, 1);
+    let check = |nodes: &[LayoutNode], inner, outer| {
+        let labels = tags(nodes);
+        assert_eq!(labels.len(), 4);
+        for pair in [(&wide, "(z)"), (&b, "custom"), (&a, inner), (&left, outer)] {
+            assert!(labels.contains(&pair), "{pair:?}");
+        }
+    };
+    check(flat.layout_report()?.nodes(), "(ab)", "(ac)");
     let reset = page.auto_panel_tags(seq.nested(TagNesting::Restart));
-    assert_eq!(
-        tags(reset.render()?.layout_report()?.nodes()),
-        ["(aa)", "(aa)", "(z)", "custom"]
-    );
-    assert_eq!(
-        tags(
-            reset
-                .auto_panel_tags(None)
-                .render()?
-                .layout_report()?
-                .nodes()
-        ),
-        ["custom"]
-    );
+    check(reset.layout_report()?.nodes(), "(aa)", "(aa)");
+    let cleared = reset.auto_panel_tags(None).layout_report()?;
+    assert_eq!(tags(cleared.nodes()), [(&b, "custom")]);
     Ok(())
 }

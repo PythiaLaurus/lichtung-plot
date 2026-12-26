@@ -95,11 +95,34 @@ fn significance_recipe_retains_typed_batches_row_order_and_facet_overrides() {
         matches!(annotations[0].mark(),SignificanceMark::PValue(p) if p.to_bits()==(-0.0_f64).to_bits())
     );
     assert_eq!(built.get_recipe().unwrap().bindings().len(), 7);
-    let format = lichtung_plot::output::Format::svg();
-    assert_eq!(
-        plot.encode(format.clone()).unwrap(),
-        built.encode(format).unwrap()
-    );
+    check_mark_panels(&built);
+}
+
+fn check_mark_panels(built: &Plot<lichtung_plot::kind::Bar>) {
+    use lichtung_plot::{
+        elements::{ElementQuery, ElementRole, MemberKey},
+        layout::PanelPath,
+    };
+    let root = built.element_ref(ElementQuery::root()).unwrap();
+    let marks = built
+        .element_ref(ElementQuery::children(&root).role(ElementRole::Significance))
+        .unwrap();
+    let out = built.render().unwrap();
+    for (i, owner, other) in [
+        (0, "north", "south"),
+        (1, "south", "north"),
+        (2, "south", "north"),
+    ] {
+        let key = marks.member(MemberKey::index([i]).unwrap());
+        assert!(out
+            .text_metrics_in(&PanelPath::root().facet(owner), &key)
+            .unwrap()
+            .visible_bounds()
+            .is_some());
+        assert!(out
+            .text_metrics_in(&PanelPath::root().facet(other), &key)
+            .is_err());
+    }
 }
 
 #[test]
@@ -139,6 +162,22 @@ value="p"
         annotations[1].at_target().unwrap().get_category(),
         &RawKey::from(9_007_199_254_740_992_u64)
     );
+    let data = plot.data(DataRole::Category).unwrap();
+    let lichtung_plot::data::DataPayload::RawKeys(category) = data.value() else {
+        panic!("typed category")
+    };
+    for (slot, annotation) in annotations.iter().enumerate() {
+        assert_eq!(
+            category.get(slot).flatten(),
+            Some(annotation.at_target().unwrap().get_category())
+        );
+    }
+    let mut text = recipe;
+    text.set_selector("plot.input.estimates.category", "other")
+        .unwrap();
+    let RecipeFigure::Bar(plot) = text.build().unwrap() else {
+        panic!("Bar")
+    };
     let category = plot.data(DataRole::Category).unwrap().category().unwrap();
-    assert_eq!(category.get(0), Some(Some("9007199254740993")));
+    assert_eq!(category.get(0), Some(Some("001")));
 }

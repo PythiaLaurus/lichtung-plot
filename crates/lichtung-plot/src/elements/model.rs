@@ -70,6 +70,16 @@ pub enum ElementRole {
     Event,
     /// Timeline interval span bar or instantaneous tick (`timeline`).
     TimelineSpan,
+    /// OHLC candlestick body (`open`..`close` rectangle or flat crossbar).
+    CandleBody,
+    /// Paired scatter contour or its degenerate geometry.
+    Ellipse,
+    /// OHLC high-low vertical wick segment.
+    Wick,
+    /// OHLC ticks-mode opening price horizontal tick.
+    OpenTick,
+    /// OHLC ticks-mode closing price horizontal tick.
+    CloseTick,
     /// Boxplot interquartile box body.
     BoxBody,
     /// Boxplot whisker stem.
@@ -78,6 +88,8 @@ pub enum ElementRole {
     WhiskerCap,
     /// Boxplot or violin median mark.
     Median,
+    /// Crossbar supplied middle line mark.
+    MiddleLine,
     /// Mean of a group, drawn as a point or line.
     Mean,
     /// Boxplot outlier marker.
@@ -98,6 +110,8 @@ pub enum ElementRole {
     StripPoint,
     /// Bar / stacked bar / waterfall bar rectangle.
     Bar,
+    /// Stage funnel geometric stage mark (`stage_funnel`).
+    FunnelStage,
     /// Uncertainty error bar arm.
     ErrorBar,
     /// Uncertainty error bar cap.
@@ -132,6 +146,10 @@ pub enum ElementRole {
     Significance,
     /// Heatmap cell rectangle.
     Cell,
+    /// Single-metric indicator primary numeric value display.
+    IndicatorNumber,
+    /// Single-metric indicator absolute or relative delta display.
+    IndicatorDelta,
     /// Immutable frozen native vector fragment extracted from an [`crate::Output`] (`01a`).
     Frozen,
 }
@@ -163,10 +181,16 @@ impl ElementRole {
             Self::Rug => "rug",
             Self::Event => "event",
             Self::TimelineSpan => "timeline_span",
+            Self::Ellipse => "ellipse",
+            Self::CandleBody => "candle_body",
+            Self::Wick => "wick",
+            Self::OpenTick => "open_tick",
+            Self::CloseTick => "close_tick",
             Self::BoxBody => "box_body",
             Self::Whisker => "whisker",
             Self::WhiskerCap => "whisker_cap",
             Self::Median => "median",
+            Self::MiddleLine => "middle_line",
             Self::Mean => "mean",
             Self::Outlier => "outlier",
             Self::ViolinBody => "violin_body",
@@ -177,6 +201,7 @@ impl ElementRole {
             Self::RawPoint => "raw_point",
             Self::StripPoint => "strip_point",
             Self::Bar => "bar",
+            Self::FunnelStage => "funnel_stage",
             Self::ErrorBar => "error_bar",
             Self::ErrorCap => "error_cap",
             Self::LimitMarker => "limit_marker",
@@ -194,13 +219,15 @@ impl ElementRole {
             Self::MissingRow => "missing_row",
             Self::Significance => "significance",
             Self::Cell => "cell",
+            Self::IndicatorNumber => "indicator_number",
+            Self::IndicatorDelta => "indicator_delta",
             Self::Frozen => "frozen",
         }
     }
 
-    /// Parse canonical lowercase `snake_case` name for any of the 44 [`ElementRole`] variants
+    /// Parse canonical lowercase `snake_case` name for any [`ElementRole`] variant
     /// (see [`Self::as_str`] for the exact spelling of every variant, e.g. `"layer"`, `"point"`,
-    /// `"line"`, `"bar"`, `"box_body"`, `"cell"`, `"frozen"`).
+    /// `"line"`, `"bar"`, `"funnel_stage"`, `"box_body"`, `"cell"`, `"frozen"`).
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -226,10 +253,16 @@ impl ElementRole {
             "rug" => Self::Rug,
             "event" => Self::Event,
             "timeline_span" => Self::TimelineSpan,
+            "ellipse" => Self::Ellipse,
+            "candle_body" => Self::CandleBody,
+            "wick" => Self::Wick,
+            "open_tick" => Self::OpenTick,
+            "close_tick" => Self::CloseTick,
             "box_body" => Self::BoxBody,
             "whisker" => Self::Whisker,
             "whisker_cap" => Self::WhiskerCap,
             "median" => Self::Median,
+            "middle_line" => Self::MiddleLine,
             "mean" => Self::Mean,
             "outlier" => Self::Outlier,
             "violin_body" => Self::ViolinBody,
@@ -240,6 +273,7 @@ impl ElementRole {
             "raw_point" => Self::RawPoint,
             "strip_point" => Self::StripPoint,
             "bar" => Self::Bar,
+            "funnel_stage" => Self::FunnelStage,
             "error_bar" => Self::ErrorBar,
             "error_cap" => Self::ErrorCap,
             "limit_marker" => Self::LimitMarker,
@@ -257,6 +291,8 @@ impl ElementRole {
             "missing_row" => Self::MissingRow,
             "significance" => Self::Significance,
             "cell" => Self::Cell,
+            "indicator_number" => Self::IndicatorNumber,
+            "indicator_delta" => Self::IndicatorDelta,
             "frozen" => Self::Frozen,
             _ => return None,
         })
@@ -2308,8 +2344,14 @@ pub(crate) const fn primary_child_ordinal(
     kind: crate::spec::PlotKind,
     role: ElementRole,
     axis: Option<&AxisRef>,
+    grouped: bool,
 ) -> usize {
-    if matches!(kind, crate::spec::PlotKind::Errorbar)
+    if matches!(kind, crate::spec::PlotKind::PartialDependence)
+        && matches!(role, ElementRole::Line)
+        && !grouped
+    {
+        1
+    } else if matches!(kind, crate::spec::PlotKind::Errorbar)
         && matches!(
             role,
             ElementRole::ErrorBar | ElementRole::ErrorCap | ElementRole::LimitMarker
@@ -2348,6 +2390,13 @@ pub(crate) fn primary_role_slots_for_kind(
         K::Eventplot => &[(R::Event, None, 0)],
         K::Dotplot => &[(R::Point, None, 0)],
         K::Timeline => &[(R::TimelineSpan, None, 0)],
+        K::DataEllipse | K::CovarianceEllipse => &[(R::Ellipse, None, 0)],
+        K::Ohlc => &[
+            (R::Wick, None, 0),
+            (R::CandleBody, None, 0),
+            (R::OpenTick, None, 0),
+            (R::CloseTick, None, 0),
+        ],
         K::PointInterval => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),
@@ -2369,10 +2418,14 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::LimitMarker, Some(S::Lower), 1),
             (R::LimitMarker, Some(S::Upper), 1),
         ],
+        K::Horizon => &[(R::Area, None, 0), (R::ReferenceLine, None, 0)],
         K::Stackplot | K::Area | K::FillBetween => &[(R::Area, None, 0)],
         K::Ribbon => &[(R::Band, None, 0)],
-        K::Line | K::SummaryLine => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
-        K::Step | K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
+        K::PartialDependence => &[(R::Line, None, 0), (R::Line, None, 1), (R::Rug, None, 0)],
+        K::Line | K::SummaryLine | K::LinePath => {
+            &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)]
+        }
+        K::Step | K::Trajectory => &[(R::Line, None, 0), (R::Point, None, 0)],
         K::Stairs => &[(R::Line, None, 0), (R::Area, None, 0)],
         K::Stem => &[
             (R::Stem, None, 0),
@@ -2403,7 +2456,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Endpoint, Some(S::Left), 0),
             (R::Endpoint, Some(S::Right), 0),
         ],
-        K::Heatmap => &[
+        K::Heatmap | K::ConfusionMatrix => &[
             (R::Cell, None, 0),
             (R::DataLabel, None, 0),
             (R::MissingMark, None, 0),
@@ -2413,6 +2466,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Bar, None, 0),
             (R::ErrorBar, None, 0),
             (R::ErrorCap, None, 0),
+            (R::DataLabel, None, 0),
             (R::Significance, None, 0),
         ],
         K::HorizontalBar => &[
@@ -2420,12 +2474,18 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ErrorBar, None, 0),
             (R::ErrorCap, None, 0),
             (R::ReferenceLine, None, 0),
+            (R::DataLabel, None, 0),
             (R::Significance, None, 0),
         ],
-        K::StackedBar => &[(R::Bar, None, 0), (R::Significance, None, 0)],
+        K::StackedBar => &[
+            (R::Bar, None, 0),
+            (R::DataLabel, None, 0),
+            (R::Significance, None, 0),
+        ],
         K::StackedHorizontalBar => &[
             (R::Bar, None, 0),
             (R::ReferenceLine, None, 0),
+            (R::DataLabel, None, 0),
             (R::Significance, None, 0),
         ],
         K::Boxplot => &[
@@ -2477,12 +2537,35 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Band, None, 0),
         ],
         K::Marginal | K::Matrix => &[(R::Point, None, 0), (R::DensityFill, None, 0)],
+        K::Waffle => &[(R::Cell, None, 0)],
         K::Waterfall => &[
             (R::Bar, None, 0),
             (R::Connector, None, 0),
             (R::ReferenceLine, None, 0),
             (R::DataLabel, None, 0),
         ],
+        K::Euler => &[
+            (R::Polygon, None, 0),
+            (R::Path, None, 0),
+            (R::DataLabel, None, 0),
+        ],
+        K::Upset => &[
+            (R::Bar, Some(S::Upper), 0),
+            (R::Bar, Some(S::Left), 0),
+            (R::Point, None, 0),
+            (R::Connector, None, 0),
+        ],
+        K::CalendarHeatmap => &[
+            (R::Cell, None, 0),
+            (R::DataLabel, None, 0),
+            (R::Path, None, 0),
+        ],
+        K::StageFunnel => &[
+            (R::FunnelStage, None, 0),
+            (R::Connector, None, 0),
+            (R::DataLabel, None, 0),
+        ],
+        K::Indicator => &[(R::IndicatorNumber, None, 0), (R::IndicatorDelta, None, 0)],
         K::Drawing | K::Table => &[],
     }
 }

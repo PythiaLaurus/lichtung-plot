@@ -29,6 +29,8 @@ fn gif_reserves_a_clear_background_before_a_transparent_frame() -> Result<()> {
     let first = reader.read_next_frame().unwrap().unwrap();
     assert_ne!(first.buffer[0], first.transparent.unwrap());
     assert_eq!(first.dispose, gif::DisposalMethod::Background);
+    let last = reader.read_next_frame().unwrap().unwrap();
+    assert_eq!(Some(last.buffer[0]), last.transparent);
     Ok(())
 }
 
@@ -47,6 +49,7 @@ fn lossy_webp_keeps_partial_alpha_in_the_second_frame() -> Result<()> {
     let mut reader = image_webp::WebPDecoder::new(Cursor::new(bytes)).unwrap();
     let mut buf = [0; 4];
     reader.read_frame(&mut buf).unwrap();
+    assert_eq!(buf[3], 255);
     reader.read_frame(&mut buf).unwrap();
     assert_eq!(buf[3], 128);
     Ok(())

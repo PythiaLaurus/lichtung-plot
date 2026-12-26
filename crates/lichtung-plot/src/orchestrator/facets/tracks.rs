@@ -209,10 +209,7 @@ fn measure(
                 theme,
                 *body,
             )?;
-            let guided = if matches!(
-                registered.source.kind(),
-                crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
-            ) {
+            let guided = if registered.source.kind().has_colorbar_track() {
                 crate::layout::interior::sizing::guided_preference(
                     registered.source,
                     Some(content.root.plot(&panels[0].1)?),
@@ -430,10 +427,7 @@ fn measure(
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
             };
             let width = width - left - right;
-            let guide = if matches!(
-                registered.source.kind(),
-                crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
-            ) {
+            let guide = if registered.source.kind().has_colorbar_track() {
                 crate::layout::interior::sizing::guided_preference(
                     registered.source,
                     Some(content.root.plot(&panels[0].1)?),

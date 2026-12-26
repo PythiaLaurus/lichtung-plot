@@ -5970,10 +5970,11 @@ original Python `RawKey` (or `None`), and inapplicable legend fields (`part`,
 `outline`, `lower`, `upper`, `closed`, `color`) are `None`. Legend hits retain
 their existing fields with `axis`, `is_minor`, `numeric_operand` and
 `category_key` set to `None`.
-Recipe capture (`Full`, `Style`, and `CanvasRecipeScope::Layout`) returns an
-explicit unsupported error for any `Plot` carrying attached `GridLines`
-components and any `Canvas` containing independent, borrowed, or tick-band
-axes or Plot-attached `GridLines`.
+The [ruler recipe rules](#ruler-declarations-in-recipes) also apply to
+axis and tick-band panels inside a Canvas. Full recipes retain
+Plot-attached `GridLines` in component order. A grid bound to another
+panel resolves its supplier when the enclosing Canvas is checked. Style
+matches the major or minor grid role and preserves the receiver’s source.
 
 ### Native table grids
 
@@ -6487,7 +6488,11 @@ to the captured exact integer origin; categorical axes resolve exact original
 `RawKey` identities (including boolean, integer, string and tuple keys and the
 `category_series`/`key_series` paired identities) in original order through
 captured category centers and positioned-series geometry, never by reconstructing
-keys from display labels. For `TextPosition::new(x, y)`, `TextCoordinate::data`
+keys from display labels. For grouped categorical bars a vacant slot preserved
+by dodge projects to its reserved center. Compact dodge removes that slot.
+Projection creates no bar, pick target, attached observation or significance
+anchor; an occupied slot uses its measured body center, including width edits.
+For `TextPosition::new(x, y)`, `TextCoordinate::data`
 uses that same winning panel projection, `TextCoordinate::data_area_fraction`
 uses the target panel's actual `plot_area` rectangle with positive y upward,
 and `TextCoordinate::figure_fraction` uses the first frozen base's original
@@ -6723,9 +6728,9 @@ requested axis alone; two-dimensional point projection still requires both
 scientific coordinates. Floating and
 `projection_from`-qualified standalone axis placements, flat image bases,
 unknown or covered paths, non-Plot, whole facet groups or non-Cartesian sources and
-other specialized grids are rejected with explicit errors. Portable
-independent-axis placement recipes explicitly reject pending the unified 36a
-declaration codec. `GridLines` remains a Plot component.
+other specialized grids are rejected with explicit errors.
+Portable placements use the [axis and tick-band declarations](#ruler-declarations-in-recipes).
+`GridLines` remains a Plot component.
 
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its
@@ -7008,3 +7013,42 @@ outlined payload and its own target as specified in rendering. At 300 DPI, an
 integer CSS dimension d becomes checked `((25*d)+4)/8`; physical pages use
 the exact authored mathematical ratio before rounding. A format failure does not mutate the scene or
 choose another representation/layout. Output dimensions stay canonical CSS pixels.
+
+## Bar Entity Labels
+
+`BarLabels` attaches real `ElementRole::DataLabel` text primitives to prepared
+entities of `Bar`, `HorizontalBar`, `StackedBar`, and `StackedHorizontalBar`.
+Omitting `bar_labels` performs no label preparation, text measurement, or
+domain expansion, leaving unlabeled bar output unchanged.
+
+Each label separates its displayed content (`endpoint`, `segment`, or authored
+`text`) from its geometric reference anchor (`center`, `edge`, or `error_end`):
+`center` anchors at the segment midpoint using overflow-safe `f64::midpoint`
+(or the scale-space midpoint via `AxisScale::forward`/`inverse` on nonlinear
+axes, propagating scale errors rather than falling back to linear), `edge`
+anchors at the resolved endpoint, and `error_end` anchors at the directed outer
+end of the entity's drawn error bar, falling back to `edge` when no error bar
+is drawn. Outward screen direction follows the product of the bar's scientific
+direction and the projected axis orientation so negative bars and reversed axes
+place outside labels beyond the bar or error tip. Default padding is `0` CSS px
+for `center` and `4` CSS px outward for `edge`/`error_end`; explicit scalar or
+per-entity CSS px padding shifts along that outward direction.
+
+Each picked `ElementRole::DataLabel` reports its anchored scientific
+`DataPosition` without fabricating local slot ordinals or display offsets:
+categorical axes retain the exact original `RawKey` (including large integers,
+booleans, and tuples) or `(category, series)` key pair via
+`DataCoordinate::key_series` for grouped/dodged bars (invariant under category
+reordering, aggregation, and faceting); native-scale axes retain their original
+numeric or temporal coordinates and units; temporal value axes (`Date`,
+`Instant` with exact nanoseconds and timezone, `Duration`) report the exact
+temporal endpoint for `edge`/`error_end` and the exact temporal midpoint for
+`center` when representable in that temporal type, omitting `data_position`
+(`None`) when a fractional half-day or sub-nanosecond center cannot be
+represented exactly.
+
+On automatic value axes, measured bar-label ink expands the value-axis domain
+to protect default panel margins. On explicit value windows, labels whose
+anchors fall outside the window are clipped without changing the displayed
+scientific value, unless overridden with `DataClip::Visible`. Anchors inside an
+open axis break are suppressed cleanly while genuine projection errors propagate.

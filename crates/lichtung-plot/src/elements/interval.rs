@@ -3,6 +3,40 @@
 use crate::{data::GroupKey, BooleanValues, Error, Result};
 use std::{num::NonZeroUsize, sync::Arc};
 
+/// Selection of primary path markers. Observation rules never change the path.
+#[derive(Debug, Clone)]
+pub enum MarkerSelection {
+    /// A stride, slice, original slot list, record ID list or Boolean mask.
+    Slots(IntervalSelection),
+    /// Equally spaced targets along each projected run, snapped to nearest vertices (CSS px).
+    Distance(f64),
+}
+impl From<IntervalSelection> for MarkerSelection {
+    fn from(value: IntervalSelection) -> Self {
+        Self::Slots(value)
+    }
+}
+impl From<IntervalStride> for MarkerSelection {
+    fn from(value: IntervalStride) -> Self {
+        Self::Slots(value.into())
+    }
+}
+impl From<Vec<usize>> for MarkerSelection {
+    fn from(value: Vec<usize>) -> Self {
+        Self::Slots(IntervalSelection::indices(value))
+    }
+}
+impl<const N: usize> From<[usize; N]> for MarkerSelection {
+    fn from(value: [usize; N]) -> Self {
+        Self::Slots(IntervalSelection::indices(value))
+    }
+}
+impl From<BooleanValues> for MarkerSelection {
+    fn from(value: BooleanValues) -> Self {
+        Self::Slots(IntervalSelection::mask(value))
+    }
+}
+
 /// Which valid endpoints participate in automatic axis training.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IntervalDomain {

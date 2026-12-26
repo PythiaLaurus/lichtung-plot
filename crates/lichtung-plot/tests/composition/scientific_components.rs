@@ -32,6 +32,11 @@ fn mounted_primary_picks_its_own_row_on_the_selected_host_axis() -> Result<()> {
     // The same position means 3 on the host's primary axis and 30 on its top axis.
     let hits = frame.hit_test(frame.project((3., 6.))?.unwrap())?;
     assert_eq!(hits[0].source_rows().unwrap().as_slice(), &[904]);
+    assert_eq!(
+        hits[0].data_position().unwrap().as_numeric(),
+        Some([30., 6.])
+    );
+    assert!(hits[0].layer_slot().is_none());
     Ok(())
 }
 
@@ -46,6 +51,7 @@ fn composing_an_installed_placement_replays_paint_only_for_the_edited_row() -> R
         .projection_from(PanelPath::root());
     let page = host().component(pin)?;
     let point = page.element_ref(Q::children(&page.element_ref("observations")?))?;
+    let before = page.render()?;
     let page = page.edit_elements(
         [point.row_id(17)],
         ElementEdit::point_color_fixed(Color::rgb(10, 194, 217)),
@@ -64,6 +70,12 @@ fn composing_an_installed_placement_replays_paint_only_for_the_edited_row() -> R
         Ok(super::assets::sample(&pixels, x, y))
     };
     assert_eq!(sample(7.)?, [10, 194, 217, 255]);
-    assert_ne!(sample(3.)?, [10, 194, 217, 255]);
+    let (x, y) = base.project((3., 5.))?.unwrap();
+    let original = super::assets::sample(&before.pixels()?, x, y);
+    assert_ne!(
+        original,
+        super::assets::sample(&base.output().pixels()?, x, y)
+    );
+    assert_eq!(sample(3.)?, original);
     Ok(())
 }

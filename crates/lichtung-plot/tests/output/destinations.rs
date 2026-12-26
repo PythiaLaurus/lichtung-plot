@@ -15,9 +15,14 @@ fn badge() -> lichtung_plot::composition::Composite {
 struct ShortWriter {
     bytes: Vec<u8>,
     fail_after: usize,
+    interrupted: bool,
 }
 impl Write for ShortWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if !self.interrupted && !self.bytes.is_empty() {
+            self.interrupted = true;
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let limit = self.fail_after.saturating_sub(self.bytes.len()).min(3);
         if limit == 0 {
             return Err(io::Error::from_raw_os_error(28));
@@ -38,6 +43,7 @@ fn failed_short_stream_reports_its_actual_confirmed_prefix_and_retries() {
     let expected = output.encode(format.clone()).unwrap();
     let mut writer = ShortWriter {
         bytes: Vec::new(),
+        interrupted: false,
         fail_after: 7,
     };
     let Error::Operation(failure) = output.write_to(&mut writer, format.clone()).unwrap_err()
@@ -56,6 +62,7 @@ fn failed_short_stream_reports_its_actual_confirmed_prefix_and_retries() {
     assert_eq!(writer.bytes, expected[..7]);
     let mut retry = ShortWriter {
         bytes: Vec::new(),
+        interrupted: false,
         fail_after: expected.len(),
     };
     output.write_to(&mut retry, format).unwrap();
@@ -95,6 +102,6 @@ fn pixel_target_cancellation_after_first_row_reports_an_indeterminate_active_reg
     };
     assert_eq!(*failure.effect(), OperationEffect::PixelTargetIndeterminate);
     assert!(matches!(failure.cause(), Error::Cancelled));
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].0, 0);
+    assert_eq!(failure.phase(), OperationPhase::Write);
+    assert_eq!(rows, [(0, vec![255, 0, 0, 128, 255, 0, 0, 128])]);
 }

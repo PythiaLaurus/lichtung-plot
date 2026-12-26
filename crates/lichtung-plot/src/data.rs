@@ -1,12 +1,18 @@
 //! Private semantic value access shared by plot renderers.
 
 pub use crate::input::{AxisValues, QuantitativeAxis};
+pub use crate::plots::LabeledMatrix;
 pub use crate::spec::{Bounds, EstimateStatus, WaterfallMeasure};
 pub use crate::values::SourceRows;
 pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};
 #[doc(hidden)]
 pub use arrow_measurement::ArrowMeasurement;
 pub use interval_bands::IntervalBands;
+pub(crate) mod set_membership;
+pub use set_membership::{
+    CountMode, IntersectionMode, IntersectionSort, SetMembership, SetMembershipKind,
+    SetMissingPolicy, SetThreshold,
+};
 #[doc(hidden)]
 /// The actual native collection capture, for source-free adapter restoration.
 #[doc(hidden)]
@@ -406,6 +412,13 @@ impl<'src, 'op> PlotData<'src, 'op> {
             [self.source.x_axis_spec(), self.source.y_axis_spec()][side],
             self.canvas_axes.and_then(|axes| axes[side].as_ref()),
         )
+    }
+
+    pub(crate) fn numeric_binding(
+        &self,
+    ) -> Result<crate::numeric::source::NumericBinding<'op>, Error> {
+        self.scope
+            .numeric_binding(self.source, self.row_source, self.operation)
     }
 
     pub(crate) fn facet_shrink(self) -> Option<bool> {
@@ -929,6 +942,14 @@ pub(crate) fn aligned_finite_rows(
 ) -> Result<Vec<(usize, f64, f64)>, Error> {
     let x = optional_finite_f64(data, x_column, plot)?;
     let y = optional_finite_f64(data, y_column, plot)?;
+    aligned_positions(x, y, plot)
+}
+
+pub(crate) fn aligned_positions(
+    x: Vec<Option<f64>>,
+    y: Vec<Option<f64>>,
+    plot: &str,
+) -> Result<Vec<(usize, f64, f64)>, Error> {
     if x.len() != y.len() {
         return Err(Error::Data(
             format!(
@@ -942,12 +963,12 @@ pub(crate) fn aligned_finite_rows(
     let mut rows = Vec::new();
     crate::data::source::reserve_source(&mut rows, x.len())?;
 
-    rows.extend(
-        x.into_iter()
-            .zip(y)
-            .enumerate()
-            .filter_map(|(row, (x, y))| Some((row, x?, y?))),
-    );
+    for (row, (x, y)) in x.into_iter().zip(y).enumerate() {
+        crate::operation::check()?;
+        if let (Some(x), Some(y)) = (x, y) {
+            rows.push((row, x, y));
+        }
+    }
     Ok(rows)
 }
 

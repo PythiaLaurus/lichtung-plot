@@ -56,6 +56,8 @@ fn jp2_marks_straight_alpha_as_opacity_for_the_whole_image() -> Result<()> {
         .size(2, 1)
         .encode(Jp2Options::lossless().transparent(true))?;
     let channels = payload(payload(&bytes, *b"jp2h"), *b"cdef");
+    let count = usize::from(u16::from_be_bytes(channels[..2].try_into().unwrap()));
+    assert_eq!(channels.len(), 2 + 6 * count);
     // Channel 3, type 1 (straight opacity), association 0 (whole image).
     assert!(channels[2..]
         .chunks_exact(6)
@@ -71,6 +73,7 @@ fn avif_cover_can_select_a_repeated_page() -> Result<()> {
     let meta = &payload(&bytes, *b"meta")[4..];
     let group = payload(payload(meta, *b"grpl"), *b"slid");
     let primary = u16::from_be_bytes(payload(meta, *b"pitm")[4..].try_into().unwrap());
+    assert_eq!(word(&group[8..]), 2);
     assert_ne!(word(&group[12..]), word(&group[16..]));
     assert_eq!(u32::from(primary), word(&group[16..]));
     Ok(())
@@ -102,7 +105,11 @@ fn avif_track_does_not_round_distinct_holds_to_the_same_millisecond() -> Result<
     let table = payload(payload(media, *b"minf"), *b"stbl");
     let times = payload(table, *b"stts");
     let rate = word(&payload(media, *b"mdhd")[20..]);
-    assert_eq!(word(&times[12..]) * 30, rate);
+    // Both entries must be reachable, and each hold applies to one frame.
+    assert_eq!(word(&times[4..]), 2);
+    assert_eq!([word(&times[8..]), word(&times[16..])], [1, 1]);
+    assert!(rate > 0);
+    assert_eq!(u64::from(word(&times[12..])) * 30, u64::from(rate));
     assert_eq!(
         u64::from(word(&times[20..])) * 30000,
         u64::from(rate) * 1001

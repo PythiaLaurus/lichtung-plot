@@ -55,6 +55,62 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
     )
 }
 
+pub(super) fn marker_schema(ctx: &mut Schema) -> serde_json::Value {
+    let mut value = schema(ctx);
+    if let Some(props) = value["properties"].as_object_mut() {
+        for name in ["cells", "center", "intersects", "reference_unit", "domain"] {
+            props.remove(name);
+        }
+    }
+    value
+}
+pub(super) fn capture_markers(
+    selection: Option<&crate::elements::MarkerSelection>,
+    fields: &mut InlineTable,
+    context: &mut Capture,
+    path: &str,
+) -> Result<()> {
+    use crate::elements::MarkerSelection;
+    match selection {
+        Some(MarkerSelection::Slots(s)) => {
+            fields.insert(
+                "markers_at",
+                capture_field(s, context, path, "markers_at", None)?,
+            );
+        }
+        Some(MarkerSelection::Distance(px)) => {
+            fields.insert("marker_distance", px.encode());
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+pub(super) fn marker_style(
+    fields: &dyn toml_edit::TableLike,
+) -> Result<Option<crate::elements::MarkerSelection>> {
+    if let Some(item) = fields.get("markers_at") {
+        if fields.contains_key("marker_distance") {
+            return Err(invalid("markers_at and marker_distance are exclusive"));
+        }
+        let mut t = InlineTable::new();
+        t.insert(
+            "markers_at",
+            item.clone()
+                .into_value()
+                .map_err(|_| invalid("expected marker rule"))?,
+        );
+        let item = toml_edit::Item::Value(t.into());
+        let mut reqs = Vec::new();
+        let mut group = Group::new(&item, &["markers_at"], "style", "style", None, &mut reqs)?;
+        let Some(Request::Rule(rule)) = Request::read_field(&mut group, "markers_at")? else {
+            return Err(invalid("style cannot bind a new marker mask"));
+        };
+        return Ok(Some(rule.into()));
+    }
+    Ok(field::<Option<f64>>(fields, "marker_distance", Some(None))?
+        .map(crate::elements::MarkerSelection::Distance))
+}
 pub(super) enum Request {
     Rule(IntervalSelection),
     Mask(Box<BindingRequirement>, IntervalDomain),
@@ -202,7 +258,15 @@ pub(super) fn capture_field(
         ),
         IntervalRule::Mask(mask) => (
             "mask",
-            context.boolean(mask, "interval_mask", &format!("{path}.{field_name}.mask"))?,
+            context.boolean(
+                mask,
+                if field_name == "markers_at" {
+                    "marker_mask"
+                } else {
+                    "interval_mask"
+                },
+                &format!("{path}.{field_name}.mask"),
+            )?,
         ),
         IntervalRule::Center(lo, hi) => ("center", array(&[*lo, *hi])),
         IntervalRule::Intersects(lo, hi) => ("intersects", array(&[*lo, *hi])),

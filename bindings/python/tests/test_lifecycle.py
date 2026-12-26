@@ -38,8 +38,11 @@ def test_mutation_alias_copy_and_rejected_edits() -> None:
 def test_native_input_grammar_is_explicit() -> None:
     with pytest.raises(TypeError, match=r"x\[0\]"):
         scatter(x=[True], y=[1.0])
-    with pytest.raises(TypeError, match=r"y\[0\]"):
-        scatter(x=[0.0], y=["1.0"])
+    # Numeric-looking text retains separate category keys on the vertical axis.
+    frame = scatter(x=[0., 0.], y=["1.0", "1"]).render_for_picking()
+    assert [e.data_position.y.value for e in frame.elements] == ["1.0", "1"]
+    with pytest.raises(TypeError, match=r"y\[1\]"):
+        scatter(x=[0., 1.], y=[1., "1.0"])
 
 
 def _context_plot():
@@ -77,20 +80,15 @@ def test_canvas_mosaic_named_slots_fill_and_capture_theme_before_rows():
     paper, detail = Theme.nature(), Theme.science()
 
     class Rows(list):
-        def __len__(self):
-            with Theme.context(detail):
-                return super().__len__()
+        def __iter__(self):
+            contexts.enter_context(Theme.context(detail))
+            return super().__iter__()
 
-    with Theme.context(paper):
+    with Theme.context(paper), ExitStack() as contexts:
         page = Canvas.mosaic(Rows([["总览", "总览"], ["left", "."]]))
+        assert _context_plot().get_default_theme() == detail
     assert page.get_default_theme() == paper
-    assert [
-        (slot.name, slot.row, slot.column, slot.row_span, slot.column_span, slot.is_filled)
-        for slot in page.slots()
-    ] == [
-        ("总览", 0, 0, 1, 2, False),
-        ("left", 1, 0, 1, 1, False),
-    ]
+    assert [(s.name, s.is_filled) for s in page.slots()] == [("总览", False), ("left", False)]
     plot = scatter(x=[0., 1.], y=[1., 2.])
     assert page.panel("总览", plot) is page
     filled = page.slots()

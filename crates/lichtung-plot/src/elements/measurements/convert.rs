@@ -174,7 +174,22 @@ fn path(mapping: &Mapping, path: &mut Path2D) -> Result<()> {
 
 fn geometry(mapping: &Mapping, shape: &mut Geometry2D) -> Result<()> {
     if mapping.iter().any(Option::is_some) {
-        let mut value = shape.to_path2d();
+        if let Geometry2D::Paths(items) = shape {
+            for item in std::sync::Arc::make_mut(items) {
+                crate::operation::check()?;
+                path(mapping, item)?;
+            }
+            return Ok(());
+        }
+        if matches!(shape, Geometry2D::Polygons(_)) {
+            if mapping.iter().flatten().any(|c| !c.is_affine()) {
+                return Err(Error::Data(
+                    "polygon requires an affine coordinate conversion".into(),
+                ));
+            }
+            return shape.map_faces(|p| pair(mapping, p));
+        }
+        let mut value = shape.to_path2d()?;
         path(mapping, &mut value)?;
         *shape = Geometry2D::Path(value);
     }
@@ -414,7 +429,7 @@ impl Plan<'_> {
                     path(&at, p)?;
                 }
             }
-            Kind::Polygon { geometry: g } => geometry(&at, g)?,
+            Kind::Polygon { geometry: g } | Kind::Geometry { geometry: g } => geometry(&at, g)?,
             Kind::PixelImage { pixels: image } => pixels(&at, image)?,
             _ => {}
         }
@@ -489,7 +504,7 @@ impl Plan<'_> {
             if let Some(t) = transform {
                 config.transform(t, axes)?;
             }
-            geometry(&config.mapping(axes, &refs.clip, false)?, shape)?;
+            path(&config.mapping(axes, &refs.clip, false)?, shape)?;
         }
         let typed_axes = super::typed_frame(&el.kind, tf, base);
         typed(&mut el.kind, |i, n| {
@@ -515,6 +530,10 @@ impl Plan<'_> {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "authored layer conversion handles vertical and horizontal interval/crossbar axes"
+    )]
     pub(crate) fn apply(&self, layer: &mut AuthoredLayer) -> Result<()> {
         let config = self.configured(layer.coordinate_refs.relations);
         let base = layer.base_in(self.defaults());
@@ -528,7 +547,7 @@ impl Plan<'_> {
             if let Some(t) = transform {
                 config.transform(t, axes)?;
             }
-            geometry(
+            path(
                 &config.mapping(axes, &layer.coordinate_refs.clip, false)?,
                 shape,
             )?;
@@ -554,25 +573,106 @@ impl Plan<'_> {
                 }
             }
         }
-        for (i, cols) in [
-            [&mut layer.x, &mut layer.x0, &mut layer.x1],
-            [&mut layer.y, &mut layer.y0, &mut layer.y1],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            for col in cols.into_iter().flatten() {
-                self.axis_column(binding[i], i, col)?;
+        let horizontal_crossbar_only =
+            super::super::ops::authored_declarations(&layer.elements).any(|el| {
+                matches!(
+                    &el.kind,
+                    Kind::Crossbar { spec }
+                        if !spec.has_inline_data()
+                            && spec.orientation == crate::coordinates::Orientation::Horizontal
+                )
+            }) && !super::super::ops::authored_declarations(&layer.elements).any(|el| {
+                matches!(
+                    &el.kind,
+                    Kind::Point { x: None, .. }
+                        | Kind::Line { x: None, .. }
+                        | Kind::Ribbon { x: None, .. }
+                        | Kind::Arc { cx: None, .. }
+                        | Kind::Custom { .. }
+                ) || matches!(
+                    &el.kind,
+                    Kind::Crossbar { spec }
+                        if !spec.has_inline_data()
+                            && spec.orientation == crate::coordinates::Orientation::Vertical
+                )
+            });
+        if horizontal_crossbar_only {
+            if let Some(col) = &mut layer.x {
+                self.axis_column(binding[1], 1, col)?;
+            }
+            for col in [&mut layer.x0, &mut layer.x1].into_iter().flatten() {
+                self.axis_column(binding[0], 0, col)?;
+            }
+            for col in [&mut layer.y, &mut layer.y0, &mut layer.y1]
+                .into_iter()
+                .flatten()
+            {
+                self.axis_column(binding[1], 1, col)?;
+            }
+            for v in [
+                &mut layer.lower,
+                &mut layer.middle,
+                &mut layer.upper,
+                &mut layer.notch_lower,
+                &mut layer.notch_upper,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                self.column(binding[0], 0, v)?;
+            }
+        } else {
+            for (i, cols) in [
+                [&mut layer.x, &mut layer.x0, &mut layer.x1],
+                [&mut layer.y, &mut layer.y0, &mut layer.y1],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                for col in cols.into_iter().flatten() {
+                    self.axis_column(binding[i], i, col)?;
+                }
+            }
+            let reversed = self.ribbon_reversed(layer, binding[1])?;
+            for v in [
+                &mut layer.lower,
+                &mut layer.middle,
+                &mut layer.upper,
+                &mut layer.notch_lower,
+                &mut layer.notch_upper,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                self.column(binding[1], 1, v)?;
+            }
+            if reversed {
+                std::mem::swap(&mut layer.lower, &mut layer.upper);
+                std::mem::swap(&mut layer.notch_lower, &mut layer.notch_upper);
             }
         }
-        let reversed = self.ribbon_reversed(layer, binding[1])?;
-        for v in [&mut layer.lower, &mut layer.upper].into_iter().flatten() {
-            self.column(binding[1], 1, v)?;
-        }
-        if reversed {
-            std::mem::swap(&mut layer.lower, &mut layer.upper);
-        }
         super::walk(&mut layer.elements, tf, base, |el, tf, base| {
+            if let Kind::Crossbar { spec } = &mut el.kind {
+                let (pos_side, val_side) = match spec.orientation {
+                    crate::coordinates::Orientation::Vertical => (0, 1),
+                    crate::coordinates::Orientation::Horizontal => (1, 0),
+                };
+                if let Some(x) = &mut spec.x {
+                    self.axis_column(tf[pos_side], pos_side, x)?;
+                }
+                for v in [
+                    &mut spec.lower,
+                    &mut spec.middle,
+                    &mut spec.upper,
+                    &mut spec.notch_lower,
+                    &mut spec.notch_upper,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    self.column(tf[val_side], val_side, v)?;
+                }
+            }
             self.element(el, tf, base)
         })
     }

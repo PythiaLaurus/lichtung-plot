@@ -250,6 +250,7 @@ pub(super) fn is_mounted(native: &NativePlot, path: &PanelPath) -> bool {
     match native {
         NativePlot::MappedMarginal(c) => c.native.get_panel(path).is_ok(),
         NativePlot::MappedMatrix(c) => c.native.get_panel(path).is_ok(),
+        NativePlot::Upset(c) => c.native.get_panel(path).is_ok(),
         _ => false,
     }
 }
@@ -338,6 +339,102 @@ fn attach<K: MarginalFamily + Send>(
         }
     }
     Ok((plot, events))
+}
+
+pub(super) fn mount_upset_attribute(
+    slf: &Bound<'_, PyPlotOwner>,
+    request: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    let py = slf.py();
+    let mut staged = PyPlotOwner::copy(slf)?;
+    let baseline = native_snapshot(staged.native.as_ref())?;
+    let NativePlot::Upset(config) = baseline.as_ref() else {
+        return Err(PyTypeError::new_err(
+            "attribute_panel requires an Upset plot",
+        ));
+    };
+    let index = config.native.attribute_panels().len();
+    let path = PanelPath::root().upset_attribute(index);
+    let parent = match config.native.membership().observation_count() {
+        Some(n) => lichtung_plot::data::PanelInputs::observations(n),
+        None => lichtung_plot::data::PanelInputs::new(),
+    };
+    let declaration = faceted::mapping::Declaration::resolve(request)?;
+    let (inputs, bound) = declaration.regional(&staged.inputs, &parent)?;
+    staged.inputs = inputs;
+    let (draw, pin, child_roots, child_inputs) = bound.into_region();
+    let pins = pin.into_iter().collect();
+    let plot = config.native.clone();
+    let (plot, events) = callbacks::draw_batch(py, pins, move || plot.attribute_panel(draw))?;
+    if events.is_empty() {
+        staged
+            .roots
+            .replace_region(path, child_roots, child_inputs, None, false)?;
+    } else {
+        for event in events {
+            let (ev_path, roots, ev_inputs, factory) = event.into_region();
+            staged
+                .roots
+                .replace_region(ev_path, roots, ev_inputs, factory, false)?;
+        }
+    }
+    let next_config = input::defaults(Config::restored(plot)?, &staged.inputs, vec![]);
+    staged.native = Some(Arc::new(NativePlot::Upset(next_config)));
+    commit_draw(slf, &baseline, staged)
+}
+
+pub(super) fn edit_upset(
+    slf: &Bound<'_, PyPlotOwner>,
+    edit: impl FnOnce(
+            Plot<lichtung_plot::kind::Upset>,
+        ) -> lichtung_plot::Result<Plot<lichtung_plot::kind::Upset>>
+        + Send,
+) -> PyResult<()> {
+    let py = slf.py();
+    let mut staged = PyPlotOwner::copy(slf)?;
+    let baseline = native_snapshot(staged.native.as_ref())?;
+    let NativePlot::Upset(config) = baseline.as_ref() else {
+        return Err(PyTypeError::new_err("expected an Upset plot"));
+    };
+    let plot = config.native.clone();
+    let (plot, events) = callbacks::draw_batch(py, vec![], move || edit(plot))?;
+    for event in events {
+        let (path, roots, ev_inputs, factory) = event.into_region();
+        staged.roots.reset_regions(py, |p| p == &path, |_| true)?;
+        staged
+            .roots
+            .replace_region(path, roots, ev_inputs, factory, false)?;
+    }
+    let next_config = input::defaults(Config::restored(plot)?, &staged.inputs, vec![]);
+    staged.native = Some(Arc::new(NativePlot::Upset(next_config)));
+    commit_draw(slf, &baseline, staged)
+}
+
+pub(super) fn edit_euler(
+    slf: &Bound<'_, PyPlotOwner>,
+    edit: impl FnOnce(
+            Plot<lichtung_plot::kind::Euler>,
+        ) -> lichtung_plot::Result<Plot<lichtung_plot::kind::Euler>>
+        + Send,
+) -> PyResult<()> {
+    let py = slf.py();
+    let mut staged = PyPlotOwner::copy(slf)?;
+    let baseline = native_snapshot(staged.native.as_ref())?;
+    let NativePlot::Euler(config) = baseline.as_ref() else {
+        return Err(PyTypeError::new_err("expected an Euler plot"));
+    };
+    let plot = config.native.clone();
+    let (plot, events) = callbacks::draw_batch(py, vec![], move || edit(plot))?;
+    for event in events {
+        let (path, roots, ev_inputs, factory) = event.into_region();
+        staged.roots.reset_regions(py, |p| p == &path, |_| true)?;
+        staged
+            .roots
+            .replace_region(path, roots, ev_inputs, factory, false)?;
+    }
+    let next_config = input::defaults(Config::restored(plot)?, &staged.inputs, vec![]);
+    staged.native = Some(Arc::new(NativePlot::Euler(next_config)));
+    commit_draw(slf, &baseline, staged)
 }
 
 pub(super) fn mount(slf: &Bound<'_, PyPlotOwner>, requests: &Bound<'_, PyTuple>) -> PyResult<()> {
@@ -448,6 +545,7 @@ pub(super) fn get(slf: &Bound<'_, PyPlotOwner>, path: &PanelPath) -> PyResult<Py
         let plot = match native.as_ref() {
             NativePlot::MappedMarginal(c) => c.native.get_panel(path),
             NativePlot::MappedMatrix(c) => c.native.get_panel(path),
+            NativePlot::Upset(c) => c.native.get_panel(path),
             _ => {
                 return Err(crate::data_error(
                     "expected an explicitly mounted scientific child",

@@ -175,7 +175,8 @@ fn merged_row_rebinds_the_prepared_tree_at_assigned_height() -> Result<()> {
         .text_metrics(rows.member(MemberKey::level("B")?))?
         .is_hidden());
     let visible = out.text_metrics(rows.member(MemberKey::level("C")?))?;
-    assert!(visible.visible_bounds().is_some());
+    assert!((9. ..=14.).contains(&visible.font_size()));
+    assert!(visible.visible_bounds().unwrap().width() <= 40.);
     assert_eq!(
         visible,
         out.text_metrics(root.member(MemberKey::level("C")?))?
@@ -448,7 +449,17 @@ fn merged_row_on_a_scientific_overlay_uses_its_own_prepared_appearance() -> Resu
     let host = heat([Some(1.), Some(2.), Some(3.), Some(4.)])?.size(600, 400);
     let layer = heat([Some(3.), Some(4.), None, None])?
         .theme(lichtung_plot::Theme::science())
-        .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new("D", fraction("overlay"))?);
+        .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new(
+            "D",
+            fraction("overlay").style(
+                lichtung_plot::Theme::science()
+                    .typography()
+                    .get_root()
+                    .get_title()
+                    .clone()
+                    .font_size(23.)?,
+            ),
+        )?);
     let style = annotation_style(&host.clone().overlay(layer)?)?;
     let receiver = heat([Some(5.), Some(6.), None, None])?.heatmap_null_row_annotation(
         HeatmapNullRowAnnotation::new("D", Text::math(r"\frac{1}{2}").alt_text("current"))?,
@@ -457,10 +468,8 @@ fn merged_row_on_a_scientific_overlay_uses_its_own_prepared_appearance() -> Resu
     let added = plot
         .element_ref(ElementQuery::default().slot(lichtung_plot::elements::LayerSlot::Added(0)))?;
     let out = plot.render()?;
-    assert!(out
-        .text_metrics(added.member(MemberKey::level("D")?))?
-        .visible_bounds()
-        .is_some());
+    let row = out.text_metrics(added.member(MemberKey::level("D")?))?;
+    assert!((row.font_size() - 23.).abs() < 1e-6);
     check_fraction(&svg(&out)?, "current");
     Ok(())
 }

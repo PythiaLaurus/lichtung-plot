@@ -25,6 +25,8 @@ from ._native import (
     IntervalSelection,
     FrameId,
     Geometry2D,
+    KeyedEllipses,
+    KeyedPolygons,
     Hit,
     MemberKey,
     MultiPolygon,
@@ -123,10 +125,16 @@ class ElementRole(_Enum):
     RUG = "rug"
     EVENT = "event"
     TIMELINE_SPAN = "timeline_span"
+    ELLIPSE = "ellipse"
+    CANDLE_BODY = "candle_body"
+    WICK = "wick"
+    OPEN_TICK = "open_tick"
+    CLOSE_TICK = "close_tick"
     BOX_BODY = "box_body"
     WHISKER = "whisker"
     WHISKER_CAP = "whisker_cap"
     MEDIAN = "median"
+    MIDDLE_LINE = "middle_line"
     MEAN = "mean"
     OUTLIER = "outlier"
     VIOLIN_BODY = "violin_body"
@@ -137,6 +145,7 @@ class ElementRole(_Enum):
     RAW_POINT = "raw_point"
     STRIP_POINT = "strip_point"
     BAR = "bar"
+    FUNNEL_STAGE = "funnel_stage"
     ERROR_BAR = "error_bar"
     ERROR_CAP = "error_cap"
     LIMIT_MARKER = "limit_marker"
@@ -149,6 +158,8 @@ class ElementRole(_Enum):
     STEM_HEAD = "stem_head"
     FIT_LINE = "fit_line"
     DATA_LABEL = "data_label"
+    INDICATOR_NUMBER = "indicator_number"
+    INDICATOR_DELTA = "indicator_delta"
     STATUS_LABEL = "status_label"
     MISSING_MARK = "missing_mark"
     MISSING_ROW = "missing_row"
@@ -324,6 +335,8 @@ __all__ = [
     "ElementSide",
     "FrameId",
     "Geometry2D",
+    "KeyedEllipses",
+    "KeyedPolygons",
     "GeometryKind",
     "Hit",
     "ImageOriginValue",

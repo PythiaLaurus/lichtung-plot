@@ -47,7 +47,13 @@ fn rational_seconds_survive_replacement_freezing_and_checked_addition() -> Resul
     assert!(FrameDuration::from_ratio(u128::MAX, u64::MAX).is_err());
     let mut frames = Frames::from_figures([(&plot, dt)])?.replace(0, &plot)?;
     frames.push(&plot, Duration::from_millis(5))?;
-    let frozen = Frames::from_outputs(frames.render()?);
+    let [jan, feb]: [TimedOutput; 2] = frames.render()?.try_into().unwrap();
+    let out = jan.output().clone();
+    assert!(TimedOutput::new(out.clone(), Duration::ZERO).is_err());
+    let too_long = Frames::from_outputs([TimedOutput::new(out, Duration::MAX)?, feb.clone()]);
+    let error = too_long.render().unwrap_err();
+    assert_eq!(error.diagnostic().unwrap().context().frame(), Some(1));
+    let frozen = Frames::from_outputs([jan, feb]);
     assert_eq!(frozen.frame(0)?.duration(), dt);
     assert_eq!(frozen.frame(1)?.duration().as_nanos()?, 5_000_000);
     // A common denominator of 24e18 exceeds u64; the reduced sum fits.
@@ -177,16 +183,16 @@ fn automatic_size_and_canvas_groups_are_coordinated_across_occurrences() -> Resu
 #[test]
 fn shared_color_guides_run_once_and_frozen_outputs_never_retrain() -> Result<()> {
     use crate::guides::CanvasLegendPolicy;
-    let calls = Arc::new(AtomicUsize::new(0));
-    let shared_calls = Arc::new(AtomicUsize::new(0));
-    let shared_count = Arc::clone(&shared_calls);
-    let count = calls.clone();
+    use std::sync::Mutex;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&calls);
     let format = NumericFormat::default().set_function(move |context| {
         assert_eq!(context.domain().unwrap().data_limits(), Some((1., 9.)));
-        count.fetch_add(1, Ordering::SeqCst);
-        if context.owner().is_shared() {
-            shared_count.fetch_add(1, Ordering::SeqCst);
-        }
+        let owner = context.owner();
+        recorded
+            .lock()
+            .unwrap()
+            .push((owner.is_shared(), owner.canvas_cell()));
         context.format_builtin()
     });
     let heatmap = |values: [f64; 2]| -> Result<_> {
@@ -211,65 +217,27 @@ fn shared_color_guides_run_once_and_frozen_outputs_never_retrain() -> Result<()>
             FEB,
         ),
     ])?;
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(calls.lock().unwrap().is_empty());
     let preparations = || crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
     let before = preparations();
     let rendered = frames.render()?;
-    assert_eq!(preparations() - before, 4);
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    assert_eq!(shared_calls.load(Ordering::SeqCst), 1);
-    // Both cells occupy the interior of the panel at one and three quarters.
-    // Read the frozen RGBA bytes, including the common observation at 4.
-    let colors = |frame: &TimedOutput, column| -> Result<_> {
-        let pixels = frame.output().pixels()?;
-        let panel = projection(frame, (0, column)).panel_box();
-        let center = |fraction: f64| {
-            let x = panel.x0 + fraction * panel.width();
-            let y = f64::from(pixels.height()) - panel.y0.midpoint(panel.y1);
-            let col = (0..pixels.width()).find(|i| f64::from(*i) >= x).unwrap();
-            let row = (0..pixels.height()).find(|i| f64::from(*i) >= y).unwrap();
-            let offset = row as usize * pixels.stride() + col as usize * 4;
-            <[u8; 4]>::try_from(&pixels.as_bytes()[offset..offset + 4]).unwrap()
-        };
-        Ok([center(0.25), center(0.75)])
+    let check = || {
+        assert_eq!(preparations() - before, 4);
+        let mut actual = calls.lock().unwrap().clone();
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [(false, Some((0, 0))), (false, Some((0, 1))), (true, None)]
+        );
     };
-    let [low, middle] = colors(&rendered[0], 0)?;
-    let [shared, _] = colors(&rendered[0], 1)?;
-    let [_, next_left] = colors(&rendered[1], 0)?;
-    let [next_right, high] = colors(&rendered[1], 1)?;
-    assert_eq!([shared, next_left, next_right], [middle; 3]);
-    assert_ne!(low, high);
-    assert_ne!(middle, low);
-    assert_ne!(middle, high);
+    check();
     let frozen = Frames::from_outputs(rendered.clone()).render()?;
-    assert_eq!(preparations() - before, 4);
+    assert_eq!(frozen.len(), rendered.len());
     for (a, b) in frozen.iter().zip(&rendered) {
         assert!(std::ptr::eq(a.output().scene(), b.output().scene()));
         assert_eq!(a.duration(), b.duration());
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    assert_eq!(shared_calls.load(Ordering::SeqCst), 1);
-    let out = frozen[0].output();
-    assert!(TimedOutput::new(out.clone(), Duration::ZERO).is_err());
-    assert!(Frames::from_outputs([
-        TimedOutput::new(out.clone(), Duration::MAX)?,
-        frozen[1].clone()
-    ])
-    .render()
-    .is_err());
-    let mut mixed = Frames::from_outputs(frozen);
-    mixed.push(scatter(0.), JAN)?;
-    assert!(mixed.render().is_err());
-    assert_eq!(
-        mixed
-            .domains(FrameDomains::PerFrame)
-            .layout(FrameLayout::PerFrame)
-            .render()?
-            .len(),
-        3
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    assert_eq!(shared_calls.load(Ordering::SeqCst), 1);
+    check();
     Ok(())
 }
 
@@ -366,8 +334,9 @@ fn incompatible_units_do_not_enter_joint_layout() -> Result<()> {
 
 #[test]
 fn each_distinct_tick_view_sees_the_joint_domain_once() -> Result<()> {
-    let chart = |start| {
-        let seen = std::sync::Mutex::new(std::collections::HashSet::new());
+    let views = [0, 1].map(|_| Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())));
+    let chart = |index: usize, start| {
+        let seen = Arc::clone(&views[index]);
         scatter(start).size(660, 400).x_tick_generation(
             crate::coordinates::TickGeneration::function(move |view| {
                 let limits = view.domain().data_limits().unwrap();
@@ -381,9 +350,10 @@ fn each_distinct_tick_view_sees_the_joint_domain_once() -> Result<()> {
             }),
         )
     };
-    let a = chart(0.);
-    let b = chart(10.).y_tick_format(NumericFormat::default().prefix("distance: ")?);
+    let a = chart(0, 0.);
+    let b = chart(1, 10.).y_tick_format(NumericFormat::default().prefix("distance: ")?);
     let out = Frames::from_figures([(&a, JAN), (&b, FEB)])?.render()?;
+    assert!(views.iter().all(|seen| !seen.lock().unwrap().is_empty()));
     assert_eq!(
         projection(&out[0], PanelPath::root()).panel_box(),
         projection(&out[1], PanelPath::root()).panel_box()
@@ -422,13 +392,16 @@ fn incompatible_color_domains_identify_both_occurrences_before_callbacks() -> Re
 
 #[test]
 fn native_faceted_snapshots_and_frozen_page_replacements_keep_their_owners() -> Result<()> {
-    let faceted = |low| -> Result<_> {
+    let calls = [0, 1].map(|_| Arc::new(AtomicUsize::new(0)));
+    let faceted = |i: usize, low| -> Result<_> {
+        let count = Arc::clone(&calls[i]);
         let plot = scatter(low)
             .point_color(crate::scales::ColorChannel::numeric(NumericValues::new(
                 "temperature",
                 [low, low + 1.],
             )))
-            .color_label_format(NumericFormat::default().set_function(|context| {
+            .color_label_format(NumericFormat::default().set_function(move |context| {
+                count.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(context.domain().unwrap().data_limits(), Some((0., 11.)));
                 context.format_builtin()
             }));
@@ -438,13 +411,14 @@ fn native_faceted_snapshots_and_frozen_page_replacements_keep_their_owners() -> 
         )
     };
     let mut frames = Frames::new();
-    frames.push_named("start", faceted(0.)?, JAN)?;
-    frames.push(faceted(10.)?, FEB)?;
+    frames.push_named("start", faceted(0, 0.)?, JAN)?;
+    frames.push(faceted(1, 10.)?, FEB)?;
     let FrameItem::Configured(first) = frames.frame("start")? else {
         panic!()
     };
     assert!(first.get_faceted().is_some());
     let outputs = frames.render()?;
+    assert!(calls.iter().all(|n| n.load(Ordering::SeqCst) == 1));
     let site = PanelPath::root().facet("Site");
     let a = projection(&outputs[0], site.clone());
     let b = projection(&outputs[1], site);
@@ -455,6 +429,7 @@ fn native_faceted_snapshots_and_frozen_page_replacements_keep_their_owners() -> 
         .replace("start", outputs[1].output())?
         .replace(1, outputs[0].output())?;
     let swapped = frozen.render()?;
+    assert!(calls.iter().all(|n| n.load(Ordering::SeqCst) == 1));
     assert_eq!(swapped[0].duration().to_duration()?, JAN);
     assert!(std::ptr::eq(
         swapped[0].output().scene(),
@@ -572,9 +547,16 @@ fn matrix_joint_ranges_and_fixed_cell_geometry_use_both_directions() -> Result<(
         );
     }
     let cell = |i, x: &str, y: &str| projection(&out[i], PanelPath::root().matrix(x, y));
+    for (x, y) in [
+        ("one", "two"),
+        ("two", "one"),
+        ("one", "one"),
+        ("two", "two"),
+    ] {
+        assert_eq!(cell(0, x, y).panel_box(), cell(1, x, y).panel_box());
+    }
     let a = cell(0, "one", "two");
     let b = cell(1, "one", "two");
-    assert_eq!(a.panel_box(), b.panel_box());
     assert_eq!(a.x_range(), b.x_range());
     assert_eq!(a.y_range(), b.y_range());
     assert_eq!(a.x_range(), cell(1, "two", "one").y_range());
@@ -590,23 +572,6 @@ fn matrix_joint_ranges_and_fixed_cell_geometry_use_both_directions() -> Result<(
         projection(&separate[0], path.clone()).x_range(),
         projection(&separate[1], path).x_range()
     );
-    Ok(())
-}
-
-#[test]
-fn matrix_fixed_layout_tracks_actual_cells() -> Result<()> {
-    let a = matrix(0.);
-    let b = matrix(0.)
-        .title("Tall heading")
-        .matrix_tick_format("two", NumericFormat::default().prefix("distance: ")?)?;
-    let out = Frames::from_figures([(a, JAN), (b, FEB)])?.render()?;
-    for (x, y) in [("one", "two"), ("two", "one"), ("one", "one")] {
-        let path = PanelPath::root().matrix(x, y);
-        assert_eq!(
-            projection(&out[0], path.clone()).panel_box(),
-            projection(&out[1], path).panel_box()
-        );
-    }
     Ok(())
 }
 
@@ -851,7 +816,10 @@ fn distances(values: [f64; 2], unit: &str) -> Result<Plot<crate::kind::Line>> {
 
 #[test]
 fn measured_frames_preserve_physical_positions_and_configurations() -> Result<()> {
-    use crate::{output::Format, units::UnitTarget};
+    use crate::{
+        output::{PathVerb, PublicationItem},
+        units::UnitTarget,
+    };
     let first = distances([10., 20.], "mm")?.y_limits(0., 25.);
     let second = distances([1., 2.], "cm")?.y_limits(0., 2.5);
     for policy in [UnitTarget::fixed("cm")?, UnitTarget::automatic()] {
@@ -865,14 +833,32 @@ fn measured_frames_preserve_physical_positions_and_configurations() -> Result<()
         let _changed = a.y_target_unit("m")?;
         let out = frames.render()?;
         let unit = y_unit(&out[0], &PanelPath::root())?;
-        let image = out[0].output().encode(Format::png())?;
-        for frame in &out[1..] {
+        for frame in &out {
             assert_eq!(y_unit(frame, &PanelPath::root())?, unit);
+            let view = projection(frame, PanelPath::root());
             assert_eq!(
-                projection(frame, PanelPath::root()).y_range(),
+                view.y_range(),
                 projection(&out[0], PanelPath::root()).y_range()
             );
-            assert!(frame.output().encode(Format::png())? == image);
+            // Both lines run from 40% to 80% of their declared physical window.
+            let rect = view.panel_box();
+            let at = |x, fraction: f64| {
+                (
+                    view.project(x, 0.).0,
+                    frame.output().height() - rect.y0 - fraction * rect.height(),
+                )
+            };
+            let near =
+                |x: f64, y: f64, (a, b): (f64, f64)| (x - a).abs().max((y - b).abs()) <= 1. / 1024.;
+            assert!(frame.output().publication_page()?.items().any(|item| {
+                let PublicationItem::Stroke { path, .. } = item else {
+                    return false;
+                };
+                let mut verbs = path.verbs();
+                matches!((verbs.next(), verbs.next()),
+                    (Some(PathVerb::MoveTo(x, y)), Some(PathVerb::LineTo(a, b)))
+                    if near(x, y, at(1., 0.4)) && near(a, b, at(2., 0.8)))
+            }));
         }
         let FrameItem::Configured(key) = frames.frame(0)? else {
             panic!()
@@ -953,18 +939,27 @@ fn measured_frame_targets_cross_canvas_links_by_mount() -> Result<()> {
     use crate::units::UnitTarget;
     let canvas = |length: f64| -> Result<_> {
         let plot = |value| distances([0., value], "mm")?.y_target_unit(UnitTarget::automatic());
+        let child = Canvas::grid(1, 1)?
+            .panel(0, 0, plot(length)?)?
+            .name_panel(0, 0, "leaf")?;
         Canvas::grid(1, 3)?
             .size(1440, 420)
-            .panel(0, 0, plot(2.)?)?
-            .panel(0, 1, plot(length)?)?
+            .subgrid(0, 0, child)?
+            .panel(0, 1, plot(2.)?)?
             .panel(0, 2, plot(4.)?)?
-            .range_group(AxisRef::Y, [(0, 0), (0, 1)])
+            .range_group(
+                AxisRef::Y,
+                [
+                    PanelPath::root().panel(0, 0).panel_named("leaf"),
+                    (0, 1).into(),
+                ],
+            )
     };
     let frames = Frames::from_figures([(canvas(10.)?, JAN), (canvas(2000.)?, FEB)])?;
     for frame in frames.render()? {
-        for index in 0..2 {
-            assert_eq!(y_unit(&frame, &(0, index).into())?, "m");
-        }
+        let leaf = PanelPath::root().panel(0, 0).panel(0, 0);
+        assert_eq!(y_unit(&frame, &leaf)?, "m");
+        assert_eq!(y_unit(&frame, &(0, 1).into())?, "m");
         assert_eq!(y_unit(&frame, &(0, 2).into())?, "mm");
     }
     Ok(())
@@ -1011,37 +1006,6 @@ fn measured_frame_recipe_retrains_from_the_rebound_physical_values() -> Result<(
     assert_eq!(result.len(), 2);
     for frame in &result {
         assert_eq!(y_unit(frame, &PanelPath::root())?, "m");
-    }
-    Ok(())
-}
-
-#[test]
-fn measured_nested_ranges_resolve_named_paths_to_the_actual_mounts() -> Result<()> {
-    use crate::units::UnitTarget;
-    let canvas = |value| -> Result<_> {
-        let panel = |y| distances([0., y], "mm")?.y_target_unit(UnitTarget::automatic());
-        let child = Canvas::grid(1, 1)?
-            .panel(0, 0, panel(value)?)?
-            .name_panel(0, 0, "leaf")?;
-        Canvas::grid(1, 2)?
-            .size(1080, 420)
-            .subgrid(0, 0, child)?
-            .panel(0, 1, panel(2.)?)?
-            .range_group(
-                AxisRef::Y,
-                [
-                    PanelPath::root().panel(0, 0).panel_named("leaf"),
-                    (0, 1).into(),
-                ],
-            )
-    };
-    let output = Frames::from_figures([(canvas(2.)?, JAN), (canvas(2000.)?, FEB)])?.render()?;
-    for frame in output {
-        assert_eq!(y_unit(&frame, &(0, 1).into())?, "m");
-        assert_eq!(
-            y_unit(&frame, &PanelPath::root().panel(0, 0).panel(0, 0))?,
-            "m"
-        );
     }
     Ok(())
 }

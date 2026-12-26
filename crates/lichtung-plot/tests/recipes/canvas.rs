@@ -121,8 +121,12 @@ fn a_rebound_connector_uses_both_new_projections() -> Result<()> {
     let frame = page.render_for_picking()?;
     let (ax, ay) = frame.project_in(&PanelPath::from("A"), (1., 3.))?.unwrap();
     let (bx, by) = frame.project_in(&PanelPath::from("B"), (1., 3.))?.unwrap();
-    let hits = frame.hit_test((ax.midpoint(bx), ay.midpoint(by)))?;
-    assert_eq!(hits[0].element().unwrap().reference(), Some(&link));
+    for t in [0.25, 0.75] {
+        let hits = frame.hit_test((ax + t * (bx - ax), ay + t * (by - ay)))?;
+        assert!(hits.iter().any(|hit| hit
+            .element()
+            .is_some_and(|element| element.reference() == Some(&link))));
+    }
     Ok(())
 }
 

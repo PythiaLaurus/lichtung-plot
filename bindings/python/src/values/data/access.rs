@@ -152,6 +152,48 @@ record!(
     "lichtung_plot.data",
     SourceMember
 );
+record!(
+    PyLabeledMatrix,
+    "LabeledMatrix",
+    "lichtung_plot.data",
+    data::LabeledMatrix
+);
+#[pymethods]
+impl PyLabeledMatrix {
+    #[getter]
+    fn row_ids(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.row_ids().clone(),
+        }
+    }
+    #[getter]
+    fn column_ids(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.column_ids().clone(),
+        }
+    }
+    #[getter]
+    fn shape(&self) -> (usize, usize) {
+        self.native.shape().into()
+    }
+    #[getter]
+    fn columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .columns()
+                .iter()
+                .cloned()
+                .map(|native| PyNumericValues { native }),
+        )
+    }
+    #[getter]
+    fn values(&self) -> PyResult<PyNdArray> {
+        Ok(PyNdArray {
+            native: data::ArrayValues::F64D2(self.native.values().map_err(crate::native_error)?),
+        })
+    }
+}
 record!(PyAxisValues, "AxisValues", "lichtung_plot.data", AxisValues);
 record!(
     PyEvaluationGrid,
@@ -713,6 +755,14 @@ impl PyPanelPath {
             native: self.native.clone().inset(nonnegative_index(index)?),
         })
     }
+    fn upset_attribute(&self, index: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: self
+                .native
+                .clone()
+                .upset_attribute(nonnegative_index(index)?),
+        })
+    }
 }
 
 #[pymethods]
@@ -966,28 +1016,98 @@ impl PyLayer {
     }
 }
 
-fn collect_elements(
+fn py_opt_eq(py: Python<'_>, a: Option<&Py<PyAny>>, b: Option<&Py<PyAny>>) -> PyResult<bool> {
+    match (a, b) {
+        (None, None) => Ok(true),
+        (Some(x), Some(y)) => x.bind(py).eq(y.bind(py)),
+        _ => Ok(false),
+    }
+}
+
+fn crossbar_specs_equal(
     py: Python<'_>,
-    elements: &Bound<'_, PyAny>,
-) -> PyResult<(Vec<lichtung_plot::Element>, crate::callbacks::CallbackRoots)> {
+    a: &crate::values::elements::CrossbarColumnSpecs,
+    b: &crate::values::elements::CrossbarColumnSpecs,
+) -> PyResult<bool> {
+    Ok(py_opt_eq(py, a.x.as_ref(), b.x.as_ref())?
+        && py_opt_eq(py, a.lower.as_ref(), b.lower.as_ref())?
+        && py_opt_eq(py, a.middle.as_ref(), b.middle.as_ref())?
+        && py_opt_eq(py, a.upper.as_ref(), b.upper.as_ref())?
+        && py_opt_eq(py, a.notch_lower.as_ref(), b.notch_lower.as_ref())?
+        && py_opt_eq(py, a.notch_upper.as_ref(), b.notch_upper.as_ref())?
+        && py_opt_eq(py, a.body_width.as_ref(), b.body_width.as_ref())?)
+}
+
+fn check_layer_kwarg_conflict(
+    py: Python<'_>,
+    role: &str,
+    layer_kwarg: Option<&Bound<'_, PyAny>>,
+    elem_spec: Option<&Py<PyAny>>,
+) -> PyResult<()> {
+    if let (Some(lk), Some(es)) = (layer_kwarg, elem_spec) {
+        if !lk.eq(es.bind(py))? {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "conflicting crossbar binding for role `{role}` between Layer keyword and Element.crossbar; bind on one place or use separate Layer() calls"
+            )));
+        }
+    }
+    Ok(())
+}
+
+type CollectedElements = (
+    Vec<lichtung_plot::Element>,
+    crate::callbacks::CallbackRoots,
+    Vec<(usize, crate::values::elements::CrossbarColumnSpecs)>,
+);
+
+fn collect_elements(py: Python<'_>, elements: &Bound<'_, PyAny>) -> PyResult<CollectedElements> {
     use crate::values::elements::PyElement;
     if let Ok(single) = elements.extract::<PyRef<'_, PyElement>>() {
         let (native, roots) = single.snapshot(py)?;
-        return Ok((vec![native], roots));
+        let cols = single
+            .crossbar_columns(py)
+            .into_iter()
+            .map(|c| (0, c))
+            .collect();
+        return Ok((vec![native], roots, cols));
     }
     let mut out = Vec::new();
     let mut roots = Vec::new();
+    let mut cols = Vec::new();
     for item in elements.try_iter()? {
         let el = item?.extract::<PyRef<'_, PyElement>>()?;
         let (native, child_roots) = el.snapshot(py)?;
+        if let Some(c) = el.crossbar_columns(py) {
+            cols.push((out.len(), c));
+        }
         out.push(native);
         roots.extend(child_roots);
     }
-    Ok((out, roots))
+    Ok((out, roots, cols))
 }
 
 #[pymethods]
 impl PyLayer {
+    #[staticmethod]
+    #[pyo3(signature=(shapes,*,source_rows=None))]
+    fn geometry(
+        py: Python<'_>,
+        shapes: &crate::values::elements::PyGeometry2D,
+        source_rows: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mut layer = Layer::geometry(shapes.native.clone()).map_err(crate::native_error)?;
+        if let Some(rows) = source_rows {
+            let ids =
+                crate::values::elements::bind_layer_source_rows(None, None, rows, "source_rows")?;
+            layer = layer.source_rows(ids).map_err(crate::native_error)?;
+        }
+        Ok(Self {
+            native: Some(layer),
+            roots: Vec::new(),
+            inputs: shapes.inputs.clone_ref(py),
+        })
+    }
+
     #[new]
     #[allow(
         clippy::too_many_arguments,
@@ -1014,7 +1134,12 @@ impl PyLayer {
         x1=None,
         y1=None,
         lower=None,
+        middle=None,
         upper=None,
+        notch_lower=None,
+        notch_upper=None,
+        body_width=None,
+        position=None,
         text=None,
         cx=None,
         cy=None,
@@ -1053,7 +1178,12 @@ impl PyLayer {
         x1: Option<&Bound<'_, PyAny>>,
         y1: Option<&Bound<'_, PyAny>>,
         lower: Option<&Bound<'_, PyAny>>,
+        middle: Option<&Bound<'_, PyAny>>,
         upper: Option<&Bound<'_, PyAny>>,
+        notch_lower: Option<&Bound<'_, PyAny>>,
+        notch_upper: Option<&Bound<'_, PyAny>>,
+        body_width: Option<&Bound<'_, PyAny>>,
+        position: Option<&Bound<'_, PyAny>>,
         text: Option<&Bound<'_, PyAny>>,
         cx: Option<&Bound<'_, PyAny>>,
         cy: Option<&Bound<'_, PyAny>>,
@@ -1093,15 +1223,7 @@ impl PyLayer {
                 "frequency weights require exact integer values",
             ));
         }
-        let (els, mut roots) = collect_elements(py, elements)?;
-        let mut layer = Layer::new(els);
-        if let Some(stat) = stat {
-            let value = stat.try_borrow()?;
-            layer = layer
-                .stat(value.native.clone())
-                .map_err(crate::native_error)?;
-            roots.extend(crate::callbacks::clone_live_roots(py, &value.roots)?);
-        }
+        let (mut els, mut roots, crossbar_cols) = collect_elements(py, elements)?;
         let mut table_binder = data
             .map(crate::input::LayerBinder::try_new)
             .transpose()?
@@ -1136,6 +1258,113 @@ impl PyLayer {
                     None => bind_layer_category(data, mapping_ref.as_ref(), $spec, $role)?,
                 }
             };
+        }
+        macro_rules! l_key {
+            ($spec:expr, $role:expr) => {
+                match &mut table_binder {
+                    Some(binder) => binder.discrete_key($spec, $role)?,
+                    None => bind_layer_category(data, mapping_ref.as_ref(), $spec, $role)?,
+                }
+            };
+        }
+        let mut shared_crossbar_cols: Option<crate::values::elements::CrossbarColumnSpecs> = None;
+        if !crossbar_cols.is_empty() {
+            if data.is_none() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Element.crossbar column bindings require data= on Layer or area.add(..., data=d)",
+                ));
+            }
+            for (_, cols) in &crossbar_cols {
+                check_layer_kwarg_conflict(py, "x", x, cols.x.as_ref())?;
+                check_layer_kwarg_conflict(py, "lower", lower, cols.lower.as_ref())?;
+                check_layer_kwarg_conflict(py, "middle", middle, cols.middle.as_ref())?;
+                check_layer_kwarg_conflict(py, "upper", upper, cols.upper.as_ref())?;
+                check_layer_kwarg_conflict(
+                    py,
+                    "notch_lower",
+                    notch_lower,
+                    cols.notch_lower.as_ref(),
+                )?;
+                check_layer_kwarg_conflict(
+                    py,
+                    "notch_upper",
+                    notch_upper,
+                    cols.notch_upper.as_ref(),
+                )?;
+                check_layer_kwarg_conflict(py, "body_width", body_width, cols.body_width.as_ref())?;
+            }
+            let all_identical = crossbar_cols.iter().skip(1).try_fold(true, |acc, (_, c)| {
+                Ok::<bool, PyErr>(acc && crossbar_specs_equal(py, &crossbar_cols[0].1, c)?)
+            })?;
+            if all_identical {
+                shared_crossbar_cols = crossbar_cols.into_iter().next().map(|(_, c)| c);
+            } else {
+                for (idx, cols) in crossbar_cols {
+                    let xv = cols.x.as_ref().ok_or_else(|| {
+                        pyo3::exceptions::PyValueError::new_err(
+                            "Element.crossbar column bindings require x, lower, middle, and upper",
+                        )
+                    })?;
+                    let lov = cols.lower.as_ref().ok_or_else(|| {
+                        pyo3::exceptions::PyValueError::new_err(
+                            "Element.crossbar column bindings require x, lower, middle, and upper",
+                        )
+                    })?;
+                    let midv = cols.middle.as_ref().ok_or_else(|| {
+                        pyo3::exceptions::PyValueError::new_err(
+                            "Element.crossbar column bindings require x, lower, middle, and upper",
+                        )
+                    })?;
+                    let hiv = cols.upper.as_ref().ok_or_else(|| {
+                        pyo3::exceptions::PyValueError::new_err(
+                            "Element.crossbar column bindings require x, lower, middle, and upper",
+                        )
+                    })?;
+                    let bound_x = l_axis!(xv.bind(py), "x");
+                    let bound_lo = l_num!(lov.bind(py), "lower");
+                    let bound_mid = l_num!(midv.bind(py), "middle");
+                    let bound_hi = l_num!(hiv.bind(py), "upper");
+                    let bound_notches = match (&cols.notch_lower, &cols.notch_upper) {
+                        (Some(nlo), Some(nhi)) => Some((
+                            l_num!(nlo.bind(py), "notch_lower"),
+                            l_num!(nhi.bind(py), "notch_upper"),
+                        )),
+                        (None, None) => None,
+                        _ => {
+                            return Err(pyo3::exceptions::PyValueError::new_err(
+                                "crossbar notches require both notch_lower and notch_upper",
+                            ));
+                        }
+                    };
+                    let bound_bw = cols
+                        .body_width
+                        .as_ref()
+                        .map(|bw| {
+                            let vals = l_num!(bw.bind(py), "body_width");
+                            lichtung_plot::plots::MarkWidth::data(vals).map_err(crate::native_error)
+                        })
+                        .transpose()?;
+                    let slot = std::mem::replace(&mut els[idx], lichtung_plot::Element::point());
+                    els[idx] = slot
+                        .bind_crossbar_data(
+                            bound_x,
+                            bound_lo,
+                            bound_mid,
+                            bound_hi,
+                            bound_notches,
+                            bound_bw,
+                        )
+                        .map_err(crate::native_error)?;
+                }
+            }
+        }
+        let mut layer = Layer::new(els);
+        if let Some(stat) = stat {
+            let value = stat.try_borrow()?;
+            layer = layer
+                .stat(value.native.clone())
+                .map_err(crate::native_error)?;
+            roots.extend(crate::callbacks::clone_live_roots(py, &value.roots)?);
         }
         if let Some(n) = name {
             layer = layer.name(n).map_err(crate::native_error)?;
@@ -1175,11 +1404,11 @@ impl PyLayer {
                 .map_err(crate::native_error)?;
         }
         if let Some(v) = hue {
-            layer = layer.hue(l_cat!(v, "hue")).map_err(crate::native_error)?;
+            layer = layer.hue(l_key!(v, "hue")).map_err(crate::native_error)?;
         }
         if let Some(v) = group {
             layer = layer
-                .group(l_cat!(v, "group"))
+                .group(l_key!(v, "group"))
                 .map_err(crate::native_error)?;
         }
         if let Some(v) = source_rows {
@@ -1209,10 +1438,90 @@ impl PyLayer {
                 .lower(l_num!(v, "lower"))
                 .map_err(crate::native_error)?;
         }
+        if let Some(v) = middle {
+            layer = layer
+                .middle(l_num!(v, "middle"))
+                .map_err(crate::native_error)?;
+        }
         if let Some(v) = upper {
             layer = layer
                 .upper(l_num!(v, "upper"))
                 .map_err(crate::native_error)?;
+        }
+        if notch_lower.is_some() != notch_upper.is_some() {
+            let missing = if notch_lower.is_none() {
+                "notch_lower"
+            } else {
+                "notch_upper"
+            };
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "Layer notches require both notch_lower and notch_upper (missing role `{missing}`)"
+            )));
+        }
+        if let (Some(nlo), Some(nhi)) = (notch_lower, notch_upper) {
+            layer = layer
+                .notches(l_num!(nlo, "notch_lower"), l_num!(nhi, "notch_upper"))
+                .map_err(crate::native_error)?;
+        }
+        if let Some(bw) = body_width {
+            let mw = crate::values::elements::extract_crossbar_body_width(bw)?;
+            layer = layer.body_width(mw).map_err(crate::native_error)?;
+        }
+        if let Some(pos) = position {
+            let pos_ref = pos.extract::<PyRef<'_, crate::values::moves::PyPosition>>()?;
+            layer = layer
+                .position(pos_ref.0.clone())
+                .map_err(crate::native_error)?;
+        }
+        if let Some(cols) = shared_crossbar_cols {
+            if x.is_none() {
+                if let Some(v) = cols.x {
+                    let b = v.bind(py);
+                    layer = layer.x(l_axis!(b, "x")).map_err(crate::native_error)?;
+                }
+            }
+            if lower.is_none() {
+                if let Some(v) = cols.lower {
+                    let b = v.bind(py);
+                    layer = layer
+                        .lower(l_num!(b, "lower"))
+                        .map_err(crate::native_error)?;
+                }
+            }
+            if middle.is_none() {
+                if let Some(v) = cols.middle {
+                    let b = v.bind(py);
+                    layer = layer
+                        .middle(l_num!(b, "middle"))
+                        .map_err(crate::native_error)?;
+                }
+            }
+            if upper.is_none() {
+                if let Some(v) = cols.upper {
+                    let b = v.bind(py);
+                    layer = layer
+                        .upper(l_num!(b, "upper"))
+                        .map_err(crate::native_error)?;
+                }
+            }
+            if notch_lower.is_none() && notch_upper.is_none() {
+                if let (Some(nlo), Some(nhi)) = (cols.notch_lower, cols.notch_upper) {
+                    let b_lo = nlo.bind(py);
+                    let b_hi = nhi.bind(py);
+                    layer = layer
+                        .notches(l_num!(b_lo, "notch_lower"), l_num!(b_hi, "notch_upper"))
+                        .map_err(crate::native_error)?;
+                }
+            }
+            if body_width.is_none() {
+                if let Some(bw) = cols.body_width {
+                    let b = bw.bind(py);
+                    let vals = l_num!(b, "body_width");
+                    let mw =
+                        lichtung_plot::plots::MarkWidth::data(vals).map_err(crate::native_error)?;
+                    layer = layer.body_width(mw).map_err(crate::native_error)?;
+                }
+            }
         }
         if let Some(v) = text {
             layer = layer.text(l_cat!(v, "text")).map_err(crate::native_error)?;
@@ -1413,7 +1722,12 @@ impl PyLayer {
     ) -> PyResult<Bound<'py, Self>> {
         let py = slf.py();
         let (native, existing_roots) = slf.try_borrow()?.snapshot_parts(py)?;
-        let (els, mut new_roots) = collect_elements(py, elements)?;
+        let (els, mut new_roots, crossbar_cols) = collect_elements(py, elements)?;
+        if !crossbar_cols.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "set_elements() cannot attach unbound Element.crossbar column selectors; construct a Layer with data= instead",
+            ));
+        }
         let updated = native.set_elements(els).map_err(crate::native_error)?;
         new_roots.extend(existing_roots);
         let new_roots =
@@ -2281,6 +2595,7 @@ pub(in crate::values) fn payload_object(
 ) -> PyResult<Py<PyAny>> {
     use crate::values::{
         bar::{PyBarSpacing, PyBaseline, PyMarkWidth},
+        elements::{PyGeometry2D, PyMultiPolygon, PyPath2D},
         histogram::{PyHistogramKde, PyRaincloudGeometry},
         results::{PyBoxSummary, PyDensityProfiles, PyLetterValues},
         PyAlphaEncoding, PyHistogramGeometry,
@@ -2297,7 +2612,17 @@ pub(in crate::values) fn payload_object(
         };
     }
     match value {
+        DataPayload::Colors(values) => Ok(PyTuple::new(
+            py,
+            values
+                .iter()
+                .map(|&native| crate::values::PyColor { native }),
+        )?
+        .into_any()
+        .unbind()),
         DataPayload::TextValues(native) => wrap!(PyTextValues, native),
+        DataPayload::NumericScalar(v) => Ok(pyo3::types::PyFloat::new(py, *v).into_any().unbind()),
+        DataPayload::IntegerScalar(v) => super::integer_object(py, v),
         DataPayload::Numeric(native) => wrap!(PyNumericValues, native),
         DataPayload::Category(native) => wrap!(PyCategoryValues, native),
         DataPayload::RawKeys(native) => wrap!(PyRawKeyValues, native),
@@ -2306,6 +2631,7 @@ pub(in crate::values) fn payload_object(
         DataPayload::Date(native) => wrap!(PyDateValues, native),
         DataPayload::Instant(native) => wrap!(PyTimeValues, native),
         DataPayload::Duration(native) => wrap!(PyDurationValues, native),
+        DataPayload::LabeledMatrix(native) => wrap!(PyLabeledMatrix, native),
         DataPayload::Axis(native) => wrap!(PyAxisValues, native),
         DataPayload::Array(native) => wrap!(PyNdArray, native),
         DataPayload::EstimateStatuses(values) => {
@@ -2325,6 +2651,11 @@ pub(in crate::values) fn payload_object(
         DataPayload::HistogramGeometry(native) => wrap!(PyHistogramGeometry, native),
         DataPayload::EvaluationGrid(native) => wrap!(PyEvaluationGrid, native),
         DataPayload::HistogramKde(native) => wrap!(PyHistogramKde, native),
+        DataPayload::Geometry2D(native) => {
+            Ok(Py::new(py, PyGeometry2D::owned(native.clone()))?.into_any())
+        }
+        DataPayload::Path2D(native) => wrap!(PyPath2D, native),
+        DataPayload::MultiPolygon(native) => wrap!(PyMultiPolygon, native),
         DataPayload::RaincloudGeometry(native) => wrap!(PyRaincloudGeometry, native),
         DataPayload::BoxSummary(native) => wrap!(PyBoxSummary, native),
         DataPayload::LetterValues(native) => wrap!(PyLetterValues, native),
@@ -2347,6 +2678,7 @@ pub(in crate::values) fn payload_object(
         DataPayload::Baseline(native) => wrap!(PyBaseline, native),
         DataPayload::BarSpacing(native) => wrap!(PyBarSpacing, native),
         DataPayload::IntervalBands(native) => wrap!(PyIntervalBands, native),
+        DataPayload::SetMembership(native) => wrap!(PySetMembership, native),
         DataPayload::ErrorArms(native) => Ok(Py::new(
             py,
             crate::values::error_arms::PyErrorArms {
@@ -2417,6 +2749,15 @@ impl PyDataValue {
     #[getter]
     fn source_rows<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         rows_tuple(py, self.native.source_rows())
+    }
+    fn numeric_scalar(&self) -> PyResult<f64> {
+        self.native.numeric_scalar().map_err(crate::native_error)
+    }
+    fn integer_scalar(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        super::integer_object(
+            py,
+            &self.native.integer_scalar().map_err(crate::native_error)?,
+        )
     }
     fn numeric(&self) -> PyResult<PyNumericValues> {
         Ok(PyNumericValues {
@@ -2562,11 +2903,13 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PySourceMembers>()?;
     module.add_class::<PySourceMembersEntry>()?;
     module.add_class::<PySourceMember>()?;
+    module.add_class::<PyLabeledMatrix>()?;
     module.add_class::<PyAxisValues>()?;
     module.add_class::<PyEvaluationGrid>()?;
     module.add_class::<PyVariableValues>()?;
     module.add_class::<PyNamedNumericValues>()?;
-    module.add_class::<PyIntervalBands>()
+    module.add_class::<PyIntervalBands>()?;
+    module.add_class::<PySetMembership>()
 }
 
 fn interval_bands_index(
@@ -2696,6 +3039,310 @@ impl PyIntervalBands {
             self.native
                 .get_unit()
                 .map(lichtung_plot::units::Unit::expression),
+        )
+    }
+}
+
+pub(crate) fn parse_count_mode(value: &Bound<'_, PyAny>) -> PyResult<data::CountMode> {
+    let raw = if let Ok(s) = value.extract::<String>() {
+        s
+    } else {
+        enum_value(value, DATA, "CountMode")?
+    };
+    data::CountMode::parse(&raw)
+        .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))
+}
+
+pub(crate) fn parse_set_keys(value: &Bound<'_, PyAny>) -> PyResult<data::RawKeyValues> {
+    if let Ok(keys) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return Ok(keys.native.clone());
+    }
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<pyo3::types::PyBytes>()
+        || value.is_instance_of::<pyo3::types::PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "set_keys must be an ordered sequence of keys, not a string or bytes",
+        ));
+    }
+    let mut keys = Vec::new();
+    for item in value.try_iter()? {
+        let item = item?;
+        keys.push(capture_key(&item)?);
+    }
+    data::RawKeyValues::new("set_keys", keys).map_err(crate::native_error)
+}
+
+pub(crate) fn parse_subset_key(value: &Bound<'_, PyAny>) -> PyResult<Vec<data::RawKey>> {
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<pyo3::types::PyBytes>()
+        || value.is_instance_of::<pyo3::types::PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "each intersection key must be a tuple or sequence of set keys, not a string",
+        ));
+    }
+    let mut out = Vec::new();
+    for item in value.try_iter()? {
+        let item = item?;
+        out.push(capture_key(&item)?);
+    }
+    Ok(out)
+}
+
+fn intersection_entries<'py>(
+    value: &Bound<'py, PyAny>,
+) -> PyResult<Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
+    if let Ok(dict) = value.cast::<pyo3::types::PyDict>() {
+        return Ok(dict.iter().collect());
+    }
+    let abc = PyModule::import(value.py(), "collections.abc")?;
+    if value.is_instance(&abc.getattr("Mapping")?)? {
+        let mut out = Vec::new();
+        for item in value.call_method0("items")?.try_iter()? {
+            let item = item?;
+            let (k, v): (Bound<'py, PyAny>, Bound<'py, PyAny>) = item.extract()?;
+            out.push((k, v));
+        }
+        return Ok(out);
+    }
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<pyo3::types::PyBytes>()
+        || value.is_instance_of::<pyo3::types::PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "intersections must be a mapping or ordered sequence of (subset_keys, value) pairs",
+        ));
+    }
+    let mut out = Vec::new();
+    for item in value.try_iter()? {
+        let item = item?;
+        let (k, v): (Bound<'py, PyAny>, Bound<'py, PyAny>) = item.extract()?;
+        out.push((k, v));
+    }
+    Ok(out)
+}
+
+pub(crate) fn parse_counts_membership(
+    set_keys: &Bound<'_, PyAny>,
+    intersections: &Bound<'_, PyAny>,
+    count_mode: &Bound<'_, PyAny>,
+) -> PyResult<data::SetMembership> {
+    let set_keys = parse_set_keys(set_keys)?;
+    let mode = parse_count_mode(count_mode)?;
+    let raw_entries = intersection_entries(intersections)?;
+    let mut keys = Vec::with_capacity(raw_entries.len());
+    let mut counts = Vec::with_capacity(raw_entries.len());
+    for (k, v) in raw_entries {
+        if !v.is_instance_of::<PyInt>() || v.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "SetMembership counts require exact integers, not booleans or floats",
+            ));
+        }
+        keys.push(parse_subset_key(&k)?);
+        counts.push(Some(super::exact_integer(&v)?));
+    }
+    let count_values =
+        data::IntegerValues::nullable("counts", counts).map_err(crate::native_error)?;
+    data::SetMembership::counts_from_values(set_keys, keys, count_values, mode)
+        .map_err(crate::native_error)
+}
+
+pub(crate) fn parse_mass_membership(
+    set_keys: &Bound<'_, PyAny>,
+    intersections: &Bound<'_, PyAny>,
+    count_mode: &Bound<'_, PyAny>,
+    unit: Option<&Bound<'_, PyAny>>,
+) -> PyResult<data::SetMembership> {
+    let set_keys = parse_set_keys(set_keys)?;
+    let mode = parse_count_mode(count_mode)?;
+    let raw_entries = intersection_entries(intersections)?;
+    let mut keys = Vec::with_capacity(raw_entries.len());
+    let mut values = Vec::with_capacity(raw_entries.len());
+    for (k, v) in raw_entries {
+        if v.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "SetMembership mass requires finite numeric values, not booleans",
+            ));
+        }
+        let val = v
+            .extract::<f64>()
+            .map_err(|_| PyTypeError::new_err("SetMembership mass requires numeric values"))?;
+        keys.push(parse_subset_key(&k)?);
+        values.push(val);
+    }
+    let mut mass_values = lichtung_plot::NumericValues::new("mass", values);
+    if let Some(u) = unit.filter(|u| !u.is_none()) {
+        let parsed = crate::values::units::extract_unit(u)?;
+        mass_values = mass_values.unit(parsed).map_err(crate::native_error)?;
+    }
+    data::SetMembership::mass_from_values(set_keys, keys, mass_values, mode)
+        .map_err(crate::native_error)
+}
+
+pub(crate) fn parse_indicators_membership(
+    set_keys: &Bound<'_, PyAny>,
+    flags: &Bound<'_, PyAny>,
+) -> PyResult<data::SetMembership> {
+    let set_keys = parse_set_keys(set_keys)?;
+    if let Ok(arr) = flags.extract::<PyRef<'_, PyNdArray>>() {
+        if let data::ArrayValues::BoolD2(matrix) = &arr.native {
+            return data::SetMembership::indicators(set_keys, matrix.clone())
+                .map_err(crate::native_error);
+        }
+        return Err(PyTypeError::new_err(
+            "SetMembership indicators require a 2D boolean NdArray",
+        ));
+    }
+    let mut roots = crate::input::InputRoots::default();
+    let mut aliases = Vec::new();
+    let booleans = crate::input::Booleans::prepare_matrix(&mut roots, flags, &mut aliases)?;
+    let (nrows, ncols) = booleans.matrix().dim();
+    let flat: Vec<Option<bool>> = booleans.matrix().iter().copied().collect();
+    let matrix = data::NdArray::nullable([nrows, ncols], flat).map_err(crate::native_error)?;
+    data::SetMembership::indicators(set_keys, matrix).map_err(crate::native_error)
+}
+
+#[pyclass(
+    name = "SetMembership",
+    module = "lichtung_plot.data",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PySetMembership {
+    pub(crate) native: data::SetMembership,
+}
+
+#[pymethods]
+impl PySetMembership {
+    #[staticmethod]
+    fn indicators(set_keys: &Bound<'_, PyAny>, flags: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: parse_indicators_membership(set_keys, flags)?,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (set_keys, intersections, count_mode=None))]
+    fn counts(
+        set_keys: &Bound<'_, PyAny>,
+        intersections: &Bound<'_, PyAny>,
+        count_mode: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mode_default = PyString::new(set_keys.py(), "exclusive");
+        let mode = count_mode.unwrap_or(mode_default.as_any());
+        Ok(Self {
+            native: parse_counts_membership(set_keys, intersections, mode)?,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (set_keys, intersections, count_mode=None, *, unit=None))]
+    fn mass(
+        set_keys: &Bound<'_, PyAny>,
+        intersections: &Bound<'_, PyAny>,
+        count_mode: Option<&Bound<'_, PyAny>>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mode_default = PyString::new(set_keys.py(), "exclusive");
+        let mode = count_mode.unwrap_or(mode_default.as_any());
+        Ok(Self {
+            native: parse_mass_membership(set_keys, intersections, mode, unit)?,
+        })
+    }
+
+    #[getter]
+    fn kind(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(py, DATA, "SetMembershipKind", self.native.kind().as_str())
+    }
+
+    #[getter]
+    fn set_keys(&self) -> PyRawKeyValues {
+        PyRawKeyValues {
+            native: self.native.set_keys().clone(),
+        }
+    }
+
+    #[getter]
+    fn intersection_keys<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let Some(keys) = self.native.intersection_keys() else {
+            return Ok(None);
+        };
+        let tuples = keys
+            .iter()
+            .map(|key| key_object(py, key.expect("complete combination")))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(Some(PyTuple::new(py, tuples)?))
+    }
+
+    #[getter]
+    fn count_mode(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .count_mode()
+            .map(|mode| enum_member(py, DATA, "CountMode", mode.as_str()))
+            .transpose()
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native
+            .get_unit()
+            .cloned()
+            .map(crate::values::units::PyUnit)
+    }
+
+    fn with_unit(&self, unit: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let parsed = crate::values::units::extract_unit(unit)?;
+        let native = self
+            .native
+            .clone()
+            .unit(parsed)
+            .map_err(crate::native_error)?;
+        Ok(Self { native })
+    }
+
+    fn get_indicators(&self) -> Option<PyNdArray> {
+        self.native.get_indicators().map(|m| PyNdArray {
+            native: data::ArrayValues::BoolD2(m.clone()),
+        })
+    }
+
+    fn get_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .get_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    fn get_mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .get_mass()
+            .map(|v| PyNumericValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn observation_count(&self) -> Option<usize> {
+        self.native.observation_count()
+    }
+
+    #[getter]
+    fn entry_count(&self) -> Option<usize> {
+        self.native.entry_count()
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, Self>>()
+            .is_ok_and(|rhs| self.native == rhs.native)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SetMembership(kind={:?}, sets={}, observations={:?}, entries={:?})",
+            self.native.kind().as_str(),
+            self.native.set_count(),
+            self.native.observation_count(),
+            self.native.entry_count(),
         )
     }
 }

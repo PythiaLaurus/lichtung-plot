@@ -39,6 +39,7 @@ fn fixed_raster_width_and_dpi_replace_each_other() -> Result<()> {
     let spec = PublicationSpec::nature(1)?.dpi(300.)?;
     let fixed = spec.raster_width_px(750)?;
     assert_eq!(fixed.get_dpi(), None);
+    assert_eq!(fixed.get_raster_width_px(), Some(750));
     assert_eq!(fixed.dpi(300.)?, spec);
     Ok(())
 }
@@ -129,107 +130,75 @@ fn science_limits_apply_to_final_marker_size_and_raster_resolution() -> Result<(
 
 #[test]
 fn fixed_raster_guidance_depends_on_preset_and_placement_only() -> Result<()> {
-    let nature = PublicationSpec::nature(1)?;
-    let chi = PublicationSpec::chi(1)?;
-    for (spec, ppi, expected) in [
-        (nature, 299., Some("photograph")),
-        (nature, 300., Some("checklist")),
-        (nature, 3242. * 25.4 / 183., Some("checklist")),
-        (nature, 450., None),
-        (chi, 300., Some("TAPS")),
-        (chi, 301., None),
-        (PublicationSpec::custom(89.)?, 90., None),
-    ] {
-        let obs = inspect::Observations {
-            min_raster_dpi: Some(ppi),
-            ..Default::default()
+    // The same placed bitmap must not acquire publisher advice from its width alone.
+    let measured = 3242. * 25.4 / 183.;
+    let obs = inspect::Observations {
+        min_raster_dpi: Some(measured),
+        ..Default::default()
+    };
+    let nature = PublicationSpec::nature(2)?;
+    let custom = PublicationSpec::custom(183.)?;
+    let raster = |spec| {
+        rules::evaluate(spec, &obs)
+            .into_iter()
+            .filter(|f| f.check() == PublicationCheck::RasterResolution)
+            .collect::<Vec<_>>()
+    };
+    for spec in [nature.without_sampling(), nature.raster_width_px(3242)?] {
+        let findings = raster(spec);
+        let [finding] = findings.as_slice() else {
+            panic!("{findings:?}")
         };
-        for request in [
-            spec,
-            spec.dpi(600.)?,
-            spec.raster_width_px(90)?,
-            spec.without_sampling(),
-        ] {
-            let findings = rules::evaluate(request, &obs);
-            let mut raster = findings
-                .iter()
-                .filter(|f| f.check() == PublicationCheck::RasterResolution);
-            if let Some(text) = expected {
-                let f = raster.next().unwrap();
-                assert!(f.message().contains(text));
-                assert_eq!(f.measured(), Some(ppi));
-                assert_eq!(f.severity(), PublicationSeverity::Advisory);
-            }
-            assert!(raster.next().is_none());
-        }
+        assert_eq!(finding.severity(), PublicationSeverity::Advisory);
+        assert!(finding.message().contains("checklist"));
+        assert_eq!(finding.measured(), Some(measured));
     }
+    assert!(raster(custom).is_empty());
     Ok(())
 }
 
 #[test]
 fn raster_thresholds_absorb_placement_roundoff_but_preserve_measurements() -> Result<()> {
     let nature = PublicationSpec::nature(1)?;
-    let science = PublicationSpec::science(1)?;
     let chi = PublicationSpec::chi(2)?;
-    let checklist = Some("checklist");
-    // Last representable offsets inside the relative tolerance, in ULP.
-    for (spec, target, edge, below, equal, above) in [
-        (science, 300_f64, 9., Some("Science"), None, None),
-        (
-            chi,
-            300.,
-            9.,
-            Some("If this is a bitmap diagram"),
-            Some("TAPS"),
-            None,
-        ),
-        (nature, 300., 9., Some("photograph"), checklist, checklist),
-        (nature, 450., 14., checklist, None, None),
+    let science = PublicationSpec::science(1)?;
+    let ulp = 300_f64.next_up() - 300.;
+    // At 300 PPI the last included offset is 9 ULP, at 450 it is 14.
+    // Only CHI has different outcomes on all three sides.
+    for (spec, measured, guidance) in [
+        (chi, 300. - 10. * ulp, Some("bitmap diagram")),
+        (chi, 300. - 9. * ulp, Some("TAPS")),
+        (chi, 300. + 9. * ulp, Some("TAPS")),
+        (chi, 300. + 10. * ulp, None),
+        (nature, 300. - 10. * ulp, Some("photograph")),
+        (nature, 300. - 9. * ulp, Some("checklist")),
+        (nature, 450. - 15. * ulp, Some("checklist")),
+        (nature, 450. - 14. * ulp, None),
+        (science, 300. - 9. * ulp, None),
     ] {
-        let ulp = target.next_up() - target;
-        for (offset, expected) in [
-            (-edge - 1., below),
-            (-edge, equal),
-            (-1., equal),
-            (0., equal),
-            (1., equal),
-            (edge, equal),
-            (edge + 1., above),
-        ] {
-            let measured = target + offset * ulp;
-            let obs = inspect::Observations {
-                min_raster_dpi: Some(measured),
-                ..Default::default()
-            };
-            let findings = rules::evaluate(spec, &obs);
-            let mut raster = findings
-                .iter()
-                .filter(|f| f.check() == PublicationCheck::RasterResolution);
-            if let Some(hint) = expected {
-                let finding = raster.next().unwrap();
-                assert!(finding.message().contains(hint), "{}", finding.message());
-                assert_eq!(finding.unit(), Some("ppi"));
-                assert_eq!(finding.measured(), Some(measured));
-                if spec == chi {
-                    assert_eq!(finding.severity(), PublicationSeverity::Advisory);
-                    assert!(finding
-                        .message()
-                        .contains("TAPS recommends more than 300 PPI"));
-                    if offset < -edge {
-                        assert!(finding.message().contains("below CHI's 300 PPI minimum"));
-                    } else {
-                        assert!(!finding.message().contains("CHI"));
-                    }
-                }
-                let shown = if offset.abs() <= edge {
-                    target
-                } else {
-                    measured
-                };
-                assert!(finding.message().contains(&format!("{shown} PPI.")));
+        let obs = inspect::Observations {
+            min_raster_dpi: Some(measured),
+            ..Default::default()
+        };
+        let findings = rules::evaluate(spec, &obs);
+        let mut raster = findings
+            .iter()
+            .filter(|f| f.check() == PublicationCheck::RasterResolution);
+        if let Some(hint) = guidance {
+            let f = raster.next().expect("resolution finding");
+            assert_eq!(f.measured(), Some(measured));
+            assert_eq!(f.unit(), Some("ppi"));
+            assert_eq!(f.severity(), PublicationSeverity::Advisory);
+            assert!(f.message().contains(hint), "{}", f.message());
+            if spec == chi {
+                assert!(f.message().contains("TAPS"));
+                assert_eq!(f.message().contains("CHI"), measured < 300. - 9. * ulp);
             }
-            assert!(raster.next().is_none(), "{spec:?} at {measured}");
+            if (measured - 300.).abs() > 9. * ulp {
+                assert!(f.message().contains(&format!("{measured} PPI")));
+            }
         }
+        assert!(raster.next().is_none(), "{spec:?} at {measured}");
     }
     Ok(())
 }
@@ -247,7 +216,7 @@ fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
         NumericValues::new("s", [1.0, 1.0]),
         SizeScale::radius(4.0, 4.0)?,
     )
-    .point_size_legend(false)
+    .show_point_size_legend(false)
     .render()?;
     let png = png_asset(200, 200)?;
     let child_with_img = child
@@ -416,14 +385,20 @@ fn non_embeddable_and_no_subset_fonts_trigger_font_embedding_advisory() {
         ..inspect::Observations::default()
     };
     let findings = rules::evaluate(PublicationSpec::chi(1).unwrap(), &obs);
-    assert_eq!(
-        findings
-            .iter()
-            .filter(|f| f.severity() == PublicationSeverity::Advisory
-                && f.check() == PublicationCheck::FontEmbedding)
-            .count(),
-        2
-    );
+    let advisories: Vec<_> = findings
+        .iter()
+        .filter(|f| {
+            f.severity() == PublicationSeverity::Advisory
+                && f.check() == PublicationCheck::FontEmbedding
+        })
+        .collect();
+    assert_eq!(advisories.len(), 2);
+    assert!(advisories
+        .iter()
+        .any(|f| f.message().contains("lack editable/installable")));
+    assert!(advisories
+        .iter()
+        .any(|f| f.message().contains("disallow subsetting")));
     assert!(findings
         .iter()
         .any(|f| f.severity() == PublicationSeverity::Limitation
@@ -449,8 +424,9 @@ fn principal_scales_follow_rotation_and_shear() {
     assert_close(rotation_min, 1.0, 1e-12);
     let shear = kurbo::Affine::new([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]);
     let (shear_max, shear_min) = inspect::singular_values(shear);
-    assert_close(shear_max * shear_min, 1.0, 1e-12);
-    assert!(shear_max > 1.6 && shear_min < 0.65);
+    let phi = f64::midpoint(1., 5_f64.sqrt());
+    assert_close(shear_max, phi, 1e-12);
+    assert_close(shear_min, 1. / phi, 1e-12);
 }
 
 #[test]

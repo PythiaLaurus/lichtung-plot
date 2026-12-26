@@ -49,7 +49,7 @@ fn validate_scale_domain(
 }
 
 /// Read one optional response observation (`±inf` errors, `None` and `NaN` yield `None`).
-fn read_optional_response(
+pub(super) fn read_optional_response(
     col: &NumericValues,
     parent_slot: usize,
     source_row: usize,
@@ -69,7 +69,7 @@ fn read_optional_response(
     }
 }
 
-fn convert_to_common_source(
+pub(super) fn convert_to_common_source(
     chart: &PlotDescription,
     resp_side: usize,
     family: &str,
@@ -145,7 +145,7 @@ fn resolve_scalar_baseline(
     }
 }
 
-fn resolve_area_baseline_column(
+pub(super) fn resolve_area_baseline_column(
     chart: &PlotDescription,
     data: PlotData<'_, '_>,
     resp_side: usize,
@@ -266,7 +266,7 @@ struct ExtractedFills<'a> {
 
 fn extract_input(chart: &PlotDescription) -> Result<ExtractedFills<'_>> {
     match chart.input_ref() {
-        PlotInput::Area { x, value } => Ok(ExtractedFills {
+        PlotInput::Horizon { x, value } | PlotInput::Area { x, value } => Ok(ExtractedFills {
             x,
             first: value,
             second: None,
@@ -315,7 +315,7 @@ fn extract_input(chart: &PlotDescription) -> Result<ExtractedFills<'_>> {
             })
         }
         _ => Err(Error::Render(
-            "fills preparation requires Area, Ribbon, or FillBetween input".into(),
+            "fills preparation requires Horizon, Area, Ribbon, or FillBetween input".into(),
         )),
     }
 }
@@ -329,6 +329,7 @@ pub(super) fn prepare_fills(
     data: PlotData<'_, '_>,
     facet_conditions: Option<&[String]>,
     collectives: Option<&[CollectivePair]>,
+    trained: &mut Option<std::sync::Arc<super::HorizonResult>>,
 ) -> Result<PreparedFillResult> {
     data.validate_row_source()?;
     let kind = chart.kind();
@@ -602,6 +603,7 @@ pub(super) fn prepare_fills(
                 pred_coords.push(SourceCoord::Categorical(categorical_center(idx)));
             }
             category_source = Some(PreparedCategorySource {
+                added_levels: 0,
                 raw: raw_levels,
                 keys,
                 source_displays,
@@ -617,6 +619,23 @@ pub(super) fn prepare_fills(
         .or_else(|| extracted.second.and_then(NumericValues::get_unit))
         .cloned();
 
+    let horizon = if kind == crate::plots::PlotKind::Horizon {
+        if !matches!(axis_spec(chart, resp_side).scale, AxisScale::Linear) {
+            return Err(Error::Data(
+                "horizon: folded height requires a linear axis".into(),
+            ));
+        }
+        if trained.is_none() {
+            *trained = Some(crate::data::source::source_arc(super::horizon::train(
+                chart,
+                resp_side,
+                resp_source_unit.as_ref(),
+            )?)?);
+        }
+        trained.clone()
+    } else {
+        None
+    };
     let first_to_common = convert_to_common_source(
         chart,
         resp_side,
@@ -710,6 +729,15 @@ pub(super) fn prepare_fills(
     };
     let resp_converter = resolve_display_converter(chart, resp_side, resp_source_unit.as_ref())?;
 
+    if horizon.is_some()
+        && resp_converter
+            .as_ref()
+            .is_some_and(|c| !c.is_affine() || c.is_decreasing())
+    {
+        return Err(Error::Data(
+            "horizon: folded differences require an increasing affine unit conversion".into(),
+        ));
+    }
     let pred_curve = match &pred_converter {
         Some(map) if !map.is_affine() => Some(AxisCurve {
             map: map.clone(),
@@ -733,6 +761,7 @@ pub(super) fn prepare_fills(
     };
     let convert_resp = |v: f64| -> Result<f64> {
         match &resp_converter {
+            Some(conv) if horizon.is_some() => conv.signed_difference(v),
             Some(conv) => conv.convert(v),
             None => Ok(v),
         }
@@ -742,7 +771,11 @@ pub(super) fn prepare_fills(
     let resp_scale = &axis_spec(chart, resp_side).scale;
 
     // Group partitioning using the shared collective pattern from Line.
-    let identities = collectives.unwrap_or(&channels.identities);
+    let identities = if horizon.is_some() {
+        channels.identities.as_slice()
+    } else {
+        collectives.unwrap_or(&channels.identities)
+    };
     let group_levels = &channels.group_levels;
     let collective = chart.line_uses_hue_partition();
     let group_count = if collective {
@@ -812,6 +845,34 @@ pub(super) fn prepare_fills(
         }
     }
 
+    let mut caps = Vec::new();
+    if let Some(h) = &horizon {
+        for (i, pred) in pred_coords.iter().enumerate() {
+            crate::operation::check()?;
+            let slot = data.row_index(i);
+            if let Ok(j) = h
+                .observations
+                .binary_search_by_key(&slot, |r| r.parent_slot)
+            {
+                let row = &h.observations[j];
+                if row.saturated {
+                    let band = super::horizon::Band {
+                        index: h.spec.bands - 1,
+                        negative: row.deviation < 0.,
+                    };
+                    crate::data::source::push_source(
+                        &mut caps,
+                        (
+                            convert_pred(pred.value())?,
+                            convert_resp(h.band_width)? * band.direction(h),
+                            slot,
+                            band,
+                        ),
+                    )?;
+                }
+            }
+        }
+    }
     let mut groups = Vec::new();
     crate::data::source::reserve_source(&mut groups, group_count)?;
     let mut pred_min = f64::INFINITY;
@@ -869,8 +930,19 @@ pub(super) fn prepare_fills(
             };
             let parent_slot = data.row_index(row);
             let disp_x = convert_pred(pred_coords[row].value())?;
-            let disp_y1 = convert_resp(y1)?;
-            let disp_y2 = convert_resp(y2)?;
+            let (disp_y1, disp_y2) = if let Some(h) = &horizon {
+                let w = convert_resp(h.band_width)?;
+                (
+                    w,
+                    if h.spec.negative == super::HorizonNegative::Below {
+                        -w
+                    } else {
+                        0.
+                    },
+                )
+            } else {
+                (convert_resp(y1)?, convert_resp(y2)?)
+            };
             if category_source.is_none() {
                 validate_scale_domain(family, pred_scale, disp_x, "x", false)?;
             }
@@ -908,14 +980,18 @@ pub(super) fn prepare_fills(
         for run in &runs {
             for pair in run.windows(2) {
                 crate::operation::check()?;
-                build_pair_faces(
-                    &pair[0],
-                    &pair[1],
-                    interpolate,
-                    extracted.filter,
-                    extracted.mask.is_some(),
-                    &mut source_faces,
-                )?;
+                if let Some(h) = &horizon {
+                    h.faces([&pair[0], &pair[1]], interpolate, &mut source_faces)?;
+                } else {
+                    build_pair_faces(
+                        &pair[0],
+                        &pair[1],
+                        interpolate,
+                        extracted.filter,
+                        extracted.mask.is_some(),
+                        &mut source_faces,
+                    )?;
+                }
             }
         }
 
@@ -945,6 +1021,7 @@ pub(super) fn prepare_fills(
                 }
             }
             spans.push(FillSpan {
+                band: face.band,
                 display_face,
                 source_face: curve_face,
                 parent_slots: face.parent_slots,
@@ -966,7 +1043,23 @@ pub(super) fn prepare_fills(
         });
     }
 
-    if complete_count == 0 {
+    if let Some(h) = &horizon {
+        let w = convert_resp(h.band_width)?;
+        resp_min = if h.spec.negative == super::HorizonNegative::Below {
+            -w
+        } else {
+            0.
+        };
+        resp_max = w;
+        if complete_count == 0 {
+            for x in &pred_coords {
+                crate::operation::check()?;
+                let v = convert_pred(x.value())?;
+                pred_min = pred_min.min(v);
+                pred_max = pred_max.max(v);
+            }
+        }
+    } else if complete_count == 0 {
         return Err(Error::Data(
             format!("{family}: no complete observations").into(),
         ));
@@ -992,9 +1085,11 @@ pub(super) fn prepare_fills(
         Orientation::Vertical => [category_source, None],
         Orientation::Horizontal => [None, category_source],
     };
-    let cats = order.pair(logical_cats);
+    let categories = order.pair(logical_cats);
 
     let prepared = PreparedFill {
+        caps,
+        horizon,
         kind,
         orientation,
         order,
@@ -1004,5 +1099,5 @@ pub(super) fn prepare_fills(
         resp_curve,
     };
 
-    Ok((prepared, ranges, cats, hues))
+    Ok((prepared, ranges, categories, hues))
 }

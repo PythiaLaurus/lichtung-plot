@@ -8,7 +8,7 @@ use pl::{
 };
 use polars_core::prelude::*;
 
-static CALLS: AtomicUsize = AtomicUsize::new(0);
+static SEEN: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn map_grid_binds_chunked_fields_direct_series_members_and_rejects_errors_before_draw(
@@ -47,9 +47,11 @@ fn map_grid_binds_chunked_fields_direct_series_members_and_rejects_errors_before
         let key = info.selector().and_then(BindingSelector::get_key);
         assert_eq!(key, Some(&RawKey::from("z")));
         assert_eq!((id.name(), p.key("id")?), ("z", RawKey::from("z")));
+        for (local, &slot) in p.slots().iter().enumerate() {
+            let expected = [Some(i64::MIN), Some(i64::MAX), None][slot].map(ExactInteger::from);
+            assert_eq!(id.get(local), Some(expected.as_ref()));
+        }
         let slot = p.slots()[0];
-        let expected = (slot < 2).then(|| ExactInteger::from([i64::MIN, i64::MAX][slot]));
-        assert_eq!(id.get(0).flatten().cloned(), expected);
         let linked = p.values("id")?.members(MemberAddress::Slot(0))?.unwrap();
         let linked_member = &linked.entries()[0].members().unwrap()[0];
         assert_eq!(linked_member.address(), &MemberAddress::Slot(slot));
@@ -74,14 +76,20 @@ fn map_grid_binds_chunked_fields_direct_series_members_and_rejects_errors_before
     assert_eq!(m.address(), &MemberAddress::Slot(2));
     assert_eq!(m.row_id(), Some(12));
     let empty = pl::PanelDraw::function(|p: &PanelData| {
-        assert_eq!(p.len(), if p.slots() == [0, 1] { 2 } else { 1 });
+        let mask = match p.slots() {
+            [0, 1] => 1,
+            [2] => 2,
+            other => panic!("unexpected panel slots: {other:?}"),
+        };
+        SEEN.fetch_or(mask, Relaxed);
         let axis = |name| pl::NumericValues::new(name, [0.; 3]);
         Ok(Plot::scatter(axis("x"), axis("y")))
     });
     let _bare = pl::Faceted::map_grid(&frame, "r", "c", empty)?;
+    assert_eq!(SEEN.swap(0, Relaxed), 3);
     let make = || {
         pl::PanelDraw::function(|p: &PanelData| {
-            CALLS.fetch_add(1, Relaxed);
+            SEEN.store(1, Relaxed);
             Ok(Plot::scatter(p.numeric("t")?, p.numeric("t")?))
         })
         .numeric("t", "t")
@@ -93,6 +101,6 @@ fn map_grid_binds_chunked_fields_direct_series_members_and_rejects_errors_before
     assert!(pl::Faceted::map_grid(&frame, "r", "c", make().numeric("v", &short)).is_err());
     let short_row = Series::new("r".into(), ["N", "S"]);
     assert!(pl::Faceted::map_grid(&frame, &short_row, "c", make()).is_err());
-    assert_eq!(CALLS.load(Relaxed), 0);
+    assert_eq!(SEEN.load(Relaxed), 0);
     Ok(())
 }

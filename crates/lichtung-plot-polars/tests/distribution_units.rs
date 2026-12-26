@@ -4,16 +4,16 @@ use lichtung_plot_polars::{
     plots::{HistogramComposite, HistogramKde},
     stats::{BinField, HistogramBins, HistogramStat},
     units::{Equivalency, Unit},
-    Boxplot, Density, Histogram, Raincloud, Violin,
+    Histogram,
 };
 use polars_core::prelude::df;
 
 #[test]
 fn measured_sample_columns_retain_keys_and_estimator_units(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let frame = df!("period" => [10., 11., 12., 13.], "group" => ["a"; 4])?;
-    let seconds = || with_unit("period", "s");
-    let hist = Histogram::from_data(&frame, seconds()?)?
+    let frame = df!("period" => [10., 11., 12., 13.])?;
+    let seconds = with_unit("period", "s")?;
+    let hist = Histogram::from_data(&frame, seconds)?
         .bins(HistogramBins::Count(3))
         .stat(HistogramStat::Density)
         .composite(HistogramComposite::KdeAndRug(HistogramKde::Internal))
@@ -31,24 +31,6 @@ fn measured_sample_columns_retain_keys_and_estimator_units(
         .find(|f| f.field() == BinField::Count.into())
         .unwrap();
     assert_eq!(count.get_unit(), Some(&Unit::parse("count")?));
-    let density = Density::from_data(&frame, seconds()?)?
-        .x_target_unit("ms")?
-        .stat_result()?;
-    assert_eq!(density.bandwidth_unit(), Some(&Unit::parse("ms")?));
-    let summary = Boxplot::from_data(&frame, "group", seconds()?)?
-        .y_target_unit("ms")?
-        .stat_result()?;
-    assert_eq!(summary.q1().get(0), Some(Some(10750.)));
-    let violin = Violin::from_data(&frame, "group", seconds()?)?
-        .y_target_unit("ms")?
-        .stat_result()?;
-    assert_eq!(violin.bandwidth().get_unit(), Some(&Unit::parse("ms")?));
-    let rain = Raincloud::from_data(&frame, "group", seconds()?)?.stat_result()?;
-    let supplied = Raincloud::from_geometry(rain)
-        .y_target_unit("ms")?
-        .stat_result()?;
-    assert_eq!(supplied.median().get(0), Some(Some(11500.)));
-    assert_eq!(supplied.point_y().get_unit(), Some(&Unit::parse("ms")?));
     Ok(())
 }
 

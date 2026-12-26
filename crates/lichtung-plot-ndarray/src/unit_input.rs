@@ -73,6 +73,16 @@ impl<I: NumericInput> NumericSeriesInput for WithUnit<I> {
     }
 }
 
+impl<I: NumericInput> crate::binding::AxisSeriesInput for WithUnit<I> {
+    fn bind_axis_series(
+        self,
+        source: Option<&dyn crate::source::ArraySource>,
+        role: &'static str,
+    ) -> BindingResult<crate::input::AxisSeriesBinding> {
+        Ok((self.bind_axis(source, role)?, None))
+    }
+}
+
 impl<I: NumericInput> AxisInput for WithUnit<I> {
     fn bind_axis(
         self,

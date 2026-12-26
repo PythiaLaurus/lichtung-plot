@@ -1,98 +1,73 @@
 use lichtung_plot::{
     elements::{ElementQuery, ElementRole, MemberKey, Pairwise, Significance, SignificanceMark},
+    layout::{LayoutReport, PanelPath, RectRef, SignificanceComparison},
     plots::BarInput,
     CategoryValues, NumericValues, Plot,
 };
 
-#[derive(Clone)]
-struct SignificanceBarData {
-    category: CategoryValues,
-    value: NumericValues,
-}
-
-impl SignificanceBarData {
-    fn new(category: CategoryValues, value: NumericValues) -> Self {
-        Self { category, value }
+fn comparisons(report: &LayoutReport) -> &[SignificanceComparison] {
+    let mut nodes = report.nodes().iter().collect::<Vec<_>>();
+    while let Some(node) = nodes.pop() {
+        if !node.significance().is_empty() {
+            return node.significance();
+        }
+        nodes.extend(node.children());
     }
+    panic!("expected a panel with significance brackets");
 }
 
 #[test]
-fn rendered_brackets_stay_inside_axes_clear_data_and_share_only_disjoint_levels() {
-    let data = SignificanceBarData::new(
-        CategoryValues::new("group", ["a", "b", "c", "d"]).unwrap(),
-        NumericValues::new("value", [2.0, 4.0, 3.0, 5.0]),
-    );
-    let comparisons = vec![
+fn rendered_brackets_stay_inside_axes_clear_data_and_share_only_disjoint_levels(
+) -> lichtung_plot::Result<()> {
+    let plain = Plot::bar(
+        CategoryValues::new("group", ["a", "b", "c", "d"])?,
+        BarInput::estimates(NumericValues::new("value", [2., 4., 3., 5.])),
+    )
+    .size(500, 360);
+    let annotated = plain.clone().significance([
         comparison("c", "d", 0.01),
         comparison("a", "c", 0.01),
         comparison("a", "b", 0.01),
-    ];
-
-    let annotated = identity_bar_chart(&data)
-        .size(500, 360)
-        .significance(comparisons);
-    let root = annotated.element_ref(ElementQuery::root()).unwrap();
-    let marks = annotated
-        .element_ref(ElementQuery::children(&root).role(ElementRole::Significance))
-        .unwrap();
-    let out = annotated.render().unwrap();
-    assert!(out.text_metrics(&marks).is_err());
-    let label = |index| out.text_metrics(marks.member(MemberKey::index([index]).unwrap()));
-    let position = |i| label(i).unwrap().lines()[0].page_baseline().unwrap()[0];
-    assert!(position(0).0 > position(1).0 && position(1).0 > position(2).0);
-    assert!(position(1).1 < position(0).1);
-    assert!(label(3).is_err());
+    ]);
+    let frame = annotated.render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let plot_area = RectRef::plot_area(PanelPath::root());
+    let area = report.rect(&plot_area)?;
+    assert_eq!(area, plain.render()?.layout_report()?.rect(&plot_area)?);
+    let [right, spanning, left] = comparisons(report) else {
+        panic!("expected three comparisons in declaration order");
+    };
     assert_eq!(
-        label(1).unwrap(),
-        out.text_metrics(root.member(MemberKey::index([1]).unwrap()))
+        [right, spanning, left].map(SignificanceComparison::level),
+        [Some(0), Some(1), Some(0)]
+    );
+    let highest_bar = frame
+        .elements()
+        .iter()
+        .filter(|mark| mark.role() == ElementRole::Bar)
+        .map(|mark| mark.ink_bounds().unwrap().top())
+        .min_by(f64::total_cmp)
+        .unwrap();
+    let root = annotated.element_ref(ElementQuery::root())?;
+    let marks =
+        annotated.element_ref(ElementQuery::children(&root).role(ElementRole::Significance))?;
+    for item in [right, spanning, left] {
+        let key = MemberKey::index([item.source_index()])?;
+        let ink = out
+            .text_metrics(marks.member(key))?
+            .page_ink_bounds()
+            .unwrap();
+        let [(start, line), (end, _)] = item.line().unwrap();
+        assert!(area.top() <= ink.top() && ink.top() + ink.height() < line);
+        assert!(start < ink.left() && ink.left() + ink.width() < end);
+        assert!(item
+            .tips()
             .unwrap()
-    );
-
-    let plain = identity_bar_chart(&data).size(500, 360);
-    let plain_encoded = plain
-        .render()
-        .unwrap()
-        .encode(lichtung_plot::output::Format::svg().preserve_text(true))
-        .unwrap();
-
-    let encoded = out
-        .encode(lichtung_plot::output::Format::svg().preserve_text(true))
-        .unwrap();
-    let annotated_svg = std::str::from_utf8(&encoded).unwrap();
-    let doc = roxmltree::Document::parse(annotated_svg).unwrap();
-    let mut xs = doc
-        .descendants()
-        .filter(|n| n.has_tag_name("text") && n.text() == Some("*"))
-        .map(|n| n.attribute("x").unwrap().parse::<f64>().unwrap())
-        .collect::<Vec<_>>();
-    xs.sort_by(f64::total_cmp);
-    assert_eq!(xs, vec![position(2).0, position(1).0, position(0).0]);
-    let plain_svg = std::str::from_utf8(&plain_encoded).unwrap();
-    let annotated_panel = clip_rect(annotated_svg);
-    let plain_panel = clip_rect(plain_svg);
-    let bracket_y = bracket_line_y_values(annotated_svg);
-    let data_top = polygon_top(annotated_svg);
-    let panel_top = annotated_panel.1;
-
-    assert_eq!(
-        annotated_panel, plain_panel,
-        "brackets must not shrink the panel"
-    );
-    assert_eq!(bracket_y.len(), 3);
-    assert!((bracket_y[0] - bracket_y[1]).abs() < 0.001);
-    assert!(bracket_y[2] < bracket_y[0] - 1.0);
-    assert!(
-        bracket_y.iter().all(|y| *y >= panel_top + 19.0),
-        "bracket labels must remain inside the panel: panel_top={panel_top}, y={bracket_y:?}"
-    );
-    assert!(
-        bracket_y[0] + 7.0 <= data_top - 5.0,
-        "lowest bracket ticks must clear rendered bars: bracket_y={bracket_y:?}, data_top={data_top}"
-    );
-    assert!(
-        data_top > polygon_top(plain_svg) + 5.0,
-        "automatic y range must add headroom rather than shrink the panel"
-    );
+            .iter()
+            .all(|&(_, y)| line < y && y < highest_bar));
+    }
+    Ok(())
 }
 
 #[test]
@@ -141,7 +116,6 @@ fn outside_comparisons_follow_reversed_value_edge_and_dodged_series() -> lichtun
     use lichtung_plot::{
         coordinates::DataCoordinate,
         elements::{SignificanceLayout, SignificanceTarget},
-        layout::{PanelPath, RectRef},
     };
     let result = |a, b| {
         Significance::between(
@@ -165,14 +139,7 @@ fn outside_comparisons_follow_reversed_value_edge_and_dodged_series() -> lichtun
     let frame = outside.render_for_picking()?;
     let report = frame.output().layout_report()?;
     let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
-    let mut nodes = report.nodes().iter().collect::<Vec<_>>();
-    let items = loop {
-        let node = nodes.pop().expect("accepted comparison panel");
-        if !node.significance().is_empty() {
-            break node.significance();
-        }
-        nodes.extend(node.children());
-    };
+    let items = comparisons(report);
     let [first, second] = items else {
         panic!("expected both supplied results")
     };
@@ -192,66 +159,15 @@ fn outside_comparisons_follow_reversed_value_edge_and_dodged_series() -> lichtun
     Ok(())
 }
 
-fn bracket_line_y_values(svg: &str) -> Vec<f64> {
-    svg.lines()
-        .filter(|line| line.contains("class=\"significance-bracket\""))
-        .map(|line| {
-            let path = attribute(line, "d");
-            path.split_whitespace()
-                .nth(2)
-                .unwrap()
-                .parse::<f64>()
-                .unwrap()
-        })
-        .collect()
-}
-
-fn polygon_top(svg: &str) -> f64 {
-    svg.lines()
-        .filter(|line| line.starts_with("<polygon points="))
-        .flat_map(|line| {
-            attribute(line, "points")
-                .split_whitespace()
-                .map(|point| point.split_once(',').unwrap().1.parse::<f64>().unwrap())
-                .collect::<Vec<_>>()
-        })
-        .fold(f64::INFINITY, f64::min)
-}
-
-fn attribute<'a>(line: &'a str, name: &str) -> &'a str {
-    let start_marker = format!("{name}=\"");
-    let start = line.find(&start_marker).unwrap() + start_marker.len();
-    let end = line[start..].find('"').unwrap() + start;
-    &line[start..end]
-}
-
-fn clip_rect(svg: &str) -> (f64, f64, f64, f64) {
-    let clip = &svg[svg.find("<clipPath id=").unwrap()..];
-    let rect = clip.lines().find(|line| line.contains("<rect ")).unwrap();
-    (
-        attribute(rect, "x").parse().unwrap(),
-        attribute(rect, "y").parse().unwrap(),
-        attribute(rect, "width").parse().unwrap(),
-        attribute(rect, "height").parse().unwrap(),
-    )
-}
-
 fn comparison(endpoint_a: &str, endpoint_b: &str, p_value: f64) -> Significance<Pairwise> {
     Significance::between(endpoint_a, endpoint_b, SignificanceMark::PValue(p_value))
-}
-
-fn identity_bar_chart(data: &SignificanceBarData) -> Plot<lichtung_plot::kind::Bar> {
-    Plot::bar(
-        data.category.clone(),
-        BarInput::estimates(data.value.clone()),
-    )
 }
 
 #[test]
 fn attached_and_pairwise_members_keep_original_indices_across_facets() -> lichtung_plot::Result<()>
 {
     use lichtung_plot::{
-        layout::{FacetCell, FacetSpec, PanelPath},
+        layout::{FacetCell, FacetSpec},
         text::{TextLayout, TextVisibility},
     };
     let chart = Plot::bar(

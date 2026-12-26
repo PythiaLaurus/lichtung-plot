@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
-
 from lichtung_plot import Canvas, DataError, NumericFormat, Text
 from lichtung_plot.coordinates import Axis, AxisRef, TickGeneration, TimeTicks
 from lichtung_plot.data import Duration, DurationUnit, DurationValues, RawKeyValues
@@ -22,7 +21,12 @@ def test_axis_captures_rich_tick_pairs_and_exposes_native_report_roles():
     ticks.clear()
     assert axis.get_options().exact_ticks == ((0, Text("0")), (2, label))
 
-    report = Canvas.grid(1, 1).panel(0, 0, axis).render().layout_report()
+    frame = Canvas.grid(1, 1).panel(0, 0, axis).render_for_picking()
+    name = PanelPath.root().panel(0, 0)
+    point = _label_center(frame.output, TextTarget.tick_label(AxisRef.x(), 1), name)
+    (hit,) = frame.hit_test(*point, radius=3)
+    assert (hit.guide.index, hit.guide.value, hit.panel) == (1, 2.0, name)
+    report = frame.output.layout_report()
     grid = next(n for n in report.nodes[0].children if n.role is LayoutRole.GRID)
     panel, = grid.children
     assert panel.role is LayoutRole.AXIS_PANEL
@@ -61,7 +65,7 @@ def test_category_pairs_distinguish_keys_that_python_mappings_merge():
 
 def test_numpy_duration_cannot_override_an_integer_category():
     codes = RawKeyValues("code", [1])
-    with pytest.raises(DataError):
+    with pytest.raises(DataError, match="unknown category key"):
         Axis.top(values=codes, category_label=[(np.timedelta64(1, "ns"), "elapsed")])
 
 
@@ -97,6 +101,8 @@ def test_axis_locator_survives_neighbor_and_reentrant_span_replacement():
     assert locator() is None
     tick = TextTarget.tick_label(AxisRef.x(), 1)
     assert out.text_metrics(tick, panel=PanelPath.root().panel(0, 0)).visible_bounds is not None
+    current = page.render().encode("svg", preserve_text=True)
+    assert b">replacement</text>" in current and b">neighbor</text>" in current
 
 
 def test_time_axis_reuses_captured_folds_and_locator_after_readback():
@@ -120,7 +126,10 @@ def test_time_axis_reuses_captured_folds_and_locator_after_readback():
     assert manual.get_options().exact_ticks == ((bounds[1], label),)
     replay = Axis.right(window=bounds, major=policy)
     del policy
-    Canvas.grid(1, 2).panel(0, 0, manual).panel(0, 1, replay).render()
+    frame = Canvas.grid(1, 2).panel(0, 0, manual).panel(0, 1, replay).render_for_picking()
+    point = _label_center(frame.output, TextTarget.tick_label(AxisRef.y(), 0), PanelPath.root().panel(0, 0))
+    (hit,) = frame.hit_test(*point, radius=3)
+    assert hit.guide.value.unix_ns == bounds[1].unix_ns
     assert set(calls) == {(bounds[0].unix_ns, bounds[1].unix_ns, "America/New_York")}
 
 
@@ -205,7 +214,7 @@ def test_axis_tick_picking_exposes_detached_operands_slots_and_preserves_legend_
 
 def test_axis_tick_picking_preserves_temporal_precision_and_raw_category_keys():
     from lichtung_plot.coordinates import CategoryLabelSelection
-    from lichtung_plot.data import TimeZone, Timestamp
+    from lichtung_plot.data import Timestamp, TimeZone
     from lichtung_plot.formatting import Labels, TimeFormat
 
     ny = TimeZone.iana("America/New_York")
@@ -281,6 +290,9 @@ def test_axis_part_switches_and_tick_bands_preserve_original_declarations():
     assert minor.is_minor and not minor.labels_visible
     labeled_minor = minor.show_labels(True)
     assert labeled_minor.labels_visible and not minor.labels_visible
+    page = Canvas.grid(1, 2).panel(0, 0, bare).panel(0, 1, from_hidden)
+    svg = page.render().encode("svg", preserve_text=True)
+    assert svg.count(b">5</text>") == 1 and b">T</text>" not in svg
 
 
 def test_tick_band_roots_follow_anchor_and_failed_overwrite_is_atomic():
@@ -313,7 +325,7 @@ def test_tick_band_roots_follow_anchor_and_failed_overwrite_is_atomic():
     assert locator() is not None and formatter() is not None
 
     # A rejected minor band overwrite leaves the previous Ticks content and roots intact.
-    with pytest.raises(DataError):
+    with pytest.raises(DataError, match="requires enabled minor ticks"):
         page.panel("slot", Ticks.minor(Axis.bottom(window=(0, 1))), overwrite=True)
     gc.collect()
     assert locator() is not None and formatter() is not None
@@ -362,8 +374,12 @@ def test_borrowed_panel_axis_source_readback_and_owner_lifecycle():
     del source, locate, format_value
     gc.collect()
     assert locator() is not None and formatter() is not None
-    page.render()
+    frame = page.render_for_picking()
     assert set(calls) == {(0, 0)} and set(formatted) == {(0, 0)}
+    dest = PanelPath.root().panel(0, 1)
+    point = _label_center(frame.output, TextTarget.tick_label(AxisRef.x(), 1), dest)
+    (hit,) = frame.hit_test(*point, radius=2)
+    assert hit.panel == dest and hit.guide.index == 1 and hit.guide.value == 5.0
     page.panel("source", scatter(x=[0.0, 1.0], y=[0.0, 1.0]), overwrite=True)
     gc.collect()
     assert locator() is None and formatter() is None
@@ -402,7 +418,7 @@ def test_grid_lines_share_axis_cache_without_formatting_and_keep_readback_roots(
 
     calls.clear()
     Canvas.grid(1, 1).size(800, 400).panel(0, 0, copied).render()
-    assert len(calls) == 1
+    assert calls == [(0, 0)]
     del copied
     gc.collect()
     assert locator() is not None and format_ref() is not None
@@ -455,16 +471,21 @@ def test_grid_lines_roots_follow_canvas_copy_replace_and_rejected_overwrite():
     gc.collect()
     assert locator() is not None and formatter() is not None
 
-    with pytest.raises(DataError):
+    with pytest.raises(DataError, match="requires enabled minor ticks"):
         page.panel("slot", Ticks.minor(Axis.bottom(window=(0, 1))), overwrite=True)
     gc.collect()
     assert locator() is not None and formatter() is not None
     calls.clear()
     page.render()
-    assert len(calls) == 1
+    assert calls == [(0, 0)]
     page.panel("slot", Text("replacement"), overwrite=True)
     gc.collect()
     assert locator() is not None and formatter() is not None
+    calls.clear()
+    page.render()
+    assert calls == []
+    retained.render()
+    assert calls == [(0, 0)]
     del retained, page
     gc.collect()
     assert locator() is None and formatter() is None

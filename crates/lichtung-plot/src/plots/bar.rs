@@ -12,7 +12,7 @@ use crate::Error;
 
 use crate::builder::PlotDescription;
 use crate::layout::interior::MeasuredCoordinateMarks;
-use crate::layout::{Layout, PhysicalTextAlignment, Projection, ResolvedTextPlan};
+use crate::layout::{Layout, PhysicalTextAlignment, ResolvedTextPlan};
 use crate::plots::bar_data::{self, BarMode, PreparedBarSignificance, PreparedBars};
 use crate::render::backend::{PlacedText, Point2D, TextAnchor};
 use crate::spec::PlotMeasureContext;
@@ -121,7 +121,7 @@ pub(crate) fn measure_marks(
     let mut payload = bar_data::BarPayload {
         clip: layout.projection.panel_box(),
         domain_expansions: [None, domain_expansion],
-        zero: None,
+        zero: Vec::new(),
         zero_style: theme
             .marks
             .get_strokes()
@@ -130,25 +130,48 @@ pub(crate) fn measure_marks(
             .backend_style(),
         members: prepared.pick_members(context)?,
         bars: Vec::new(),
+        paint: bar_data::Paint::default(),
+        bar_labels: Vec::new(),
         text: Vec::new(),
         points: Vec::new(),
     };
     crate::data::source::reserve_source(&mut payload.bars, prepared.bars.len())?;
     crate::data::source::reserve_source(&mut payload.text, prepared.significance.len())?;
     crate::data::source::reserve_source(&mut payload.points, prepared.points.len())?;
+    let projector = bar_data::BarProjector::new(
+        &layout.projection,
+        false,
+        theme
+            .marks
+            .get_extents()
+            .get_categories()
+            .get_uncertainty_cap_ratio()
+            .as_f64(),
+    )?;
+    let mut resolved_bar_colors = Vec::new();
+    if prepared.bar_labels.is_some() {
+        crate::data::source::reserve_source(&mut resolved_bar_colors, prepared.bars.len())?;
+    }
     for (bar, entity) in prepared.bars.iter().zip(&entities) {
-        let (left, right, center) = (entity.left, entity.right, entity.center);
         let (color, slot) =
             bar_data::bar_color_and_slot(chart, categories, bar, &colors, &accents)?;
+        if prepared.bar_labels.is_some() {
+            resolved_bar_colors.push(color);
+        }
         let projection = layout.projection.for_mark_slot(bar.category_index);
-        let polygon = project_bar(
-            &projection,
-            left,
-            right,
-            entity.start,
-            entity.end,
-            entity.nonzero,
-        )?;
+        let fill = crate::alpha::marks::fill_style(
+            bar.fill_alpha,
+            bar_data::bar_fill_style(
+                chart,
+                theme,
+                &colors,
+                color,
+                slot,
+                theme.known_panel_background(),
+            )?,
+        );
+        let parts =
+            projector.project(&mut payload.paint, &projection, entity, fill.stroke_width)?;
         payload.bars.push(bar_data::BarShape {
             group: bar
                 .hue_key
@@ -156,7 +179,8 @@ pub(crate) fn measure_marks(
                 .map(|key| crate::data::GroupKey::single(key.raw_key().clone())),
             observation: bar.observation(chart, data),
             data_position: bar_data::bar_pick_data_position(chart, data, bar, entity.end),
-            polygon,
+            parts,
+            fill,
             interval_style: crate::alpha::marks::line_style(
                 bar.line_alpha,
                 theme
@@ -166,35 +190,6 @@ pub(crate) fn measure_marks(
                     .get_uncertainty()
                     .backend_style(),
             ),
-            fill: crate::alpha::marks::fill_style(
-                bar.fill_alpha,
-                bar_data::bar_fill_style(
-                    chart,
-                    theme,
-                    &colors,
-                    color,
-                    slot,
-                    theme.known_panel_background(),
-                )?,
-            ),
-            interval: entity
-                .interval
-                .map(|(lower, upper)| {
-                    project_error_bar(
-                        &projection,
-                        center,
-                        (polygon[2].x - polygon[0].x).abs(),
-                        lower,
-                        upper,
-                        theme
-                            .marks
-                            .get_extents()
-                            .get_categories()
-                            .get_uncertainty_cap_ratio()
-                            .as_f64(),
-                    )
-                })
-                .transpose()?,
         });
     }
     for (mark, text_plan) in prepared.significance.iter().zip(&attached_label_plans) {
@@ -207,10 +202,12 @@ pub(crate) fn measure_marks(
     }
     for point in &prepared.points {
         let x_center = centers.require(point.category_index, point.series_index)?;
-        let projected = layout
-            .projection
-            .for_mark_slot(point.category_index)
-            .project(x_center, point.value);
+        let projection = layout.projection.for_mark_slot(point.category_index);
+        let (x, y) = (x_center, point.value);
+        if projection.in_open_break(x, y)? {
+            continue;
+        }
+        let projected = projection.try_project(x, y)?;
         payload.points.push(bar_data::BarPointPayload {
             point: Point2D::new(projected.0, projected.1),
             style: point.style.clone(),
@@ -218,19 +215,41 @@ pub(crate) fn measure_marks(
             row_index: point.row_index,
         });
     }
-    payload.domain_expansions = bar_data::automatic_ink_expansions(
-        context.registered,
+    let (bar_labels, bar_label_deferred) = bar_data::labels::measure_bar_labels(
+        chart,
+        context,
+        request,
+        layout,
         prepared,
-        &payload,
-        &layout.projection,
-        context.fit_scope(),
+        &entities,
+        &resolved_bar_colors,
+        &payload.members,
+        false,
     )?;
-    let deferred =
+    payload.bar_labels = bar_labels;
+    let label_expansions = bar_data::labels::automatic_label_domain_expansion(
+        context.registered,
+        &layout.projection,
+        &payload.bar_labels,
+        false,
+    )?;
+    payload.domain_expansions = crate::layout::interior::merge_mark_domain_expansions(
+        bar_data::automatic_ink_expansions(
+            context.registered,
+            prepared,
+            &payload,
+            &layout.projection,
+            context.fit_scope(),
+        )?,
+        label_expansions,
+    );
+    let mut deferred =
         crate::data::source::collect_source(attached_label_plans.into_iter().map(|plan| {
             Ok(crate::layout::DeferredAnnotationTextPlan::from_resolved(
                 plan,
             ))
         }))?;
+    deferred.extend(bar_label_deferred);
     payload.retain(layout, significance, deferred, context, chart, prepared)
 }
 
@@ -284,71 +303,6 @@ fn place_bar_significance(
         TextAnchor::Middle,
         0.0,
     )
-}
-
-fn project_bar(
-    proj: &Projection,
-    left: f64,
-    right: f64,
-    start: f64,
-    end: f64,
-    nonzero: bool,
-) -> Result<[Point2D; 4], Error> {
-    let width = right - left;
-    let x = (left, right);
-    let (left, bottom) = proj.project(x.0, start);
-    let (right, top) = proj.project(x.1, end);
-    proj.validate_span(
-        crate::layout::AxisSide::Bottom,
-        x,
-        (left, right),
-        width > 0.0,
-        "bar polygon width",
-    )?;
-    proj.validate_span(
-        crate::layout::AxisSide::Left,
-        (start, end),
-        (bottom, top),
-        nonzero,
-        "bar polygon height",
-    )?;
-    Ok([
-        Point2D::new(left, bottom),
-        Point2D::new(left, top),
-        Point2D::new(right, top),
-        Point2D::new(right, bottom),
-    ])
-}
-
-fn project_error_bar(
-    proj: &Projection,
-    x_center: f64,
-    breadth_px: f64,
-    lower: f64,
-    upper: f64,
-    cap_ratio: f64,
-) -> Result<[[Point2D; 2]; 3], Error> {
-    let (x_px, y_top_px) = proj.project(x_center, upper);
-    let (_, y_bot_px) = proj.project(x_center, lower);
-    proj.validate_span(
-        crate::layout::AxisSide::Left,
-        (lower, upper),
-        (y_bot_px, y_top_px),
-        lower < upper,
-        "bar interval",
-    )?;
-    let cap_px = breadth_px * cap_ratio;
-    Ok([
-        [Point2D::new(x_px, y_top_px), Point2D::new(x_px, y_bot_px)],
-        [
-            Point2D::new(x_px - cap_px, y_top_px),
-            Point2D::new(x_px + cap_px, y_top_px),
-        ],
-        [
-            Point2D::new(x_px - cap_px, y_bot_px),
-            Point2D::new(x_px + cap_px, y_bot_px),
-        ],
-    ])
 }
 
 #[cfg(test)]

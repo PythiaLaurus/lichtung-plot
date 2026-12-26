@@ -219,25 +219,25 @@ fn oblique_ports_cut_the_original_shifted_glyph_and_rule() -> Result<()> {
         guide.page_samples(),
         [(125., 100.), (121., 97.), (117., 94.)]
     );
-    // Independent oracle: intersect uncut hits with the two normal planes.
-    let mut counts = [0; 3];
-    for x in (100..166).step_by(3) {
-        for y in (54..116).step_by(3) {
-            let p = (f64::from(x) + 0.25, f64::from(y) + 0.25);
-            let s = (125. - p.0) * 0.8 + (100. - p.1) * 0.6;
-            let inside = !full.hit_test(p)?.is_empty();
-            let side = if s < 0. {
-                0
-            } else if s > 10. {
-                2
-            } else {
-                1
-            };
-            counts[side] += usize::from(inside);
-            assert_eq!(!frame.hit_test(p)?.is_empty(), inside && side == 1, "{p:?}");
+    // Probe the crown of the O and the shifted underline across each port.
+    let point = |s: f64, d: f64| (125. - 0.8 * s - 0.6 * d, 100. - 0.6 * s + 0.8 * d);
+    for (outside, inside) in [(-0.25, 0.25), (10.25, 9.75)] {
+        let mut crown = None;
+        for d in (-48..0).map(f64::from) {
+            if !full.hit_test(point(outside, d))?.is_empty()
+                && !full.hit_test(point(inside, d))?.is_empty()
+            {
+                crown = Some(d);
+                break;
+            }
+        }
+        for d in [crown.expect("glyph crosses port"), 4.] {
+            let a = point(outside, d);
+            let b = point(inside, d);
+            assert!(!full.hit_test(a)?.is_empty() && !full.hit_test(b)?.is_empty());
+            assert!(frame.hit_test(a)?.is_empty() && !frame.hit_test(b)?.is_empty());
         }
     }
-    assert!(counts.iter().all(|&c| c > 0));
     let piece = frame.output().drawn_element(&reference)?;
     let bounds = m.visible_bounds().unwrap();
     assert_eq!(piece.ink_bounds(), Some(bounds));
@@ -438,6 +438,7 @@ fn mapped_members_fit_every_pen_and_hide_the_whole_gap_at_the_common_floor() -> 
         24_f64.to_bits()
     );
     let expected = content.clone().style(style.font_size(size)?).measure()?;
+    assert_eq!(small.line_count(), 2);
     for (actual, pen) in small.lines().iter().zip(expected.lines()) {
         assert_eq!(actual.advance().to_bits(), pen.advance().to_bits());
     }

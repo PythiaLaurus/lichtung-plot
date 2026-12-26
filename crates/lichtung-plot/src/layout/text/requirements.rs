@@ -1020,7 +1020,7 @@ impl PreparedTextRequirement {
         ) == crate::decorations::legend::discrete::scoped::GuideUse::Local
         {
             if let Some(plots) = plots {
-                if plot.has_facets() && matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm) {
+                if plot.has_facets() && kind.has_colorbar_track() {
                     for (index, panel) in plots.iter().enumerate() {
                         if let Some(guide) = &panel.guide.descriptor {
                             let index = u32::try_from(index).map_err(|_| {
@@ -1054,7 +1054,7 @@ impl PreparedTextRequirement {
                     };
                     let role = if kind == PlotKind::Matrix {
                         AddressRole::InsideGuide
-                    } else if matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm) {
+                    } else if kind.has_colorbar_track() {
                         AddressRole::OutsideGuideRight
                     } else {
                         crate::decorations::legend::address_role(plot.legend_position_spec())
@@ -1335,6 +1335,78 @@ fn push_deferred_plot_requirements(
             &theme.typography.axes.tick_label,
             prepared_stage,
         )?;
+    } else if matches!(
+        kind,
+        PlotKind::Bar
+            | PlotKind::HorizontalBar
+            | PlotKind::StackedBar
+            | PlotKind::StackedHorizontalBar
+    ) && plot.bar_labels_spec().is_some()
+    {
+        let bars = plots
+            .filter(|_| {
+                matches!(
+                    plot.kind(),
+                    PlotKind::Bar
+                        | PlotKind::HorizontalBar
+                        | PlotKind::StackedBar
+                        | PlotKind::StackedHorizontalBar
+                )
+            })
+            .ok_or_else(|| {
+                Error::Render("bar label census requires root-prepared semantics".into())
+            })?;
+        for registered in bars {
+            let theme = &registered.appearance;
+            let crate::orchestrator::registration::PreparedFamily::Bars { marks, .. } =
+                &registered.family
+            else {
+                continue;
+            };
+            let facet_panel = registered
+                .scope
+                .numeric_owner
+                .original_facet
+                .as_ref()
+                .map(|_| registered.scope.local_panel_path());
+            crate::plots::bar_data::labels::census_labels(
+                registered.source,
+                marks,
+                theme,
+                facet_panel.as_ref(),
+                |text, role| {
+                    push_annotation(
+                        requirements,
+                        &body_address,
+                        &mut body_index,
+                        text,
+                        role,
+                        prepared_stage.as_deref_mut(),
+                    )
+                },
+            )?;
+        }
+    } else if kind == PlotKind::Indicator {
+        let indicators = plots
+            .filter(|_| plot.kind() == PlotKind::Indicator)
+            .ok_or_else(|| {
+                Error::Render("indicator census requires root-prepared semantics".into())
+            })?;
+        for registered in indicators {
+            let crate::orchestrator::registration::PreparedFamily::Indicator(marks) =
+                &registered.family
+            else {
+                continue;
+            };
+            crate::plots::indicator::append_text_requirements(
+                registered,
+                marks,
+                requirements,
+                &body_address,
+                &mut body_index,
+                prepared_stage.as_deref_mut(),
+            )?;
+        }
     } else if kind == PlotKind::Waterfall {
         let waterfall = plots
             .filter(|_| plot.kind() == PlotKind::Waterfall)
@@ -1372,9 +1444,143 @@ fn push_deferred_plot_requirements(
                 )?;
             }
         }
-    } else if kind == PlotKind::Heatmap {
+    } else if kind == PlotKind::Euler {
+        for registered in plots.into_iter().flatten() {
+            if let crate::orchestrator::registration::PreparedFamily::Euler(marks) =
+                &registered.family
+            {
+                for label in marks.labels() {
+                    push_owned(
+                        requirements,
+                        body_address.clone(),
+                        PreparedTextRole::TickLabel,
+                        body_index,
+                        label.to_owned(),
+                        &[],
+                        registered.appearance.typography.get_axes().get_tick_label(),
+                        prepared_stage.as_deref_mut(),
+                    )?;
+                    body_index += 1;
+                }
+            }
+        }
+    } else if kind == PlotKind::Upset {
+        let upset_plots = plots
+            .filter(|_| plot.kind() == PlotKind::Upset)
+            .ok_or_else(|| Error::Render("upset census requires root-prepared semantics".into()))?;
+        for registered in upset_plots {
+            let theme = &registered.appearance;
+            let crate::orchestrator::registration::PreparedFamily::Upset(marks) =
+                &registered.family
+            else {
+                continue;
+            };
+            let (tick_labels, titles) = marks.font_census_labels();
+            for label in tick_labels {
+                push_owned(
+                    requirements,
+                    body_address.clone(),
+                    PreparedTextRole::TickLabel,
+                    body_index,
+                    label,
+                    &[],
+                    theme.typography.get_axes().get_tick_label(),
+                    prepared_stage.as_deref_mut(),
+                )?;
+                body_index = body_index
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Render("upset text census index overflowed".into()))?;
+            }
+            for title in titles {
+                push_owned(
+                    requirements,
+                    body_address.clone(),
+                    PreparedTextRole::AxisTitle,
+                    body_index,
+                    title,
+                    &[],
+                    theme.typography.get_axes().get_axis_title(),
+                    prepared_stage.as_deref_mut(),
+                )?;
+                body_index = body_index
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Render("upset text census index overflowed".into()))?;
+            }
+        }
+    } else if kind == PlotKind::CalendarHeatmap {
+        for panel in plots.unwrap_or_default() {
+            let crate::orchestrator::registration::PreparedFamily::CalendarHeatmap(calendar) =
+                &panel.family
+            else {
+                continue;
+            };
+            let [tick, year, value] = crate::plots::calendar_heatmap::label_styles(
+                &panel.appearance.typography.axes.tick_label,
+            )?;
+            for (text, appearance) in calendar.text_sources(&tick, &year, &value) {
+                crate::operation::check()?;
+                push_owned(
+                    requirements,
+                    body_address.clone(),
+                    PreparedTextRole::Annotation,
+                    body_index,
+                    text,
+                    &[],
+                    appearance,
+                    prepared_stage.as_deref_mut(),
+                )?;
+                body_index = body_index
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Render("calendar text index overflowed".into()))?;
+            }
+        }
+    } else if kind == PlotKind::StageFunnel {
+        let funnel = plots
+            .filter(|_| plot.kind() == PlotKind::StageFunnel)
+            .ok_or_else(|| {
+                Error::Render("stage_funnel census requires root-prepared semantics".into())
+            })?;
+        for registered in funnel {
+            let theme = &registered.appearance;
+            let crate::orchestrator::registration::PreparedFamily::StageFunnel(marks) =
+                &registered.family
+            else {
+                continue;
+            };
+            let contrast_roles = theme.typography.get_annotations().get_contrast();
+            let contrast = theme.text_contrast()?;
+            for label in marks.label_font_sources() {
+                push_annotation(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    label,
+                    contrast_roles.get_light(),
+                    prepared_stage.as_deref_mut(),
+                )?;
+                push_annotation(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    label,
+                    contrast_roles.get_dark(),
+                    prepared_stage.as_deref_mut(),
+                )?;
+            }
+            for label in marks.label_explanations() {
+                push_annotation(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    label,
+                    contrast.select(Color::TRANSPARENT),
+                    prepared_stage.as_deref_mut(),
+                )?;
+            }
+        }
+    } else if kind.uses_heatmap() {
         let heatmap = plots
-            .filter(|_| plot.kind() == PlotKind::Heatmap)
+            .filter(|_| plot.kind().uses_heatmap())
             .ok_or_else(|| {
                 Error::Render("heatmap census requires root-prepared semantics".into())
             })?;
@@ -1907,28 +2113,33 @@ fn automatic_category_labels(
                 .map(Some);
         }
     }
-    plot.automatic_axis_category_values(kind, x_axis)
-        .map(|values| {
-            let normalized = matches!(
-                (kind, x_axis),
-                (PlotKind::Trajectory | PlotKind::Heatmap, true)
-                    | (
-                        PlotKind::Dumbbell | PlotKind::PointInterval | PlotKind::Heatmap,
-                        false
-                    )
-            );
-            let levels = if normalized {
-                Cow::Owned(
-                    values
-                        .levels()
-                        .iter()
-                        .map(|value| crate::data::collapse_whitespace(value))
-                        .collect::<Vec<_>>(),
-                )
-            } else {
-                Cow::Borrowed(values.levels())
-            };
-            plot.resolve_label_domain(
+    if let Some(values) = plot.automatic_axis_category_values(kind, x_axis) {
+        let normalized = matches!(
+            (kind, x_axis),
+            (
+                PlotKind::Trajectory | PlotKind::Heatmap | PlotKind::ConfusionMatrix,
+                true
+            ) | (
+                PlotKind::Dumbbell
+                    | PlotKind::PointInterval
+                    | PlotKind::Heatmap
+                    | PlotKind::ConfusionMatrix,
+                false
+            )
+        );
+        let levels = if normalized {
+            Cow::Owned(
+                values
+                    .levels()
+                    .iter()
+                    .map(|value| crate::data::collapse_whitespace(value))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            Cow::Borrowed(values.levels())
+        };
+        return plot
+            .resolve_label_domain(
                 if x_axis {
                     "x-axis categories"
                 } else {
@@ -1936,8 +2147,31 @@ fn automatic_category_labels(
                 },
                 levels.iter().map(String::as_str),
             )
-        })
-        .transpose()
+            .map(Some);
+    }
+    if let Some(keys) = plot.automatic_axis_raw_keys(x_axis) {
+        let names = crate::data::source::collect_source(
+            keys.levels()
+                .iter()
+                .map(|key| Ok(crate::labels::format_raw_key_display(key))),
+        )?;
+        let entries = crate::data::source::collect_source(
+            names
+                .iter()
+                .zip(keys.levels())
+                .map(|(name, key)| Ok((name.as_str(), key, None, true))),
+        )?;
+        let domain = if x_axis {
+            "x-axis categories"
+        } else {
+            "y-axis categories"
+        };
+        return plot
+            .get_labels()
+            .resolve_key_domain(domain, &entries)
+            .map(Some);
+    }
+    Ok(None)
 }
 
 #[expect(
@@ -2028,133 +2262,67 @@ mod tests {
     use super::*;
     use crate::theme::Color;
 
-    fn appearance(stack: &str, weight: TextWeight) -> TextTheme {
-        TextTheme::new(
-            canonical::named_stack(&[stack]),
-            Color::rgb(0, 0, 0),
-            12.0,
-            weight,
-            1.2,
-        )
-        .unwrap()
-    }
-
-    fn requirement(
-        address: ComponentAddress,
-        role: PreparedTextRole,
-        index: u32,
-        source: &str,
-        generated: &[char],
-        appearance: &TextTheme,
-    ) -> PreparedTextRequirement {
-        PreparedTextRequirement::new(address, role, index, source, generated, appearance).unwrap()
-    }
-
     #[test]
     fn census_resolves_each_pair_once_with_its_complete_scalar_union() {
-        let normal = appearance("Test Sans", TextWeight::Normal);
-        let bold = appearance("Test Sans", TextWeight::Bold);
+        use canonical::FONT_PAIR_RESOLUTION_CALLS as calls;
+        use PreparedTextRole::{SignificanceLabel, Subtitle, Title};
+
+        let stack = canonical::test_sans_stack();
+        let paint = Color::rgb(0, 0, 0);
+        let requirement = |role, source: &str, weight| {
+            let theme = TextTheme::new(stack.clone(), paint, 12., weight, 1.2).unwrap();
+            PreparedTextRequirement::new(ComponentAddress::root(), role, 0, source, &[], &theme)
+                .unwrap()
+        };
         let mut census = PreparedTextCensus::materialize(
             vec![
-                requirement(
-                    ComponentAddress::root(),
-                    PreparedTextRole::Title,
-                    0,
-                    "A",
-                    &[],
-                    &normal,
-                ),
-                requirement(
-                    ComponentAddress::root(),
-                    PreparedTextRole::SignificanceLabel,
-                    0,
-                    " ",
-                    &[],
-                    &bold,
-                ),
+                requirement(Title, "A", TextWeight::Normal),
+                requirement(SignificanceLabel, "A ", TextWeight::Normal),
+                requirement(Subtitle, "A", TextWeight::Bold),
             ],
             None,
             None,
         )
         .unwrap();
         let environment = PreparedFontEnvironment::synthetic();
-        let mut presence = vec![0; SCALAR_MAP_WORDS];
-
-        crate::font::canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| calls.set(0));
+        calls.with(|count| count.set(0));
         census
-            .prepare_fonts_in(&environment, &mut presence)
+            .prepare_fonts_in(&environment, &mut vec![0; SCALAR_MAP_WORDS])
             .unwrap();
+        let pair = |weight| environment.prepared_pair(stack, weight).unwrap().unwrap();
+        assert_eq!(pair(RequestedWeight::Normal).selected_scalars.len(), 2);
+        assert_eq!(pair(RequestedWeight::Bold).provenance.pair_ordinal, 1);
+        calls.with(|count| assert_eq!(count.get(), 2));
 
-        let stack = canonical::named_stack(&["Test Sans"]);
-        assert_eq!(
-            environment
-                .prepared_pair(&stack, RequestedWeight::Normal)
-                .unwrap()
-                .unwrap()
-                .selected_scalars
-                .len(),
-            1
-        );
-        assert_eq!(
-            environment
-                .prepared_pair(&stack, RequestedWeight::Bold)
-                .unwrap()
-                .unwrap()
-                .provenance
-                .pair_ordinal,
-            1
-        );
-        crate::font::canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| assert_eq!(calls.get(), 2));
-
-        environment
-            .plan_text(crate::layout::TextPlanInput {
+        let plan = |source| {
+            environment.plan_text(crate::layout::TextPlanInput {
                 frame: None,
                 size_trace: None,
                 direction: crate::text::TextDirection::Auto,
-                source: "A",
-                stack: canonical::test_sans_stack(),
+                source,
+                stack,
                 weight: TextWeight::Normal,
-                font_size: 10.0,
+                font_size: 10.,
                 line_height: crate::layout::TextLineHeight::Multiplier(1.2),
                 maximum_width_quanta: i64::MAX,
                 alignment: crate::layout::PhysicalTextAlignment::Start,
-                paint: Color::rgb(0, 0, 0),
+                paint,
                 provenance: crate::layout::TextPlanProvenance {
                     pair_ordinal: u32::MAX,
                     owner: "prepared census test".into(),
                 },
                 exact_override: false,
             })
-            .unwrap();
-        crate::font::canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| assert_eq!(calls.get(), 2));
-
+        };
+        plan("A ").unwrap();
         environment.operation().unwrap().seal_fonts().unwrap();
-        let missing = environment
-            .plan_text(crate::layout::TextPlanInput {
-                frame: None,
-                size_trace: None,
-                direction: crate::text::TextDirection::Auto,
-                source: "B",
-                stack: canonical::test_sans_stack(),
-                weight: TextWeight::Normal,
-                font_size: 10.0,
-                line_height: crate::layout::TextLineHeight::Multiplier(1.2),
-                maximum_width_quanta: i64::MAX,
-                alignment: crate::layout::PhysicalTextAlignment::Start,
-                paint: Color::rgb(0, 0, 0),
-                provenance: crate::layout::TextPlanProvenance {
-                    pair_ordinal: u32::MAX,
-                    owner: "uncensused scalar test".into(),
-                },
-                exact_override: false,
-            })
-            .unwrap_err();
+        // Alef exists in the synthetic font, but was never admitted to this pair.
         assert!(matches!(
-            missing,
-            crate::layout::TextPlanError::Font(canonical::FontError::PreparedPairAfterSeal {
-                pair_ordinal: 0
-            })
+            plan("א"),
+            Err(crate::layout::TextPlanError::Font(
+                canonical::FontError::PreparedPairAfterSeal { pair_ordinal: 0 }
+            ))
         ));
-        crate::font::canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| assert_eq!(calls.get(), 2));
+        calls.with(|count| assert_eq!(count.get(), 2));
     }
 }

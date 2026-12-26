@@ -42,7 +42,7 @@ fn reversed_label_views_capture_native_trees_and_independent_validity() -> Resul
         use lichtung_plot_ndarray::recipe::{Bindings, RecipeFigure};
         let empty = Text::new("");
         let text = array![Some(&empty), None, Some(&term), None, Some(&term)];
-        let mask = array![true, false, true];
+        let mask = array![false, true, true];
         let ids = array![29, 17, 4];
         let registry = Bindings::new()
             .bind("data", xy.view())?
@@ -59,7 +59,7 @@ fn reversed_label_views_capture_native_trees_and_independent_validity() -> Resul
     };
     assert_eq!(
         values.iter().collect::<Vec<_>>(),
-        [Some(&term), None, Some(&Text::new(""))]
+        [None, Some(&term), Some(&Text::new(""))]
     );
     assert_eq!(labels.source_rows().unwrap().get(0), Some(29));
     Ok(())

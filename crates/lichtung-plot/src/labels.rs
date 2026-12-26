@@ -356,7 +356,7 @@ impl Labels {
         }
     }
 
-    fn alias_display(&self, raw: &str) -> Option<&str> {
+    pub(crate) fn alias_display(&self, raw: &str) -> Option<&str> {
         if let Some(display) = self.aliases.as_ref().and_then(|aliases| aliases.get(raw)) {
             return Some(display);
         }
@@ -722,7 +722,10 @@ impl Labels {
                 } else if self.mode == LabelMode::Humanized {
                     match key {
                         crate::data::RawKey::String(orig) => (humanize(orig)?, true),
-                        other if Self::is_internal_token(raw) => {
+                        other
+                            if Self::is_internal_token(raw)
+                                || raw == format_raw_key_display(other) =>
+                        {
                             (format_raw_key_display(other), false)
                         }
                         _ => (humanize(raw)?, true),

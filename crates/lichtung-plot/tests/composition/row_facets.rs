@@ -59,7 +59,8 @@ fn crossed_partition_binds_each_mounted_record_to_its_real_owner() -> Result<()>
         .find(|d| d.role() == Some(DataRole::X))
         .unwrap();
     assert_eq!(x.reference().owner(), Some(&layer.declaration()));
-    host.data(x.reference().clone())?;
+    let observed = host.data(x.reference().clone())?;
+    assert_eq!(observed.numeric()?.get(2), Some(Some(10.)));
     assert_eq!(count.load(Ordering::Relaxed), 0);
 
     let frame = host.render_for_picking()?;
@@ -68,6 +69,9 @@ fn crossed_partition_binds_each_mounted_record_to_its_real_owner() -> Result<()>
     let pt = frame.project_in(&named, (10., 10.))?.unwrap();
     let other = frame.project_in(&path(2), (10., 10.))?.unwrap();
     assert!(pt.0 < other.0);
+    let other_hit = frame.hit_test(other)?;
+    assert_eq!(other_hit[0].panel(), &path(2));
+    assert_eq!(other_hit[0].source_rows().unwrap().as_slice(), [904]);
     let hits = frame.hit_test(pt)?;
     let mark = hits[0].element().unwrap().reference().unwrap();
     assert_eq!(hits[0].source_rows().unwrap().as_slice(), [904]);
@@ -93,7 +97,10 @@ fn crossed_partition_binds_each_mounted_record_to_its_real_owner() -> Result<()>
     };
     assert!(!present(1));
     assert!(present(2));
-    assert_eq!(out.encode(Format::svg())?, svg);
+    assert_eq!(
+        frame.hit_test(pt)?[0].element().unwrap().reference(),
+        Some(mark)
+    );
     Ok(())
 }
 
@@ -119,14 +126,24 @@ fn mounted_axes_use_local_targets_and_the_partition_domain() -> Result<()> {
     let host = Canvas::grid(1, 2)?.panel(0, 1, &plot)?.size(2200, 520);
     let out = host.render()?;
     let title = TextTarget::axis_title(AxisRef::X);
-    out.text_metrics_in(&mount, title.clone())?;
-    out.text_metrics_in(&mount.clone().facet(1), title.clone())?;
+    let common = out
+        .text_metrics_in(&mount, title.clone())?
+        .visible_bounds()
+        .unwrap();
+    let local = out
+        .text_metrics_in(&mount.clone().facet(1), title.clone())?
+        .visible_bounds()
+        .unwrap();
+    assert!(common.top() > local.top());
     assert!(out
         .text_metrics_in(&mount.clone().facet("1"), title)
         .is_err());
     for path in [mount.clone().facet(1), mount.facet("1")] {
         for i in 0..2 {
-            out.text_metrics_in(&path, TextTarget::tick_label(AxisRef::X, i))?;
+            assert!(out
+                .text_metrics_in(&path, TextTarget::tick_label(AxisRef::X, i))?
+                .visible_bounds()
+                .is_some());
         }
     }
     let free = plot.facet(split.scales(FacetScales::FreeX));
@@ -159,25 +176,37 @@ fn range_claims_require_occupied_unclaimed_facet_axes() -> Result<()> {
             .name_panel(0, 0, "study")?;
         assert!(child
             .declare_range_group(AxisRef::X, Domain, [anchor.clone()])
-            .is_err());
+            .unwrap_err()
+            .to_string()
+            .contains("requires one terminal facet key"));
         assert!(child
             .declare_range_group(AxisRef::X, Domain, [hole.clone()])
-            .is_err());
+            .unwrap_err()
+            .to_string()
+            .contains("requires an occupied facet panel"));
         let err = child
             .declare_range_group(AxisRef::Y, Domain, [a.clone()])
             .unwrap_err();
         assert!(err.to_string().contains("FreeY"), "{err}");
         assert!(child
             .declare_range_group(AxisRef::X, Domain, [a.clone(), alias.clone()])
-            .is_err());
+            .unwrap_err()
+            .to_string()
+            .contains("repeats panel"));
         child.declare_range_group(AxisRef::X, Domain, [alias.clone()])?;
-        assert!(child.place_panel(0, 0, 1, 1, &plot, true).is_err());
+        assert!(child
+            .place_panel(0, 0, 1, 1, &plot, true)
+            .unwrap_err()
+            .to_string()
+            .contains("required by a nested Canvas range group"));
         let mut parent = Canvas::grid(1, 1)?.panel(0, 0, &child)?;
         let claimed = anchor.clone().panel(0, 0).facet(("N", "a"));
         let free = anchor.clone().panel_named("study").facet(("S", "b"));
         assert!(parent
             .declare_range_group(AxisRef::X, Domain, [free.clone(), claimed])
-            .is_err());
+            .unwrap_err()
+            .to_string()
+            .contains("repeats panel"));
         parent.declare_range_group(AxisRef::X, Domain, [free])?;
         child.clear_range_group_in_place(&AxisRef::X)?;
         child.place_panel(0, 0, 1, 1, &plot, true)?;
@@ -303,6 +332,10 @@ fn facet_scale_groups_use_each_layers_original_slots() -> Result<()> {
             grouped.get_scale(&color("b", LayerSlot::Primary)),
             Some((1000., 2000.))
         );
+        assert_eq!(
+            grouped.get_scale(&color("b", LayerSlot::Added(0))),
+            Some((4000., 4000.))
+        );
         let out = grouped.render()?;
         out.text_metrics(TextTarget::scale_title(primary.clone()))?;
         assert_eq!(
@@ -343,7 +376,10 @@ fn a_shared_category_moves_only_the_addressed_facets_guide_slot() -> Result<()> 
         )?
         .render()?;
     // "one" reserves slot 0 in the shared scale but is absent from site a.
-    let has = |key, i| out.text_metrics(TextTarget::scale_entry(key, i)).is_ok();
+    let has = |key, i| {
+        out.text_metrics(TextTarget::scale_entry(key, i))
+            .is_ok_and(|m| m.visible_bounds().is_some())
+    };
     assert!(has(site(1, "a"), 1));
     assert!(!has(site(1, "a"), 0));
     assert!(has(site(1, "b"), 0));
@@ -378,6 +414,7 @@ fn split_layer_edits_keep_the_source_facet_relative_to_each_mount() -> Result<()
     let svg = std::str::from_utf8(&bytes).unwrap();
     assert_eq!(svg.matches("pear").count(), 1);
     assert_eq!(svg.matches("apple").count(), 2);
+    assert_eq!(svg.matches("mango").count(), 2);
     Ok(())
 }
 
@@ -409,7 +446,18 @@ fn reordering_bound_levels_keeps_panel_edits_and_references_on_original_rows() -
     };
     assert_eq!(keys.get(1), Some(Some(&1.into())));
     assert_eq!(moved.element_properties(&old)?.visible()?, Some(false));
-    let report = moved.layout_report()?;
+    let frame = moved.render_for_picking()?;
+    let point_panels = frame
+        .elements()
+        .iter()
+        .filter(|p| p.role() == ElementRole::Point)
+        .map(lichtung_plot::elements::PickedElement::panel)
+        .collect::<Vec<_>>();
+    assert_eq!(point_panels.len(), 2);
+    for site in ["S", "N"] {
+        assert!(point_panels.contains(&&PanelPath::root().facet((true, site))));
+    }
+    let report = frame.output().layout_report()?;
     let lead = report.rect(&RectRef::plot_area(first))?;
     let last = report.rect(&RectRef::plot_area(PanelPath::root().facet((true, "N"))))?;
     assert!(lead.left() < last.left() && lead.top() < last.top());
@@ -460,8 +508,18 @@ fn derived_theme_measures_only_its_strip_and_clears_to_the_mounted_parent() -> R
     let cleared = edited.theme_in(panel.clone(), None)?;
     assert!(cleared.get_theme_in(&panel)?.is_none());
     assert_eq!(cleared.get_default_theme(), Some(&Theme::science()));
-    let svg = Format::svg().preserve_text(true);
-    assert!(host(&cleared)?.encode(svg.clone())? == before.encode(svg)?);
+    let reset = host(&cleared)?;
+    for name in ["B", "all"] {
+        let path = PanelPath::from((0, 0)).facet(name);
+        assert_eq!(
+            reset.text_metrics_in(&path, TextTarget::facet_strip(0))?,
+            before.text_metrics_in(&path, TextTarget::facet_strip(0))?
+        );
+        assert_eq!(
+            reset.layout_report()?.rect(&RectRef::plot_area(&path))?,
+            before.layout_report()?.rect(&RectRef::plot_area(&path))?
+        );
+    }
     Ok(())
 }
 
@@ -512,6 +570,7 @@ fn sparse_span_tracks_use_the_widest_scaled_window_in_display_order() -> Result<
     let panel = path(("S", "a"));
     let at = |x| frame.project_in(&panel, (x, 1.));
     assert!(at(2.)?.unwrap().0 > at(80.)?.unwrap().0);
+    assert!((at(10.)?.unwrap().0 - sa.left() - sa.width() / 2.).abs() <= q);
     Ok(())
 }
 
@@ -539,8 +598,21 @@ fn natural_facet_space_compares_exact_durations_across_temporal_origins() -> Res
                 .scales(FacetScales::FreeX)
                 .space(FacetSpace::ByXSpan),
         );
-        let out = plot.render()?;
-        let report = out.layout_report()?;
+        let frame = plot.render_for_picking()?;
+        let report = frame.output().layout_report()?;
+        for (site, start, y) in [("A", epoch, 1.), ("B", -epoch, 3.)] {
+            let path = PanelPath::root().facet(site);
+            let at = frame
+                .project_in(
+                    &path,
+                    (lichtung_plot::data::Timestamp::from_unix_ns(start)?, y),
+                )?
+                .unwrap();
+            assert!(frame.hit_test(at)?.iter().any(|hit| hit.panel() == &path
+                && hit
+                    .element()
+                    .is_some_and(|e| e.role() == ElementRole::Point)));
+        }
         let width = |site: &str| {
             report
                 .rect(&RectRef::plot_area(PanelPath::root().facet(site)))
@@ -579,7 +651,10 @@ fn selected_paths_reject_a_missing_cross_even_when_both_keys_survive() -> Result
             AxisOptions::new().label("north"),
         )
     };
-    assert!(edit(current).is_err());
+    let Err(error) = edit(current) else {
+        panic!("accepted a missing cross")
+    };
+    assert!(error.to_string().contains("no actual panel"));
     let stale = edit(plot)?.facet(changed);
     assert!(stale
         .preflight()
@@ -616,6 +691,7 @@ fn outer_tick_labels_follow_the_occupied_edges_after_reordering() -> Result<()> 
             for (axis, visible) in [(AxisRef::X, x), (AxisRef::Y, y)] {
                 let m = out.text_metrics_in(&panel, TextTarget::tick_label(axis, 0))?;
                 assert_eq!(!m.is_hidden(), visible, "{key:?}");
+                assert_eq!(m.visible_bounds().is_some(), visible, "{key:?}");
             }
         }
         Ok(())
@@ -671,7 +747,14 @@ fn kept_cross_has_a_themed_panel_but_no_scientific_occurrence() -> Result<()> {
         .paint_order()
         .iter()
         .any(|batch| batch.owner() == &hole && batch.role() == PaintRole::PanelSurface));
-    out.text_metrics_in(&hole, TextTarget::facet_strip(0))?;
+    assert!(out
+        .text_metrics_in(&hole, TextTarget::facet_strip(0))?
+        .visible_bounds()
+        .is_some());
+    assert!(!frame
+        .elements()
+        .iter()
+        .any(|e| e.panel() == &hole && e.role() == ElementRole::Point));
     assert!(layout.rect(&RectRef::plot_area(&hole)).is_err());
     assert!(frame.project_in(&hole, (1., 1.)).is_err());
     let err = page
@@ -723,7 +806,10 @@ fn explicit_empty_notes_freeze_at_each_mount_without_broadcast_or_data() -> Resu
         .size(2260, 960);
     let frame = page.render_for_picking()?;
     let out = frame.output();
-    assert!(plot.facet(grid).preflight().is_err());
+    let error = plot.facet(grid).preflight().unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("panel annotation: no actual panel"));
     for col in 0..2 {
         let hole = PanelPath::from((0, col)).facet(("N", "b"));
         assert!(out
@@ -766,11 +852,19 @@ fn facet_component_rails_bind_only_selected_original_pairs() -> Result<()> {
     let a = PanelPath::root().facet((1, "A"));
     let b = PanelPath::root().facet(("1", "B"));
     let right = ComponentOptions::side(AxisSide::Right).gap(4.)?;
-    assert!(host.clone().component_with(&fixed, right).is_err());
-    assert!(host
+    let Err(error) = host.clone().component_with(&fixed, right) else {
+        panic!("accepted implicit facet selection")
+    };
+    assert!(error
+        .to_string()
+        .contains("requires a facet or explicit target"));
+    let Err(error) = host
         .clone()
         .component_with(&fixed, right.target(ViewTarget::facet((1, "B"))))
-        .is_err());
+    else {
+        panic!("placed rail on empty cross")
+    };
+    assert!(error.to_string().contains("no actual panel at facet"));
     let target = ViewTarget::members([a.clone(), b.clone()])?;
     let with_text = host
         .clone()
@@ -864,7 +958,15 @@ fn facet_component_ticks_borrow_the_selected_sibling_at_each_mount() -> Result<(
     let report = frame.output().layout_report()?;
     let spines = nodes_by_role(report, LayoutRole::AxisSpine);
     assert_eq!(spines.len(), 6);
-    let mut values = Vec::new();
+    let mut expected = Vec::new();
+    for col in 0..2 {
+        let base = PanelPath::from((0, col)).panel(0, 0);
+        for (facet, value) in [("host", 25.), ("host", 75.), ("later", 75.)] {
+            let path = base.clone().facet(facet);
+            let x = frame.project_in(&path, (value, 1.5))?.unwrap().0;
+            expected.push((x, AxisValue::Numeric(value)));
+        }
+    }
     for spine in spines {
         let s = spine.allocated();
         let ink = frame
@@ -874,22 +976,13 @@ fn facet_component_ticks_borrow_the_selected_sibling_at_each_mount() -> Result<(
             .unwrap();
         let x = ink.left() + ink.width() / 2.;
         let tick = rail_tick(&frame, spine.owner(), (x, s.top() + 2.))?;
-        values.push(tick.value().cloned());
+        let match_at = expected
+            .iter()
+            .position(|(at, val)| (at - x).abs() < 0.01 && tick.value() == Some(val))
+            .expect("missing or misplaced facet rail tick");
+        expected.swap_remove(match_at);
     }
-    assert_eq!(
-        values
-            .iter()
-            .filter(|v| **v == Some(AxisValue::Numeric(75.)))
-            .count(),
-        4
-    );
-    assert_eq!(
-        values
-            .iter()
-            .filter(|v| **v == Some(AxisValue::Numeric(25.)))
-            .count(),
-        2
-    );
+    assert!(expected.is_empty());
     Ok(())
 }
 
@@ -929,6 +1022,16 @@ fn projected_scatter_picks_the_original_observation_after_two_gathers() -> Resul
     let center = (
         bounds.left() + bounds.width() / 2.,
         bounds.top() + bounds.height() / 2.,
+    );
+    let projected = frame.project((2., 8.))?.unwrap();
+    assert!((center.0 - projected.0).abs() < 0.01 && (center.1 - projected.1).abs() < 0.01);
+    assert_eq!(
+        frame
+            .elements()
+            .iter()
+            .filter(|e| e.role() == ElementRole::Point)
+            .count(),
+        1
     );
     let reference = point.declaration().unwrap();
     assert!(frame
@@ -981,6 +1084,7 @@ fn projected_ids_require_a_shared_domain_and_order_through_role_replacement() ->
         &[12, 10]
     );
     let rebound = restored.source_rows(SourceRows::new([80, 90])?);
+    assert_eq!(panel.source_rows().unwrap().as_slice(), [12, 10]);
     let reused = Plot::scatter(
         rebound.data(DataRole::X)?.numeric()?,
         rebound.data(DataRole::Y)?.numeric()?,

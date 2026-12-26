@@ -64,7 +64,7 @@ def test_element_custom_call_counts_recipe_rejection_and_gc(tmp_path: Path) -> N
         plot: lp.Drawing | None = None
 
     box = Box()
-    el = Element.custom(per="row", build=lambda ctx: (box.plot, Element.point(x=0.0, y=0.0))[1])
+    el = Element.custom(per="row", build=lambda ctx, box=box: (box.plot, Element.point(x=0.0, y=0.0))[1])
     cyc = lp.Drawing().add(lp.Layer([el], x=[1.0], y=[1.0]))
     box.plot = cyc
     ref = weakref.ref(cyc)

@@ -958,13 +958,6 @@ impl ResolvedTextPlan {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 
-    #[cfg(test)]
-    pub(crate) fn shares_analysis(&self, other: &Self) -> bool {
-        match (&self.1, &other.1) {
-            (Some(left), Some(right)) => std::sync::Arc::ptr_eq(left, right),
-            _ => false,
-        }
-    }
     /// Common font-metric ascent and descent of a line box in canonical
     /// quanta, excluding frame edges. Absent when no line is retained.
     pub(crate) fn first_line_font_extents_quanta(&self) -> Option<(i64, i64)> {

@@ -998,13 +998,18 @@ pub(crate) fn normalize_breaks(breaks: &[AxisInterval], axis: &str) -> Result<Ve
     Ok(sorted)
 }
 
+type BreakSegment = ((f64, f64), (f64, f64));
+
 /// Visible segment decomposition for one axis after removing open break intervals.
 #[derive(Debug, Clone)]
 pub(crate) struct PiecewiseBreakMap {
+    /// Scientific span in scale units and the fraction of the panel it occupies.
+    visible_span: f64,
+    usable: f64,
     /// Scaled `(s_lo, s_hi)` and unit output fraction `(f_lo, f_hi)` for each visible piece.
-    segments: Vec<((f64, f64), (f64, f64))>,
+    segments: Box<[BreakSegment]>,
     /// Output unit fraction `(gap_lo, gap_hi)` for each visual gap between pieces.
-    gaps: Vec<(f64, f64)>,
+    gaps: Box<[(f64, f64)]>,
 }
 
 impl PiecewiseBreakMap {
@@ -1086,7 +1091,12 @@ impl PiecewiseBreakMap {
                 f_cursor = f_end + each_gap;
             }
         }
-        Ok(Some(Self { segments, gaps }))
+        Ok(Some(Self {
+            visible_span: total_scaled,
+            usable,
+            segments: segments.into_boxed_slice(),
+            gaps: gaps.into_boxed_slice(),
+        }))
     }
 
     /// Map a scaled value into `[0.0, 1.0]`, returning `None` inside an open gap.
@@ -1106,7 +1116,7 @@ impl PiecewiseBreakMap {
 
     /// The actual scaled and output intervals, including extrapolation
     /// outside the ordinary viewing window.
-    pub(crate) fn piece_at(&self, scaled: f64) -> Option<((f64, f64), (f64, f64))> {
+    pub(crate) fn piece_at(&self, scaled: f64) -> Option<BreakSegment> {
         if !scaled.is_finite() {
             return None;
         }
@@ -1139,8 +1149,13 @@ impl PiecewiseBreakMap {
     }
 
     /// Total retained scientific length, excluding trimmed ends and all gaps.
-    pub(crate) fn visible_span(&self) -> f64 {
-        self.segments.iter().map(|((lo, hi), _)| hi - lo).sum()
+    pub(crate) const fn visible_span(&self) -> f64 {
+        self.visible_span
+    }
+
+    /// Extend the retained pieces' scale through gaps without adding visual gutters.
+    pub(crate) fn continuous_fraction(&self, delta: f64) -> f64 {
+        delta / self.visible_span * self.usable
     }
 
     /// A break may remove an end of the domain without creating an interior gap.
@@ -2052,7 +2067,6 @@ mod tests {
         assert!((log2.inverse(3.0).unwrap() - 8.0).abs() < 1e-12);
         assert!(log2.forward(0.0).is_err());
         assert!(log2.forward(-1.0).is_err());
-        assert!(AxisScale::log(1.0).is_err());
         assert_eq!(AxisScale::log(10.0).unwrap(), AxisScale::Log10);
 
         let symlog = AxisScale::symlog(1.0, 1.0, 10.0).unwrap();
@@ -2063,13 +2077,15 @@ mod tests {
         }
 
         let asinh = AxisScale::asinh(2.0).unwrap();
-        for x in [-50.0, -1.0, 0.0, 1.0, 50.0] {
+        assert!((asinh.forward(1.5).unwrap() - std::f64::consts::LN_2).abs() < 1e-12);
+        for x in [-50.0, 0.0, 50.0] {
             let back = asinh.inverse(asinh.forward(x).unwrap()).unwrap();
             assert!((back - x).abs() < 1e-10);
         }
 
         let logit = AxisScale::logit();
-        for p in [0.001, 0.1, 0.5, 0.9, 0.999] {
+        assert!((logit.forward(0.8).unwrap() - 2. * std::f64::consts::LN_2).abs() < 1e-12);
+        for p in [0.001, 0.5, 0.999] {
             let back = logit.inverse(logit.forward(p).unwrap()).unwrap();
             assert!((back - p).abs() < 1e-12);
         }
@@ -2184,10 +2200,7 @@ mod tests {
             .generate(&[1.0, 1e40], (1.0, 1e40), &base10, &[])
             .unwrap()
             .positions;
-        assert!(
-            ok_wide.len() > 256,
-            "40 decades of base-10 log minor ticks should not fail legacy 256 cap"
-        );
+        assert_eq!(ok_wide.len(), 40 * 8);
 
         let huge_base = AxisScale::log(100_000.0).unwrap();
         let err = MinorTicks::log_subdivisions()

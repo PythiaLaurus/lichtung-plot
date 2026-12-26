@@ -58,6 +58,15 @@ fn drawing_single_axis_copies_scaled_positions_without_callback_replay() -> Resu
         1.,
     )?;
     assert_eq!(hit.value(), Some(&AxisValue::Numeric(3.)));
+    assert_eq!(hit.axis(), &AxisRef::X);
+    let minor_hit = panel_tick_hit(
+        &frame,
+        (1, 0),
+        (spine.left() + spine.width() * 0.5, spine.top() + 1.),
+        1.,
+    )?;
+    assert!(minor_hit.is_minor());
+    assert_eq!(minor_hit.value(), Some(&AxisValue::Numeric(5.)));
     let area = report.rect(&RectRef::plot_area((0, 1)))?;
     assert!(report
         .paint_order()
@@ -175,8 +184,18 @@ fn drawing_pixel_extent_is_not_a_secondary_domain() -> Result<()> {
             "{error}"
         );
         let placement = Placement::boxed(&top, (10., 10., 480., 80.))?;
-        assert!(source.render()?.compose([placement]).is_err());
-        source.x_limits(0., 10.).component(&top)?.render()?;
+        let error = source
+            .render()?
+            .compose([placement])
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("secondary axis top[0]") && error.contains("not projectable"),
+            "{error}"
+        );
+        let out = source.x_limits(0., 10.).component(&top)?.render()?;
+        assert!(!tick_positions(&out.encode(Format::svg())?, true).is_empty());
     }
     Ok(())
 }
@@ -215,12 +234,26 @@ fn drawing_secondary_only_grid_retains_hidden_declaration_indices() -> Result<()
     let xs = tick_positions(&svg[grid.range()], true);
     assert_eq!(xs.len(), 1);
     assert!((xs[0] - area.left() - area.width() * 0.2).abs() < 0.01);
-    let b = Axis::from_panel((0, 0), second);
-    Canvas::grid(1, 2)?
+    let b = Axis::from_panel((0, 0), second.clone());
+    let frame = Canvas::grid(1, 2)?
         .size(960, 420)
         .panel(0, 0, source)?
         .panel(0, 1, b)?
-        .render()?;
+        .render_for_picking()?;
+    let spine = rulers(frame.output().layout_report()?)
+        .iter()
+        .find(|n| n.owner() == &PanelPath::from((0, 1)))
+        .unwrap()
+        .children()[0]
+        .allocated();
+    let hit = panel_tick_hit(
+        &frame,
+        (0, 1),
+        (spine.left() + 0.2 * spine.width(), spine.top() - 2.),
+        1.,
+    )?;
+    assert_eq!(hit.axis(), &second);
+    assert_eq!(hit.value(), Some(&AxisValue::Numeric(2.)));
     Ok(())
 }
 
@@ -274,6 +307,14 @@ fn drawing_uses_trained_temporal_and_typed_category_axes() -> Result<()> {
         1.,
     )?;
     assert_eq!(hit.category_key(), Some(&true.into()));
+    let other = panel_tick_hit(
+        &frame,
+        (0, 1),
+        (v.left() - 2., v.top() + v.height() * 0.25),
+        1.,
+    )?;
+    assert_eq!(other.category_key(), Some(&8.into()));
+    assert_eq!(other.axis(), &AxisRef::Y);
     let copy = frame.output().compose([
         Placement::boxed(&x, (0., 0., 480., 90.))?,
         Placement::boxed(&y, (10., 10., 90., 300.))?,

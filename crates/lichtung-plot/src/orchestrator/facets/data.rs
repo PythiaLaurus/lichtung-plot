@@ -232,13 +232,18 @@ pub(super) fn parent_orders(
             | PlotKind::Eventplot
             | PlotKind::Dotplot
             | PlotKind::Timeline
+            | PlotKind::DataEllipse
+            | PlotKind::CovarianceEllipse
+            | PlotKind::Ohlc
             | PlotKind::Line
+            | PlotKind::Horizon
             | PlotKind::Area
             | PlotKind::Ribbon
             | PlotKind::FillBetween
             | PlotKind::Stem
             | PlotKind::Errorbar
             | PlotKind::Strip
+            | PlotKind::PartialDependence
             | PlotKind::SummaryLine
             | PlotKind::Interaction
     ) || matches!(kind, PlotKind::LinePath | PlotKind::Step)

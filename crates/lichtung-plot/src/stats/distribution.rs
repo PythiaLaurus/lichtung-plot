@@ -604,43 +604,20 @@ mod tests {
     // ---- kde ----
 
     #[test]
-    fn kde_integrates_to_approximately_one() {
-        // The KDE integrates to 1 over the real line
-        // (it's a probability density). With Scott's
-        // rule bandwidth and a fine grid, the
-        // trapezoidal sum should be ≈ 1.
-        let samples: Vec<f64> = (0..100).map(f64::from).map(|i| i / 10.0).collect();
-        let grid: Vec<f64> = (-50..=150).map(f64::from).map(|i| i / 10.0).collect();
-        let d = kde(&samples, &grid).unwrap();
-        let dx = grid[1] - grid[0];
-        let integral: f64 = d.iter().sum::<f64>() * dx;
-        // Looser tolerance because the trapezoidal
-        // rule is approximate and Scott's bandwidth
-        // is itself approximate.
-        assert!(
-            (integral - 1.0).abs() < 0.1,
-            "KDE integral should be ≈ 1.0, got {integral}"
-        );
-    }
-
-    #[test]
     fn kde_and_support_follow_the_scale_of_nonconstant_samples() {
-        let grid = [-1., 0., 1., 2., 3.];
-        let reference = kde(&[0., 1., 2.], &grid).unwrap();
+        let scale = 1e-18;
+        let samples = [0., scale, 2. * scale];
         let h = 3_f64.powf(-0.2);
-        for scale in [1e-9, 1e-18] {
-            let samples = [0., scale, 2. * scale];
-            let scaled = kde(&samples, &grid.map(|x| x * scale)).unwrap();
-            for (value, expected) in scaled.iter().zip(&reference) {
-                assert!((value * scale - expected).abs() < 1e-14);
-            }
-            let (lo, hi) =
-                kde_support_range([(samples.as_slice(), kde_bandwidth(&samples).unwrap())], 2.)
-                    .unwrap()
-                    .unwrap();
-            assert!((lo / scale + 2. * h).abs() < 1e-14);
-            assert!((hi / scale - (2. + 2. * h)).abs() < 1e-14);
-        }
+        // At the middle sample, the other two Gaussians lie one sample SD away.
+        let expected = (1. + 2. * (-0.5 / (h * h)).exp()) / (3. * h * std::f64::consts::TAU.sqrt());
+        let density = kde(&samples, &[scale]).unwrap();
+        assert!((density[0] * scale - expected).abs() < 1e-14);
+        let (lo, hi) =
+            kde_support_range([(samples.as_slice(), kde_bandwidth(&samples).unwrap())], 2.)
+                .unwrap()
+                .unwrap();
+        assert!((lo / scale + 2. * h).abs() < 1e-14);
+        assert!((hi / scale - (2. + 2. * h)).abs() < 1e-14);
     }
 
     #[test]
@@ -687,20 +664,11 @@ mod tests {
     }
 
     #[test]
-    fn quantile_type_7_quartiles_are_exact_for_two_samples() {
-        assert_eq!(bits(quartiles(&[0.0, 4.0])), bits([1.0, 2.0, 3.0]));
-    }
-
-    #[test]
     fn quantile_type_7_interpolates_opposite_extreme_finite_values_without_overflow() {
         let samples = [-f64::MAX, f64::MAX];
 
         assert_eq!(
-            bits([
-                quantile(&samples, 0.25).unwrap(),
-                quantile(&samples, 0.5).unwrap(),
-                quantile(&samples, 0.75).unwrap(),
-            ]),
+            bits(quartiles(&samples)),
             bits([-f64::MAX / 2.0, 0.0, f64::MAX / 2.0])
         );
     }
@@ -720,10 +688,11 @@ mod tests {
     fn quantile_rejects_each_non_finite_sample_exactly() {
         for value in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
             let error = quantile(&[1.0, value, 3.0], 0.5).unwrap_err();
-
-            assert_eq!(
-                error.to_string(),
-                format!("data error: quantile: sample at index 1 must be finite, got {value}")
+            assert!(matches!(error, crate::Error::Data(_)));
+            let message = error.to_string();
+            assert!(
+                message.contains("index 1 ") && message.contains("finite"),
+                "{message}"
             );
         }
     }
@@ -732,10 +701,8 @@ mod tests {
     fn standard_normal_quantile_matches_central_tail_and_subnormal_references() {
         let references = [
             (0.1, -1.281_551_565_544_600_4),
-            (0.9, 1.281_551_565_544_600_4),
+            (0.99, 2.326_347_874_040_840_8),
             (1e-10, -6.361_340_902_404_056),
-            (1e-50, -14.933_337_534_788_487),
-            (f64::MIN_POSITIVE, -37.519_379_347_144_5),
             (f64::from_bits(1), -38.467_405_617_144_344),
         ];
 

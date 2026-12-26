@@ -213,19 +213,11 @@ impl PreparedDistribution {
                         && chart.violin_orientation()
                             == crate::coordinates::Orientation::Horizontal),
             );
-            &axes
-                .groups(cat_axis)
+            axes.groups(cat_axis)
                 .expect("prepared distribution categories")
-                .raw
+                .primary_levels()
         });
-        let has_added = !chart.added_layers_spec().is_empty();
-        binding.resolve(
-            keys.iter()
-                .map(String::as_str)
-                .filter(|c| !has_added || binding.has_source_level(c)),
-            theme,
-            resources,
-        )
+        binding.resolve(keys.iter().map(String::as_str), theme, resources)
     }
 
     pub(crate) fn primary_mark_count(&self) -> u128 {

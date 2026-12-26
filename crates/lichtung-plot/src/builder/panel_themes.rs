@@ -108,6 +108,9 @@ impl<K: crate::kind::Marker> Plot<K> {
         if let Some(mounted) = self.description.mounted_strip(panel) {
             return Ok(mounted.child.theme_spec());
         }
+        if let Some(mounted) = self.description.mounted_upset_attribute(panel) {
+            return Ok(mounted.child.theme_spec());
+        }
         self.description
             .validate_panel_paths(std::slice::from_ref(panel), PanelEdit::Theme)?;
         Ok(self.description.payload.panel_themes.get(panel))

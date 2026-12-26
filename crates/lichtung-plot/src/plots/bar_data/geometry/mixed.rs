@@ -110,7 +110,7 @@ impl super::Axis<'_> {
         {
             return Ok(false);
         }
-        let scale = self.pitch(first);
+        let scale = self.pitch(first)?;
         if scale.is_none()
             && (matches!(first.width, Some(ResolvedWidth::Px(_)))
                 || matches!(first.gap, Some(ResolvedGap::Px(_))))

@@ -233,6 +233,12 @@ impl PlotDescription {
 
     fn restrict_scale(&mut self, key: &ScaleRef, slots: &[usize]) -> Result<()> {
         use super::{Channel, ColorChannel, LineWidthDeclaration, PointSizeDeclaration};
+        let selected = if key.channel() == Channel::LineColor && key.slot() == LayerSlot::Primary {
+            self.path_color_rows(Some(slots))?
+        } else {
+            None
+        };
+        let slots = selected.as_deref().unwrap_or(slots);
         let payload = self.payload_mut();
         let color = match key.slot() {
             LayerSlot::Primary => match key.channel() {
@@ -258,6 +264,10 @@ impl PlotDescription {
                     }
                     None
                 }
+                Channel::LineColor => payload
+                    .path_color
+                    .as_mut()
+                    .map(crate::scales::PathColor::channel_mut),
                 Channel::PointColor => payload.point_color.as_mut(),
                 channel => {
                     let Some((_, target)) =
@@ -333,6 +343,12 @@ impl PlotDescription {
                     payload.line_width = Some(declaration);
                 }
             }
+            super::Channel::LineColor => {
+                payload.path_color.clone_from(&original.payload.path_color);
+                payload
+                    .continuous_color_scale
+                    .clone_from(&original.payload.continuous_color_scale);
+            }
             super::Channel::PointColor | super::Channel::FillColor => {
                 if let Some(index) = key.component_index() {
                     let color = payload.point_color.as_mut().ok_or_else(|| {
@@ -354,6 +370,9 @@ impl PlotDescription {
                     payload
                         .continuous_color_scale
                         .clone_from(&original.payload.continuous_color_scale);
+                    payload
+                        .calendar_color_map
+                        .clone_from(&original.payload.calendar_color_map);
                     match (original.input_ref(), Arc::make_mut(&mut payload.input)) {
                         (
                             super::PlotInput::Heatmap { fill: source, .. },

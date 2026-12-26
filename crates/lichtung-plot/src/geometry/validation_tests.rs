@@ -183,18 +183,17 @@ fn raincloud_hue_title_is_authored_prose() -> crate::Result<()> {
     let appearance = donor.get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)?;
     let target = crate::Plot::raincloud(crate::plots::RaincloudInput::geometry(raincloud()));
     let projected = target.clone().apply_style(&donor.get_recipe()?.style()?)?;
-    let applied = target.apply_style(&appearance)?;
-    assert!(applied.get_hue_label().is_none());
-    let bytes = applied.encode(crate::output::Format::svg().preserve_text(true))?;
-    assert_eq!(
-        bytes,
-        projected.encode(crate::output::Format::svg().preserve_text(true))?
-    );
-    let display = std::str::from_utf8(&bytes).unwrap();
-    let doc = roxmltree::Document::parse(display).unwrap();
-    assert!(doc
-        .descendants()
-        .any(|node| node.text() == Some("Cohort") && node.attribute("fill") == Some("#26475D")));
-    assert!(!display.contains("old name"));
+    for applied in [projected, target.apply_style(&appearance)?] {
+        assert!(applied.get_hue_label().is_none());
+        let bytes = applied.encode(crate::output::Format::svg().preserve_text(true))?;
+        let display = std::str::from_utf8(&bytes).unwrap();
+        let doc = roxmltree::Document::parse(display).unwrap();
+        assert!(
+            doc.descendants()
+                .any(|node| node.text() == Some("Cohort")
+                    && node.attribute("fill") == Some("#26475D"))
+        );
+        assert!(!display.contains("old name"));
+    }
     Ok(())
 }

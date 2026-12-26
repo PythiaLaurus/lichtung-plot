@@ -75,6 +75,8 @@ fn shared_legend_draws_one_explicit_frame_on_a_frameless_theme() -> lichtung_plo
         .panel(0, 1, plot)?
         .legend_policy(CanvasLegendPolicy::Shared)
         .theme(framed);
+    let unframed = render_canvas(page.clone().theme(Theme::publication()), "shared-plain")?;
+    assert!(!unframed.contains("#E7F1FB") && !unframed.contains("#0D1113"));
     let svg = render_canvas(page, "shared-frame")?;
     assert_eq!(svg.matches("fill=\"#E7F1FB\"").count(), 1);
     assert_eq!(svg.matches("stroke=\"#0D1113\"").count(), 1);

@@ -9,6 +9,153 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+use crate::elements::MarkerSelection;
+impl<K: crate::kind::Markers> Plot<K> {
+    /// Select primary markers without changing any observation, interval or connector.
+    #[must_use]
+    pub fn markers_at(mut self, selection: impl Into<MarkerSelection>) -> Self {
+        self.description.payload_mut().markers_at = Some(selection.into());
+        self
+    }
+    /// Restore all primary marker positions, preserving the visibility setting.
+    #[must_use]
+    pub fn clear_markers_at(mut self) -> Self {
+        self.description.payload_mut().markers_at = None;
+        self
+    }
+    /// Authored selection, independent of visibility.
+    #[must_use]
+    pub fn get_markers_at(&self) -> Option<&MarkerSelection> {
+        self.description.payload.markers_at.as_ref()
+    }
+}
+#[derive(Default)]
+pub(crate) struct MarkerPlan {
+    slots: Option<Vec<bool>>,
+    spacing: Option<f64>,
+}
+impl MarkerPlan {
+    pub(crate) fn includes(&self, slot: usize) -> bool {
+        self.slots
+            .as_ref()
+            .is_none_or(|flags| flags.get(slot) == Some(&true))
+    }
+    // A target belongs to the closest vertex. Compare adjacent half-distances
+    // instead of iterating over targets (arbitrarily many can snap to one slot).
+    pub(crate) fn run(
+        &self,
+        points: impl Iterator<Item = (usize, (f64, f64))>,
+    ) -> Result<HashSet<usize>> {
+        let mut selected = HashSet::new();
+        let mut previous: Option<(usize, f64, f64)> = None;
+        let mut distance = 0.0;
+        let mut lower = 0.0;
+        for (slot, (x, y)) in points {
+            crate::operation::check()?;
+            if !self.includes(slot) {
+                continue;
+            }
+            let Some(step) = self.spacing else {
+                selected.insert(slot);
+                continue;
+            };
+            if !x.is_finite() || !y.is_finite() {
+                if let Some((slot, _, _)) = previous.take() {
+                    if lower <= distance {
+                        selected.insert(slot);
+                    }
+                }
+                distance = 0.;
+                lower = 0.;
+                continue;
+            }
+            if let Some((last, px, py)) = previous {
+                let span = f64::hypot(x - px, y - py);
+                let upper = distance + span * 0.5;
+                if lower <= upper {
+                    selected.insert(last);
+                }
+                distance += span;
+                lower = upper + (step - upper.rem_euclid(step));
+            }
+            previous = Some((slot, x, y));
+        }
+        if let Some((last, _, _)) = previous {
+            if lower <= distance {
+                selected.insert(last);
+            }
+        }
+        Ok(selected)
+    }
+}
+impl PlotDescription {
+    pub(crate) fn marker_plan(&self, result_len: Option<usize>) -> Result<MarkerPlan> {
+        let mut plan = MarkerPlan::default();
+        match &self.payload.markers_at {
+            None => {}
+            Some(MarkerSelection::Distance(step)) => {
+                if !step.is_finite() || *step <= 0. {
+                    return Err(Error::Data(
+                        "markers_at: distance must be finite and positive".into(),
+                    ));
+                }
+                plan.spacing = Some(*step);
+            }
+            Some(MarkerSelection::Slots(selection)) => {
+                if selection.get_domain() != IntervalDomain::Full
+                    || matches!(
+                        selection.get_rule(),
+                        IntervalRule::Cells(_)
+                            | IntervalRule::Center(..)
+                            | IntervalRule::Intersects(..)
+                    )
+                {
+                    return Err(Error::Data(
+                        "markers_at requires a positional, mask or source_rows rule".into(),
+                    ));
+                }
+                if let Some(n) = result_len {
+                    let mut slots = collect_source((0..n).map(|_| Ok(false)))?;
+                    match selection.get_rule() {
+                        IntervalRule::Indices(indices) => {
+                            for &i in indices.iter() {
+                                *slots.get_mut(i).ok_or_else(|| {
+                                    Error::Data(
+                                        format!("markers_at: result slot {i} outside {n} results")
+                                            .into(),
+                                    )
+                                })? = true;
+                            }
+                        }
+                        IntervalRule::Stride { start, stop, step } => {
+                            for i in (*start..stop.unwrap_or(n).min(n)).step_by(step.get()) {
+                                slots[i] = true;
+                            }
+                        }
+                        IntervalRule::Mask(mask) if mask.len() == n => {
+                            for (i, slot) in slots.iter_mut().enumerate() {
+                                *slot = mask.get(i).flatten().ok_or_else(|| {
+                                    Error::Data("markers_at: null mask entry".into())
+                                })?;
+                            }
+                        }
+                        _ => {
+                            return Err(Error::Data(
+                                "markers_at requires result indices or a result-aligned mask"
+                                    .into(),
+                            ))
+                        }
+                    }
+                    plan.slots = Some(slots);
+                } else {
+                    plan.slots = self.slot_plan(selection, 0)?.slots;
+                }
+            }
+        }
+        Ok(plan)
+    }
+}
+
 impl<K: crate::kind::IntervalArms> Plot<K> {
     /// Draw only the selected interval strokes and caps. Scientific results retain all bounds.
     #[must_use]
@@ -203,6 +350,10 @@ impl PlotDescription {
         let Some(selection) = self.errorbar_interval_selection(side) else {
             return Ok(ArmPlan::default());
         };
+        self.slot_plan(selection, side)
+    }
+
+    fn slot_plan(&self, selection: &IntervalSelection, side: usize) -> Result<ArmPlan> {
         let mut plan = ArmPlan {
             drawn_domain: selection.get_domain() == IntervalDomain::Drawn,
             ..ArmPlan::default()

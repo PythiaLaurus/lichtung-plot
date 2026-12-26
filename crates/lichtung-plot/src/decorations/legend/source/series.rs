@@ -90,7 +90,7 @@ impl GuideSourceKey {
             }
         } else if matches!(
             plot.kind(),
-            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+            PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
         ) {
             key = apply_fill_series_swatch(key, plot, theme, rgb, panel);
         }

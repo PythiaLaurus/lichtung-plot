@@ -38,7 +38,7 @@ fn reference_channels_and_validation() -> Result<()> {
     ] {
         assert_eq!(observe(RED, spec)?, rgb);
     }
-    let ramp = QualitativePalette::fixed((0..=255).map(|r| Rgb::rgb(r, 255 - r, 42)))?;
+    let ramp = QualitativePalette::fixed([RED, Rgb::rgb(10, 11, 128), BLUE])?;
     assert_eq!(ramp.simulate_cvd(CvdSpec::deutan(0.)?)?, ramp);
     Ok(())
 }

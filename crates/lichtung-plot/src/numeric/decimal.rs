@@ -550,13 +550,6 @@ pub(super) fn finite_operand(value: f64, format: &ResolvedFormat<'_>) -> Result<
 }
 
 impl RoundedDecimal {
-    /// Serialize an already rounded number. Scale has already been consumed by
-    /// its mathematical operand, and must not be applied again at this boundary.
-    #[cfg(test)]
-    pub(crate) fn emit(&self, format: &ResolvedFormat<'_>) -> Result<String> {
-        self.emit_reserved(format, DecimalBuffer::default())
-    }
-
     /// A power operand reserves its symbolic output bound before any refinement
     /// or physical coefficient construction. Reuse that same empty buffer here.
     #[expect(

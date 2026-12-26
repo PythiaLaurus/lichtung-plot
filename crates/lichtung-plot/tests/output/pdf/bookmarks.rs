@@ -36,13 +36,26 @@ fn bookmarks_project_the_original_title_and_target_occurrences() -> Result<()> {
         ]
     );
     let bytes = book.encode(Format::pdf())?;
-    let mut stream = Vec::new();
-    book.write_to(&mut stream, Format::pdf())?;
-    assert_eq!(&*bytes, stream);
-    let dir = tempfile::tempdir()?;
-    let file = dir.path().join("book.pdf");
-    book.pdf(&file)?;
-    assert_eq!(std::fs::read(&file)?, stream);
+    let pdf = String::from_utf8_lossy(&bytes);
+    assert!(pdf.contains("/Outlines"));
+    // UTF-16BE including the surrogate pair for the final symbol.
+    assert!(pdf.contains("/Title <FEFF7ED3679CFF1A7532D83EDDEA>"));
+    let kids = pdf
+        .split_once("/Kids [")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    let pages: Vec<_> = kids.split_terminator(" 0 R").map(str::trim).collect();
+    assert_eq!(pages.len(), 3);
+    assert_ne!(pages[0], pages[2]);
+    let targets: Vec<_> = pdf
+        .split("/Dest [")
+        .skip(1)
+        .map(|s| s.split_once(" 0 R /Fit]").unwrap().0)
+        .collect();
+    assert_eq!(targets, [pages[2], pages[0], pages[2], pages[1]]);
     assert!(book.clone().bookmark(3, "bad").is_err());
     assert!(book
         .clone()

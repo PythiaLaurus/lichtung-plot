@@ -26,14 +26,12 @@ fn selected_soft_hyphen_preserves_same_face_gpos_and_original_clusters() {
     let mut request = tests::input("A\u{ad}A", 11_264, PhysicalTextAlignment::Start);
     let stack = canonical::named_stack(&["First"]);
     request.stack = &stack;
-    let plan = environment.plan_text(request.clone()).unwrap();
     let mut wide_request = request.clone();
     wide_request.maximum_width_quanta = i64::MAX;
     let wide = environment.plan_text(wide_request).unwrap();
-    let reflowed = wide.reflow(request).unwrap();
-    assert_eq!(reflowed, plan);
-    assert!(wide.shares_analysis(&reflowed));
-    assert_eq!(plan.source, "A\u{ad}A");
+    // Narrowing the paragraph selects the soft hyphen. Its new neighbour
+    // must participate in kerning with A at the original byte offset.
+    let plan = wide.reflow(request).unwrap();
     assert_eq!(plan.lines[0].runs.len(), 1);
     let run = &plan.lines[0].runs[0];
     assert_eq!(run.source_span, TextSourceSpan::new(0, 3).unwrap());

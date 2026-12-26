@@ -53,7 +53,10 @@ recipe={recipe_version="0.7.0",bindings={u={},v={}},plot={kind="scatter",input.x
                 .point_size()?,
             Some(7.)
         );
-        assert_eq!(plot.get_panel(&aa)?.kind(), PlotKind::Scatter);
+        let other = plot.get_panel(&aa)?;
+        assert_eq!(other.kind(), PlotKind::Scatter);
+        let root = other.element_ref(LayerSlot::Primary)?;
+        assert_ne!(other.element_properties(&root)?.point_size()?, Some(7.));
         assert_eq!(
             plot.get_panel(&PanelPath::root().matrix("B", "A"))?.kind(),
             PlotKind::Drawing
@@ -74,7 +77,13 @@ fn typed_pair_has_an_independent_source_and_exposes_the_shadowed_rule() -> Resul
     let recipe = plot.get_recipe()?;
     let mut bindings = Bindings::new().bind("variables", &vars)?;
     for b in recipe.bindings().iter().filter(|b| b.name() != "variables") {
-        bindings = bindings.bind(b.name(), x.clone())?;
+        let field = b.requirements()[0].role().rsplit('.').next().unwrap();
+        let numbers = match field {
+            "x" => [10., 20., 30.],
+            "y" => [9., 6., 3.],
+            _ => panic!("unexpected {field}"),
+        };
+        bindings = bindings.bind(b.name(), N::new(field, numbers))?;
     }
     let figure = recipe.build_with(&bindings)?;
     assert_eq!(figure.kind(), Some(PlotKind::Matrix));
@@ -82,10 +91,9 @@ fn typed_pair_has_an_independent_source_and_exposes_the_shadowed_rule() -> Resul
         panic!()
     };
     let cell = PanelPath::root().matrix(7, "7");
-    assert_eq!(
-        plot.get_panel(&cell)?.data(DataRole::X)?.numeric()?.len(),
-        3
-    );
+    let pair = plot.get_panel(&cell)?;
+    assert_eq!(pair.data(DataRole::X)?.numeric()?.get(2), Some(Some(30.)));
+    assert_eq!(pair.data(DataRole::Y)?.numeric()?.get(2), Some(Some(3.)));
     let plot = plot.clear_pair_mark(7, "7")?;
     assert_eq!(plot.get_panel(&cell)?.kind(), PlotKind::Drawing);
     let opaque = plot.pair_mark(7, "7", |s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)))?;
@@ -153,10 +161,14 @@ fn projected_properties_distinguish_producer_values_from_withdrawn_edits() -> Re
     assert!(props.point_alpha()?.is_none());
     assert_eq!(props.point_size_mapped()?.unwrap().0.get(0), Some(Some(6.)));
     let other = plot.get_panel(&PanelPath::root().matrix("b", "a"))?;
-    assert!(other
-        .element_properties(&other.element_ref(LayerSlot::Primary)?)?
-        .point_alpha()?
-        .is_some());
+    assert_eq!(
+        other
+            .element_properties(&other.element_ref(LayerSlot::Primary)?)?
+            .point_alpha()?
+            .unwrap()
+            .get_fixed(),
+        Some(0.5)
+    );
     let plot = plot.edit_elements(
         [layer],
         [
@@ -174,6 +186,7 @@ fn projected_properties_distinguish_producer_values_from_withdrawn_edits() -> Re
     let props = plot.element_properties(&plot.element_ref(query)?)?;
     assert_eq!(props.point_alpha()?.unwrap().get_fixed(), Some(0.75));
     assert_eq!(props.point_size()?, Some(7.));
+    assert!(props.point_size_mapped()?.is_none());
     Ok(())
 }
 
@@ -236,6 +249,14 @@ fn projected_children_keep_original_siblings_and_current_replacements() -> Resul
     assert_eq!(children.len(), 2);
     assert!(!plot.element_info(&children[0])?.visible());
     assert_eq!(
+        plot.element_properties(&children[0])?
+            .text()?
+            .unwrap()
+            .as_str(),
+        "keep"
+    );
+    assert!(plot.element_info(&children[1])?.visible());
+    assert_eq!(
         plot.element_properties(&children[1])?
             .text()?
             .unwrap()
@@ -249,6 +270,14 @@ fn projected_children_keep_original_siblings_and_current_replacements() -> Resul
     let group = sibling.element_ref(ElementQuery::children(
         &sibling.element_ref(LayerSlot::Added(0))?,
     ))?;
-    assert_eq!(sibling.elements(ElementQuery::children(&group))?.len(), 3);
+    let children = sibling.elements(ElementQuery::children(&group))?;
+    assert_eq!(children.len(), 3);
+    for (child, word) in children.iter().zip(["old", "drop", "keep"]) {
+        assert!(sibling.element_info(child)?.visible());
+        assert_eq!(
+            sibling.element_properties(child)?.text()?.unwrap().as_str(),
+            word
+        );
+    }
     Ok(())
 }

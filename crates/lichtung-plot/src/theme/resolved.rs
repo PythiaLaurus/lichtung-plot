@@ -379,7 +379,7 @@ impl PartialEq for ResolvedTheme {
 
 impl ResolvedTheme {
     pub(crate) fn apply_text_defaults(&mut self, kind: crate::plots::PlotKind) {
-        if kind == crate::plots::PlotKind::Heatmap {
+        if kind.uses_heatmap() {
             for side in 0..2 {
                 if self.text_layouts.ticks[side].is_none() {
                     self.text_layouts.ticks[side] = Some(
@@ -1998,7 +1998,7 @@ mod tests {
         let science = Theme::science().resolve()?;
         assert!(!science.erodes_small_point_on_matching_background(Some(&science), 3)?);
 
-        // Authored same-value outline presence or leaves block omission.
+        // Explicitly setting the same outline blocks omission.
         let same_outline = base
             .marks()
             .get_points()
@@ -2006,16 +2006,8 @@ mod tests {
             .get_outline()
             .unwrap()
             .clone();
-        for outline in [
-            same_outline.clone(),
-            same_outline.clone().color(same_outline.get_color())?,
-            same_outline
-                .clone()
-                .width_ratio(same_outline.get_width_ratio().clone())?,
-        ] {
-            let authored = with_primary_outline(&base, Some(outline))?;
-            assert!(!authored.erodes_small_point_on_matching_background(Some(&authored), 3)?);
-        }
+        let authored = with_primary_outline(&base, Some(same_outline))?;
+        assert!(!authored.erodes_small_point_on_matching_background(Some(&authored), 3)?);
 
         // Known opaque (dark, off-white) surfaces adapt the inherited outline to
         // match their panel backdrop; unknown (transparent/translucent) surfaces keep

@@ -234,23 +234,9 @@ impl EffectiveScaleOverrides {
     fn native_numeric_color_channel(
         source: &PlotDescription,
     ) -> Option<crate::scales::ScaleChannel> {
-        use crate::{
-            plots::PlotKind,
-            scales::{ColorChannel, ScaleChannel},
-        };
-        match source.kind() {
-            PlotKind::Heatmap => Some(ScaleChannel::FillColor),
-            PlotKind::Beeswarm if source.color_col().is_some() => Some(ScaleChannel::PointColor),
-            PlotKind::Scatter | PlotKind::Strip
-                if matches!(
-                    source.point_color_spec(),
-                    Some(ColorChannel::Numeric { .. })
-                ) =>
-            {
-                Some(ScaleChannel::PointColor)
-            }
-            _ => None,
-        }
+        source
+            .scalar_color()
+            .map(|_| source.primary_color_channel())
     }
 
     /// Install unconstrained continuous selections at the same boundary as
@@ -695,6 +681,7 @@ impl PlotRegistration<'_> {
             | PlotKind::Marginal => ScaleChannel::PointColor,
             PlotKind::Line
             | PlotKind::Step
+            | PlotKind::PartialDependence
             | PlotKind::SummaryLine
             | PlotKind::Trajectory
             | PlotKind::LinePath
@@ -724,6 +711,7 @@ impl PlotRegistration<'_> {
             }
             PlotKind::Line
             | PlotKind::Step
+            | PlotKind::PartialDependence
             | PlotKind::SummaryLine
             | PlotKind::Trajectory
             | PlotKind::LinePath
@@ -768,6 +756,7 @@ impl PlotRegistration<'_> {
             PlotKind::Density
             | PlotKind::Ridgeline
             | PlotKind::Stairs
+            | PlotKind::Horizon
             | PlotKind::Area
             | PlotKind::FillBetween => {
                 let a = marks
@@ -947,10 +936,7 @@ impl PlotRegistration<'_> {
                 let kind = crate::theme::ContinuousColors::audit_summary_kind(selected, paint)?;
                 let has_guide = if !guide_allowed {
                     false
-                } else if matches!(
-                    registered.source.kind(),
-                    crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
-                ) {
+                } else if registered.source.kind().has_colorbar_track() {
                     if legends.is_some() {
                         has_continuous_legend(channel)
                     } else {
@@ -979,10 +965,10 @@ impl PlotRegistration<'_> {
             Option<(ScaleChannel, FrozenColorSummary)>,
             Error,
         > {
-            if let Some(ColorChannel::Categorical(_)) = registered.source.point_color_spec() {
+            if let Some(ColorChannel::Categorical(_)) = registered.source.primary_color_spec() {
                 let Some(channel) = registered.scope.scales.categorical_channel(
                     LayerSlot::Primary,
-                    ScaleChannel::PointColor,
+                    registered.source.primary_color_channel(),
                     None,
                 ) else {
                     return Ok(None);
@@ -1002,7 +988,7 @@ impl PlotRegistration<'_> {
                 let use_aux = channel.colors_arc().uses_auxiliary_cue()
                     && scatter_auxiliary_shape_allowed(registered.source, &registered.appearance);
                 return Ok(Some((
-                    ScaleChannel::PointColor,
+                    registered.source.primary_color_channel(),
                     FrozenColorSummary {
                         surfaces: host.surface_stack(false),
                         has_guide: guide_allowed && !colors.is_empty(),
@@ -1019,7 +1005,8 @@ impl PlotRegistration<'_> {
                     },
                 )));
             }
-            if registered.source.point_color_spec().is_some() || registered.source.colors_by_sign()
+            if registered.source.primary_color_spec().is_some()
+                || registered.source.colors_by_sign()
             {
                 return Ok(None);
             }
@@ -1504,7 +1491,7 @@ impl<'src> PlotRegistration<'src> {
                     &self.scope.address,
                     // Match the native track used by the source font census.
                     match self.kind() {
-                        crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm => {
+                        kind if kind.has_colorbar_track() => {
                             crate::guides::LegendPosition::OutsideRight
                         }
                         _ => self.source.legend_position_spec(),
@@ -1775,6 +1762,9 @@ pub(crate) enum PreparedFamily {
     Eventplot(crate::plots::eventplot::PreparedEventplot),
     Dotplot(crate::plots::dotplot::PreparedDotplot),
     Timeline(crate::plots::timeline::PreparedTimeline),
+    DataEllipse(crate::plots::ellipse::PreparedEllipse),
+    CovarianceEllipse(crate::plots::ellipse::PreparedEllipse),
+    Ohlc(crate::plots::ohlc::PreparedOhlc),
     Stackplot(crate::plots::stackplot::PreparedStack),
     Fills {
         kind: crate::plots::PlotKind,
@@ -1799,8 +1789,14 @@ pub(crate) enum PreparedFamily {
     },
     Interaction(crate::plots::interaction::PreparedInteraction),
     Heatmap(crate::plots::heatmap::HeatmapData),
+    CalendarHeatmap(Box<crate::plots::calendar_heatmap::PreparedCalendarHeatmap>),
     Beeswarm(crate::plots::beeswarm::PreparedBeeswarm),
+    Waffle(Box<crate::plots::waffle::PreparedWaffle>),
     Waterfall(crate::plots::waterfall::PreparedWaterfall),
+    Euler(Box<crate::plots::euler::PreparedEuler>),
+    Upset(Box<crate::plots::upset::PreparedUpset>),
+    StageFunnel(crate::plots::stage_funnel::PreparedStageFunnel),
+    Indicator(crate::plots::indicator::PreparedIndicator),
     Drawing(crate::plots::drawing::PreparedDrawing),
     Marginal(crate::plots::marginal::PreparedMarginal),
     Matrix(crate::plots::matrix::PreparedMatrixAxes),
@@ -1815,9 +1811,14 @@ impl PreparedFamily {
         use crate::plots::PlotKind;
         match self {
             Self::Histogram(marks) => Some(marks.source_ranges[side]),
+            Self::Line {
+                kind: PlotKind::LinePath,
+                marks,
+            } if marks.has_normal_band() => Some(marks.mark_ranges[side]),
             Self::SummaryLine(marks) => Some(marks.mark_ranges()[side]),
             Self::Density(marks) => Some(marks.mark_ranges()[side]),
             Self::Ecdf(marks) => Some(marks.mark_ranges()[side]),
+            Self::DataEllipse(marks) | Self::CovarianceEllipse(marks) => marks.ranges[side],
             Self::Dotplot(marks) => marks.ranges[side],
             Self::Stackplot(marks) => Some(marks.ranges[side]),
             Self::Fills { marks, .. } => Some(marks.ranges[side]),
@@ -1834,6 +1835,7 @@ impl PreparedFamily {
             Self::Distribution { marks, .. } if side == 1 => Some(marks.range()),
             Self::Interaction(marks) if side == 1 => Some(marks.range),
             Self::Waterfall(marks) if side == 0 => Some(marks.range),
+            Self::StageFunnel(marks) if side == 0 => Some(marks.x_range),
             _ => None,
         }
     }
@@ -1853,6 +1855,9 @@ impl PreparedFamily {
             Self::Eventplot(marks) => FamilyRef::Eventplot(marks),
             Self::Dotplot(marks) => FamilyRef::Dotplot(marks),
             Self::Timeline(marks) => FamilyRef::Timeline(marks),
+            Self::DataEllipse(marks) => FamilyRef::DataEllipse(marks),
+            Self::CovarianceEllipse(marks) => FamilyRef::CovarianceEllipse(marks),
+            Self::Ohlc(marks) => FamilyRef::Ohlc(marks),
             Self::Stackplot(marks) => FamilyRef::Stackplot(marks),
             Self::Fills { kind, marks } => FamilyRef::Fills { kind: *kind, marks },
             Self::Stairs(marks) => FamilyRef::Stairs(marks),
@@ -1864,8 +1869,14 @@ impl PreparedFamily {
             Self::Distribution { kind, marks } => FamilyRef::Distribution { kind: *kind, marks },
             Self::Interaction(marks) => FamilyRef::Interaction(marks),
             Self::Heatmap(marks) => FamilyRef::Heatmap(marks),
+            Self::CalendarHeatmap(marks) => FamilyRef::CalendarHeatmap(marks),
             Self::Beeswarm(marks) => FamilyRef::Beeswarm(marks),
+            Self::Waffle(marks) => FamilyRef::Waffle(marks),
             Self::Waterfall(marks) => FamilyRef::Waterfall(marks),
+            Self::Euler(marks) => FamilyRef::Euler(marks),
+            Self::Upset(marks) => FamilyRef::Upset(marks),
+            Self::StageFunnel(marks) => FamilyRef::StageFunnel(marks),
+            Self::Indicator(marks) => FamilyRef::Indicator(marks),
             Self::Drawing(marks) => FamilyRef::Drawing(marks),
             Self::Marginal(marks) => FamilyRef::Marginal(marks),
             Self::Matrix(marks) => FamilyRef::Matrix(marks),
@@ -1895,6 +1906,9 @@ pub(crate) enum FamilyRef<'v> {
     Eventplot(&'v crate::plots::eventplot::PreparedEventplot),
     Dotplot(&'v crate::plots::dotplot::PreparedDotplot),
     Timeline(&'v crate::plots::timeline::PreparedTimeline),
+    DataEllipse(&'v crate::plots::ellipse::PreparedEllipse),
+    CovarianceEllipse(&'v crate::plots::ellipse::PreparedEllipse),
+    Ohlc(&'v crate::plots::ohlc::PreparedOhlc),
     Stackplot(&'v crate::plots::stackplot::PreparedStack),
     Fills {
         kind: crate::plots::PlotKind,
@@ -1918,19 +1932,30 @@ pub(crate) enum FamilyRef<'v> {
     },
     Interaction(&'v crate::plots::interaction::PreparedInteraction),
     Heatmap(&'v crate::plots::heatmap::HeatmapData),
+    CalendarHeatmap(&'v crate::plots::calendar_heatmap::PreparedCalendarHeatmap),
     Beeswarm(&'v crate::plots::beeswarm::PreparedBeeswarm),
+    Waffle(&'v crate::plots::waffle::PreparedWaffle),
     Waterfall(&'v crate::plots::waterfall::PreparedWaterfall),
+    Euler(&'v crate::plots::euler::PreparedEuler),
+    Upset(&'v crate::plots::upset::PreparedUpset),
+    StageFunnel(&'v crate::plots::stage_funnel::PreparedStageFunnel),
+    Indicator(&'v crate::plots::indicator::PreparedIndicator),
     Drawing(&'v crate::plots::drawing::PreparedDrawing),
     Marginal(&'v crate::plots::marginal::PreparedMarginal),
     Matrix(&'v crate::plots::matrix::PreparedMatrixAxes),
 }
 
 impl<'v> FamilyRef<'v> {
+    pub(crate) const fn is_axisless(self) -> bool {
+        matches!(self, Self::Indicator(_) | Self::Waffle(_))
+    }
+
     pub(crate) fn positioned_groups(self) -> Option<&'v [String]> {
         match self {
             Self::Bars { marks, .. } => Some(&marks.series),
             Self::Distribution { marks, .. } => marks.positioned_groups(),
             Self::Waterfall(marks) => marks.positioned_groups(),
+            Self::StageFunnel(marks) => (!marks.series.is_empty()).then_some(&marks.series),
             _ => None,
         }
     }
@@ -1946,6 +1971,9 @@ impl<'v> FamilyRef<'v> {
             Self::Eventplot(_) => crate::plots::PlotKind::Eventplot,
             Self::Dotplot(_) => crate::plots::PlotKind::Dotplot,
             Self::Timeline(_) => crate::plots::PlotKind::Timeline,
+            Self::DataEllipse(_) => crate::plots::PlotKind::DataEllipse,
+            Self::CovarianceEllipse(_) => crate::plots::PlotKind::CovarianceEllipse,
+            Self::Ohlc(_) => crate::plots::PlotKind::Ohlc,
             Self::Stackplot(_) => crate::plots::PlotKind::Stackplot,
             Self::Stairs(_) => crate::plots::PlotKind::Stairs,
             Self::Qq(_) => crate::plots::PlotKind::Qq,
@@ -1959,9 +1987,15 @@ impl<'v> FamilyRef<'v> {
             Self::Stem(_) => crate::plots::PlotKind::Stem,
             Self::Errorbar(_) => crate::plots::PlotKind::Errorbar,
             Self::Interaction(_) => crate::plots::PlotKind::Interaction,
-            Self::Heatmap(_) => crate::plots::PlotKind::Heatmap,
+            Self::Heatmap(marks) => marks.kind,
+            Self::CalendarHeatmap(_) => crate::plots::PlotKind::CalendarHeatmap,
             Self::Beeswarm(_) => crate::plots::PlotKind::Beeswarm,
+            Self::Waffle(_) => crate::plots::PlotKind::Waffle,
             Self::Waterfall(_) => crate::plots::PlotKind::Waterfall,
+            Self::Euler(_) => crate::plots::PlotKind::Euler,
+            Self::Upset(_) => crate::plots::PlotKind::Upset,
+            Self::StageFunnel(_) => crate::plots::PlotKind::StageFunnel,
+            Self::Indicator(_) => crate::plots::PlotKind::Indicator,
             Self::Drawing(_) => crate::plots::PlotKind::Drawing,
             Self::Marginal(_) => crate::plots::PlotKind::Marginal,
             Self::Matrix(_) => crate::plots::PlotKind::Matrix,

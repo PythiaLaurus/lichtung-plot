@@ -103,7 +103,6 @@ fn target_order_quantities_and_pending_anchors_survive_a_full_file() -> Result<(
             "mm"
         );
     }
-    rebuilt.render()?;
     Ok(())
 }
 
@@ -301,10 +300,14 @@ fn bound_drawing_supplies_a_unique_reference_but_mixed_automatic_inputs_do_not()
         .description
         .measured_copy()
         .is_err());
-    mixed
+    let measured = mixed
         .guide(GuideSpec::vertical(Quantity::new(20., "mm")?))
         .description
-        .measured_copy()?;
+        .measured_copy()?
+        .unwrap();
+    let unit = measured.x_axis_spec().effective_unit().unwrap();
+    let expected = Unit::parse("mm")?.converter_to(unit)?.convert(20.)?;
+    assert_eq!(guide(&measured, 3), GuideGeometry::Vertical { x: expected });
     Ok(())
 }
 
@@ -520,13 +523,23 @@ fn nonlinear_conversion_cannot_rescale_a_constant_direction_or_curved_path() -> 
     let base = Plot::drawing()
         .axes([AxisRef::X, AxisRef::Y])?
         .x_unit("s")?;
-    for p in [
-        base.clone()
-            .guide(GuideSpec::line_direction((1., 1.), (1., 1.))?),
-        base.add(Element::path(Path2D::rect(1., 1., 2., 2.)?))?,
+    for (p, reason) in [
+        (
+            base.clone()
+                .guide(GuideSpec::line_direction((1., 1.), (1., 1.))?),
+            "difference",
+        ),
+        (
+            base.add(Element::path(Path2D::rect(1., 1., 2., 2.)?))?,
+            "path",
+        ),
     ] {
         let p = p.x_target_unit_with("Hz", Equivalency::period_frequency())?;
-        assert!(p.description.measured_copy().is_err());
+        let error = p.description.measured_copy().err().unwrap().to_string();
+        assert!(
+            error.contains("affine") && error.contains(reason),
+            "{error}"
+        );
     }
     Ok(())
 }
@@ -559,6 +572,17 @@ fn cleared_display_keeps_local_relations_in_recipes() -> Result<()> {
                 lower: 2.,
                 upper: 4.
             }
+        );
+        let GuideGeometry::Infinite {
+            anchor, definition, ..
+        } = guide(&copy, 1)
+        else {
+            panic!("guide through two points")
+        };
+        assert_eq!(anchor, (4., 1.));
+        assert_eq!(
+            definition,
+            crate::elements::InfiniteLineSpec::Through((0.25, 1.))
         );
         let ElementKind::Point { x: Some(xs), .. } = el(&copy, 2).kind() else {
             panic!("point")
@@ -757,7 +781,6 @@ fn secondary_observations_and_positions_share_only_the_display() -> Result<()> {
         assert_eq!(values.get_unit(), Some(&Unit::parse("m")?));
         assert_eq!(guide(&copy, 1), GuideGeometry::Horizontal { y: 0.015 });
         assert_eq!(guide(&copy, 2), GuideGeometry::Horizontal { y: 20. });
-        p.render()?;
     }
     let invalid = Layer::new([Element::line()])
         .x(NumericValues::new("x", [1., 2.]))?

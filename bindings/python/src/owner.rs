@@ -6,12 +6,11 @@ use std::{
 };
 
 use lichtung_plot::{
-    coordinates::AxisTickPolicy,
     data::RawKey,
     elements::{LayerSlot, ViewTarget},
     formatting::NumericTarget,
     kind,
-    layout::PanelPath,
+    layout::{MountedPlotStyle, PanelPath},
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError};
 use pyo3::prelude::*;
@@ -26,26 +25,32 @@ use crate::values::numeric::AxisRoots;
 // owners never cross an erased Plot<Any> boundary.
 macro_rules! ordinary_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families!(@with [] $consumer, $($args)*)
+        all_families!(@with [ConfusionMatrix] $consumer, $($args)*)
     };
 }
 
-macro_rules! non_table_families {
+macro_rules! legend_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families!(@with [MappedMarginal, MappedMatrix] $consumer, $($args)*)
+        all_families!(@guided [ConfusionMatrix, MappedMarginal, MappedMatrix] $consumer, $($args)*)
     };
 }
 
 macro_rules! all_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families! { @with [MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
+        all_families! { @with [ConfusionMatrix, MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
+        all_families! { @guided [Indicator $(,$additional)*] $consumer, $($args)* }
+    };
+    (@guided [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
+        all_families! { @axes [Waffle $(,$additional)*] $consumer, $($args)* }
+    };
+    (@axes [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
-            [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
-             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
+            [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, DataEllipse, CovarianceEllipse, Ohlc, Stackplot, Horizon, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, PartialDependence, SummaryLine, Step, Stairs, Trajectory,
+             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, CalendarHeatmap, Bar,
              HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
-             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing $(,$additional)*]
+             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, StageFunnel, Upset, Euler, Drawing $(,$additional)*]
             $($args)*
         }
     };
@@ -87,7 +92,7 @@ pub(crate) use policy::category_labels;
 
 type MountedGuides<'a> = (
     &'a lichtung_plot::guides::LegendContent,
-    lichtung_plot::layout::PlotComponents<'a>,
+    MountedPlotStyle<'a>,
 );
 
 impl NativePlot {
@@ -103,11 +108,11 @@ impl NativePlot {
             ([$($kind:ident),+]) => {
                 match self {
                     $(NativePlot::$kind(config) => config.native.mounted_guides(path),)+
-                    NativePlot::Table(_) => None,
+                    NativePlot::Table(_) | NativePlot::Indicator(_) => None,
                 }
             };
         }
-        non_table_families!(content,)
+        legend_families!(content,)
     }
 }
 
@@ -132,13 +137,19 @@ pub(crate) enum ElementRootSlot {
 impl ElementRootSlot {
     // Keep each primary callback in its own slot. A detached panel must
     // restore the exact formatter or transform, even for shared holders.
-    const PRIMARY: [Self; 9] = [
+    const PRIMARY: [Self; 15] = [
         Self::PointColor(LayerSlot::Primary),
         Self::Extra(LayerSlot::Primary),
         Self::PrimaryMark(CallbackSlot::ColorScale.index()),
         Self::PrimaryMark(CallbackSlot::HeatmapValues.index()),
+        Self::PrimaryMark(CallbackSlot::ConfusionProportion.index()),
         Self::PrimaryMark(CallbackSlot::EstimateLabels.index()),
+        Self::PrimaryMark(CallbackSlot::BarLabels.index()),
         Self::PrimaryMark(CallbackSlot::TotalFormat.index()),
+        Self::PrimaryMark(CallbackSlot::StageValueFormat.index()),
+        Self::PrimaryMark(CallbackSlot::StagePercentFormat.index()),
+        Self::PrimaryMark(CallbackSlot::IndicatorNumber.index()),
+        Self::PrimaryMark(CallbackSlot::IndicatorDelta.index()),
         Self::PrimaryProjection(CallbackSlot::XScale.index()),
         Self::PrimaryProjection(CallbackSlot::YScale.index()),
         Self::PrimaryProjection(CallbackSlot::Coordinates.index()),
@@ -188,8 +199,11 @@ enum CallbackSlot {
     YFormat,
     ColorFormat,
     HeatmapValues,
+    ConfusionProportion,
     EstimateLabels,
     TotalFormat,
+    IndicatorNumber,
+    IndicatorDelta,
     XTick,
     YTick,
     PointAlphaFormat,
@@ -211,6 +225,9 @@ enum CallbackSlot {
     HistogramBins,
     Position,
     CurveFunction,
+    BarLabels,
+    StageValueFormat,
+    StagePercentFormat,
     MatrixFormat(RawKey),
     DynamicFormat(lichtung_plot::formatting::NumericTarget),
     LayerPointColor(usize),
@@ -221,12 +238,69 @@ enum CallbackSlot {
 }
 
 impl CallbackSlot {
+    const FIXED_COUNT: usize = 33;
+
+    // Primary-mark callbacks move to the Canvas index on attachment.
+    // They use the same ownership rule there as in a standalone plot.
+    fn replaced_by_style(index: usize, style: MountedPlotStyle<'_>) -> bool {
+        const FORMATS: &[(CallbackSlot, NumericTarget)] = &[
+            (CallbackSlot::XFormat, NumericTarget::X_TICK),
+            (CallbackSlot::YFormat, NumericTarget::Y_TICK),
+            (CallbackSlot::XMinorFormat, NumericTarget::X_MINOR_TICK),
+            (CallbackSlot::YMinorFormat, NumericTarget::Y_MINOR_TICK),
+            (CallbackSlot::ColorFormat, NumericTarget::COLOR_LABEL),
+            (CallbackSlot::HeatmapValues, NumericTarget::CELL_VALUE),
+            (CallbackSlot::EstimateLabels, NumericTarget::ESTIMATE_LABEL),
+            (CallbackSlot::TotalFormat, NumericTarget::TOTAL),
+            (
+                CallbackSlot::PointAlphaFormat,
+                NumericTarget::POINT_ALPHA_LABEL,
+            ),
+            (
+                CallbackSlot::LineAlphaFormat,
+                NumericTarget::LINE_ALPHA_LABEL,
+            ),
+            (
+                CallbackSlot::FillAlphaFormat,
+                NumericTarget::FILL_ALPHA_LABEL,
+            ),
+            (
+                CallbackSlot::ConfusionProportion,
+                NumericTarget::CONFUSION_PROPORTION,
+            ),
+            (CallbackSlot::BarLabels, NumericTarget::BAR_LABEL),
+            (CallbackSlot::StageValueFormat, NumericTarget::STAGE_VALUE),
+            (
+                CallbackSlot::StagePercentFormat,
+                NumericTarget::STAGE_PERCENT,
+            ),
+            (
+                CallbackSlot::IndicatorNumber,
+                NumericTarget::INDICATOR_NUMBER,
+            ),
+            (CallbackSlot::IndicatorDelta, NumericTarget::INDICATOR_DELTA),
+        ];
+        if index == Self::XTick.index() {
+            return !style.locator_callbacks()[0];
+        }
+        if index == Self::YTick.index() {
+            return !style.locator_callbacks()[1];
+        }
+        if index == Self::ColorScale.index() {
+            return !style.has_color_callback();
+        }
+        FORMATS
+            .iter()
+            .any(|(slot, target)| slot.index() == index && !style.has_formatter(target))
+    }
+
     const fn index(&self) -> usize {
         match self {
             Self::XFormat => 0,
             Self::YFormat => 1,
             Self::ColorFormat => 2,
             Self::HeatmapValues => 3,
+            Self::ConfusionProportion => 32,
             Self::EstimateLabels => 4,
             Self::TotalFormat => 5,
             Self::XTick => 6,
@@ -250,6 +324,11 @@ impl CallbackSlot {
             Self::HistogramBins => 24,
             Self::Position => 25,
             Self::CurveFunction => 26,
+            Self::BarLabels => 27,
+            Self::StageValueFormat => 28,
+            Self::StagePercentFormat => 29,
+            Self::IndicatorNumber => 30,
+            Self::IndicatorDelta => 31,
             Self::MatrixFormat(_)
             | Self::DynamicFormat(_)
             | Self::LayerPointColor(_)
@@ -616,11 +695,10 @@ struct PlotRoots {
     declarations: Vec<PlotInsetDeclaration>,
 }
 
-#[derive(Default)]
 struct PlotScopeRoots {
     // Physical controls installed by the host survive a new child drawing.
     host_axes: Option<Box<AxisPins>>,
-    slots: [CallbackRoots; 27],
+    slots: [CallbackRoots; CallbackSlot::FIXED_COUNT],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,
@@ -630,6 +708,24 @@ struct PlotScopeRoots {
     local_axes: AxisPins,
     components: Vec<ComponentRoots>,
     legend_content: crate::values::LegendContentRoots,
+}
+
+impl Default for PlotScopeRoots {
+    fn default() -> Self {
+        Self {
+            host_axes: None,
+            slots: std::array::from_fn(|_| Vec::new()),
+            matrix: HashMap::new(),
+            dynamic: HashMap::new(),
+            layer_point_color: HashMap::new(),
+            layer_extra: HashMap::new(),
+            extra: Vec::new(),
+            projection_extra: Vec::new(),
+            local_axes: AxisPins::default(),
+            components: Vec::new(),
+            legend_content: crate::values::LegendContentRoots::default(),
+        }
+    }
 }
 
 impl PlotForest {
@@ -903,17 +999,19 @@ impl PlotRoots {
         let mut visit = |scope: &mut PlotScopeRoots, path: &dyn Fn() -> PanelPath| {
             let legend = scope.legend_content.iter().any(|pins| !pins.is_empty());
             let rails = scope.has_rail_callbacks();
-            if !legend && !rails {
+            if !legend && !rails && scope.matrix.is_empty() && scope.slots.iter().all(Vec::is_empty)
+            {
                 return;
             }
-            let Some(((old_content, old_rails), (new_content, new_rails))) = views(&path()) else {
+            let Some(((old_content, old_style), (new_content, new_style))) = views(&path()) else {
                 return;
             };
+            scope.retire_styled_slots(new_style, callbacks);
             if legend && old_content != new_content {
                 legends.push(std::mem::take(&mut scope.legend_content));
             }
             if rails {
-                scope.retire_rails(old_rails, new_rails, callbacks);
+                scope.retire_rails(old_style.components(), new_style.components(), callbacks);
             }
         };
         visit(&mut self.root, &|| prefix.clone());
@@ -1321,14 +1419,6 @@ impl PlotRoots {
             .last_mut()
             .expect("inserted inset root scope")
             .roots)
-    }
-
-    fn take_style_replaced(
-        &mut self,
-        before: &NativePlot,
-        after: &NativePlot,
-    ) -> Vec<CallbackRoots> {
-        self.root.take_style_replaced(before, after)
     }
 
     fn retain_layers(&mut self, active: &[usize]) -> Vec<CallbackRoots> {
@@ -1806,73 +1896,26 @@ impl PlotScopeRoots {
         }
     }
 
-    /// Clear and return only the callback slots replaced by `apply_style`, preserving
-    /// non-style callbacks (`x_scale`, `y_scale`, `coordinates`, `point_size_label_format`,
-    /// `line_width_label_format`, secondary/floating/per-scale dynamic formats, and `extra`
-    /// roots such as `added_layers`, `secondary_axes`, `floating_axis`,
-    /// `axis_in`, and `point_color` component scales).
-    fn take_style_replaced(
+    // Only style-addressable slots participate. Transforms, axes added to
+    // the plot, per-layer scales and other declarations remain independent.
+    fn retire_styled_slots(
         &mut self,
-        before: &NativePlot,
-        after: &NativePlot,
-    ) -> Vec<CallbackRoots> {
-        let mut retired = Vec::new();
-        // Exact label styles can leave the receiver's formatters dormant.
-        // NumericFormat equality includes the native callback identity.
-        for (slot, target) in [
-            (CallbackSlot::XFormat, NumericTarget::X_TICK),
-            (CallbackSlot::YFormat, NumericTarget::Y_TICK),
-            (CallbackSlot::XMinorFormat, NumericTarget::X_MINOR_TICK),
-            (CallbackSlot::YMinorFormat, NumericTarget::Y_MINOR_TICK),
-        ] {
-            let roots = &mut self.slots[slot.index()];
-            if !roots.is_empty()
-                && !matches!(
-                    (before.numeric_format(&target), after.numeric_format(&target)),
-                    (Ok(Some(old)), Ok(Some(new))) if old == new
-                )
-            {
-                retired.push(std::mem::take(roots));
+        style: MountedPlotStyle<'_>,
+        retired: &mut Vec<CallbackRoots>,
+    ) {
+        let mut retire = |pins: &mut CallbackRoots| retired.push(std::mem::take(pins));
+        for (i, pins) in self.slots.iter_mut().enumerate() {
+            if !pins.is_empty() && CallbackSlot::replaced_by_style(i, style) {
+                retire(pins);
             }
         }
-        // Style cannot install a callback. If the resulting locator is still a
-        // function, it is the receiver's, even after a time presentation edit.
-        let mut retire_locator =
-            |slot: CallbackSlot, read: fn(&NativePlot) -> Option<AxisTickPolicy>| {
-                let roots = &mut self.slots[slot.index()];
-                if !roots.is_empty()
-                    && !read(after).is_some_and(|policy| match policy {
-                        AxisTickPolicy::Numeric(ticks) => ticks.is_function(),
-                        AxisTickPolicy::Time(ticks) => ticks.is_function(),
-                    })
-                {
-                    retired.push(std::mem::take(roots));
-                }
-            };
-        retire_locator(CallbackSlot::XTick, NativePlot::get_x_tick_generation);
-        retire_locator(CallbackSlot::YTick, NativePlot::get_y_tick_generation);
-
-        for slot in [
-            CallbackSlot::ColorFormat,
-            CallbackSlot::HeatmapValues,
-            CallbackSlot::EstimateLabels,
-            CallbackSlot::TotalFormat,
-            CallbackSlot::PointAlphaFormat,
-            CallbackSlot::LineAlphaFormat,
-            CallbackSlot::FillAlphaFormat,
-            CallbackSlot::ColorScale,
-        ] {
-            let old = std::mem::take(&mut self.slots[slot.index()]);
-            if !old.is_empty() {
-                retired.push(old);
+        self.matrix.retain(|key, pins| {
+            if style.has_matrix_formatter(key) {
+                return true;
             }
-        }
-        for (_, old) in self.matrix.drain() {
-            if !old.is_empty() {
-                retired.push(old);
-            }
-        }
-        retired
+            retire(pins);
+            false
+        });
     }
 
     fn retain_layers_where(&mut self, active: impl Fn(usize) -> bool) -> Vec<CallbackRoots> {

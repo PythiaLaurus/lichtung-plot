@@ -76,9 +76,22 @@ fn frozen_negative_bearing_and_tail_match_svg_and_png_after_file_removal() -> Re
         .unwrap();
     let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut pixels).unwrap();
-    assert!(pixels
-        .chunks_exact(info.color_type.samples())
-        .any(|p| p[..3] == [255, 0, 0]));
+    // Check the interior and the transparent part of the original viewport.
+    let red = |dx: f64, dy: f64| {
+        let col = ((x + dx) * f64::from(info.width) / out.width()).floor();
+        let row = ((y + dy) * f64::from(info.height) / out.height()).floor();
+        let (_, scan) = (0..info.height)
+            .zip(pixels.chunks_exact(info.line_size))
+            .find(|(r, _)| f64::from(*r) == row)
+            .unwrap();
+        let (_, p) = (0..info.width)
+            .zip(scan.chunks_exact(info.color_type.samples()))
+            .find(|(c, _)| f64::from(*c) == col)
+            .unwrap();
+        p[..3] == [255, 0, 0]
+    };
+    assert!(red(3., -4.));
+    assert!(!red(12., -4.));
     Ok(())
 }
 
@@ -101,7 +114,8 @@ fn isolated_images_keep_fixed_geometry_offsets_and_line_breaks() -> Result<()> {
             .bounds(TextBounds::new(Some(8.), None, None)?)
             .fit(TextFit::shrink_to(3.)?),
     );
-    assert!(fixed.measure().is_err());
+    let error = fixed.measure().unwrap_err();
+    assert!(error.to_string().contains("layout fit"), "{error}");
     Ok(())
 }
 
@@ -134,7 +148,13 @@ fn rotated_clip_and_pick_follow_the_same_frozen_image() -> Result<()> {
         "{metrics:?}"
     );
     let hits = |dy| frame.hit_test((visible.left() + 3., visible.top() + dy));
-    assert!(!hits(2.)?.is_empty());
+    let child = plot.element_ref(
+        ElementQuery::children(&owner).role(lichtung_plot::elements::ElementRole::Text),
+    )?;
+    assert!(hits(2.)?
+        .iter()
+        .filter_map(|h| h.element())
+        .any(|e| e.reference() == Some(&child)));
     assert!(hits(9.)?.is_empty());
     Ok(())
 }

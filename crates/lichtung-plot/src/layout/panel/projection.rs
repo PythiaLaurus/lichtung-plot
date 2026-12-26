@@ -1,4 +1,5 @@
 use super::{AxisSide, Projection};
+use crate::coordinates::AxisInterval;
 use crate::layout::PixelRect;
 
 #[derive(Clone, Copy)]
@@ -719,7 +720,7 @@ impl Projection {
     }
 
     /// Fit across a removed strip with the same pixel scale as the retained
-    /// pieces. The continuous ordinate is for curvature only. Compute the
+    /// pieces. Use this continuous ordinate for distances and curvature. Compute the
     /// drawable ordinate from the same scale evaluation, if it survives.
     pub(crate) fn connection_axis(
         &self,
@@ -741,8 +742,9 @@ impl Projection {
         );
         let continuous = match mapping.map {
             Some(map) => {
-                let span = (axis.end - axis.start) / map.visible_span();
-                (scaled - mapping.scaled_range.0) * if mapping.reversed { -span } else { span }
+                let span = axis.end - axis.start;
+                map.continuous_fraction(scaled - mapping.scaled_range.0)
+                    * if mapping.reversed { -span } else { span }
             }
             None => actual,
         };
@@ -782,6 +784,35 @@ impl Projection {
             .as_ref()
             .and_then(|t| t.y_break_map.as_ref())
             .map_or(&[], crate::coordinates::scale::PiecewiseBreakMap::gaps)
+    }
+
+    /// Open strips in final canvas space, after reversal and quantization.
+    pub(crate) fn canvas_breaks(
+        &self,
+    ) -> Result<(Vec<AxisInterval>, Vec<AxisInterval>), crate::Error> {
+        let mut x_breaks = Vec::new();
+        let mut y_breaks = Vec::new();
+        crate::data::source::reserve_source(&mut x_breaks, self.x_gap_fractions().len())?;
+        crate::data::source::reserve_source(&mut y_breaks, self.y_gap_fractions().len())?;
+        for (side, breaks) in [
+            (AxisSide::Bottom, &mut x_breaks),
+            (AxisSide::Left, &mut y_breaks),
+        ] {
+            for (first, second) in self.axis_scaled_gaps(side) {
+                crate::operation::check()?;
+                let first = self.try_project_scaled_axis(side, first)?;
+                let second = self.try_project_scaled_axis(side, second)?;
+                let lower = first.min(second);
+                let upper = first.max(second);
+                if lower < upper {
+                    if breaks.len() == breaks.capacity() {
+                        crate::data::source::reserve_source(breaks, 1)?;
+                    }
+                    breaks.push(AxisInterval::open(lower, upper)?);
+                }
+            }
+        }
+        Ok((x_breaks, y_breaks))
     }
 
     /// Scaled gap boundaries for one axis, matching the frozen break map.
@@ -961,7 +992,11 @@ impl Projection {
             .map_or(Ok(value), |map| map.place(value, self.mark_slot))
     }
 
-    fn try_project_physical_axis(&self, side: AxisSide, value: f64) -> Result<f64, crate::Error> {
+    pub(crate) fn try_project_physical_axis(
+        &self,
+        side: AxisSide,
+        value: f64,
+    ) -> Result<f64, crate::Error> {
         let axis = self.native_axis(side);
         self.axis_mapping(side).try_project(
             value,
@@ -999,6 +1034,19 @@ impl Projection {
         let px = self.try_project_physical_axis(AxisSide::Bottom, x)?;
         let py = self.try_project_physical_axis(AxisSide::Left, y)?;
         Ok((px, py))
+    }
+
+    /// Test the actual data coordinates of a mark, including category slot remapping.
+    pub(crate) fn in_open_break(&self, x: f64, y: f64) -> crate::Result<bool> {
+        for (slot, raw, gaps) in [(0, x, self.x_breaks()), (1, y, self.y_breaks())] {
+            if !gaps.is_empty() {
+                let value = self.remap_axis_value(slot, raw)?;
+                if gaps.iter().any(|g| g.contains_open(value)) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// Fallibly project a numeric data coordinate `(x, y)` into math-style canvas space,
@@ -1257,13 +1305,29 @@ impl Projection {
         )
     }
 
+    pub(crate) fn validate_span(
+        &self,
+        axis: AxisSide,
+        source: (f64, f64),
+        projected: (f64, f64),
+        nonzero: bool,
+        context: &str,
+    ) -> Result<(), crate::Error> {
+        let slot = usize::from(axis == AxisSide::Left);
+        let source = (
+            self.remap_axis_value(slot, source.0)?,
+            self.remap_axis_value(slot, source.1)?,
+        );
+        self.validate_physical_span(axis, source, projected, nonzero, context)
+    }
+
     /// Preserve a required scientific extent before retaining quantized operands.
     /// `nonzero` comes from the scientific aggregate, before cumulative addition.
     #[expect(
         clippy::float_cmp,
         reason = "exact projected endpoint identity, not a tolerance"
     )]
-    pub(crate) fn validate_span(
+    pub(crate) fn validate_physical_span(
         &self,
         axis: AxisSide,
         source: (f64, f64),
@@ -1275,11 +1339,6 @@ impl Projection {
             AxisSide::Bottom => self.x_range,
             AxisSide::Left => self.y_range,
         };
-        let slot = usize::from(axis == AxisSide::Left);
-        let source = (
-            self.remap_axis_value(slot, source.0)?,
-            self.remap_axis_value(slot, source.1)?,
-        );
         // Wholly off-domain spans are not quantized by project_axis. Keep their
         // existing backend validation, without treating clipping as degeneracy.
         if nonzero
