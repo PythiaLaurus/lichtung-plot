@@ -254,6 +254,8 @@ pub(crate) fn intrinsic_body_minimum(
 
 mod extent;
 pub(crate) mod geometry;
+mod projected;
+pub(crate) use projected::{BarProjector, Paint};
 mod measurements;
 mod result;
 pub(crate) use extent::{ResolvedBaseline, ResolvedGap, ResolvedWidth};
@@ -641,9 +643,8 @@ pub(crate) struct BarShape {
     pub(crate) group: Option<crate::data::GroupKey>,
     pub(crate) observation: Option<(usize, Option<usize>)>,
     pub(crate) data_position: Option<crate::coordinates::DataPosition>,
-    pub(crate) polygon: [crate::render::backend::Point2D; 4],
+    pub(crate) parts: projected::Parts,
     pub(crate) fill: FillStyle,
-    pub(crate) interval: Option<[[crate::render::backend::Point2D; 2]; 3]>,
     pub(crate) interval_style: crate::render::backend::LineStyle,
 }
 
@@ -659,10 +660,11 @@ pub(crate) struct BarPointPayload {
 pub(crate) struct BarPayload {
     pub(crate) clip: crate::layout::PixelRect,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
-    pub(crate) zero: Option<[crate::render::backend::Point2D; 2]>,
+    pub(crate) zero: Vec<[crate::render::backend::Point2D; 2]>,
     pub(crate) zero_style: crate::render::backend::LineStyle,
     pub(super) members: Vec<result::BarMembers>,
     pub(crate) bars: Vec<BarShape>,
+    pub(crate) paint: projected::Paint,
     pub(crate) text: Vec<(usize, crate::render::backend::PlacedText)>,
     pub(crate) points: Vec<BarPointPayload>,
 }
@@ -688,12 +690,7 @@ pub(crate) fn automatic_ink_expansions(
     let mut ink = crate::render::geometry::GeometrySnapshot::new();
 
     for bar in &payload.bars {
-        ink.polygon(&bar.polygon, &bar.fill, None)?;
-        if let Some(interval) = &bar.interval {
-            for segment in interval {
-                ink.line(segment, &bar.interval_style, None)?;
-            }
-        }
+        payload.paint.measure(&mut ink, bar, None)?;
     }
 
     for entry in &payload.points {
@@ -726,7 +723,7 @@ pub(crate) fn automatic_ink_expansions(
 
 impl BarPayload {
     fn draw_primary(&self, backend: &mut dyn crate::render::backend::Backend) -> Result<(), Error> {
-        if let Some(line) = &self.zero {
+        for line in &self.zero {
             with_mark_tag(
                 backend,
                 &PrimaryMarkTag::role(ElementRole::ReferenceLine),
@@ -745,13 +742,10 @@ impl BarPayload {
                 }
             }
             mark.data_pos.clone_from(&bar.data_position);
-            with_mark_tag(backend, &mark, |b| b.draw_polygon(&bar.polygon, &bar.fill))?;
-            for (seg_idx, line) in bar.interval.iter().flatten().enumerate() {
-                let role = if seg_idx == 0 {
-                    ElementRole::ErrorBar
-                } else {
-                    ElementRole::ErrorCap
-                };
+            with_mark_tag(backend, &mark, |b| {
+                self.paint.draw_body(b, &bar.parts, &bar.fill)
+            })?;
+            for &(role, ref line) in self.paint.intervals(&bar.parts) {
                 mark.role = role;
                 with_mark_tag(backend, &mark, |b| b.draw_line(line, &bar.interval_style))?;
             }
@@ -925,14 +919,11 @@ impl BarPayload {
                 .raw,
             context.fit_scope(),
         )?;
-        if let Some(line) = &self.zero {
+        for line in &self.zero {
             geometry.line(line, &self.zero_style, Some(clip))?;
         }
         for bar in &self.bars {
-            geometry.polygon(&bar.polygon, &bar.fill, Some(clip))?;
-            for line in bar.interval.iter().flatten() {
-                geometry.line(line, &bar.interval_style, Some(clip))?;
-            }
+            self.paint.measure(&mut geometry, bar, Some(clip))?;
         }
         for (_, text) in &self.text {
             geometry.text(text.placement, &text.plan, Some(clip))?;

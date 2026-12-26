@@ -153,6 +153,16 @@ category position. Apply each difference at its actual edge; fixed screen dodge
 moves the anchor before a source width is projected. Full recipes preserve the
 declaration; style application keeps the receiver's placement.
 
+For vertical and horizontal bars, an open break removes the corresponding
+strip after slot placement. Retain all visible pieces of the body and
+uncertainty arm under their original entity. A cut through the body adds
+no outline; a cut through an arm adds no cap. Only retained original
+interval endpoints carry caps. Suppress supplemental point centers in
+removed strips. Split a zero reference at category breaks and omit it if
+zero itself is removed. A fixed pixel breadth uses the scale of the retained
+pieces, excluding the space reserved for visual gaps.
+Breaks leave aggregate values, members and source rows unchanged.
+
 Without a fixed span, a complete group with explicit widths and gaps uses the
 sum of body widths and the adjoining half-gaps, centered on the original
 category anchor. Comfort/compact spacing and gap-only automatic width retain

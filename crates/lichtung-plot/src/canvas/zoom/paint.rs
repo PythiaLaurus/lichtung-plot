@@ -12,10 +12,7 @@ use crate::{
     layout::{fit, PaintRole, PanelPath, PixelRect, Projection},
     orchestrator::{
         elements_draw::{replay_draw_ops, resolve_stroke, DrawOp},
-        insets::{
-            clip_for_inset,
-            source::{canvas_breaks, zoom_window},
-        },
+        insets::{clip_for_inset, source::zoom_window},
     },
     render::{
         backend::{with_paint, Backend},
@@ -266,7 +263,7 @@ fn vector(
 // Orthogonal clip paths keep storage linear in the number of breaks and
 // avoid painting artificial outlines at the cut edges.
 fn break_clips(projection: &Projection, height: f64, ops: &mut Vec<DrawOp>) -> Result<usize> {
-    let (xs, ys) = canvas_breaks(projection)?;
+    let (xs, ys) = projection.canvas_breaks()?;
     let panel = projection.panel_box();
     let mut count = 0;
     for (x, gaps) in [(true, xs), (false, ys)] {
