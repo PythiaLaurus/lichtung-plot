@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ._owners import Plot
     from .data import PanelData
 
-_Kind = Literal["numeric", "category", "axis", "boolean", "id"]
+_Kind = Literal["numeric", "category", "axis", "boolean", "id", "baseline"]
 _Callback = Callable[["PanelData"], "Plot"]
 _Fields = tuple[tuple[str, str, object], ...]
 
@@ -24,11 +24,18 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "scatter": {"x": "axis", "y": "axis", "hue": "category"},
     "line": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
     "step": {"x": "axis", "y": "numeric", "hue": "category", "group": "category"},
-    "stairs": {"edges": "axis", "values": "numeric", "baseline": "numeric"},
+    "stairs": {"edges": "axis", "values": "numeric", "baseline": "baseline"},
     "summary_line": {
         "x": "axis", "value": "numeric", "hue": "category", "group": "category",
         "units": "category", "weights": "numeric",
     },
+    "stem": {
+        "position": "axis", "value": "numeric", "baseline": "baseline",
+        "hue": "category", "group": "category",
+    },
+    "ecdf": {"samples": "numeric", "weights": "numeric", "hue": "category", "group": "category"},
+    "dotplot": {"value": "numeric", "weights": "numeric", "hue": "category", "group": "category"},
+    "rugplot": {"value": "axis", "hue": "category", "group": "category"},
     "density": {"value": "numeric", "weights": "numeric", "hue": "category", "group": "category"},
     "qq": {"value": "numeric"},
     "point_interval": {
@@ -38,9 +45,9 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
     "partial_dependence": {"grid": "axis", "average": "numeric"},
     "stackplot": {"x": "axis", "value": "numeric", "series": "category"},
-    "horizon": {"x": "axis", "value": "numeric", "baseline": "numeric", "group": "category"},
+    "horizon": {"x": "axis", "value": "numeric", "baseline": "baseline", "group": "category"},
     "area": {
-        "x": "axis", "value": "numeric", "baseline": "numeric",
+        "x": "axis", "value": "numeric", "baseline": "baseline",
         "hue": "category", "group": "category",
     },
     "ribbon": {
@@ -93,6 +100,8 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
         "q1": "numeric", "median": "numeric", "q3": "numeric",
         "hue": "category",
     },
+    "covariance_ellipse": {"x": "numeric", "y": "numeric", "group": "category", "weights": "numeric"},
+    "data_ellipse": {"x": "numeric", "y": "numeric", "group": "category", "weights": "numeric"},
     "regression": {"x": "numeric", "y": "numeric"},
     "beeswarm": {"category": "category", "value": "numeric", "color": "numeric"},
     "waterfall": {"category": "category", "delta": "numeric"},
@@ -151,6 +160,14 @@ def prepare(
     except TypeError as error:
         parameters = ", ".join(signature.parameters)
         raise _fail(name, f"{error}; actual parameters: {parameters}") from None
+    if name == "covariance_ellipse" and (
+        options.get("center") is not None or options.get("covariance") is not None
+    ):
+        return construct(**options).default_theme(None)
+    if name == "dotplot" and any(options.get(key) is not None for key in (
+        "centers", "edges", "counts", "quantile_values", "quantile_probabilities",
+    )):
+        return construct(**options).default_theme(None)
     if name == "confusion_matrix" and any(
         options.get(key) is not None for key in ("counts", "mass", "proportions")
     ):
@@ -212,7 +229,7 @@ def prepare(
                 has_coordinates="x" in options or "y" in options,
             )
     roles = _FIELDS[name]
-    if name in ("bar", "horizontal_bar"):
+    if name in ("bar", "horizontal_bar", "dotplot", "summary_line"):
         roles = roles.copy()
         roles["weights"] = "id" if options.get("weight_kind") == "frequency" else "numeric"
     fields: list[tuple[str, str, object]] = []
@@ -307,11 +324,18 @@ def prepare(
                 if isinstance(role, DataRole) and role.value in implicit:
                     kwargs[role.value] = (value if collection is None
                                           else collection(panel, role, True))
-        if name == "histogram" and "samples" in implicit and "samples" not in kwargs:
+        if name in ("histogram", "ecdf") and "samples" in implicit and "samples" not in kwargs:
             if DataRole.VALUE in panel.data:
                 kwargs["samples"] = panel.value
+        if name in ("summary_line", "area", "stem", "horizon"):
+            if "position" in implicit and "position" not in kwargs and DataRole.X in panel.data:
+                kwargs["position"] = panel.data[DataRole.X]
+            if "value" in implicit and "value" not in kwargs and DataRole.Y in panel.data:
+                kwargs["value"] = panel.data[DataRole.Y]
         for kind, alias in runtime_fields:
-            if collection is None:
+            if kind == "baseline" and alias not in panel.data:
+                kwargs[alias] = options[alias]
+            elif collection is None:
                 kwargs[alias] = _read_field(panel, kind, alias)
             elif alias != primary:
                 kwargs[alias] = collection(panel, alias, kind == "axis")

@@ -1459,6 +1459,15 @@ subtotal run that declaration on their own members. The same protocol applies
 to `map_facets` and `facet_margins`; take the receiver snapshot before
 reading options. Function and recipe declarations take no extra options.
 
+For a univariate region, Histogram and ECDF take `samples` from Value.
+Dotplot and Rugplot take `value` from that same measurement. On paired
+regions, `summary_line`, `area` and `horizon` receive X and Y as `x` and
+`value`; `stem` receives `position` and `value`. Both ellipse constructors
+take the actual X and Y pairs. Explicit constructor arguments and exact
+roles take precedence. Keep a constant baseline on the drawing and project
+a bound baseline with the observation slots. Supplied covariance matrices
+and supplied dotplot summaries own their independent input domains.
+
 For columnar Histogram and Raincloud geometry, project only the bins or
 summary (including summary hue). Resolve KDE, rug, density and point
 arguments once through the ordinary constructor. Selectors use only

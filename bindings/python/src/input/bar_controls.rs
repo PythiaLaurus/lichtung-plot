@@ -207,7 +207,7 @@ fn capture_width(
     width.map_err(crate::native_error)
 }
 
-fn capture_baseline(
+pub(super) fn capture_baseline(
     value: &Bound<'_, PyAny>,
     source: Option<&Source<'_>>,
     roots: &mut InputRoots,
