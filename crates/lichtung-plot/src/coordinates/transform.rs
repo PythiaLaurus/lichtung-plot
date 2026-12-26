@@ -2024,6 +2024,6 @@ mod tests {
             vec![0.0, 1.0, 2.0],
         )
         .unwrap_err();
-        assert!(err.to_string().contains('y'));
+        assert!(err.to_string().contains("role `y`"));
     }
 }

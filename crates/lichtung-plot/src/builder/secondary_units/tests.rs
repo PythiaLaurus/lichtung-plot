@@ -130,6 +130,21 @@ fn local_edits_preserve_role_and_physical_ticks() -> Result<()> {
         panic!()
     };
     assert_eq!(transform.forward(20.)?.to_bits(), 0.02_f64.to_bits());
+    let panel = output
+        .scene()
+        .drawn_registry()
+        .unwrap()
+        .panel_projection(&root)?;
+    let secondary = panel
+        .metadata
+        .secondary
+        .iter()
+        .find(|entry| entry.axis == right(0))
+        .unwrap();
+    let ticks = &secondary.frozen.axis.ticks;
+    assert_eq!(ticks.len(), 1);
+    assert_eq!(ticks[0].position.to_bits(), 0.02_f64.to_bits());
+    assert_eq!(ticks[0].label.required_source("secondary tick")?, "two cm");
     assert!(plot.get_secondary_axis(&right(2)).is_err());
     for (axis, edit) in [
         (

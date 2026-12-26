@@ -1540,28 +1540,27 @@ mod tests {
 
     #[test]
     fn blend_modes_cover_all_16_w3c_names() {
-        let all = [
-            BlendMode::Normal,
-            BlendMode::Multiply,
-            BlendMode::Screen,
-            BlendMode::Overlay,
-            BlendMode::Darken,
-            BlendMode::Lighten,
-            BlendMode::ColorDodge,
-            BlendMode::ColorBurn,
-            BlendMode::HardLight,
-            BlendMode::SoftLight,
-            BlendMode::Difference,
-            BlendMode::Exclusion,
-            BlendMode::Hue,
-            BlendMode::Saturation,
-            BlendMode::Color,
-            BlendMode::Luminosity,
-        ];
-        assert_eq!(all.len(), 16);
-        for mode in all {
-            assert_eq!(BlendMode::parse_str(mode.api_name()).unwrap(), mode);
+        for (mode, name) in [
+            (BlendMode::Normal, "normal"),
+            (BlendMode::Multiply, "multiply"),
+            (BlendMode::Screen, "screen"),
+            (BlendMode::Overlay, "overlay"),
+            (BlendMode::Darken, "darken"),
+            (BlendMode::Lighten, "lighten"),
+            (BlendMode::ColorDodge, "color_dodge"),
+            (BlendMode::ColorBurn, "color_burn"),
+            (BlendMode::HardLight, "hard_light"),
+            (BlendMode::SoftLight, "soft_light"),
+            (BlendMode::Difference, "difference"),
+            (BlendMode::Exclusion, "exclusion"),
+            (BlendMode::Hue, "hue"),
+            (BlendMode::Saturation, "saturation"),
+            (BlendMode::Color, "color"),
+            (BlendMode::Luminosity, "luminosity"),
+        ] {
+            assert_eq!(mode.api_name(), name);
+            assert_eq!(BlendMode::parse_str(name).unwrap(), mode);
+            assert_eq!(mode.svg_name(), name.replace('_', "-"));
         }
-        assert_eq!(BlendMode::ColorDodge.svg_name(), "color-dodge");
     }
 }

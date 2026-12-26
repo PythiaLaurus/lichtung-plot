@@ -2072,6 +2072,9 @@ mod tests {
         calls.lock().unwrap().clear();
         spec.at(&values, Some(owner))?;
         let actual = std::mem::take(&mut *calls.lock().unwrap());
+        for value in values.into_iter().flatten() {
+            assert!(actual.contains(&(true, value.to_bits())));
+        }
         let resolve = || ContinuousColors::selected((0., 1.), &scalar.resolved_in(owner)?);
         let baseline = ResolvedComponentScale::Combine {
             scales: vec![resolve()?, resolve()?],

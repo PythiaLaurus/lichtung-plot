@@ -1312,9 +1312,9 @@ fn integer_operand_exposes_a_python_int_beyond_i128() {
         assert!(view.getattr("kind")?.eq("integer")?);
         assert!(view.getattr("decimal")?.is_none());
         assert!(view.getattr("binary64")?.is_none());
-        assert!(view
-            .getattr("integer")?
-            .eq(py.eval(c"1 - 2**136", None, None)?)?);
+        let value = view.getattr("integer")?;
+        assert!(value.is_exact_instance_of::<pyo3::types::PyInt>());
+        assert!(value.eq(py.eval(c"1 - 2**136", None, None)?)?);
         Ok(())
     })
     .unwrap();

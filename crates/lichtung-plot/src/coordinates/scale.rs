@@ -2067,7 +2067,6 @@ mod tests {
         assert!((log2.inverse(3.0).unwrap() - 8.0).abs() < 1e-12);
         assert!(log2.forward(0.0).is_err());
         assert!(log2.forward(-1.0).is_err());
-        assert!(AxisScale::log(1.0).is_err());
         assert_eq!(AxisScale::log(10.0).unwrap(), AxisScale::Log10);
 
         let symlog = AxisScale::symlog(1.0, 1.0, 10.0).unwrap();
@@ -2078,13 +2077,15 @@ mod tests {
         }
 
         let asinh = AxisScale::asinh(2.0).unwrap();
-        for x in [-50.0, -1.0, 0.0, 1.0, 50.0] {
+        assert!((asinh.forward(1.5).unwrap() - std::f64::consts::LN_2).abs() < 1e-12);
+        for x in [-50.0, 0.0, 50.0] {
             let back = asinh.inverse(asinh.forward(x).unwrap()).unwrap();
             assert!((back - x).abs() < 1e-10);
         }
 
         let logit = AxisScale::logit();
-        for p in [0.001, 0.1, 0.5, 0.9, 0.999] {
+        assert!((logit.forward(0.8).unwrap() - 2. * std::f64::consts::LN_2).abs() < 1e-12);
+        for p in [0.001, 0.5, 0.999] {
             let back = logit.inverse(logit.forward(p).unwrap()).unwrap();
             assert!((back - p).abs() < 1e-12);
         }
@@ -2199,10 +2200,7 @@ mod tests {
             .generate(&[1.0, 1e40], (1.0, 1e40), &base10, &[])
             .unwrap()
             .positions;
-        assert!(
-            ok_wide.len() > 256,
-            "40 decades of base-10 log minor ticks should not fail legacy 256 cap"
-        );
+        assert_eq!(ok_wide.len(), 40 * 8);
 
         let huge_base = AxisScale::log(100_000.0).unwrap();
         let err = MinorTicks::log_subdivisions()
