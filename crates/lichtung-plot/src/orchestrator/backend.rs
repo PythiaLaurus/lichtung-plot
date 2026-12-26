@@ -100,6 +100,7 @@ impl TextReplayPlan {
         width: f64,
         height: f64,
         fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
+        mut placed_axes: crate::elements::picking::PlacedAxes,
     ) -> crate::Result<crate::elements::picking_scene::PickScene> {
         let mut builder = crate::elements::picking_scene::PickSceneBuilder::new(fonts);
         builder.begin(width, height)?;
@@ -109,7 +110,16 @@ impl TextReplayPlan {
             while let Some(cut) = cuts.next_if(|cut| cut.call == index) {
                 builder.mark_cut(cut.buffer, cut.offset)?;
             }
+            if let PlannedCall::Fixed(content) = call {
+                if let Some((offset, scene)) = placed_axes.remove(&index) {
+                    builder.draw_placed_scene(content, scene, offset)?;
+                    continue;
+                }
+            }
             Self::replay_call(call, &mut builder)?;
+        }
+        if !placed_axes.is_empty() {
+            return Err(Error::Render("unresolved axis pick placement".into()));
         }
         for cut in cuts {
             builder.mark_cut(cut.buffer, cut.offset)?;

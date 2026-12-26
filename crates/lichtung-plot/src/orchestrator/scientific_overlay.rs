@@ -1589,12 +1589,22 @@ pub(crate) fn populate_secondary_auto_ranges(
     Ok(())
 }
 
-/// Automatic training keeps the layer's own support. A configured host
-/// validates observations, never padding from the layer's display seed.
+/// A configured or nonlinear destination uses observations. Only an
+/// automatic linear destination can reuse a donor's display padding.
 #[derive(Clone, Copy)]
 pub(crate) enum OverlayBounds {
     Automatic,
     Observed,
+}
+
+impl OverlayBounds {
+    pub(crate) fn automatic(scale: &crate::coordinates::AxisScale) -> Self {
+        if scale.is_nonlinear() {
+            Self::Observed
+        } else {
+            Self::Automatic
+        }
+    }
 }
 
 pub(crate) fn overlay_axis_bounds(

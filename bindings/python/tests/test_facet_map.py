@@ -364,7 +364,9 @@ def test_marginal_rebind_projects_joint_but_keeps_independent_strip_ids():
     joint = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
     split = lp.scatter(table, x="x", y="y").facet_row("g")
     top = lp.histogram(table, samples="y").source_rows("rid")
-    root = split.map_facets(lp.marginal, draw_options={"joint": joint, "top": top})
+    root = split.map_facets(lp.marginal, draw_options={
+        "joint": joint, "top": top, "right": lp.ecdf,
+    })
     changed = table.assign(g=["b", "a", "a"], v=[11., 12., 13.])
     recipe = root.source_rows("rid").get_recipe()
     extra = pd.DataFrame(dict(y=[31., 32., 33., 34.], rid=[61, 62, 63, 64]))
@@ -373,6 +375,9 @@ def test_marginal_rebind_projects_joint_but_keeps_independent_strip_ids():
     rebuilt = recipe.build(inputs).get_panel(PanelPath.root().facet("a"))
     v = rebuilt.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT)).data(DataRole.Y)
     assert tuple(v) == (12., 13.) and v.source_rows == (20, 30)
+    right = rebuilt.get_panel(PanelPath.root().marginal(MarginalRegion.RIGHT))
+    observed = right.data(DataRole.SAMPLES)
+    assert tuple(observed) == (5., 6.) and observed.source_rows == (20, 30)
     samples = rebuilt.get_panel(PanelPath.root().marginal(MarginalRegion.TOP)).data(DataRole.SAMPLES)
     assert tuple(samples) == (31., 32., 33., 34.) and samples.source_rows == (61, 62, 63, 64)
 

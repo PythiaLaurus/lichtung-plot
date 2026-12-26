@@ -406,6 +406,23 @@ fn capture_fields(
             FieldScope::Vector(selector, repeat) => (selector, repeat),
         };
         inputs = match kind.as_str() {
+            "baseline" => {
+                use lichtung_plot::data::QuantityValues;
+                let baseline = super::bar_controls::capture_baseline(
+                    &selector, source, roots, aliases,
+                )?;
+                // Constants stay on the child configuration. Only observation
+                // vectors participate in the panel's captured row domain.
+                match baseline.get_values() {
+                    None | Some(QuantityValues::Scalar(_)) => continue,
+                    Some(QuantityValues::Vector(axis)) => {
+                        inputs.axis(alias.as_str(), align_axis(axis.clone(), repeat)?)
+                    }
+                    Some(_) => return Err(PyTypeError::new_err(
+                        "panel baseline requires a constant or one observation column",
+                    )),
+                }
+            }
             "axis" => {
                 let axis = align_axis(
                     super::columns::axis(source, &selector, &alias, roots, aliases)?,

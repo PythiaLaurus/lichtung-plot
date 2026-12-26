@@ -3147,6 +3147,62 @@ bar_extent_methods!(StackedBar);
 bar_extent_methods!(StackedHorizontalBar);
 
 impl Plot<crate::kind::Bar> {
+    /// Supply absolute lower and upper bounds enclosing each matrix bar's end.
+    /// Both arrays must match the original `[category, series]` shape.
+    pub fn matrix_bounds(
+        self,
+        lower: crate::data::NdArray<f64, 2>,
+        upper: crate::data::NdArray<f64, 2>,
+    ) -> crate::Result<Self> {
+        self.matrix_errors([lower, upper], false)
+    }
+
+    /// Supply nonnegative minus and plus distances from each matrix bar's end.
+    /// Both arrays must match the original `[category, series]` shape.
+    pub fn matrix_offsets(
+        self,
+        minus: crate::data::NdArray<f64, 2>,
+        plus: crate::data::NdArray<f64, 2>,
+    ) -> crate::Result<Self> {
+        self.matrix_errors([minus, plus], true)
+    }
+
+    fn matrix_errors(
+        self,
+        arrays: [crate::data::NdArray<f64, 2>; 2],
+        offsets: bool,
+    ) -> crate::Result<Self> {
+        let [first, second] = arrays.map(|array| {
+            if array.get_source().selected_shape() != array.shape() {
+                return Err(crate::Error::Data(
+                    "bar error matrix source shape differs from [categories, series]".into(),
+                ));
+            }
+            NumericValues::nullable("error", array.iter().map(Option::<&f64>::copied))
+                .with_source(array.get_source().clone())
+        });
+        self.captured_matrix_errors([first?, second?], offsets)
+    }
+
+    /// Retain measured rectangular error selections from a host adapter.
+    #[doc(hidden)]
+    pub fn captured_matrix_errors(
+        mut self,
+        columns: [NumericValues; 2],
+        offsets: bool,
+    ) -> crate::Result<Self> {
+        let PlotInput::Bar { input, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        else {
+            unreachable!("vertical bar")
+        };
+        input.set_matrix_errors(columns, offsets)?;
+        for role in [DataRole::Lower, DataRole::Upper, DataRole::ErrorArms] {
+            self.description.renew_role(role);
+        }
+        Ok(self)
+    }
+
     /// Set spacing between series inside each category.
     #[must_use]
     pub fn spacing(mut self, spacing: BarSpacing) -> Self {
@@ -5269,7 +5325,7 @@ impl Plot<crate::kind::Timeline> {
 impl Plot<crate::kind::Upset> {
     /// Attach nonnegative observation weights to an indicator-mode UpSet plot.
     ///
-    /// Preserves the weights' physical unit in `EulerResult::region_mass`. Rejected
+    /// Preserves the weights' additive unit in `UpsetResult::intersection_mass`. Rejected
     /// for supplied counts or supplied mass.
     pub fn weights(mut self, weights: NumericValues) -> crate::Result<Self> {
         {
@@ -5280,21 +5336,7 @@ impl Plot<crate::kind::Upset> {
                 ..
             } = input
             {
-                if membership.kind() != crate::data::SetMembershipKind::Indicators {
-                    return Err(crate::Error::Data(
-                        "upset.weights() is only valid for indicator-mode SetMembership; supplied counts and mass cannot attach observation weights".into(),
-                    ));
-                }
-                let expected = membership.observation_count().unwrap_or(0);
-                if weights.len() != expected {
-                    return Err(crate::Error::Data(
-                        format!(
-                            "upset.weights() length {} does not match {expected} indicator observations",
-                            weights.len()
-                        )
-                        .into(),
-                    ));
-                }
+                membership.validate_weights(&weights)?;
                 *slot = Some(weights);
             }
         }
@@ -7129,8 +7171,7 @@ impl Plot<crate::kind::Boxenplot> {
 impl Plot<crate::kind::Euler> {
     /// Attach nonnegative observation weights to an indicator-mode Euler plot.
     ///
-    /// Preserves the weights' physical unit and switches the plot into mass mode
-    /// (`intersection_mass`/`set_mass`/`population_mass`/`union_mass`). Rejected
+    /// Preserves the weights' additive unit in `EulerResult::region_mass`. Rejected
     /// for supplied counts or supplied mass.
     pub fn weights(mut self, weights: NumericValues) -> crate::Result<Self> {
         {
@@ -7141,21 +7182,7 @@ impl Plot<crate::kind::Euler> {
                 ..
             } = input
             {
-                if membership.kind() != crate::data::SetMembershipKind::Indicators {
-                    return Err(crate::Error::Data(
-                        "euler.weights() is only valid for indicator-mode SetMembership; supplied counts and mass cannot attach observation weights".into(),
-                    ));
-                }
-                let expected = membership.observation_count().unwrap_or(0);
-                if weights.len() != expected {
-                    return Err(crate::Error::Data(
-                        format!(
-                            "euler.weights() length {} does not match {expected} indicator observations",
-                            weights.len()
-                        )
-                        .into(),
-                    ));
-                }
+                membership.validate_weights(&weights)?;
                 *slot = Some(weights);
             }
         }

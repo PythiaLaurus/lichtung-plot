@@ -233,11 +233,63 @@ def test_clearing_significance_step_keeps_the_explicit_tick_height():
 
 def test_supplied_bar_intervals_are_independent_of_the_estimate():
     from lichtung_plot.stats import SummaryField as F
+    from lichtung_plot.units import Equivalency
 
     result = lp.bar(category=["a"], estimate=[20.], interval=([1.], [3.])).stat_result()
     assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [20., 1., 3.]
     with pytest.raises(ValueError, match="lower <= value <= upper"):
         lp.bar(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
+
+    with pytest.raises(lp.DataError, match="collapses to center"):
+        lp.bar(category=["a"], height=[1.], minus=[0.], plus=[1e-20]).stat_result()
+
+    axes = dict(categories=["z", "a"], series_keys=[3, 1, 2], baseline=10.)
+    values = [[-3., 2., 3.], [4., 5., 6.]]
+    lower, upper = [[5., 11., 12.], [13., 12., 15.]], [[8., 13., 14.], [15., 19., 17.]]
+    with pytest.raises(ValueError, match="categories, series"):
+        lp.bar(**axes, heights=values, lower=lower, upper=[list(row) for row in zip(*upper)])
+    result = lp.bar(**axes, heights=values, lower=lower, upper=upper).stat_result()
+    assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [7., 5., 8.]
+    plot = lp.bar(
+        **axes, estimates=[[3., 2., 3.], [4., 5., 6.]],
+        minus=[[1.] * 3, [1., 3., 1.]], plus=[[2.] * 3, [2., 4., 2.]],
+    )
+    result = plot.stat_result()
+    assert [result.values(f)[4] for f in (F.X, F.GROUP, F.ESTIMATE, F.LOWER, F.UPPER)] == [
+        "a", 1, 5., 2., 9.,
+    ]
+    # A decreasing conversion swaps the ends of the interval [2 s, 9 s].
+    plot.y_unit("s").y_target_unit("Hz", equivalency=Equivalency.period_frequency())
+    result = plot.stat_result()
+    assert [result.values(f)[4] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [1 / 5, 1 / 9, 1 / 2]
+    members = result.members(F.LOWER)[5].entries
+    addresses = [entry.members[0].address.value for entry in members]
+    assert addresses.count((1, 2)) == 3
+    assert 1 in addresses and 2 in addresses
+    paths = {tuple(part.value for part in entry.domain.components[0].path) for entry in members}
+    assert {("y", "minus"), ("y", "plus")} <= paths
+
+
+def test_span_errors_follow_the_rebound_end(tmp_path):
+    from lichtung_plot.data import NumericValues as N
+    from lichtung_plot.stats import SummaryField as F
+    from lichtung_plot.units import Equivalency
+
+    data = dict(category=["a"], start=N.measured([1.], "s"), end=N.measured([2.], "s"))
+    plot = lp.horizontal_bar(**data, minus=N.measured([500.], "ms"), plus=[1.])
+    plot.x_target_unit("Hz", equivalency=Equivalency.period_frequency())
+    recipe = plot.recipe(tmp_path / "span.toml")
+    # A bare arm still denotes seconds when the new end is in milliseconds.
+    data.update(end=N.measured([3000.], "ms"), error_plus=[3.])
+
+    def rebound(ms):
+        return recipe.build(dict(data, error_minus=N.measured([ms], "ms"))).stat_result()
+
+    result = rebound(1000.)
+    assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [1 / 3, 1 / 6, 1 / 2]
+    for invalid in (-1., 3000.):  # Negative distance or zero-second endpoint.
+        with pytest.raises(lp.DataError):
+            rebound(invalid)
 
 
 def test_constant_ols_retains_fit_with_undefined_r_squared():

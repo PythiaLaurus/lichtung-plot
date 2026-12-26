@@ -7,7 +7,7 @@ use super::{
 };
 use crate::data::InstanceId;
 use crate::elements::{model::LocalEditRecord, ops::record, ArcEnd, ElementRef, LineSpace};
-use crate::style::{ArrowStyle, Stroke, StyleOverride};
+use crate::style::{ArrowStyle, Paint, Stroke, StyleOverride};
 use crate::{Color, Result};
 use std::{borrow::Cow, cell::OnceCell, collections::HashMap};
 
@@ -345,6 +345,29 @@ fn empty_traversal(path: &Path2D) -> bool {
     }
 }
 
+fn record_stroke(
+    el: &Element,
+    edit: Option<&LocalEditRecord>,
+    mapped: Option<Paint>,
+    default: &Stroke,
+) -> StyleOverride<Stroke> {
+    let mut stroke = match edit.map(|rec| &rec.stroke) {
+        None | Some(StyleOverride::Inherited) => el.stroke.clone(),
+        Some(value) => value.clone(),
+    };
+    if let Some(rec) = edit {
+        apply_stroke_fields(&mut stroke, rec);
+    }
+    if let Some(paint) = mapped {
+        stroke = match stroke {
+            StyleOverride::Disabled => StyleOverride::Disabled,
+            StyleOverride::Set(st) => StyleOverride::Set(st.paint(paint)),
+            StyleOverride::Inherited => StyleOverride::Set(default.clone().paint(paint)),
+        };
+    }
+    stroke
+}
+
 fn supplied_paints(
     el: &Element,
     edit: Option<&LocalEditRecord>,
@@ -396,7 +419,8 @@ pub(super) fn prepare<'a>(
     shapes: &mut Vec<PreparedShape<'a>>,
     labels: &mut Vec<super::bracket::Label>,
 ) -> Result<()> {
-    let default = Stroke::new(Color::rgb(20, 40, 60), 1.5)?;
+    let default_color = Color::rgb(20, 40, 60);
+    let default = Stroke::new(default_color, 1.5)?;
     let base_frame = frame_with_secondary_temporal(frame, tf);
     let base = resolve_style_stroke(&el.stroke, Some(&default), tf, &base_frame, theme)?;
     let fill = arc_fill(el, None, tf, &base_frame, theme)?;
@@ -414,29 +438,20 @@ pub(super) fn prepare<'a>(
         let edit = scales
             .and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, slot))
             .or_else(|| el.local_row(slot).cloned());
+        let edit = edit.as_ref();
         let member = authored_row_meta(layer, slot);
-        if edit.as_ref().and_then(|e| e.visible) == Some(false) {
+        if edit.and_then(|e| e.visible) == Some(false) {
             if el.get_bracket().is_some() {
-                super::bracket::hidden(el, layer, slot, edit.as_ref(), theme, labels)?;
+                super::bracket::hidden(el, layer, slot, edit, theme, labels)?;
             }
             if let Some(rec) = recorder.as_deref_mut() {
                 rec.record_hidden_row(slot, member.as_ref().and_then(|m| m.row_id));
             }
             continue;
         }
-        let tf = transform(el, tf.clone(), edit.as_ref())?;
+        let tf = transform(el, tf.clone(), edit)?;
         let frame = frame_with_secondary_temporal(frame, &tf);
-        let Some(raw) = record_path(
-            el,
-            layer,
-            scales,
-            slot,
-            &tf,
-            &frame,
-            edit.as_ref(),
-            theme,
-            labels,
-        )?
+        let Some(raw) = record_path(el, layer, scales, slot, &tf, &frame, edit, theme, labels)?
         else {
             continue;
         };
@@ -447,7 +462,6 @@ pub(super) fn prepare<'a>(
         let closed = supplied && raw.has_closed_contour();
         let rule = raw.get_fill_rule();
         let arrow = edit
-            .as_ref()
             .and_then(|e| e.arrow)
             .or(el.arrow)
             .filter(|a| !closed && a.get_head() != super::ArrowHead::None);
@@ -459,23 +473,20 @@ pub(super) fn prepare<'a>(
         if path_css.is_empty() {
             continue;
         }
+        let mapped =
+            super::paint_mapping::mapped_line_paint(el, layer, scales, slot, default_color, edit)?;
         let (stroke, base_fill) = if supplied {
-            supplied_paints(el, edit.as_ref(), closed, &default, &tf, &frame, theme)?
-        } else if let Some(rec) = &edit {
-            let mut stroke = match &rec.stroke {
-                StyleOverride::Inherited => el.stroke.clone(),
-                stroke => stroke.clone(),
-            };
-            apply_stroke_fields(&mut stroke, rec);
+            supplied_paints(el, edit, closed, &default, &tf, &frame, theme)?
+        } else if edit.is_some() || mapped.is_some() {
+            let stroke = record_stroke(el, edit, mapped, &default);
             (
                 resolve_style_stroke(&stroke, Some(&default), &tf, &frame, theme)?,
-                arc_fill(el, Some(rec), &tf, &frame, theme)?,
+                arc_fill(el, edit, &tf, &frame, theme)?,
             )
         } else {
             (base.clone(), fill.clone())
         };
         let fill_rule = edit
-            .as_ref()
             .and_then(|e| e.fill_rule)
             .or(el.fill_rule)
             .unwrap_or(rule);

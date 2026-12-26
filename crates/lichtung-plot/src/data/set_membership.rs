@@ -542,12 +542,31 @@ fn validate_supplied_counts_algebra(
     Ok(())
 }
 
+fn validate_mass_unit(values: &NumericValues, role: &str) -> Result<()> {
+    if values.variable_units().is_some() {
+        return Err(Error::Data(
+            format!("set_membership: {role} require one common additive unit").into(),
+        ));
+    }
+    if let Some(unit) = values.get_unit().filter(|unit| !unit.is_additive()) {
+        return Err(Error::Data(
+            format!(
+                "set_membership: {role} require an additive unit, got {:?}",
+                unit.expression()
+            )
+            .into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_supplied_mass_algebra(
     set_keys: &RawKeyValues,
     canonical_subsets: &[Arc<[usize]>],
     mass: &NumericValues,
     count_mode: CountMode,
 ) -> Result<()> {
+    validate_mass_unit(mass, "intersection masses")?;
     if mass.len() != canonical_subsets.len() {
         return Err(Error::Data(
             format!(
@@ -956,12 +975,13 @@ impl SetMembership {
         })
     }
 
-    /// Attach a physical unit to a supplied `Mass` [`SetMembership`].
+    /// Attach an additive unit to a supplied `Mass` [`SetMembership`].
     pub fn unit(mut self, unit: impl IntoUnit) -> Result<Self> {
         let unit = unit.into_unit()?;
         match &mut self.payload {
             SetMembershipPayload::Mass { mass, .. } => {
                 *mass = mass.clone().unit(unit)?;
+                validate_mass_unit(mass, "intersection masses")?;
                 Ok(self)
             }
             SetMembershipPayload::Indicators { .. } | SetMembershipPayload::Counts { .. } => {
@@ -970,6 +990,24 @@ impl SetMembership {
                 ))
             }
         }
+    }
+
+    pub(crate) fn validate_weights(&self, weights: &NumericValues) -> Result<()> {
+        let Some(expected) = self.observation_count() else {
+            return Err(Error::Data(
+                "set_membership: only indicators can have observation weights".into(),
+            ));
+        };
+        if weights.len() != expected {
+            return Err(Error::Data(
+                format!(
+                    "set_membership: weights length {} does not match {expected} indicator observations",
+                    weights.len()
+                )
+                .into(),
+            ));
+        }
+        validate_mass_unit(weights, "observation weights")
     }
 
     /// Active input branch (`Indicators`, `Counts`, or `Mass`).
@@ -1511,15 +1549,7 @@ impl SetMembership {
                 let [n, cols] = flags.shape();
                 debug_assert_eq!(cols, k);
                 if let Some(w) = weights {
-                    if w.len() != n {
-                        return Err(Error::Data(
-                            format!(
-                                "upset: weights length {} does not match {n} indicator observations",
-                                w.len()
-                            )
-                            .into(),
-                        ));
-                    }
+                    self.validate_weights(w)?;
                 }
                 let is_mass = weights.is_some();
                 let mass_unit = weights.and_then(NumericValues::get_unit).cloned();

@@ -402,14 +402,21 @@ keeps the displayed positions. Full recipes cannot store a function.
   `bar(df, categories="cat", series_keys=keys, heights=matrix, baseline=b)`;
   `estimates=matrix` supplies absolute matrix endpoints. Supplied
   `estimates`/`samples` still draw from the baseline to the absolute value.
+- For matrix bars, supply errors in `[category, series]` order. Rust accepts
+  `.matrix_offsets(minus, plus)?` for distances or `.matrix_bounds(lower, upper)?`
+  for absolute limits. Pass a pair of `NdArray` values to the core, two `ArrayView2`
+  views to the ndarray adapter, or ordered column selectors such as
+  `.matrix_offsets(["a_minus", "b_minus"], ["a_plus", "b_plus"])?` to Polars.
 - Width, baseline, gap and alignment are independent declarations:
   `.bar_width(MarkWidth::slot/data/duration/px(...))`,
   `.baseline(Baseline::constant(...)/values(...))`,
   `.spacing(BarSpacing::gap_fraction/data/duration/px(...))` and
-  `.bar_align(BarAlign::{Center,Start,End})`. Python accepts
-  `.bar_width(slot=..., data=..., duration=..., px=..., MarkWidth...)`,
-  `.baseline(...)`, `.spacing(gap=..., data=..., ...)` and
-  `.bar_align("center"/"start"/"end")`. Scalars broadcast; per-cell vectors
+  `.bar_align(BarAlign::{Center,Start,End})`. In Python, pass a `MarkWidth`
+  to `.bar_width(...)` or choose one of `slot`, `data`, `duration` and `px`,
+  for example `.bar_width(px=12)`. For `.spacing(...)`, pass a spacing rule
+  or choose one of `gap`, `data`, `duration` and `px`, for example `.spacing(gap=0.2)`.
+  Set `.baseline(...)` and `.bar_align("center")` separately. Alignment also
+  accepts `"start"` and `"end"`. Scalars broadcast; per-cell vectors
   may repeat a consistent value but conflicting source values in one cell are
   errors, and `CellValues.keyed` supplies an entity table by original
   facet/position/series keys. `get_bar_width()`, `get_baseline()`,
@@ -674,10 +681,12 @@ layer = Layer(
 Drawing(axes=("x", "y")).add(layer).render()
 ```
 
-`Element.get_mappings()` returns each immutable `MappingExpression` with its
-typed `MappingTarget`: coordinates use `MappingTarget::Data(DataRole)` and paint
-or other base properties use `MappingTarget::Property(AestheticProperty)`. On
-a mark read from its layer, `inherited` identifies default coordinates,
+In Python, `Element.get_mappings()` returns a tuple of `ElementMapping` objects.
+Each `.expression` is an immutable `MappingExpression`. The `.target` is a
+`DataRole` for coordinates or an `AestheticProperty` for visual properties.
+Rust represents these targets as `MappingTarget::Data(DataRole)` and
+`MappingTarget::Property(AestheticProperty)`. On a mark read from its layer,
+`inherited` identifies default coordinates,
 connection keys, size, width and color mappings used by that mark. For
 example, a point with `Stat.count_points()` inherits an area mapping from
 `CountPointsField.WEIGHT_SUM`. Selecting the same field explicitly sets
@@ -902,7 +911,7 @@ with TemporaryDirectory() as temp:
     assert list(result.values(S.ESTIMATE)) == [37.8, 39.25]
 ```
 
-The line, diamond and observation ticks use matching colors. The range line
+The range line and ticks are blue; the center diamond is red. The range line
 and diamond read the same `Stat.summary` result, so endpoints, center and
 members come from one preparation; original row IDs stay on the observations.
 A single observation gives equal lower, center and upper values. The
@@ -1151,9 +1160,10 @@ let bump = Plot::line(period, rank)
 bump.render()?;
 ```
 
-**Three stroke colors and two markers.** Four vertices make three connections.
-`markers_at` selects the first and third observations. Hiding and restoring
-the markers keeps that choice. A separate point layer stays visible throughout.
+**Coloring connections and selecting markers.** The Python example gives
+each of the three segments a different color. `markers_at` selects the first
+and third observations. Hiding and restoring the markers preserves this
+choice. If you add a separate point layer, it stays visible.
 
 ```python
 from lichtung_plot import line_path
@@ -1164,6 +1174,8 @@ p.show_markers(False).show_markers(True)
 assert p.line_segments() == ((0, 1), (1, 2), (2, 3))
 p.render()
 ```
+
+The Rust example maps four vertex values to color and selects every other marker.
 
 ```rust
 use lichtung_plot::{elements::IntervalSelection, scales::ColorChannel, NumericValues, Plot};
@@ -1589,6 +1601,8 @@ Select a mean point or line with `ElementRole.MEAN`. A series edit applies
 across categories. To edit one box, use its picked `member_key` to select
 that category and series. `outliers(..., source_rows=...)` assigns IDs in
 the outliers’ own row domain. Recipes rebind these IDs with the values.
+
+<a id="nested-quantiles"></a>
 
 ### Letter values and nested quantiles
 

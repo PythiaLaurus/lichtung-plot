@@ -92,6 +92,39 @@ pub(super) enum TotalVariant {
     Collision,
 }
 
+/// Only the numeric transform and excluded intervals affect total formatting
+/// before layout. Resolve panel-local edits while the source facet is available.
+#[derive(Debug)]
+pub(super) struct TotalAxis {
+    scale: crate::coordinates::AxisScale,
+    gaps: Vec<crate::coordinates::AxisInterval>,
+}
+
+impl TotalAxis {
+    pub(super) fn resolve(
+        chart: &crate::builder::PlotDescription,
+        data: crate::data::PlotData<'_, '_>,
+    ) -> Result<Self> {
+        let axis = data.primary_input(0);
+        if !axis.grouped && !chart.local_axis_overrides_spec().is_empty() {
+            let path = data.source_facet_path().unwrap_or_default();
+            let (spec, ..) = chart.effective_primary_axis_spec(
+                0,
+                data.numeric_binding()?.owner.original_facet.as_ref(),
+                &path,
+            );
+            return Ok(Self {
+                scale: spec.scale,
+                gaps: spec.breaks,
+            });
+        }
+        Ok(Self {
+            scale: axis.spec.scale.clone(),
+            gaps: crate::data::source::collect_source(axis.spec.breaks.iter().copied().map(Ok))?,
+        })
+    }
+}
+
 impl PreparedWaterfall {
     pub(crate) fn total_explanation(
         &self,
@@ -140,17 +173,28 @@ impl PreparedWaterfall {
         let axes = input.axes;
         let x = axes[0].extent()?.pair();
         let y = axes[1].extent()?.pair();
-        let projection = crate::layout::Projection::new(x, y, (0.0, 1.0, 0.0, 1.0));
-        let initial = self.eligibility(&projection)?;
+        let gaps = &self.total_axis.gaps;
+        let window = crate::layout::Projection::new(x, y, (0., 1., 0., 1.));
+        let initial = self.eligibility(&window, gaps)?;
         let row_position = self.source_y()?;
-        let y_visible = row_position >= y.0 && row_position <= y.1;
+        let reachable =
+            crate::data::source::collect_source(self.total_candidates.iter().map(|item| {
+                Ok(row_position >= y.0
+                    && row_position <= y.1
+                    && !gaps.iter().any(|gap| gap.contains_open(item.value)))
+            }))?;
         let count = self.total_candidates.len();
         if count <= 4 {
             let limit = 1_usize << count;
             for bits in 0..limit {
                 let mask: Vec<bool> = (0..count).map(|i| (bits & (1 << i)) != 0).collect();
                 let is_superset = mask.iter().zip(&initial).all(|(&m, &init)| !init || m);
-                if mask != initial && !(can_expand && y_visible && is_superset) {
+                if mask
+                    .iter()
+                    .zip(&reachable)
+                    .any(|(&selected, &allowed)| selected && !allowed)
+                    || mask != initial && !(can_expand && is_superset)
+                {
                     continue;
                 }
                 if !self.total_variants.iter().any(|(key, _)| key == &mask) {
@@ -160,11 +204,8 @@ impl PreparedWaterfall {
             }
         } else {
             let mut masks = vec![initial.clone()];
-            if can_expand && y_visible {
-                let all = vec![true; count];
-                if all != initial {
-                    masks.push(all);
-                }
+            if can_expand && reachable != initial {
+                masks.push(reachable);
             }
             for mask in masks {
                 if !self.total_variants.iter().any(|(key, _)| key == &mask) {
@@ -173,7 +214,7 @@ impl PreparedWaterfall {
                 }
             }
         }
-        self.selected_totals(&projection)?;
+        self.variant(&initial)?;
         Ok(())
     }
 
@@ -183,27 +224,33 @@ impl PreparedWaterfall {
         )?))
     }
 
-    fn eligibility(&self, projection: &crate::layout::Projection) -> Result<Vec<bool>> {
+    fn eligibility(
+        &self,
+        window: &crate::layout::Projection,
+        gaps: &[crate::coordinates::AxisInterval],
+    ) -> Result<Vec<bool>> {
         if self.total_candidates.is_empty() {
             return Ok(Vec::new());
         }
         let row_position = self.source_y()?;
-        crate::data::source::collect_source(
-            self.total_candidates
-                .iter()
-                .map(|item| Ok(projection.contains_data(item.value, row_position))),
-        )
+        crate::data::source::collect_source(self.total_candidates.iter().map(|item| {
+            Ok(window.contains_data(item.value, row_position)
+                && !gaps.iter().any(|gap| gap.contains_open(item.value)))
+        }))
     }
 
     pub(super) fn selected_totals(
         &self,
         projection: &crate::layout::Projection,
     ) -> Result<&PreparedTotals> {
-        let mask = self.eligibility(projection)?;
+        self.variant(&self.eligibility(projection, projection.x_breaks())?)
+    }
+
+    fn variant(&self, mask: &[bool]) -> Result<&PreparedTotals> {
         let found = self
             .total_variants
             .iter()
-            .find(|(key, _)| key == &mask)
+            .find(|(key, _)| key == mask)
             .map(|(_, variant)| variant);
         match found {
             Some(TotalVariant::Ready(prepared)) => Ok(prepared),
@@ -247,7 +294,7 @@ impl PreparedWaterfall {
                 let range = axes[0].extent()?.pair();
                 let domain = crate::numeric::context::DomainInfo::axis(
                     range,
-                    crate::coordinates::AxisScale::Linear,
+                    self.total_axis.scale.clone(),
                     axes[0].provenance(),
                     Some(range),
                 );

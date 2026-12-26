@@ -330,7 +330,7 @@ if TYPE_CHECKING:
         AxisValueInput | _NumericInput | _NumericRectangle | _native.CellValues
     )
     _BarBaselineInput: TypeAlias = Baseline | Quantity | _BarQuantityInput
-    _BarMatrixInput: TypeAlias = _NumericRectangle
+    _BarMatrixInput: TypeAlias = _NumericRectangle | _native.NdArray[float]
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
     _DiscreteKeyInput: TypeAlias = (
         _CategoryInput
@@ -8933,9 +8933,8 @@ def _construct_bar(
         if category is not None:
             raise TypeError("matrix bar requires categories=, not category=")
         reject_supplied(
-            ("samples", "estimate", "height", "start", "end", "lower", "upper",
-             "minus", "plus", "interval"),
-            (samples, estimate, height, start, end, lower, upper, minus, plus, interval),
+            ("samples", "estimate", "height", "start", "end", "interval"),
+            (samples, estimate, height, start, end, interval),
             "matrix bar",
         )
         reject_sample_only("matrix bar")
@@ -8950,6 +8949,7 @@ def _construct_bar(
         owner = _native._PlotOwner.bar_matrix(
             data, categories=categories, series_keys=series_keys,
             values=values, estimates=estimates is not _UNSET, unset=_UNSET,
+            lower=lower, upper=upper, minus=minus, plus=plus,
         )
         plot = plot_type._from_owner(owner)
         if baseline is not _UNSET and baseline is not None:
@@ -9133,6 +9133,8 @@ def bar(
 def bar(
     data: _DataSource | None = None, *, categories: _PositionColumn,
     series_keys: _PositionColumn, heights: _BarMatrixInput, baseline: _BarBaselineInput = ...,
+    lower: _BarMatrixInput = ..., upper: _BarMatrixInput = ...,
+    minus: _BarMatrixInput = ..., plus: _BarMatrixInput = ...,
     native_scale: bool = False,
 ) -> Bar: ...
 
@@ -9141,6 +9143,8 @@ def bar(
 def bar(
     data: _DataSource | None = None, *, categories: _PositionColumn,
     series_keys: _PositionColumn, estimates: _BarMatrixInput, baseline: _BarBaselineInput = ...,
+    lower: _BarMatrixInput = ..., upper: _BarMatrixInput = ...,
+    minus: _BarMatrixInput = ..., plus: _BarMatrixInput = ...,
     native_scale: bool = False,
 ) -> Bar: ...
 
@@ -9155,10 +9159,10 @@ def bar(
     height: _NumericInput = _NO_BAR_VALUE,
     start: _NumericInput = _NO_BAR_VALUE,
     end: _NumericInput = _NO_BAR_VALUE,
-    lower: _NumericInput = _NO_BAR_VALUE,
-    upper: _NumericInput = _NO_BAR_VALUE,
-    minus: _NumericInput = _NO_BAR_VALUE,
-    plus: _NumericInput = _NO_BAR_VALUE,
+    lower: _NumericInput | _BarMatrixInput = _NO_BAR_VALUE,
+    upper: _NumericInput | _BarMatrixInput = _NO_BAR_VALUE,
+    minus: _NumericInput | _BarMatrixInput = _NO_BAR_VALUE,
+    plus: _NumericInput | _BarMatrixInput = _NO_BAR_VALUE,
     interval: tuple[_NumericInput, _NumericInput] = cast("tuple[_NumericInput, _NumericInput]", _UNSET),
     error_bar: _ErrorBar = cast(_ErrorBar, _UNSET),
     statistic: _BarStatistic = cast(_BarStatistic, _UNSET),

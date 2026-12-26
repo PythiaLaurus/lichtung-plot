@@ -201,10 +201,20 @@ conversion. Bar-matrix axes retain original keys and types (including exact
 integers, temporal values and explicit raw keys) across source binding,
 rebinding, recipes, results, legend, positioning, adapters and picking. Each
 matrix axis requires unique original keys by raw-key equality; duplicate keys
-reject with the axis and key named. Long-form height/span records may repeat
-original anchors. A point or label targeting one cell requires a unique measured
-center. Repeated rows with the same center share that anchor; distinct centers
-make the cell target ambiguous. A whole-mark width edit sets the full width in
+reject with the axis and key named. Both matrix modes accept one optional
+pair of `[category, series]` matrices: absolute `lower`/`upper` enclosing
+the actual end, or nonnegative `error_minus`/`error_plus` distances from it.
+For height `h` and baseline `b` the end is `b+h`; for estimate `e` it is `e`.
+A matrix baseline uses the same shape. Bounds are positions, offsets are
+differences. Each supplied matrix uses one source unit. Retain original
+units, ordered keys and cell addresses under `Height` or `Estimate`,
+`Lower`/`Upper` or `ErrorArms`. Recipes rebind each array independently and
+recheck both axes; no flattening, transposition or broadcasting is implicit.
+
+Long-form height/span records may repeat original anchors. A point or label
+targeting one cell requires a unique measured center. Repeated rows with
+the same center share that anchor; distinct centers make the cell target
+ambiguous. A whole-mark width edit sets the full width in
 category-axis slots before alignment and anchor resolution. Bound width, gap
 and baseline payloads are exposed under their
 roles; scalar/getter-only configuration remains declaration readback. Recipe
@@ -834,7 +844,13 @@ Waterfall consumes finite base/deltas and derives every span and terminal by one
 ordered cumulative pass. Every intermediate endpoint must be finite. The final
 cumulative endpoint is the only terminal used by ranges/guides/labels; never
 substitute a differently associated detached delta sum. Preserve scientific zero
-spans, source order and adjacent connector cardinality.
+spans, source order and adjacent connector cardinality. Project the span
+endpoints with the measurement axis's scale and direction. An open axis
+break splits a crossing span into visible pieces with one stage identity
+and one contribution to the running balance. The gap has no bar ink or
+pick target. Suppress the connector at a hidden balance. Exclude a hidden
+total from reference lines, label layout, font selection and numeric
+explanations.
 
 Heatmap and Beeswarm share complete continuous-color scale selection and one
 final-domain mapping for marks/guides when the color source is numeric.
@@ -851,7 +867,11 @@ and point appearance, or select a complete fixed Color. Neither mode trains a
 continuous scale or contributes to a shared color domain. A continuous color
 label or scale requires actual numeric color values.
 Beeswarm packing retains the complete glyph placement independently of point
-fill opacity, including a wholly transparent fixed Color.
+fill opacity, including a wholly transparent fixed Color. Pack points at
+their projected measurement coordinates. Observations inside an open
+break contribute no point, collision or minimum track height. Both endpoints
+of the break remain eligible. Retain original slots and source rows for
+the visible points.
 Point/cell alpha is independent of the scale's own RGBA gradient. Required
 labels are endpoints and an interior diverging center, or one constant,
 not every gradient stop. Heatmap missing blocks and fully-null-row annotations
@@ -2948,6 +2968,9 @@ paper; white overpaint and other colours require
 inside each placed object, including the reset at shipout.
 
 Solid fills and pen outlines use TeX rules under rectangular clips.
+A zero-length subpath with an explicit drawing command retains its round
+or square cap when the initial dash phase is on. A move alone or a butt
+cap contributes no ink at that point.
 Axis-aligned edges retain their dimensions; curves and slopes use narrow
 bands. A strip that rounds to zero at the six-decimal bp output precision
 is omitted during subdivision. A visible mark cannot disappear in its
@@ -3305,7 +3328,11 @@ Simple mappings project `stat_field`, `scale_property`, `scale_alpha`, and
 single start input without flattening the complete expression; simple getters
 return `None` for branches they cannot describe losslessly.
 
-Paint mappings cover point, line and ribbon elements. `line_color` writes the
+Paint mappings cover point, line, segment, ribbon and crossbar elements.
+An independent segment evaluates `stroke_paint` at its own source or result
+row, including when the endpoints are statistical expressions. Its arrowheads
+share the resolved stroke and its guide uses the line color channel.
+`line_color` writes the
 main stroke paint slot (including color-valued mappings); `fill_color` and
 `point_color` accept color values only and reject non-solid paint materials;
 `fill` accepts a complete paint expression, so
@@ -4359,8 +4386,10 @@ original keys; supplied entries do not create observation rows.
   maximum error in the figure. Numerical uncertainty must always be
   smaller than tolerance.
 - `EulerMode::Venn` is explicitly schematic. Each subset must have a
-  distinguishable positive area even for zero targets. With no positive
-  target the fit diagnostics are undefined. Generated layouts support
+  distinguishable positive area even for zero targets. Both generated and
+  supplied layouts retain the original quantities without converting them
+  to shares. `region_error`, `stress` and `diag_error` are absent; `areas`
+  and `geometry_error` still describe the measured regions. Generated layouts support
   one to three sets and four with `EulerShape::Ellipse`. Other layouts
   require complete supplied boundaries. Both modes admit 1–10 sets.
 - `boundaries` associates each set with one unique typed key; only an
@@ -4597,6 +4626,11 @@ sole input mode `[plot.input.stages]` with `stage`, `value`, and optional
 funnels; recipes reject `"funnel"` as ambiguous and reject `"effect"`, `"se"`,
 and `"variance"` fields in `input.stages`.
 
+- **Proportional geometry.** Standalone and overlaid funnels require
+  continuous linear axes. Reject nonlinear scales and open breaks; either
+  would change the encoded proportions. A stage with zero area keeps its
+  position and label. Its tick may occupy a larger cell than the band:
+  label clearance must leave the computed area unchanged.
 - **Exact Keys, Order, Nonnegative Quantities & Validation.** Stages and
   optional `.series(...)` bind discrete raw keys (`DataRole::Stage`,
   `DataRole::Series`) and never merge distinct raw keys that happen to share
@@ -5002,7 +5036,12 @@ one prepared slot, side, spine, orientation and inner-mark geometry:
   type-7 Q1, median and Q3 lines across the active profile; `points` plots real
   observations along the active spine; `stick` draws one segment per real
   observation interpolated across the active profile width; `none` omits inner
-  marks. Independent `show_means`, `show_extrema`, `show_medians` and
+  marks. On separable axes, sticks, quartiles, independent median lines and
+  requested quantile lines meet the displayed polygon edges at the projected
+  value, including on nonlinear and reversed scales. Open value-axis breaks
+  split the profile before projection. Cross-sections inside a break are
+  omitted while their observations remain in the scientific result.
+  Independent `show_means`, `show_extrema`, `show_medians` and
   `quantiles` consume real summary/quantile domains. `raw_overlay` remains
   independent of `inner` and preserves its legacy jitter algorithm.
 - **Width normalization and scopes (`ViolinNormalization`, `DistributionScope`)**:
@@ -5233,6 +5272,11 @@ Automatic `w` is the maximum absolute deviation divided by the band count
 and no bands. A fixed positive finite width rejects excess magnitude unless
 `saturate` is enabled; then mark each excess at the outer edge, retaining its
 original source and value. Equality at the limit is in range.
+
+For nonzero width the dense thickness table is limited to 1,000,000 cells.
+Check complete source observations across all groups times the band count
+before allocating thicknesses or generating faces. Zero contributions occupy
+cells; missing responses or baselines and automatic all-zero input occupy none.
 
 Use Area ordering, duplicate rejection within a group, gap boundaries and
 temporal interpolation. For linear spans intersect the signed deviation with

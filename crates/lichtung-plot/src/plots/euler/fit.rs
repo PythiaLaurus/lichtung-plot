@@ -1,5 +1,5 @@
 //! Deterministic pattern search on actual exclusive region shares.
-use super::{EulerMode, EulerShape, EulerSpec, EulerStatus};
+use super::{EulerShape, EulerSpec, EulerStatus};
 use crate::{
     operation,
     render::region::ellipses::{integrate, Ellipse, Integral},
@@ -190,8 +190,12 @@ fn perturb(e: &mut Ellipse, d: usize, h: f64) {
     }
 }
 
-pub(super) fn solve(weights: &[f64], set_count: usize, spec: &EulerSpec) -> Result<Solution> {
-    if spec.mode == EulerMode::Venn {
+pub(super) fn solve(
+    weights: Option<&[f64]>,
+    set_count: usize,
+    spec: &EulerSpec,
+) -> Result<Solution> {
+    let Some(weights) = weights else {
         let shapes = schematic(set_count, spec.shape)?;
         return Ok(Solution {
             integral: evaluate(&shapes, spec, true)?,
@@ -199,7 +203,7 @@ pub(super) fn solve(weights: &[f64], set_count: usize, spec: &EulerSpec) -> Resu
             status: EulerStatus::Schematic,
             iterations: 0,
         });
-    }
+    };
     let mut shapes = initial(weights, set_count, spec.seed)?;
     let count = shapes.len();
     let max_regions = if spec.shape == EulerShape::Circle {

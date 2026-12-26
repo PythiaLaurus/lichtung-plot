@@ -463,6 +463,10 @@ impl PlotDescription {
         if self.interval_bound_cols().is_none()
             && self.interval_bands().is_none()
             && self.bar_bound_cols().is_none()
+            && self
+                .bar_input()
+                .and_then(crate::plots::BarInput::error_spec)
+                .is_none()
             && !self.sample_cells()
         {
             return Err(Error::Data(

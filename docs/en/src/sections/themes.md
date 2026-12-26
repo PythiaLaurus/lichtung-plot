@@ -221,8 +221,9 @@ as the lower bound, use `plot.color_range("robust", lower=0)` or
 `plot.color_range(ColorRange::robust().lower(0.)?)?`. The data retain their
 original values. For different percentiles, use `"quantiles", quantiles=(0.05, 0.95)`
 or `ColorRange::quantiles(0.05, 0.95)?`. A `scale_group` pools observations
-before computing percentiles. `get_color_range()` returns the policy; `get_scale`
-returns the trained limits.
+before computing percentiles. `get_color_range()` returns the policy.
+In Python, pass a scale channel or reference to `get_scale()` to read the
+trained limits.
 
 Automatic continuous and categorical color scales are chosen for their mounted
 role and resolved panel surface (light or dark, point/line or area, or mixed

@@ -134,7 +134,12 @@ pub(crate) fn finish_output(
         .with_layout_texts(plan.layout_texts.clone())
         .with_layout_report(report);
     if let Some(picks) = picks {
-        picks.set_scene(plan.replay_picks(width, height, scene.native_frozen_fonts())?);
+        picks.set_scene(plan.replay_picks(
+            width,
+            height,
+            scene.native_frozen_fonts(),
+            crate::elements::picking::PlacedAxes::new(),
+        )?);
     }
     Ok(Output::new(scene))
 }

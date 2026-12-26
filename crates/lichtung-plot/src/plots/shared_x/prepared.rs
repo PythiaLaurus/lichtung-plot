@@ -1170,8 +1170,12 @@ pub(crate) fn prepare_panel_axes(
 /// Collect the same independent numeric contributions as axis training. Pending
 /// curves have no prepared marks yet, so cannot contribute to their own domain.
 fn independent_x_window(panel: &PlotRegistrationBuild<'_>) -> crate::Result<Option<(f64, f64)>> {
-    if let Some(window) = panel.source.x_axis_spec().window {
-        return Ok(Some((window.lower, window.upper)));
+    let input = crate::orchestrator::registration::PrimaryInput::new(
+        panel.source.x_axis_spec(),
+        panel.canvas_axes[0].as_ref(),
+    );
+    if let Some(window) = input.window {
+        return Ok(Some(window.pair()));
     }
     let mut bounds = panel
         .axes
@@ -1184,7 +1188,7 @@ fn independent_x_window(panel: &PlotRegistrationBuild<'_>) -> crate::Result<Opti
         true,
         panel.scope.numeric_owner.original_facet.as_ref(),
         &panel.scientific_overlays,
-        OverlayBounds::Automatic,
+        OverlayBounds::automatic(&input.spec.scale),
         &mut bounds,
     )?;
     Ok(bounds)
@@ -2405,6 +2409,7 @@ fn prepare(
                     true,
                     active_facet,
                     scientific_overlays,
+                    OverlayBounds::automatic(&specs[0].scale),
                     &mut ranges[0],
                 )?;
             }
@@ -2414,6 +2419,7 @@ fn prepare(
                     false,
                     active_facet,
                     scientific_overlays,
+                    OverlayBounds::automatic(&specs[1].scale),
                     &mut ranges[1],
                 )?;
             }
@@ -2457,6 +2463,7 @@ fn prepare(
                     true,
                     active_facet,
                     scientific_overlays,
+                    OverlayBounds::automatic(&specs[0].scale),
                     &mut ranges[0],
                 )?;
             }
@@ -2466,6 +2473,7 @@ fn prepare(
                     false,
                     active_facet,
                     scientific_overlays,
+                    OverlayBounds::automatic(&specs[1].scale),
                     &mut ranges[1],
                 )?;
             }
@@ -2530,7 +2538,7 @@ fn prepare(
                 if windows[side].is_none() {
                     collect_added_layer_numeric_bounds(
                         chart, side == 0, active_facet, scientific_overlays,
-                        OverlayBounds::Automatic, &mut observed,
+                        OverlayBounds::automatic(&specs[side].scale), &mut observed,
                     )?;
                 }
                 ranges[side] = if let Some(extent) = observed {
@@ -2613,7 +2621,7 @@ fn prepare(
                 (0.0, levels.len() as f64)
             };
             categories[cat_axis] = Some(levels);
-            let val_range = crate::layout::continuous_auto_range(values, windows[val_axis])?;
+            let val_range = inputs[val_axis].physical_range(values, ["x-axis", "y-axis"][val_axis])?;
             if horizontal {
                 [val_range, slots]
             } else {
@@ -2634,10 +2642,7 @@ fn prepare(
             let slots = (0.0, levels.len() as f64);
             categories[1] = Some(levels);
             [
-                crate::layout::continuous_auto_range(
-                    marks.range,
-                    windows[0],
-                )?,
+                inputs[0].physical_range(marks.range, "x-axis")?,
                 slots,
             ]
         }
@@ -2688,10 +2693,7 @@ fn prepare(
             let slots = windows[1].unwrap_or((0.0, levels.len() as f64));
             categories[1] = Some(levels);
             [
-                crate::layout::continuous_auto_range(
-                    marks.x_data,
-                    windows[0],
-                )?,
+                inputs[0].physical_range(marks.x_data, "x-axis")?,
                 slots,
             ]
         }
@@ -2713,10 +2715,7 @@ fn prepare(
             let slots = windows[1].unwrap_or((0.0, levels.len() as f64));
             categories[1] = Some(levels);
             [
-                crate::layout::continuous_auto_range(
-                    marks.range,
-                    windows[0],
-                )?,
+                inputs[0].physical_range(marks.range, "x-axis")?,
                 slots,
             ]
         }
@@ -2814,7 +2813,20 @@ fn prepare(
     // On a nonlinear scale, linear padding can cross the scale boundary.
     // Always start with the retained unpadded physical quantity, never the
     // display seed of this panel or of another member of its range group.
-    if explicit_training {
+    // These families also supply linear or zero-anchored seeds on ordinary
+    // panels. A real baseline belongs to the extent; a synthetic zero from
+    // linear padding must never be transformed into a logarithmic coordinate.
+    let linear_seed = matches!(
+        family,
+        Some(
+            PreparedFamily::Ecdf(_)
+                | PreparedFamily::Qq(_)
+                | PreparedFamily::Stairs(_)
+                | PreparedFamily::Regression(_)
+                | PreparedFamily::Bars { .. }
+        )
+    );
+    if explicit_training || linear_seed {
         for (side, input) in inputs.iter().enumerate() {
             if !input.spec.scale.is_nonlinear()
                 || chart.native_positions().is_some_and(|(_, i)| i == side)
@@ -2922,7 +2934,7 @@ fn prepare(
                     is_x,
                     active_facet,
                     scientific_overlays,
-                    OverlayBounds::Automatic,
+                    OverlayBounds::automatic(&specs[side].scale),
                     &mut acc,
                 )?;
                 if let Some((lo, hi)) = acc {
@@ -3106,6 +3118,7 @@ pub(crate) fn extend_range_with_guides(
     is_x: bool,
     facet_cell: Option<&crate::layout::FacetCell>,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
+    bounds: OverlayBounds,
     range: &mut (f64, f64),
 ) -> crate::Result<()> {
     let mut include = |value: f64| {
@@ -3122,7 +3135,7 @@ pub(crate) fn extend_range_with_guides(
         is_x,
         facet_cell,
         scientific_overlays,
-        OverlayBounds::Automatic,
+        bounds,
         &mut acc,
     )?;
     if let Some((lo, hi)) = acc {

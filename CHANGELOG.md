@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.8.0 — Unreleased
+
+### Migration from 0.7
+
+- Keep `recipe_version = "0.7.0"`. Check recipes that use the new input
+  modes with the updated [schema](specs/recipe-0.7.0.schema.json) and
+  `lichtung-plot check figure.toml`. When generating a geometry template,
+  choose the shape, for example `lichtung-plot template geometry --input-mode rects`.
+- In Rust, `DensityResult::kernel()` now returns `Option<&Kernel>`.
+  A supplied curve has no fitted kernel. Match `denominator()` on
+  `DistributionMass::Count` or `DistributionMass::Weight` when present.
+  For grouped histograms and densities in Python, select the original key
+  with `stat_result(group=...)` or iterate over `render_with_results().results`.
+- Check automatic limits on logarithmic and logit axes. The renderer now
+  adds space around the observed marks in scale coordinates. A zero baseline
+  still falls outside a log axis. Use a positive baseline when it represents
+  the measurement, or use a scale that includes zero.
+
+### Added
+
+- Draw several marks from a single statistical calculation. Use `after_stat`
+  for computed fields and `after_scale` for resolved aesthetics. Inspect the
+  contributing observations on the rendered result or through picking.
+- Compare raw samples, supplied distributions and empirical tails. Choose
+  bin boundaries, normalization, kernel bandwidth, quantile intervals or
+  shortest intervals. Plot individual events, time spans and OHLC records
+  at their measured positions.
+- Supply signed bar heights or absolute endpoints, including a matrix with
+  one row per category and one column per series. Specify absolute bounds or
+  distances for each cell. Stack independently sampled series and follow changes
+  of sign without adding observations at interpolated crossings.
+- Plot set intersections with UpSet, Euler and Venn diagrams. Display
+  stage quantities, indicators, calendar values, folded time series and
+  waffle counts. Inspect confusion matrices and supplied partial dependence
+  or individual response curves without fitting a prediction model.
+- Fit scatter and data ellipses to paired observations or supply a center
+  and covariance matrix. Choose per-cell and marginal plots such as an
+  empirical distribution on the diagonal or quantile dots beside paired data.
+
+### Fixed
+
+- Picking a fitted axis in a reserved canvas slot preserves its panel and
+  tick identity. Marginal dots and rug marks follow the measurement axis
+  of the panel where they are drawn.
+- Violin sticks meet the visible outline after axis transformation. Open
+  breaks hide the corresponding parts of a waterfall or beeswarm while
+  preserving the contributing rows.
+
 ## 0.7.0 — 2026-12-22
 
 ### Migration from 0.6

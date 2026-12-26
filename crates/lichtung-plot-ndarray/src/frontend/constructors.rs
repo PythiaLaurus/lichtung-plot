@@ -493,8 +493,7 @@ impl PlotAdapter<'_, kind::Bar> {
             columns,
             series_keys.len(),
         )?;
-        let flat = values.iter().copied().collect::<Vec<_>>();
-        let matrix = lichtung_plot::data::NdArray::new([rows, columns], flat)?;
+        let matrix = bar_array(values)?;
         let plot = if heights {
             Plot::bar_heights_matrix(category, series_keys, matrix)
         } else {
@@ -506,6 +505,30 @@ impl PlotAdapter<'_, kind::Bar> {
             Some(rows.saturating_mul(columns)),
             capture.reference(),
         ))
+    }
+
+    /// Bind lower and upper bounds in the original `[category, series]` order.
+    pub fn matrix_bounds(
+        mut self,
+        lower: ndarray::ArrayView2<'_, f64>,
+        upper: ndarray::ArrayView2<'_, f64>,
+    ) -> BindingResult<Self> {
+        self.plot = self
+            .plot
+            .matrix_bounds(bar_array(lower)?, bar_array(upper)?)?;
+        Ok(self)
+    }
+
+    /// Bind minus and plus distances from each end in `[category, series]` order.
+    pub fn matrix_offsets(
+        mut self,
+        minus: ndarray::ArrayView2<'_, f64>,
+        plus: ndarray::ArrayView2<'_, f64>,
+    ) -> BindingResult<Self> {
+        self.plot = self
+            .plot
+            .matrix_offsets(bar_array(minus)?, bar_array(plus)?)?;
+        Ok(self)
     }
 
     /// Bind direct matrix heights with ordered category and series axes.
@@ -526,6 +549,14 @@ impl PlotAdapter<'_, kind::Bar> {
         Self::matrix_input(category, series_keys, estimates, false)
     }
 }
+
+fn bar_array(values: ndarray::ArrayView2<'_, f64>) -> BindingResult<crate::data::NdArray<f64, 2>> {
+    Ok(crate::data::NdArray::new(
+        [values.nrows(), values.ncols()],
+        values.iter().copied().collect(),
+    )?)
+}
+
 impl PlotAdapter<'_, kind::Line> {
     /// Bind bounds with exactly the line's single-variable or selected-column shape.
     pub fn band(

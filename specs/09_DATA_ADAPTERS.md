@@ -184,15 +184,24 @@ may be shuffled or sparse; member addresses refer to the actual source records.
 
 Both Rust adapters generate `heights`, `spans` and matching `_with_error_bars`/
 `_with_offsets` constructors (with `_from_data`), plus `heights_matrix`/
-`estimates_matrix` on `Bar` (`*_from_data` on Polars). Adapters forward
+`estimates_matrix` on `Bar` (`*_from_data` on Polars). Relative error columns
+remain available together as `DataRole::ErrorArms` on the measurement axis.
+Keep both original column selections, their difference units and row addresses
+in the result membership, even when the displayed interval changes direction.
+Adapters forward
 `.bar_width(BarWidthInput)`, `.baseline(BaselineInput)`, `.bar_align(BarAlign)`,
 `.spacing_gap(GapInput)` and the `clear_*`/`get_*` readers on ordinary and
 stacked bar families. Binding forms take native `MarkWidth`/`Baseline`/
 `BarSpacing` values or an explicit `(WidthUnit, binding)`/`(GapUnit, binding)`
 pair resolved against the retained source; logical indices remain indices and do
 not masquerade as scalar widths. Matrix constructors retain `[category, series]`
-orientation and bind ordered series keys/columns. Both matrix axes preserve
-exact original keys and types (including exact integers, temporal values and
+orientation and bind ordered series keys/columns. On either matrix mode,
+core and adapter builders accept `.matrix_bounds(lower, upper)` or
+`.matrix_offsets(minus, plus)`. Supply two rank-two arrays (ndarray views)
+or two ordered Polars column selections in the original series order.
+Python `bar` accepts either `lower` and `upper` or `minus` and `plus` alongside
+`heights` or `estimates`. Each matrix must match both axes. Both axes
+preserve exact original keys and types (including exact integers, temporal values and
 explicit raw keys) through source capture, rebinding, recipes, results, legend,
 positioning and picking; series keys remain grouping keys rather than being
 unconditionally numericized. Each matrix axis rejects duplicate keys by exact
@@ -1458,6 +1467,15 @@ with positional references to these attached fields. The panel and any
 subtotal run that declaration on their own members. The same protocol applies
 to `map_facets` and `facet_margins`; take the receiver snapshot before
 reading options. Function and recipe declarations take no extra options.
+
+For a univariate region, Histogram and ECDF take `samples` from Value.
+Dotplot and Rugplot take `value` from that same measurement. On paired
+regions, `summary_line`, `area` and `horizon` receive X and Y as `x` and
+`value`; `stem` receives `position` and `value`. Both ellipse constructors
+take the actual X and Y pairs. Explicit constructor arguments and exact
+roles take precedence. Keep a constant baseline on the drawing and project
+a bound baseline with the observation slots. Supplied covariance matrices
+and supplied dotplot summaries own their independent input domains.
 
 For columnar Histogram and Raincloud geometry, project only the bins or
 summary (including summary hue). Resolve KDE, rug, density and point

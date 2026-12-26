@@ -164,12 +164,14 @@ impl FacetPositions {
 
     fn require_axes(&self, index: usize, plot: &PlotDescription) -> Result<()> {
         if !super::ranges::has_range_pair(plot) {
+            let detail = match plot.kind() {
+                crate::plots::PlotKind::Matrix => {
+                    "Matrix has no unique axis pair; address a matrix(x, y) region".to_owned()
+                }
+                kind => format!("{} has no scientific axes", kind.name()),
+            };
             return Err(Error::Data(
-                format!(
-                    "facet {:?}: Matrix has no unique axis pair; address a matrix(x, y) region",
-                    self.cells[index].cell
-                )
-                .into(),
+                format!("facet {:?}: {detail}", self.cells[index].cell).into(),
             ));
         }
         Ok(())

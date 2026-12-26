@@ -79,7 +79,7 @@ current row positions rather than guessing original IDs.
 | `LinePath::columns(x, y)` / `Scatter::cells(x, y)` | Pair coordinates by column for paths or by cell for points. Add `_from_data` to select columns from a table. |
 | `Histogram::sample_sets(s)` / `Boxplot::sample_sets(s)` / `Violin::sample_sets(s)` | Each `(key, values)` vector keeps its own length. Use `sample_sets_from_data` for a separate source per key. |
 | `LinePath::series(paths)` / `LinePath::series_from_data([("A", &a, "time", "value")])` | Each keyed path keeps its own coordinates and row order. |
-| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(&frame, "t", f)` / `LinePath::function((0., TAU), g)` | Evaluate univariate or 2D parametric curves on intervals or Polars Series/DataFrame evaluation nodes and forward `.sampling(...)`, `.periodic(...)`, and `.sample_result()`. |
+| `Line::function((0., 2.), f)` / `Line::function_nodes_from_data(&frame, "t", f)` / `LinePath::function((0., TAU), g)` | Evaluate univariate or 2D parametric curves on intervals or Polars Series/DataFrame evaluation nodes with `.sampling(...)` and `.sample_result()`. Only `LinePath` accepts `.periodic(...)`. |
 | `Line::indexed(&series)` or `Line::indexed_from_data(&frame, "a")` | Use zero-based row positions for one response. Selecting `["a"]` keeps the column identity as group and hue. |
 | `Line::indexed_from_data(&frame, ["a", "b"])`, with equivalent Scatter methods | Use row positions as x. `indexed_numeric_from_data` discovers supported numeric columns in schema order. |
 | `Stairs::from_data(&frame, &edges, "h")?.baseline("b")?.fill(true)` / `Stairs::indexed_from_data(&frame, "h")` | Bind `n + 1` monotonic edges (or explicit `0..=n` indexed edges) and `n` DataFrame heights with optional shared `.baseline(...)`. |
@@ -89,7 +89,7 @@ current row positions rather than guessing original IDs.
 | `Dotplot::from_data(&frame, "value")` / `Dotplot::bins_from_data(&frame, "c", "n")` / `Dotplot::bin_edges(&e, &n)` / `Dotplot::quantiles_from_data(&frame, "p", "q")` | Bind sample dotplots (`dotdensity`/`histodot`, `bin_scope`, `.quantiles(k)?`), supplied integer-count bins, or supplied equal-probability quantile dots with `stack`/`weave`/`swarm`, `stack_direction`, `dot_size`, `stack_ratio`, and `orientation`. |
 | `Timeline::from_data(&frame, "s", "e")?.lane("lane")?` / `Timeline::durations_from_data(&frame, "s", "dt")?.lane_extent("lo", "ht")?` | Bind horizontal interval spans from `start`+`end` or `start`+`duration` DataFrame fields, with categorical `.lane(...)`/`.overlap(...)` or mutually exclusive paired `.lane_extent("lo", "ht")?`. |
 | `Euler::indicators_from_data(&frame, ["A", "B"])?.weights("w")?` | Use the same indicator, `counts` or `mass` inputs as UpSet. Supply keyed `Geometry2D` to measure known boundaries, or call `.mode(EulerMode::Venn)` for a schematic. Read actual areas and diagnostics with `.stat_result()?`. |
-| `Upset::indicators_from_data(&frame, ["A", "B"])?.weights("w")?.attribute_panel(...)` | Bind boolean indicator columns from a Polars DataFrame (preserving nullability and column order) or supplied `counts`/`mass`, with aligned `PanelDraw` attribute sub-panels resolved against the same DataFrame. |
+| `Upset::indicators_from_data(&frame, ["A", "B"])?.weights("w")?.attribute_panel(...)` | Nullable Boolean columns in the DataFrame support observation weights and attribute panels projected from individual rows. Supplied `counts` or `mass` accept only an independent `Plot` as an attribute panel and reject observation weights. |
 | `Ohlc::from_data(&frame, "t", "o", "h", "l", "c")?.style(OhlcStyle::Ticks).bar_width((WidthUnit::Duration, "w"))?` | Bind OHLC candlesticks or tick bars from DataFrame time and price fields with raw-unit price validation and scalar or column `bar_width` (`px`, `data`, `duration`). |
 | `StageFunnel::from_data(&frame, "stage", "value")?.series("channel")?.encoding(StageFunnelEncoding::Area)` | Bind ordered stage funnels from DataFrame fields using discrete raw keys on `stage` and optional `.series(...)`, forwarding `.encoding(...)`, `.connectors(...)`, `.show_values(...)`, `.percent_labels(...)`, `.value_format(...)`, `.percent_format(...)`, and `.stat_result()`. |
 | `Boxplot::columns_from_data(&frame, ["a", "b"])`, with equivalent Violin/Raincloud methods | Column label is the category and cells are samples. `numeric_columns_from_data` explicitly discovers numeric columns. |
@@ -101,8 +101,8 @@ current row positions rather than guessing original IDs.
 `Line::connection` and `LinePath::connection` forward the shared
 `plots::ConnectionTemplate`; for example
 `Line::from_data(&frame, "year", "rank")?.group("team")?.hue("team")?.connection(ConnectionTemplate::smoothstep())?`
-keeps each team's path and uses explicit smooth geometry between adjacent
-source rows. Explicit two-column templates use `ConnectionTemplate::new`.
+connects adjacent observations after sorting each team's records by year.
+For an explicit two-column template, use `ConnectionTemplate::new`.
 `Step::new` and `Step::from_data` bind ordered observation step series with
 `.step_where(...)` and `.get_step_where()` (`Pre`, `Post`, or `Mid`, default
 `Post`). The adapter never reorders, drops or adds rows; sorting and source-order

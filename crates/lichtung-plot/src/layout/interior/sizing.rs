@@ -533,18 +533,24 @@ pub(crate) fn horizontal_gutter_preference(
                         plot,
                         crate::orchestrator::registration::AxisSlot::MatrixVariable(index),
                     );
-                    if let Some(probe) =
-                        base.numeric_probe_on(theme, numeric, crate::layout::AxisSide::Left)?
-                    {
+                    // The outer ruler also consumes space with the built-in
+                    // formatter, especially for small spans far from zero.
+                    let request = crate::numeric::source::AxisRequest::base(
+                        numeric,
+                        base,
+                        crate::layout::AxisSide::Left,
+                    )?
+                    .expect("Matrix variable has a numeric axis");
+                    if let Some((labels, explanation)) = request.preference_labels(theme)? {
                         if !theme
                             .tick_text_appearance(crate::layout::AxisSide::Left)
                             .hidden()
                         {
-                            for label in &probe.labels {
+                            for label in &labels {
                                 include_label(label)?;
                             }
                         }
-                        if let Some(text) = &probe.explanation {
+                        if let Some(text) = &explanation {
                             let (_, extent) = axis_text_preference(
                                 theme,
                                 text,

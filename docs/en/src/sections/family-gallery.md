@@ -3,7 +3,7 @@
 
 [简体中文](../zh-CN/index.html#family-walkthroughs)
 
-These six walkthroughs show the remaining plot families with synthetic or
+These six walkthroughs explore scientific questions with synthetic or
 caller-supplied values. Each section states the question, explains how to read
 the panels and which inputs to replace, and includes the complete runnable
 program for the figure.
@@ -45,9 +45,10 @@ One-dimensional empirical cumulative distributions use `Plot::ecdf(samples)`
 with optional finite nonnegative weights, `EcdfTail::{AtOrBelow, Above,
 AtOrAbove}`, `EcdfStat::{Proportion, Count, Percent}` and an explicit
 `DistributionNormalization` population. Equal values merge into one jump while
-retaining every original member, and shared-denominator complements are always
-computed as `(W - C) / D` from each group's own total `W`. The [Python section](#python)
-shows the same options and result fields.
+retaining every original member. For the strict upper tail `X > x`, the
+proportion is `(W - C(x)) / D`, where `W` is the group's total mass,
+`C(x)` its mass at or below `x` and `D` the chosen denominator.
+See [ECDF in Python](#py-ecdf) for the other tails and result fields.
 
 Run `cargo run --locked --offline -p lichtung-plot --example 18_distribution_diagnostics`.
 [Complete source](examples/lichtung-plot/18_distribution_diagnostics.rs) ·

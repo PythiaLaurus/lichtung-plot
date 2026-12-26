@@ -50,6 +50,36 @@ impl Projection {
         }
     }
 
+    /// Project displacements from a data origin without rounding them back
+    /// onto the absolute data lattice. Keep the fitted box and axis directions.
+    pub(crate) fn linear_offsets(&self, [x, y]: [f64; 2]) -> Option<Self> {
+        if self.has_custom_coordinates()
+            || self.category_counts.iter().any(Option::is_some)
+            || self.has_slot_remap(0)
+            || self.has_slot_remap(1)
+        {
+            return None;
+        }
+        let relative = |side, origin: f64| {
+            let axis = self.axis_mapping(side);
+            if !axis.scale.is_linear() || !axis.breaks.is_empty() || axis.map.is_some() {
+                return None;
+            }
+            let (lo, hi) = axis.scaled_range;
+            let range = (lo - origin, hi - origin);
+            (range.0.is_finite() && range.1.is_finite() && range.0 < range.1).then_some(range)
+        };
+        let mut local = self.clone();
+        local.x_range = relative(AxisSide::Bottom, x)?;
+        local.y_range = relative(AxisSide::Left, y)?;
+        if let Some(transforms) = &mut local.transforms {
+            let axes = std::sync::Arc::make_mut(transforms);
+            axes.x_scaled_range = local.x_range;
+            axes.y_scaled_range = local.y_range;
+        }
+        Some(local)
+    }
+
     /// Re-origin an already frozen panel projection to its own logical
     /// viewport without re-evaluating scales, breaks, callbacks or aspect.
     pub(crate) fn with_local_viewport(&self) -> Result<Self, crate::Error> {

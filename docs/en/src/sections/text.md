@@ -450,9 +450,10 @@ the point-size key without changing scale training or data radii. Passing
 `None` for `title` preserves any existing `point_size_label`; without an
 explicit title, a named column uses `Labels` (plus any unit) and an anonymous
 unitless column shows only circles and numbers. Use
-`show_point_size_legend(false)` to hide the key,
+`show_point_size_legend(false)` to hide the key and `show_point_size_legend(true)`
+to show it again (Python: `False` and `True`). Use
 `clear_point_size_legend_values()` (or `point_size_legend(values=None)` in
-Python) to return to automatic values, and `get_point_size_legend_values()` to
+Python) to return to automatic values and `get_point_size_legend_values()` to
 read back the configured samples. To use a fixed marker radius instead of a
 mapped size scale, call `point_radius(radius)` in Rust or `point_size(radius=...)`
 in Python (finite CSS px `>= 0`; read back with `get_point_radius()`), which

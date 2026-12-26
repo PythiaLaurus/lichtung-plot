@@ -31,7 +31,7 @@ A → B 格显示 1 和 25%。真实类别 C 没有样本，整行比例均缺�
 若原表为 `d`，可用 `lp.confusion_matrix(d, true_labels="actual",
 predicted_labels="guess", weights="exposure")` 累加非负权量。
 已有汇总表时，给出 `labels=["A", "B"]`，再从 `counts=[[3, 1], [0, 2]]`、
-`mass=`、`proportions=` 中选一种。供应比例还需给出 `normalized_by="true"`、
+`mass=`、`proportions=` 中选一种。给定比例时还需给出 `normalized_by="true"`、
 `"pred"` 或 `"all"`；每组须完整且合计为一，或整组缺失。汇总表没有原始个体成员。
 
 Rust 入口是 `Plot::confusion_matrix(ConfusionInput::predictions(actual,

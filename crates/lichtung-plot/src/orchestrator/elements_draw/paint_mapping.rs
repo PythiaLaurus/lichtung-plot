@@ -1,4 +1,4 @@
-//! Runtime evaluation of authored paint mappings on point, line and ribbon elements.
+//! Runtime evaluation of authored paint mappings on native elements.
 
 use crate::elements::model::LocalEditRecord;
 use crate::elements::{AestheticProperty, Element, ElementKind, MappingTarget};
@@ -206,11 +206,18 @@ pub(super) fn point_baseline(
     )
 }
 
-pub(super) fn line_baseline(
+/// A polyline samples its representative row; independent segments use their own slot.
+pub(super) fn mapped_line_paint(
     el: &Element,
+    layer: Option<&crate::elements::AuthoredLayer>,
+    scales: Option<&super::AuthoredLayerScaleContext<'_>>,
+    row: usize,
     fallback_stroke: Color,
-    group_edit: Option<&LocalEditRecord>,
-) -> (BaselinePaints, PaintSkips) {
+    edit: Option<&LocalEditRecord>,
+) -> crate::Result<Option<Paint>> {
+    if !el.has_paint_mapping() {
+        return Ok(None);
+    }
     let mut stroke = match &el.stroke {
         StyleOverride::Set(stroke) => Some(stroke.get_paint().clone()),
         StyleOverride::Disabled => None,
@@ -220,18 +227,18 @@ pub(super) fn line_baseline(
     if let Some(local) = el.local_record() {
         skips.stroke |= record_overrides_stroke(local);
     }
-    if let Some(rec) = group_edit {
+    if let Some(rec) = edit {
         apply_fixed_stroke_record(&mut stroke, rec);
         skips.stroke |= record_overrides_stroke(rec);
     }
-    (
-        BaselinePaints {
-            fill: None,
-            stroke,
-            point_color: None,
-        },
-        skips,
-    )
+    let baseline = BaselinePaints {
+        stroke,
+        ..Default::default()
+    };
+    let alpha = edit
+        .and_then(record_stroke_alpha)
+        .or_else(|| element_stroke_alpha(el));
+    Ok(evaluate_paint_mappings(el, layer, scales, row, &baseline, skips, None, alpha)?.stroke)
 }
 
 pub(super) fn ribbon_baseline(

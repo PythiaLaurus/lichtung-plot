@@ -43,9 +43,13 @@ const fn boolean(name: &'static str, needed: bool) -> Field {
 }
 
 const fn collection(name: &'static str) -> Field {
+    collection_field(name, true)
+}
+
+const fn collection_field(name: &'static str, required: bool) -> Field {
     custom(
         name,
-        true,
+        required,
         crate::recipe::resolve::DataReference::collection_schema,
     )
     .example(Example::Variables)
@@ -840,6 +844,10 @@ const BAR_MATRIX_HEIGHTS: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
     collection("heights"),
+    collection_field("lower", false),
+    collection_field("upper", false),
+    collection_field("error_minus", false),
+    collection_field("error_plus", false),
 ];
 const BAR_MATRIX_ESTIMATES: &[Field] = &[
     category("category", true),
@@ -855,6 +863,10 @@ const BAR_MATRIX_ESTIMATES: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
     collection("estimates"),
+    collection_field("lower", false),
+    collection_field("upper", false),
+    collection_field("error_minus", false),
+    collection_field("error_plus", false),
 ];
 const BAR_INTERVALS: &[Field] = &[
     category("category", true),
@@ -1576,6 +1588,9 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         }
         if shape["properties"].get("error_minus").is_some() && shape["properties"].get("error_plus").is_some(){
             shape=grammar::dependent_pair(shape,"error_minus","error_plus");
+        }
+        if matches!(mode.name, "heights_matrix" | "estimates_matrix") {
+            shape = grammar::with(shape, json!({"not":{"required":["lower","error_minus"]}}));
         }
         for (name, kind) in [("x_cf_time","x_type"), ("y_cf_time","y_type")] {
             if shape["properties"].get(name).is_some() {

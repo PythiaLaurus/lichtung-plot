@@ -1745,11 +1745,14 @@ owner_api! {
             minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>,
             series: Option<&Bound<'_, PyAny>>, unset: &Bound<'_, PyAny>,
         ) => HorizontalBar, BarSpansArgs { category, start, end, lower, upper, minus, plus, series, unset };
-        #[pyo3(signature = (data=None, *, categories, series_keys, values, estimates=false, unset))]
+        #[pyo3(signature = (data=None, *, categories, series_keys, values, estimates=false, lower, upper, minus, plus, unset))]
+        #[allow(clippy::too_many_arguments, reason = "complete matrix-bar alternatives")]
         fn bar_matrix(
             categories: &Bound<'_, PyAny>, series_keys: &Bound<'_, PyAny>,
-            values: &Bound<'_, PyAny>, estimates: bool, unset: &Bound<'_, PyAny>,
-        ) => Bar, BarMatrixArgs { categories, series_keys, values, estimates, unset };
+            values: &Bound<'_, PyAny>, estimates: bool,
+            lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>,
+            minus: &Bound<'_, PyAny>, plus: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
+        ) => Bar, BarMatrixArgs { categories, series_keys, values, estimates, lower, upper, minus, plus, unset };
         #[pyo3(signature = (data=None, *, category, value, series))]
         fn stacked_bar(
             category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, series: &Bound<'_, PyAny>,

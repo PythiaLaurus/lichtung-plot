@@ -2253,6 +2253,21 @@ impl SourceMembers {
         accumulator.finish()
     }
 
+    pub(crate) fn from_addresses<'a>(
+        inputs: impl IntoIterator<Item = (&'a DataValue, MemberAddress)>,
+    ) -> Result<Self> {
+        let mut accumulator = MemberAccumulator::default();
+        for (value, address) in inputs {
+            let [domain] = value.info.domains() else {
+                return Err(Error::Render(
+                    "scientific input has no unique member domain".into(),
+                ));
+            };
+            accumulator.append_address(domain, &address)?;
+        }
+        accumulator.finish()
+    }
+
     pub(crate) fn from_slots(
         values: &[&DataValue],
         slots: impl IntoIterator<Item = usize>,

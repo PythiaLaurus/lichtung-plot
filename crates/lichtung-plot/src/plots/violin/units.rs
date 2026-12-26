@@ -33,7 +33,7 @@ impl Position<'_> {
         // Auxiliary columns use compatible representations of the original
         // coordinate. Apply the axis equivalency only after that conversion.
         let align = unit.converter_to(source)?;
-        values.map_measurements(target, |x| position.convert(align.convert(x)?))
+        values.map_measurements(target, |_, x| position.convert(align.convert(x)?))
     }
 
     fn pair(

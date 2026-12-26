@@ -964,7 +964,13 @@ fn direct_interval(
                     "bar relative errors at source row {original} must be nonnegative; got minus {minus}, plus {plus}"
                 )));
             }
-            Ok(Some((end - minus, end + plus)))
+            let (lower, upper) = (end - minus, end + plus);
+            if (minus > 0. && lower >= end) || (plus > 0. && upper <= end) {
+                return Err(error(format!(
+                    "bar error endpoint collapses to center at source row {original}"
+                )));
+            }
+            Ok(Some((lower, upper)))
         }
     }
 }
@@ -1265,10 +1271,12 @@ fn finalize_spans(
                         && spec.get_value() == Some(crate::spec::BarLabelValue::Segment)
                 });
                 let segment = if needs_segment {
-                    if let (Some(src_start), Some(src_end)) = (
-                        chart.payload.bar_source_span_start.as_ref(),
-                        chart.payload.bar_source_span_end.as_ref(),
-                    ) {
+                    if let Some((AxisValues::Numeric(src_start), AxisValues::Numeric(src_end))) =
+                        chart
+                            .payload
+                            .original_bar_input()
+                            .and_then(BarInput::spans_values)
+                    {
                         if let (Some(Some(s0)), Some(Some(e0))) =
                             (src_start.get(original), src_end.get(original))
                         {
@@ -1441,6 +1449,12 @@ pub(crate) fn resolve(ctx: &ExtentContext<'_, '_>, prepared: &mut PreparedBars) 
     );
     let category_side = usize::from(horizontal);
     let value_side = 1 - category_side;
+    if let (Some(matrix), Some(QuantityValues::Matrix(crate::data::ArrayValues::F64D2(base)))) = (
+        chart.bar_input().and_then(BarInput::matrix),
+        chart.bar_baseline_spec().and_then(Baseline::get_values),
+    ) {
+        matrix.check_shape("baseline", base)?;
+    }
     let width_decl = chart.bar_width_spec().cloned();
     let keyed_width = width_decl
         .as_ref()
@@ -1547,6 +1561,13 @@ pub(crate) fn resolve(ctx: &ExtentContext<'_, '_>, prepared: &mut PreparedBars) 
             }
             BarSource::Spans { start, end, .. } => {
                 finalize_spans(chart, ctx.data, prepared, start, end, value_side)?;
+            }
+            BarSource::Estimates { error: Some(_), .. } if input.matrix().is_some() => {
+                let unit = value_target_unit(chart, value_side);
+                for bar in &mut prepared.bars {
+                    bar.interval =
+                        direct_interval(input, ctx.data, bar, bar.end, false, unit.as_ref())?;
+                }
             }
             BarSource::Samples { .. }
             | BarSource::Estimates { .. }

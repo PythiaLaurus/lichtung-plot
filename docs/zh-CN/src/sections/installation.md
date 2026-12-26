@@ -3,14 +3,12 @@
 
 [English](../en/index.html#installation)
 
-本指南介绍 0.7.0 的 Rust 与 Python 接口。编译 Rust 包需要 Rust 1.96 或更新版本。
+本指南介绍**本地 0.8.0 开发树**中的 Rust 与 Python 接口。请用这份源码运行书中示例，
+包括新增图族的示例。编译 Rust 包需要 Rust 1.96 或更新版本。
 绘图核心、[ndarray 适配器](#ndarray)、[Polars 适配器](#polars)与
 `lichtung-plot-cli` 命令分别打包；仅依赖核心不会安装适配器或命令。
 
-Rust 项目在项目目录运行 `cargo add lichtung-plot@0.7.0`。
-Python 用户在运行代码的环境中执行 `python -m pip install lichtung-plot==0.7.0`。
-
-相邻的 Rust 项目使用本地源码时，可以直接指向工作区成员：
+相邻的 Rust 项目可以直接依赖工作区成员，按本地源码位置调整相对路径：
 
 ```toml
 [dependencies]
@@ -32,11 +30,20 @@ Python list、tuple 无需额外安装数据包。使用 NumPy、pandas 或 eage
 选列、缺失值及支持的数据提供库见
 [Python 参考](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/REFERENCE.md)。
 
-pip 安装已经包含 `lichtung-plot` 命令。只需命令时，用
-`uv tool install lichtung-plot==0.7.0` 隔离安装；在同时导入包的项目中，用
-`uv add lichtung-plot==0.7.0` 添加依赖，再运行 `uv run lichtung-plot --help`。
-原生 Rust 命令可用 `cargo install lichtung-plot-cli --version 0.7.0 --locked`
-安装；在本仓库中也可运行 `cargo install --locked --path crates/lichtung-plot-cli`。
+要安装开发版，请先激活 Python 虚拟环境，在仓库根目录运行
+`python -m pip install ./bindings/python`。这会编译扩展并安装 `lichtung-plot` 命令。
+如只需原生 Rust 命令，可在同一目录运行 `cargo install --locked --path crates/lichtung-plot-cli`。
+
+### 已发布的包（0.7.0）
+
+下列命令安装的是 **0.7.0**。使用新增接口的示例需要上面的本地开发树。
+
+- Rust 库：`cargo add lichtung-plot@0.7.0`。
+- Python 包及命令行：`python -m pip install lichtung-plot==0.7.0`。
+- uv 项目：先运行 `uv add lichtung-plot==0.7.0`，再运行 `uv run lichtung-plot --help`。
+- 独立命令：`uv tool install lichtung-plot==0.7.0` 或
+  `cargo install lichtung-plot-cli --version 0.7.0 --locked`。
+
 [发行页](https://github.com/PythiaLaurus/lichtung-plot/releases)列出已发布的包和独立命令、
 平台验收结果及校验值。
 
