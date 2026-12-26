@@ -2484,10 +2484,7 @@ impl SourceRelation {
                     MemberAddress::Index(vec![row, column]),
                 )
             }
-        } else if let Some(column) = info
-            .anonymous_column()
-            .filter(|&column| field_key == Some(column.into()))
-        {
+        } else if let Some(column) = info.anonymous_column() {
             // A projected single column has row slots, but an anonymous array
             // still addresses each original member by its full logical index.
             (
