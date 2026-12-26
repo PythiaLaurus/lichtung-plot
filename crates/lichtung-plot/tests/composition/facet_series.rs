@@ -55,9 +55,10 @@ fn mounted_facets_preserve_original_keys_occurrences_and_records() -> Result<()>
             .project_in(&PanelPath::from((0, i)).panel(0, 0), (2., 4.))
             .is_err());
     }
-    assert!(frame
-        .project_in(&PanelPath::from("right").facet(1), (2., 4.))?
-        .is_some());
+    assert_eq!(
+        frame.project_in(&PanelPath::from("right").facet(1), (2., 4.))?,
+        frame.project_in(&PanelPath::from((0, 1)).facet(1), (2., 4.))?
+    );
     let observed = observed.lock().unwrap();
     assert!(!observed.is_empty());
     assert!(observed
@@ -126,7 +127,14 @@ fn regional_axes_follow_the_mounted_child_after_reordering() -> Result<()> {
     let report = frame.output().layout_report()?;
     for (path, xy) in [(pair, (2., 5.)), (right, (5., 2.))] {
         let rect = report.rect(&RectRef::plot_area(&path))?;
-        let (x, _) = frame.project_in(&path, xy)?.unwrap();
+        let (x, y) = frame.project_in(&path, xy)?.unwrap();
+        assert!(frame
+            .hit_test((x, y))?
+            .iter()
+            .any(|hit| hit.panel() == &path
+                && hit
+                    .element()
+                    .is_some_and(|e| e.role() == lichtung_plot::elements::ElementRole::Point)));
         assert!((x - rect.left() - rect.width() * xy.0 / 10.).abs() < 0.001);
     }
     Ok(())
@@ -146,17 +154,26 @@ fn matrix_never_supplies_a_shared_window_or_track_span() -> Result<()> {
     series.preflight()?;
     let path = PanelPath::root().facet("A");
     let host = Canvas::grid(1, 1)?.panel(0, 0, &series)?;
-    assert!(host
-        .range_group(AxisRef::X, [PanelPath::from((0, 0)).facet("A")])
-        .is_err());
+    let Err(error) = host.range_group(AxisRef::X, [PanelPath::from((0, 0)).facet("A")]) else {
+        panic!("Matrix admitted to a shared x range")
+    };
+    assert!(error
+        .to_string()
+        .contains("range sharing requires a single axis pair"));
     let error = series
         .clone()
         .facet_space(FacetSpace::ByXSpan)
         .preflight()
         .unwrap_err();
-    assert!(error.to_string().contains("Matrix"));
+    assert!(error
+        .to_string()
+        .contains("FacetSpace x: Matrix has no unique span"));
     let conflict = series.replace_panel(&path, b.x_limits(0., 9.))?;
-    assert!(conflict.preflight().is_err());
+    assert!(conflict
+        .preflight()
+        .unwrap_err()
+        .to_string()
+        .contains("x-range group has conflicting explicit windows"));
     conflict.facet_scales(FacetScales::FreeX)?.preflight()
 }
 
@@ -197,6 +214,15 @@ fn sparse_grid_shares_only_requested_domains_at_preparation() -> Result<()> {
         .project_in(&PanelPath::root().facet(("B", 1)), (1., 8.))?
         .unwrap();
     assert!(left.0 < corner.0 && corner.1 < right.1);
+    let fraction = |path: &PanelPath, xy| -> Result<_> {
+        let area = frame
+            .output()
+            .layout_report()?
+            .rect(&lichtung_plot::layout::RectRef::plot_area(path))?;
+        let x = frame.project_in(path, xy)?.unwrap().0;
+        Ok((x - area.left()) / area.width())
+    };
+    assert!((fraction(&lower, (1., 2.))? - fraction(&upper, (1., 8.))?).abs() < 1e-5);
     for (cell, (x, y)) in cells.iter().zip([left, corner, right]) {
         let rect = cell.allocated();
         assert!((rect.left()..rect.left() + rect.width()).contains(&x));
@@ -225,7 +251,11 @@ fn targeted_edits_follow_the_key_across_replacement_and_mounting() -> Result<()>
         .guide(GuideSpec::vertical(8.).facet("all"));
     let child = series.get_panel(&site)?;
     assert!(child.get_theme().is_some());
-    child.render()?;
+    assert!(child
+        .render_for_picking()?
+        .elements()
+        .iter()
+        .all(|e| e.role() != ElementRole::ReferenceLine));
     let layer = &series.elements(ElementQuery::root().panel(site.clone()))?[1];
     let leaf = series.element_ref(ElementQuery::children(layer))?;
     assert_eq!(
@@ -251,11 +281,12 @@ fn targeted_edits_follow_the_key_across_replacement_and_mounting() -> Result<()>
         .elements()
         .iter()
         .filter(|e| e.role() == ElementRole::ReferenceLine);
-    assert_eq!(
-        marks.next().unwrap().panel(),
-        &PanelPath::from((0, 0)).facet("all")
-    );
+    let mark = marks.next().unwrap();
+    assert_eq!(mark.panel(), &PanelPath::from((0, 0)).facet("all"));
     assert!(marks.next().is_none());
+    let (x, _) = mounted.project_in(mark.panel(), (8., 1.5))?.unwrap();
+    let ink = mark.visible_bounds().unwrap();
+    assert!((ink.left()..=ink.left() + ink.width()).contains(&x));
     let root = &replaced.elements(ElementQuery::root().panel(site.clone()))?[1];
     let guide = replaced.element_ref(ElementQuery::children(root))?;
     let hidden = replaced
@@ -266,10 +297,11 @@ fn targeted_edits_follow_the_key_across_replacement_and_mounting() -> Result<()>
         .elements()
         .iter()
         .all(|e| e.role() != ElementRole::ReferenceLine));
-    assert!(hidden
+    let error = hidden
         .guide(GuideSpec::horizontal(1.).facet("absent"))
         .preflight()
-        .is_err());
+        .unwrap_err();
+    assert!(error.to_string().contains("unknown facet") && error.to_string().contains("absent"));
     Ok(())
 }
 
@@ -288,7 +320,12 @@ fn replacing_a_drawing_primary_after_a_guide_keeps_it_on_the_child() -> Result<(
     let changed = series.replace_element(&primary, donor)?;
     let child = changed.get_panel(&path)?;
     assert_eq!(child.elements(ElementQuery::root())?.len(), 1);
-    child.preflight()?;
+    let child_frame = child.render_for_picking()?;
+    let point = child_frame.project((1., 3.))?.unwrap();
+    assert_eq!(
+        child_frame.hit_test(point)?[0].element().unwrap().role(),
+        lichtung_plot::elements::ElementRole::Point
+    );
     let remounted = changed.replace_panel(&path, &points)?;
     assert_eq!(remounted.elements(roots.clone())?.len(), 2);
     let guide = remounted.elements(roots.clone())?[1].clone();
@@ -296,6 +333,11 @@ fn replacing_a_drawing_primary_after_a_guide_keeps_it_on_the_child() -> Result<(
         .remove_elements([guide])?
         .replace_panel(&path, child)?;
     assert_eq!(cleared.elements(roots)?.len(), 1);
+    assert!(cleared
+        .render_for_picking()?
+        .elements()
+        .iter()
+        .all(|m| m.role() != lichtung_plot::elements::ElementRole::ReferenceLine));
     Ok(())
 }
 
@@ -343,6 +385,10 @@ fn moving_b_first_preserves_live_owners_and_retains_only_its_guide() -> Result<(
     assert!(now.0 < frame.project_in(&a, (60., 1.))?.unwrap().0);
     assert!(old.0 > now.0);
     assert_eq!(before.project_in(&b, (60., 4.))?, Some(old));
+    assert_eq!(
+        before.hit_test(old)?[0].source_rows().unwrap().as_slice(),
+        [908]
+    );
     assert_eq!(
         frame.hit_test(now)?[0].source_rows().unwrap().as_slice(),
         [908]
@@ -396,23 +442,39 @@ fn order_requires_one_complete_permutation_before_scientific_preparation() -> Re
         )
     };
     let root = series(FacetLayout::wrap(2)?)?;
-    assert!(root.clone().row_order(keys.clone()).is_err());
-    assert!(root
-        .clone()
-        .column_order(keys[..4].iter().cloned())
-        .is_err());
-    assert!(root.clone().column_order(["unknown"]).is_err());
-    assert!(root.clone().column_order([1, 1]).is_err());
-    assert!(root
-        .clone()
-        .column_order(std::iter::repeat_n(1, usize::MAX))
-        .is_err());
-    assert!(series(FacetLayout::row())?
-        .column_order(keys.clone())
-        .is_err());
-    assert!(series(FacetLayout::column())?
-        .row_order(keys.clone())
-        .is_err());
+    let reject = |result: Result<_>, reason: &str| {
+        let Err(error) = result else {
+            panic!("accepted invalid order: {reason}")
+        };
+        assert!(error.to_string().contains(reason), "{error}");
+    };
+    reject(
+        root.clone().row_order(keys.clone()),
+        "row_order is not available",
+    );
+    reject(
+        root.clone().column_order(keys[..4].iter().cloned()),
+        "missing facet key",
+    );
+    let mut wrong = keys.clone();
+    wrong[4] = FacetKey::raw("unknown");
+    reject(root.clone().column_order(wrong), "unknown facet key");
+    let mut repeated = keys.clone();
+    repeated[4] = FacetKey::raw(1);
+    reject(root.clone().column_order(repeated), "duplicate facet key");
+    reject(
+        root.clone()
+            .column_order(std::iter::repeat_n(1, usize::MAX)),
+        "storage length overflow",
+    );
+    reject(
+        series(FacetLayout::row())?.column_order(keys.clone()),
+        "column_order is not available",
+    );
+    reject(
+        series(FacetLayout::column())?.row_order(keys.clone()),
+        "row_order is not available",
+    );
     for moved in [
         root.column_order(keys.iter().rev().cloned())?,
         series(FacetLayout::row())?.row_order(keys.iter().rev().cloned())?,
@@ -448,7 +510,10 @@ fn subtotal_filter_looks_inside_nested_levels_but_not_raw_tuples() -> Result<()>
     let selected = root.select_panels(&PanelSelection::new().margins(false))?;
     let edited = root.theme_in(selected, lichtung_plot::Theme::science())?;
     let path = PanelPath::root().facet(ordinary);
-    assert!(edited.get_panel(&path)?.get_theme().is_some());
+    assert_eq!(
+        edited.get_panel(&path)?.get_theme(),
+        Some(&lichtung_plot::Theme::science())
+    );
     assert!(edited
         .get_panel(&PanelPath::root().facet(subtotal))?
         .get_theme()
@@ -512,6 +577,7 @@ fn span_tracks_follow_reordered_windows_after_local_decorations_at_each_mount() 
         let nb = area(("N", "b"))?;
         assert!(area(("S", "b")).is_err());
         assert!(nb.left() < na.left());
+        assert!(frame.project_in(&path(("N", "b")), (50., 0.5))?.is_none());
         // Column a spans max(1,2) decades; b has four visible decades.
         assert!((na.width() - sa.width()).abs() <= q);
         assert!((nb.width() - 2. * na.width()).abs() <= 2. * q);
@@ -559,6 +625,7 @@ fn natural_span_columns_retrain_after_marker_clearance() -> Result<()> {
     let (narrow, other) = measure("plain")?;
     // The windows differ after ink feedback, but one scientific unit has the same length.
     assert!(wide > narrow);
+    assert!(wide - dx >= 2. * 45.);
     assert!((dx - other).abs() <= 3. / 1024.);
     Ok(())
 }
@@ -578,10 +645,25 @@ fn category_span_excludes_each_heatmaps_native_guide() -> Result<()> {
     };
     let a = heat(&["a", "b"], &[1., 2.])?;
     let b = heat(&["c", "d", "e", "f"], &[1., 2., 3., 4.])?;
-    let report = Plot::facet_series([("A", a), ("B", b)], FacetLayout::column())?
+    let frame = Plot::facet_series([("A", a), ("B", b)], FacetLayout::column())?
         .facet_scales(FacetScales::FreeX)?
         .facet_space(FacetSpace::ByXSpan)
-        .layout_report()?;
+        .render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let spacing = |name: &str, first: &str, second: &str| -> Result<f64> {
+        let path = PanelPath::root().facet(name);
+        let project = |key: &str| {
+            frame.project_in(
+                &path,
+                (
+                    lichtung_plot::data::RawKey::from(key),
+                    lichtung_plot::data::RawKey::from("row"),
+                ),
+            )
+        };
+        Ok(project(second)?.unwrap().0 - project(first)?.unwrap().0)
+    };
+    assert!((spacing("A", "a", "b")? - spacing("B", "e", "f")?).abs() <= 2. / 1024.);
     let area = |key: &str| report.rect(&RectRef::plot_area(PanelPath::root().facet(key)));
     assert!((area("B")?.width() - 2. * area("A")?.width()).abs() <= 2. / 1024.);
     Ok(())
@@ -663,6 +745,11 @@ fn retained_strip_rewraps_before_natural_span_rows_are_allocated() -> Result<()>
     let strip = out.text_metrics_in(&hole, TextTarget::facet_strip(0))?;
     assert!(strip.lines().len() > 1);
     let rect = out.layout_report()?.rect(&RectRef::panel(&hole))?;
-    assert!(strip.visible_bounds().unwrap().height() <= rect.height());
+    let ink = strip.visible_bounds().unwrap();
+    assert!(ink.top() >= rect.top() && ink.top() + ink.height() <= rect.top() + rect.height());
+    assert!(out
+        .layout_report()?
+        .rect(&RectRef::plot_area(&hole))
+        .is_err());
     Ok(())
 }
