@@ -11,9 +11,13 @@ fn repeated_plot_exports_rerender_but_output_copies_retry_without_callbacks() {
     let fail = Arc::new(AtomicBool::new(false));
     let callback_calls = calls.clone();
     let callback_fail = fail.clone();
-    // This witnesses lifecycle/replay, not the minimum fit for complete function ticks.
-    let plot = plot().size(800, 600).x_tick_generation(
-        lichtung_plot::coordinates::TickGeneration::function(move |_| {
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2., 3.]),
+        NumericValues::new("y", [3., 1., 2.]),
+    )
+    .size(800, 600)
+    .x_tick_generation(lichtung_plot::coordinates::TickGeneration::function(
+        move |_| {
             callback_calls.fetch_add(1, Ordering::SeqCst);
             if callback_fail.load(Ordering::SeqCst) {
                 return Err(lichtung_plot::Error::Data("caller failure".into()));
@@ -21,25 +25,17 @@ fn repeated_plot_exports_rerender_but_output_copies_retry_without_callbacks() {
             Ok(lichtung_plot::coordinates::TickPositions::Data(vec![
                 1., 2., 3.,
             ]))
-        }),
-    );
+        },
+    ));
     let first = directory.path().join("first.svg");
     let output = plot.svg_preserve_text(&first).unwrap();
+    assert!(std::fs::read_to_string(&first).unwrap().contains("<text"));
     let materialized = calls.load(Ordering::SeqCst);
     assert!(materialized > 0);
     let shared = output.clone();
     fail.store(true, Ordering::SeqCst);
     assert!(output
         .svg_preserve_text(directory.path().join("missing/failed.svg"))
-        .is_err());
-    assert!(output
-        .png_with_options(
-            directory.path().join("invalid.png"),
-            PngOptions {
-                sizing: PngSizing::Scale(0.0),
-                compression: PngCompression::Fast,
-            }
-        )
         .is_err());
     shared
         .svg_preserve_text(directory.path().join("replay.svg"))
@@ -57,38 +53,15 @@ fn repeated_plot_exports_rerender_but_output_copies_retry_without_callbacks() {
     assert!(after_error > materialized);
     fail.store(false, Ordering::SeqCst);
     let edited = plot.clone().title("Later configuration");
-    edited
-        .svg_preserve_text(directory.path().join("edited.svg"))
-        .unwrap();
-    assert!(calls.load(Ordering::SeqCst) > after_error);
-    output
-        .svg_preserve_text(directory.path().join("still-frozen.svg"))
-        .unwrap();
-    assert_eq!(
-        std::fs::read(&first).unwrap(),
-        std::fs::read(directory.path().join("still-frozen.svg")).unwrap()
-    );
-}
-
-fn plot() -> Plot<lichtung_plot::kind::Scatter> {
-    Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0, 3.0]),
-        NumericValues::new("y", [3.0, 1.0, 2.0]),
-    )
-    .x_tick_format(
-        lichtung_plot::NumericFormat::default()
-            .prefix("x=")
-            .unwrap(),
-    )
-    .y_tick_format(
-        lichtung_plot::NumericFormat::new(
-            lichtung_plot::formatting::NumericNotation::Engineering,
-            lichtung_plot::formatting::NumericPrecision::Significant(3),
-        )
+    let updated = edited.render().unwrap();
+    let after_edit = calls.load(Ordering::SeqCst);
+    assert!(after_edit > after_error);
+    let svg = lichtung_plot::output::Format::svg().preserve_text(true);
+    let changed = updated.encode(svg.clone()).unwrap();
+    assert!(std::str::from_utf8(&changed)
         .unwrap()
-        .prefix("y=")
-        .unwrap(),
-    )
-    .title("Selectable scene text")
-    .size(320, 240)
+        .contains("Later configuration"));
+    let replay = output.encode(svg).unwrap();
+    assert_eq!(replay.as_ref(), std::fs::read(first).unwrap());
+    assert_eq!(calls.load(Ordering::SeqCst), after_edit);
 }

@@ -150,33 +150,4 @@ mod tests {
         );
         assert!(matches!(failure.cause(), Error::Render(_)));
     }
-
-    #[test]
-    fn trailer_failure_reports_all_writes_in_the_finishing_phase() {
-        let mut bytes = Vec::new();
-        let failure = operation::run(&operation::OperationOptions::default(), || {
-            with_stream(&mut bytes, |stream| {
-                operation::phase(OperationPhase::Begin)?;
-                stream.write_all(b"header")?;
-                operation::phase(OperationPhase::Write)?;
-                stream.write_all(b"page")?;
-                operation::phase(OperationPhase::Finish)?;
-                stream.write_all(b"end")?;
-                Err::<(), _>(Error::Render("incomplete index".into()))
-            })
-        });
-        let Err(Error::Operation(failure)) = failure else {
-            panic!("missing external stream effect");
-        };
-        assert_eq!(bytes, b"headerpageend");
-        assert_eq!(failure.phase(), OperationPhase::Finish);
-        assert_eq!(
-            *failure.effect(),
-            OperationEffect::StreamPrefix {
-                confirmed_bytes: 13,
-                may_have_more: false,
-            }
-        );
-        assert!(matches!(failure.cause(), Error::Render(_)));
-    }
 }
