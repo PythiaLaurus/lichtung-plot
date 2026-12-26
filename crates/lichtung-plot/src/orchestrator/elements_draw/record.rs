@@ -306,10 +306,10 @@ fn arc_fill(
     clippy::too_many_arguments,
     reason = "one row and its effective frame, shape and label destinations"
 )]
-fn record_path<'a>(
-    el: &Element,
+fn record_path<'a, 'source: 'a>(
+    el: &'a Element,
     layer: Option<&AuthoredLayer>,
-    scales: Option<&AuthoredLayerScaleContext<'a>>,
+    scales: Option<&AuthoredLayerScaleContext<'source>>,
     slot: usize,
     tf: &Transform2D,
     frame: &FrameContext<'_>,
@@ -318,7 +318,7 @@ fn record_path<'a>(
     labels: &mut Vec<super::bracket::Label>,
 ) -> Result<Option<Cow<'a, Path2D>>> {
     Ok(if let ElementKind::Geometry { geometry } = &el.kind {
-        Some(Cow::Owned(geometry.record_path(slot)?.into_owned()))
+        Some(geometry.record_path(slot)?)
     } else if el.get_bracket().is_some() {
         super::bracket::project(el, layer, scales, slot, tf, frame, edit, theme, labels)
             .map_err(|e| super::bracket::error(e, el, layer, slot))?
@@ -333,6 +333,16 @@ fn record_path<'a>(
             scales.map(|ctx| ctx.lines.carriers),
         )?
     })
+}
+
+// A lone move has no painted record, even with arrows or a fill.
+fn empty_traversal(path: &Path2D) -> bool {
+    use crate::elements::PathCommand;
+    match path.commands() {
+        [] | [PathCommand::MoveTo(..)] => true,
+        [PathCommand::Arc(s)] => s.radius() == 0. || s.sweep_radians() == 0.,
+        _ => false,
+    }
 }
 
 fn supplied_paints(
@@ -416,7 +426,7 @@ pub(super) fn prepare<'a>(
         }
         let tf = transform(el, tf.clone(), edit.as_ref())?;
         let frame = frame_with_secondary_temporal(frame, &tf);
-        let raw = record_path(
+        let Some(raw) = record_path(
             el,
             layer,
             scales,
@@ -426,13 +436,11 @@ pub(super) fn prepare<'a>(
             edit.as_ref(),
             theme,
             labels,
-        )?;
-        let Some(raw) = raw else {
+        )?
+        else {
             continue;
         };
-        // A lone move has no painted record, even with arrows or a fill.
-        if matches!(raw.commands(), [crate::elements::PathCommand::Arc(s)] if s.radius() == 0. || s.sweep_radians() == 0.)
-        {
+        if empty_traversal(&raw) {
             continue;
         }
         let supplied = matches!(el.kind, ElementKind::Rects | ElementKind::Geometry { .. });

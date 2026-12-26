@@ -1801,7 +1801,7 @@ impl Geometry2D {
             for face in &mut Arc::make_mut(faces).polygons {
                 for ring in std::iter::once(&mut face.exterior).chain(&mut face.holes) {
                     for p in ring {
-                        crate::operation::checkpoint()?;
+                        crate::operation::check()?;
                         *p = map(*p)?;
                     }
                 }
@@ -1846,7 +1846,10 @@ impl Geometry2D {
             Self::Path(p) => Ok(p.clone()),
             Self::Polygon(p) => Ok(p.to_path2d()),
             Self::MultiPolygon(mp) => Ok(mp.to_path2d()),
-            Self::Polygons(mp) => Ok(mp.to_path2d()),
+            Self::Polygons(mp) => {
+                self.validate()?;
+                Ok(mp.to_path2d())
+            }
             Self::Paths(paths) if paths.len() == 1 => Ok(paths[0].clone()),
             Self::Points(_) | Self::Segments(_) | Self::Rects(_) | Self::Paths(_) => {
                 Err(Error::Data(

@@ -2774,8 +2774,7 @@ impl Element {
             ElementKind::Path { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
                 R::Path
             }
-            ElementKind::Rect { .. } => R::Rectangle,
-            ElementKind::Rects => R::Rectangle,
+            ElementKind::Rect { .. } | ElementKind::Rects => R::Rectangle,
             ElementKind::Polygon { .. } => R::Polygon,
             ElementKind::Geometry { geometry } => match geometry {
                 Geometry2D::Points(_) => R::Point,
@@ -4658,6 +4657,24 @@ fn extend_numeric_bounds(
     }
 }
 
+fn extend_record_bounds(
+    geometry: &Geometry2D,
+    horizontal: bool,
+    keep: impl Fn(usize) -> bool,
+    acc: &mut Option<(f64, f64)>,
+) -> Result<()> {
+    for slot in 0..geometry.len() {
+        crate::operation::check()?;
+        if keep(slot) {
+            if let Some((x0, y0, x1, y1)) = geometry.record_path(slot)?.bounds() {
+                include_bound(acc, if horizontal { x0 } else { y0 });
+                include_bound(acc, if horizontal { x1 } else { y1 });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn extend_element_bounds(
     el: &Element,
     horizontal: bool,
@@ -4733,15 +4750,7 @@ fn extend_element_bounds(
             }
         }
         ElementKind::Geometry { geometry } if geometry.independent() => {
-            for slot in 0..geometry.len() {
-                crate::operation::checkpoint()?;
-                if keep(slot) {
-                    if let Some((x0, y0, x1, y1)) = geometry.record_path(slot)?.bounds() {
-                        include_bound(acc, if horizontal { x0 } else { y0 });
-                        include_bound(acc, if horizontal { x1 } else { y1 });
-                    }
-                }
-            }
+            extend_record_bounds(geometry, horizontal, keep, acc)?;
         }
         kind => {
             let bounds = match kind {

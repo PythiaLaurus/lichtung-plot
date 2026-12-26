@@ -71,7 +71,7 @@ fn rule(fields: &dyn TableLike) -> Result<FillRule> {
 fn read_ring(item: &Item) -> Result<Vec<(f64, f64)>> {
     array_items(item)?
         .map(|p| {
-            crate::operation::checkpoint()?;
+            crate::operation::check()?;
             pair_f64_decode(p, "polygon vertex")
         })
         .collect()
