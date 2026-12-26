@@ -23,7 +23,7 @@ use crate::render::backend::{FillStyle, PointStyle};
 use crate::spec::{BarInput, BarSource, ErrorBarKind};
 use crate::stats::cell::{self, validate_sample_statistic, CellKey, FacetIdentity, Observations};
 use crate::stats::stat_error;
-use crate::stats::{stable_sum, SampleRows, SampleView, Summary};
+use crate::stats::{SampleRows, SampleView, Summary};
 use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
 use crate::Plot;
@@ -1622,12 +1622,12 @@ fn prepare_core(
                     .groups
                     .ok_or_else(|| Error::Data("stacked bar requires a series column".into()))?;
                 prepare_stacked(
+                    chart,
                     categories,
                     groups,
                     hues,
                     values,
-                    group_order,
-                    hue_order,
+                    (group_order, hue_order),
                     capture,
                 )
             }
@@ -2831,20 +2831,16 @@ fn prepare_grouped(
 }
 
 #[expect(
-    clippy::too_many_lines,
-    reason = "admitted grouping and ordered signed stack accumulation share one scientific owner"
-)]
-#[expect(
     clippy::type_complexity,
     reason = "original build outputs move directly into their axis and policy owners without a retained wrapper"
 )]
 fn prepare_stacked(
+    chart: &PlotDescription,
     categories: Vec<String>,
     series: Vec<String>,
     hues: Option<(&crate::CategoryValues, &[String])>,
     values: Vec<f64>,
-    series_order: Vec<String>,
-    hue_order: Vec<String>,
+    (series_order, hue_order): (Vec<String>, Vec<String>),
     capture: bool,
 ) -> Result<(Vec<PreparedBar>, Vec<String>, Vec<String>, Vec<String>), Error> {
     if categories.len() != series.len() || categories.len() != values.len() {
@@ -2891,101 +2887,95 @@ fn prepare_stacked(
     if groups.is_empty() {
         return Err(Error::Data("bar: no groups".into()));
     }
-    let sums = crate::data::source::collect_source(groups.into_iter().map(|cell| {
-        let GroupedBarCell {
-            category_index,
-            series_index,
-            hue_key,
-            values,
-            slots,
-            ..
-        } = cell;
-        stable_sum(&values).map_or_else(
-            |error| {
-                Err(match error {
-                    Error::Data(reason) => Error::Data(
-                        format!(
-                            "bar: stacked category {:?}, series {:?} {reason}",
-                            category_levels[category_index], series_levels[series_index]
-                        )
-                        .into(),
-                    ),
-                    error => error,
-                })
-            },
-            |sum| {
-                Ok((
-                    category_index,
-                    series_index,
-                    hue_key,
-                    sum,
-                    capture.then(|| BarScientific {
-                        value: sum,
-                        slots: slots.into(),
-                        endpoint: None,
-                    }),
-                ))
-            },
-        )
-    }))?;
+    let bars = stacked_segments(chart, &mut groups, &category_levels, capture)?;
+    Ok((bars, category_levels, series_levels, hue_levels))
+}
 
-    let mut positive_offsets =
-        crate::data::source::collect_source((0..category_levels.len()).map(|_| Ok(0.0)))?;
-    let mut negative_offsets =
-        crate::data::source::collect_source((0..category_levels.len()).map(|_| Ok(0.0)))?;
+// Use the same exact signed prefixes as Stackplot. Only observed cells enter
+// each denominator. Restore series-major paint and entity order afterwards.
+fn stacked_segments(
+    chart: &PlotDescription,
+    groups: &mut [GroupedBarCell<'_>],
+    categories: &[String],
+    capture: bool,
+) -> Result<Vec<PreparedBar>, Error> {
+    use crate::data::source::{collect_source, reserve_source, sort_source_by};
+    use crate::plots::stack::{prefixes, rounded, StackNorm};
+    use num_rational::BigRational;
+    use num_traits::{Signed, Zero};
+    let norm = chart.stack.normalization;
+    let logical = measurements::value_axis(chart);
+    let side = chart.payload.axis_order.pair([0, 1])[logical];
+    if chart.input_unit(side).is_some_and(|u| !u.is_additive()) {
+        return Err(Error::Data("stacked bars require additive contributions; use differences for temperatures and linear values for logarithmic quantities".into()));
+    }
+    let target = if norm == StackNorm::None {
+        None
+    } else {
+        crate::plots::stack::share_target(chart.estimate_unit(logical))?
+    };
     let mut bars = Vec::new();
-    crate::data::source::reserve_source(&mut bars, sums.len())?;
-    for series_index in 0..series_levels.len() {
-        for category_index in 0..category_levels.len() {
-            let Some(index) = crate::data::source::source_position(&sums, |(c, s, _, _, _)| {
-                *c == category_index && *s == series_index
-            }) else {
-                continue;
+    reserve_source(&mut bars, groups.len())?;
+    sort_source_by(groups, |a, b| {
+        (a.category_index, a.series_index).cmp(&(b.category_index, b.series_index))
+    })?;
+    for stack in groups.chunk_by_mut(|a, b| a.category_index == b.category_index) {
+        let sums = collect_source(stack.iter().map(|cell| {
+            let mut sum = crate::numeric::binary::BinarySum::new();
+            for &value in &cell.values {
+                crate::operation::check()?;
+                sum.add_value(value);
+            }
+            Ok(BigRational::new(
+                sum.finish(),
+                num_bigint::BigInt::from(1_u8) << 1074,
+            ))
+        }))?;
+        let parts = prefixes(sums.iter().map(|v| (v, v.is_negative())), norm).map_err(|e| {
+            e.with_prefix(&format!(
+                "stacked bar category {:?}",
+                categories[stack[0].category_index]
+            ))
+        })?;
+        for (cell, part) in stack.iter_mut().zip(parts) {
+            let convert = |q: &BigRational| {
+                target
+                    .as_ref()
+                    .map_or_else(|| rounded(q), |map| map.convert_ratio(q))
+                    .map_err(|e| match e {
+                        Error::Render(_) => Error::Data(
+                            format!(
+                                "bar: stack geometry for category {:?} is not representable",
+                                categories[cell.category_index]
+                            )
+                            .into(),
+                        ),
+                        _ => e,
+                    })
             };
-            let (_, _, hue_key, value, scientific) = &sums[index];
-            let (start, end) = if *value >= 0.0 {
-                let start = positive_offsets[category_index];
-                positive_offsets[category_index] += value;
-                if !positive_offsets[category_index].is_finite() {
-                    return Err(Error::Data(
-                        format!(
-                            "bar: positive stack geometry for category {:?} is not representable",
-                            category_levels[category_index]
-                        )
-                        .into(),
-                    ));
-                }
-                (start, positive_offsets[category_index])
-            } else {
-                let start = negative_offsets[category_index];
-                negative_offsets[category_index] += value;
-                if !negative_offsets[category_index].is_finite() {
-                    return Err(Error::Data(
-                        format!(
-                            "bar: negative stack geometry for category {:?} is not representable",
-                            category_levels[category_index]
-                        )
-                        .into(),
-                    ));
-                }
-                (start, negative_offsets[category_index])
-            };
-            let entity_slot = bars.len();
+            let start = convert(&part.start)?;
+            let end = convert(&part.end)?;
+            let segment = convert(&part.thickness)?;
+            let nonzero = !part.thickness.is_zero();
             bars.push(PreparedBar {
-                category_index,
-                series_index: Some(series_index),
-                hue_key: hue_key.clone(),
+                category_index: cell.category_index,
+                series_index: Some(cell.series_index),
+                hue_key: cell.hue_key.take(),
                 start,
                 end,
-                segment: *value,
+                segment,
                 temporal_segment: None,
                 temporal_endpoints: None,
-                entity_slot,
-                nonzero: *value != 0.0,
+                entity_slot: 0,
+                nonzero,
                 interval: None,
                 first_row: None,
                 draw_interval: false,
-                scientific: scientific.clone(),
+                scientific: capture.then(|| BarScientific {
+                    value: segment,
+                    slots: std::mem::take(&mut cell.slots).into(),
+                    endpoint: None,
+                }),
                 line_alpha: None,
                 fill_alpha: None,
                 width: None,
@@ -2994,8 +2984,14 @@ fn prepare_stacked(
             });
         }
     }
-
-    Ok((bars, category_levels, series_levels, hue_levels))
+    sort_source_by(&mut bars, |a, b| {
+        (a.series_index, a.category_index).cmp(&(b.series_index, b.category_index))
+    })?;
+    for (i, bar) in bars.iter_mut().enumerate() {
+        crate::operation::check()?;
+        bar.entity_slot = i;
+    }
+    Ok(bars)
 }
 
 #[expect(

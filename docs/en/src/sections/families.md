@@ -210,6 +210,32 @@ p = lp.bar(
 ).y_target_unit("kg")
 ```
 
+<a id="stacked-bar-shares"></a>
+### Shares within a stacked bar
+
+Each section combines the rows for one series in a category. Use
+`.normalization("total")` to show each section as a fraction of that
+category's total. This requires nonnegative section sums and a positive
+total. For gains and losses, `"sign"` scales gains to 1 and losses to −1
+separately. The default `"none"` keeps the sums in their original units.
+Each panel computes its own fractions.
+
+The first section below totals 3 kg and occupies 75% of the bar. With
+a horizontal stack, set `x_target_unit("%")` instead. In Rust, both
+orientations use `.normalization(StackNorm::Total)` or `StackNorm::Sign`
+from `lichtung_plot::plots`.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+
+p = lp.stacked_bar(
+    category=["A", "A", "A"],
+    series=["solid", "solid", "liquid"],
+    value=NumericValues.measured([1.0, 2.0, 1.0], "kg"),
+).normalization("total").y_target_unit("%")
+```
+
 <a id="bar-labels"></a>
 ### Bar labels across ordinary, horizontal, and stacked bars
 

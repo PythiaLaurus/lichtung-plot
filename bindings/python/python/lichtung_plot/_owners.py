@@ -3807,7 +3807,21 @@ class Ecdf(
         return self._owner.get_ecdf_stat()
 
 
-class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _CategoricalScale, Plot):
+class _StackNormalization(_Handle):
+    __slots__ = ()
+
+    def normalization(self, value: Literal["none", "total", "sign"]) -> Self:
+        """Divide contributions by their total or by each signed side separately."""
+        self._owner.stack_normalization(value)
+        return self
+
+    def get_normalization(self) -> Literal["none", "total", "sign"]:
+        return self._owner.get_stack_normalization()
+
+
+class Stackplot(
+    _StackNormalization, _NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _CategoricalScale, Plot,
+):
     """Stack supplied contributions without extrapolating independent series."""
 
     __module__ = "lichtung_plot.plots"
@@ -3823,13 +3837,6 @@ class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _Ca
 
     def get_alignment(self) -> Literal["exact", "interpolate", "union_support"]:
         return self._owner.get_stack_alignment()
-
-    def normalization(self, value: Literal["none", "total", "sign"]) -> Stackplot:
-        self._owner.stack_normalization(value)
-        return self
-
-    def get_normalization(self) -> Literal["none", "total", "sign"]:
-        return self._owner.get_stack_normalization()
 
     def baseline(self, value: Literal["zero", "sym", "wiggle", "weighted_wiggle"]) -> Stackplot:
         self._owner.stack_baseline(value)
@@ -5356,7 +5363,7 @@ class HorizontalBar(
 
 
 class StackedBar(
-    _BarExtent, _StatResult,
+    _StackNormalization, _BarExtent, _StatResult,
     _NativeScale, _NumericX, _NumericY, _CategoricalX, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -5365,7 +5372,7 @@ class StackedBar(
 
 
 class StackedHorizontalBar(
-    _BarExtent, _StatResult,
+    _StackNormalization, _BarExtent, _StatResult,
     _NativeScale, _NumericX, _NumericY, _CategoricalY, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _ZeroLine, _FillAlpha, _PairwiseSignificance, Plot,
 ):

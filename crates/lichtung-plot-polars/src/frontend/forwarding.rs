@@ -4159,13 +4159,20 @@ impl PlotAdapter<'_, kind::Stackplot> {
         self.plot.get_alignment()
     }
 }
-family_forward!(Stackplot,normalization(mode:crate::plots::StackNorm));
-impl PlotAdapter<'_, kind::Stackplot> {
+macro_rules! stack_normalization {
+    ($kind:ident) => {
+family_forward!($kind,normalization(mode:crate::plots::StackNorm));
+impl PlotAdapter<'_, kind::$kind> {
     /// Read the declared stack normalization.
     pub fn get_normalization(&self) -> crate::plots::StackNorm {
         self.plot.get_normalization()
     }
 }
+    };
+}
+stack_normalization!(Stackplot);
+stack_normalization!(StackedBar);
+stack_normalization!(StackedHorizontalBar);
 family_forward!(Stackplot,baseline(mode:crate::plots::StackBaseline));
 impl PlotAdapter<'_, kind::Stackplot> {
     /// Read the declared stack baseline.

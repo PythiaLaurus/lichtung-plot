@@ -193,6 +193,29 @@ p = lp.bar(
 ).y_target_unit("kg")
 ```
 
+<a id="stacked-bar-shares"></a>
+### 堆叠柱内的占比
+
+同一类别中，同一系列的各行相加得到一段柱。用 `.normalization("total")`
+显示各段占本类别总量的比例，要求各段之和分别非负、类别总量为正。
+表示增减时可选 `"sign"`，正值各段合计为 1，负值各段合计为 −1。
+默认的 `"none"` 保留原单位下的各段总量。每个分面独立计算比例。
+
+下例第一段合计 3 kg，占全柱的 75%。横向堆叠时改用 `x_target_unit("%")`。
+Rust 的两种方向都可用 `.normalization(StackNorm::Total)` 或传入
+`StackNorm::Sign`；`StackNorm` 位于 `lichtung_plot::plots`。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+
+p = lp.stacked_bar(
+    category=["A", "A", "A"],
+    series=["solid", "solid", "liquid"],
+    value=NumericValues.measured([1.0, 2.0, 1.0], "kg"),
+).normalization("total").y_target_unit("%")
+```
+
 <a id="bar-labels"></a>
 ### 普通柱、横置柱与堆叠柱的柱标签
 

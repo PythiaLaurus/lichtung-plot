@@ -121,15 +121,24 @@ impl PreparedBars {
         if mode == BarMode::Stacked && chart.bar_input().is_none() {
             for bar in &mut self.bars {
                 crate::operation::check()?;
-                let base = match bar.baseline {
-                    Some(ResolvedBaseline::Numeric { source, .. }) => source,
-                    None => 0.0,
+                let (base, offset) = match bar.baseline {
+                    Some(ResolvedBaseline::Numeric { source, target }) => (source, target),
+                    None => (0.0, 0.0),
                     Some(_) => {
                         return Err(crate::Error::Data(
                             "stacked bars require a numeric baseline".into(),
                         ))
                     }
                 };
+                if chart.stack.normalization != crate::plots::StackNorm::None {
+                    // The exact shares already include the display scale.
+                    bar.start += offset;
+                    bar.end += offset;
+                    if !bar.start.is_finite() || !bar.end.is_finite() {
+                        return Err(crate::Error::Data("normalized stacked bar cannot represent its endpoints at this baseline".into()));
+                    }
+                    continue;
+                }
                 let raw_delta = bar.segment;
                 let source_start = base + bar.start;
                 let source_end = base + bar.end;

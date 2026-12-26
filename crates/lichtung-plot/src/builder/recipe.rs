@@ -1048,9 +1048,8 @@ impl Blueprint {
                 Some(crate::plots::StackNorm::default()),
             )?,
         };
-        let share_axis = (kind == PlotKind::Stackplot
-            && stack.normalization != crate::plots::StackNorm::None)
-            .then(|| axis_order.pair([0, 1])[1]);
+        let share_coordinate = stack.normalization.share_axis(kind);
+        let share_axis = share_coordinate.map(|i| axis_order.pair([0, 1])[i]);
         let axes = fields
             .get("axes")
             .map(read_axes)
@@ -1060,13 +1059,13 @@ impl Blueprint {
         // retains the input declaration and checks the observed quantity.
         let mut input_axes = axis_order.pair(axes.each_ref());
         let mut contribution;
-        if share_axis.is_some() {
-            contribution = input_axes[1].clone();
+        if let Some(logical) = share_coordinate {
+            contribution = input_axes[logical].clone();
             if let Some(units) = &mut contribution.units {
                 units.target = None;
                 units.equivalency = None;
             }
-            input_axes[1] = &contribution;
+            input_axes[logical] = &contribution;
         }
         let input = plot_input::read(
             root,

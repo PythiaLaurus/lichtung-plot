@@ -219,6 +219,23 @@ validation, rejecting temperature points and logarithmic levels. Stacked bars
 retain separate supplied sum semantics. Picks of a stacked segment or sample
 bar refer to the source members of that cell, including original row IDs when
 available. The aggregate has no individual observation position.
+For `StackedBar` and `StackedHorizontalBar`, sum the additive contributions
+of each observed (category, series) cell in its panel before applying
+`normalization`. The default `none` keeps those sums. `total` divides by
+the category total and requires nonnegative cell sums and a positive total.
+`sign` divides positive sums by their total and negative sums by the sum of
+their magnitudes. Zero contributions stay zero. Missing cells do not create
+segments or members. Neither axis direction nor clipping changes a divisor.
+
+Form signed prefixes and individual thicknesses before rounding. In
+particular a small contribution remains in `SummaryField::Estimate` even
+when two displayed endpoints round to the same value. The original column
+and its unit remain available as `DataRole::Value`. Normalized estimates and
+segment labels use the dimensionless share axis (optionally displayed as
+percent); the common baseline translates endpoints only. Full recipes
+preserve the rule and recompute the sums on rebinding. Style transfer keeps
+the receiver's rule. `alignment` and `stack_baseline` are Stackplot options.
+
 Recipe `input.samples` optionally stores
 `statistic` as `"mean"`, `"median"`, `"sum"`, or `{quantile=...}` (omitted
 defaults to mean).

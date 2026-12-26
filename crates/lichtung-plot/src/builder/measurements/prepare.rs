@@ -137,7 +137,7 @@ impl PlotDescription {
             .chain(self.measured_layers(side, key))
         {
             if plot.stack_share_side() == Some(side) {
-                visit(plot.source_unit(side), "stackplot share")?;
+                visit(plot.source_unit(side), "stack share")?;
             }
             if plot.custom_bar_axis(side) {
                 visit(plot.source_unit(side).or(host), "custom bar estimate")?;
@@ -998,7 +998,8 @@ impl PlotDescription {
         if matches!(
             self.input_ref(),
             PlotInput::Stackplot(_) | PlotInput::Dotplot(_)
-        ) {
+        ) || self.stack_share_side() == Some(side)
+        {
             self.validate_measurement_declaration(side)?;
         }
         let source = self.source_unit(side).or(inherited).cloned();
@@ -1086,7 +1087,7 @@ impl PlotDescription {
             if let Some(source) = &source {
                 // The estimator groups in the authored representation. Convert
                 // only the finished anchors, independently of the response.
-                if !native && !stack {
+                if !native && !stack && !shares {
                     let input = Arc::make_mut(&mut payload.input);
                     if !payload.position.steps().is_empty()
                         || matches!(

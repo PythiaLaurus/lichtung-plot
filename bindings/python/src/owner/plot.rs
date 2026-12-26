@@ -5749,16 +5749,19 @@ owner_api! {
     fn stack_normalization(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
         let mode = policy::stack_normalization(value)?;
         Self::update(slf, |native| {
-            map_capability!(Stackplot, native, plot => plot.normalization(mode))
+            map_kinds!(native, [Stackplot, StackedBar, StackedHorizontalBar], plot => plot.normalization(mode))
         })
     }
 
     fn get_stack_normalization(&self) -> PyResult<&'static str> {
         let native = native_snapshot(self.native.as_ref())?;
-        let NativePlot::Stackplot(config) = native.as_ref() else {
-            return Err(PyTypeError::new_err("expected Stackplot"));
+        let mode = match native.as_ref() {
+            NativePlot::Stackplot(config) => config.native.get_normalization(),
+            NativePlot::StackedBar(config) => config.native.get_normalization(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_normalization(),
+            _ => return Err(PyTypeError::new_err("expected a stacked area or stacked bar")),
         };
-        Ok(match config.native.get_normalization() {
+        Ok(match mode {
             core::plots::StackNorm::None => "none",
             core::plots::StackNorm::Total => "total",
             core::plots::StackNorm::Sign => "sign",

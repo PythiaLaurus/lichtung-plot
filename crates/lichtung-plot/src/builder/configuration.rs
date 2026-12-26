@@ -5252,6 +5252,26 @@ fn set_axis_generation(axis: &mut crate::layout::AuthoredAxisSpec, policy: AxisT
     }
 }
 
+macro_rules! stack_normalization {
+    ($kind:ident) => {
+        impl Plot<crate::kind::$kind> {
+            /// Set the stack normalization.
+            #[must_use]
+            pub fn normalization(mut self, value: crate::plots::StackNorm) -> Self {
+                self.description.stack.normalization = value;
+                self
+            }
+            /// Declared stack normalization.
+            pub fn get_normalization(&self) -> crate::plots::StackNorm {
+                self.description.stack.normalization
+            }
+        }
+    };
+}
+stack_normalization!(Stackplot);
+stack_normalization!(StackedBar);
+stack_normalization!(StackedHorizontalBar);
+
 impl Plot<crate::kind::Stackplot> {
     /// Set the stack alignment.
     #[must_use]
@@ -5262,16 +5282,6 @@ impl Plot<crate::kind::Stackplot> {
     /// Declared stack alignment.
     pub fn get_alignment(&self) -> crate::plots::StackAlignment {
         self.description.stack.alignment
-    }
-    /// Set the stack normalization.
-    #[must_use]
-    pub fn normalization(mut self, value: crate::plots::StackNorm) -> Self {
-        self.description.stack.normalization = value;
-        self
-    }
-    /// Declared stack normalization.
-    pub fn get_normalization(&self) -> crate::plots::StackNorm {
-        self.description.stack.normalization
     }
     /// Set the stack baseline.
     #[must_use]

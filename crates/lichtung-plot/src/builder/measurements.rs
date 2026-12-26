@@ -305,9 +305,10 @@ impl PlotDescription {
     }
 
     fn stack_share_side(&self) -> Option<usize> {
-        (self.kind() == crate::plots::PlotKind::Stackplot
-            && self.stack.normalization != crate::plots::StackNorm::None)
-            .then(|| self.payload.axis_order.pair([0, 1])[1])
+        self.stack
+            .normalization
+            .share_axis(self.kind())
+            .map(|logical| self.payload.axis_order.pair([0, 1])[logical])
     }
 
     pub(super) fn measurement(&self, side: usize) -> Option<&NumericValues> {

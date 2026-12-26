@@ -348,6 +348,15 @@ const SUMMARY_LINE_FIELDS: &[&str] = &[
     "summary_output_unit",
 ];
 
+const BAR_FIELDS: &[&str] = &[
+    "bar_spacing",
+    "bar_width",
+    "bar_align",
+    "bar_labels",
+    "bar_label_format",
+    "bar_point_layers",
+];
+
 const ERRORBAR_FIELDS: &[&str] = &[
     "errorbar_center",
     "errorbar_caps",
@@ -374,17 +383,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             | PlotKind::StackedHorizontalBar
     );
     permissions.extend([
-        (
-            bars,
-            &[
-                "bar_spacing",
-                "bar_width",
-                "bar_align",
-                "bar_labels",
-                "bar_label_format",
-                "bar_point_layers",
-            ][..],
-        ),
+        (bars, BAR_FIELDS),
         (
             bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem | PlotKind::Area),
             &["baseline"],
@@ -394,7 +393,14 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::Density, DENSITY_FIELDS),
         (
             kind == PlotKind::Stackplot,
-            &["alignment", "normalization", "stack_baseline"],
+            &["alignment", "stack_baseline"],
+        ),
+        (
+            matches!(
+                kind,
+                PlotKind::Stackplot | PlotKind::StackedBar | PlotKind::StackedHorizontalBar
+            ),
+            &["normalization"],
         ),
         (kind == PlotKind::Qq, &["qq_line"]),
         (
