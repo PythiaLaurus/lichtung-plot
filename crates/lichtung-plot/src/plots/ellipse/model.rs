@@ -278,10 +278,15 @@ pub(super) fn fit(
     }
     let level = spec.level().expect("statistical method");
     let d = (n - 1) as f64;
-    let factor = positive(
-        (d * ((-2. / d) * (-level).ln_1p()).exp_m1()).sqrt(),
-        "F scale",
-    )?;
+    // For d >= 3, the squared scale is 2p * (1 + (1/2 + 1/d)p + O(p²)).
+    // Below this cutoff the correction is smaller than roundoff, while
+    // dividing by d first can lose subnormal bits or round to zero.
+    let squared = if level <= f64::EPSILON / 4. {
+        2. * level
+    } else {
+        d * ((-2. / d) * (-level).ln_1p()).exp_m1()
+    };
+    let factor = positive(squared.sqrt(), "F scale")?;
     fit.df = Some((2, n - 1));
     fit.factor = Some(factor);
     Ok(Contour::Fitted(shape, factor, fit))
