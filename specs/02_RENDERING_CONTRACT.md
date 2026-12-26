@@ -5234,6 +5234,11 @@ and no bands. A fixed positive finite width rejects excess magnitude unless
 `saturate` is enabled; then mark each excess at the outer edge, retaining its
 original source and value. Equality at the limit is in range.
 
+For nonzero width the dense thickness table is limited to 1,000,000 cells.
+Check complete source observations across all groups times the band count
+before allocating thicknesses or generating faces. Zero contributions occupy
+cells; missing responses or baselines and automatic all-zero input occupy none.
+
 Use Area ordering, duplicate rejection within a group, gap boundaries and
 temporal interpolation. For linear spans intersect the signed deviation with
 each layer's lower and upper boundaries in source space, including zero,

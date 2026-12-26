@@ -13,6 +13,7 @@ use crate::input::PlotInput;
 use crate::layout::{ComponentAddress, FacetAxes, FacetSpec};
 use crate::numeric::binary::{signed_ratio, units, SegmentParameter};
 use crate::orchestrator::registration::{RowSelection, Scope};
+use crate::plots::heatmap::MAX_CELLS;
 use crate::units::Unit;
 use crate::{CategoryValues, Error, Result};
 use num_bigint::{BigInt, BigUint};
@@ -308,6 +309,19 @@ fn fold_rows(
     band_width: f64,
     spec: &HorizonSpec,
 ) -> Result<()> {
+    crate::operation::check()?;
+    // Automatic all-zero input has no layers. Otherwise the result is dense,
+    // including zero contributions, across all groups before panel selection.
+    if step == &BigInt::ZERO {
+        return Ok(());
+    }
+    let rows = observations.len();
+    if rows.checked_mul(spec.bands).is_none_or(|n| n > MAX_CELLS) {
+        return Err(Error::Data(format!(
+            "horizon: {rows} complete observations x {} bands exceeds the thickness limit of {MAX_CELLS} cells",
+            spec.bands
+        ).into()));
+    }
     let limit = step * spec.bands;
     for row in observations {
         crate::operation::check()?;
@@ -317,19 +331,16 @@ fn fold_rows(
         if row.saturated && !spec.saturate {
             return Err(Error::Data(format!("horizon: deviation {} at source row {} exceeds {} bands of width {band_width}; set saturate=true to mark the limit",row.deviation,row.row_id.unwrap_or(row.slot),spec.bands).into()));
         }
-        if step != &BigInt::ZERO {
-            reserve_source(&mut row.thickness, spec.bands)?;
-            for j in 0..spec.bands {
-                crate::operation::check()?;
-                let residual = &magnitude - step * j;
-                row.thickness.push(if residual <= BigInt::ZERO {
-                    0.
-                } else if &residual >= step {
-                    band_width
-                } else {
-                    rounded(residual, divisor)?
-                });
+        reserve_source(&mut row.thickness, spec.bands)?;
+        for j in 0..spec.bands {
+            crate::operation::check()?;
+            let residual = &magnitude - step * j;
+            if &residual < step {
+                row.thickness.push(rounded(residual, divisor)?);
+                row.thickness.resize(spec.bands, 0.);
+                break;
             }
+            row.thickness.push(band_width);
         }
     }
 
@@ -379,22 +390,27 @@ impl HorizonResult {
         let originals = super::draw::collect_role_values(source, owner);
         let refs = originals.iter().collect::<Vec<_>>();
         let mut result = self.clone();
-        let mut rows = Vec::new();
-        let mut members = Vec::new();
-        reserve_source(&mut rows, data.height())?;
-        reserve_source(&mut members, data.height())?;
-        for i in 0..data.height() {
-            crate::operation::check()?;
-            let slot = data.row_index(i);
-            if let Ok(j) = self
-                .observations
-                .binary_search_by_key(&slot, |r| r.parent_slot)
-            {
-                rows.push(self.observations[j].clone());
-                members.push(Some(SourceMembers::from_slots(&refs, [slot])?));
+        if !data.is_full_plot() {
+            let mut rows = Vec::new();
+            reserve_source(&mut rows, data.height())?;
+            for i in 0..data.height() {
+                crate::operation::check()?;
+                let slot = data.row_index(i);
+                if let Ok(j) = self
+                    .observations
+                    .binary_search_by_key(&slot, |r| r.parent_slot)
+                {
+                    rows.push(self.observations[j].clone());
+                }
             }
+            result.observations = rows.into();
         }
-        result.observations = rows.into();
+        let mut members = Vec::new();
+        reserve_source(&mut members, result.observations.len())?;
+        for row in result.observations.iter() {
+            crate::operation::check()?;
+            members.push(Some(SourceMembers::from_slots(&refs, [row.parent_slot])?));
+        }
         let mut components = Vec::new();
         for name in ["value", "baseline", "deviation"] {
             let values = crate::NumericValues::new(
