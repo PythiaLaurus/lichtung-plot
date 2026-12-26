@@ -708,6 +708,7 @@ fn invert_inclusive_bigint(
     for bit in 0..k {
         let step = 1usize << bit;
         for mask in start_mask..total_masks {
+            crate::operation::check()?;
             if (mask & step) == 0 {
                 let sup = exclusive[mask | step].clone();
                 exclusive[mask] -= sup;
@@ -718,6 +719,7 @@ fn invert_inclusive_bigint(
 
     let noun = if is_mass { "mass" } else { "count" };
     for (mask, val) in exclusive.iter().enumerate().skip(start_mask) {
+        crate::operation::check()?;
         if val.is_negative() {
             let keys = mask_to_keys(set_keys, mask);
             let label = if mask == 0 {
@@ -1278,6 +1280,137 @@ pub(crate) struct EvaluatedSetMembership {
     pub(crate) intersections: Vec<EvaluatedIntersection>,
 }
 
+/// Cost of expanding the same row into multiple inclusive intersections.
+/// The result carries member addresses for each contributing input field.
+struct InclusiveBudget {
+    fields: usize,
+    remaining_members: usize,
+    remaining_visits: usize,
+}
+
+impl InclusiveBudget {
+    fn new(input: &SetMembership, weighted: bool) -> Self {
+        Self {
+            fields: input.indicator_columns().map_or(1, <[BooleanValues]>::len)
+                + usize::from(weighted),
+            remaining_members: 1 << 20,
+            remaining_visits: 1 << 24,
+        }
+    }
+
+    fn visit(&mut self, count: usize) -> Result<()> {
+        self.remaining_visits = self.remaining_visits.checked_sub(count).ok_or_else(|| {
+            Error::Data("upset: inclusive subset traversal exceeds work budget".into())
+        })?;
+        Ok(())
+    }
+
+    fn members(&mut self, rows: usize, copies: usize) -> Result<()> {
+        self.remaining_members = rows
+            .checked_mul(copies)
+            .and_then(|n| n.checked_mul(self.fields))
+            .and_then(|n| self.remaining_members.checked_sub(n))
+            .ok_or_else(|| {
+                Error::Data("upset: inclusive member associations exceed source budget".into())
+            })?;
+        Ok(())
+    }
+
+    fn preflight(&mut self, algebra: &ExclusiveSetAlgebra, dense: bool) -> Result<()> {
+        if dense {
+            check_powerset_budget(algebra.set_count, "include_empty_subsets")?;
+        }
+        for bucket in &algebra.buckets {
+            crate::operation::check()?;
+            if !dense && !bucket.quantity.is_positive() {
+                continue;
+            }
+            let copies = check_powerset_budget(
+                bucket.subset.len(),
+                "inclusive expansion of high-degree intersection",
+            )? - 1;
+            if !dense {
+                self.visit(copies)?;
+            }
+            if let Some(rows) = &bucket.member_rows {
+                self.members(rows.len(), copies)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+type InclusiveEntry = (Vec<usize>, BigInt, Option<Vec<usize>>);
+
+/// A zero-mass row contributes no new positive subset, but remains an
+/// observation in every positive intersection for which it qualifies.
+fn attach_zero_mass_rows(
+    buckets: &[ExclusiveBucket],
+    index: &HashMap<Vec<usize>, usize>,
+    entries: &mut [InclusiveEntry],
+    budget: &mut InclusiveBudget,
+) -> Result<()> {
+    for bucket in buckets {
+        crate::operation::check()?;
+        if bucket.quantity.is_positive() {
+            continue;
+        }
+        let Some(rows) = &bucket.member_rows else {
+            continue;
+        };
+        let keys = &bucket.subset;
+        let attach =
+            |members: &mut Option<Vec<usize>>, remaining: &mut InclusiveBudget| -> Result<()> {
+                remaining.members(rows.len(), 1)?;
+                let members = members.get_or_insert_default();
+                members.try_reserve(rows.len()).map_err(|err| {
+                    Error::Render(format!("upset: inclusive member storage: {err}").into())
+                })?;
+                members.extend_from_slice(rows);
+                Ok(())
+            };
+        // For a very wide zero-weight row, visit known positives without
+        // attempting to enumerate or encode its powerset in a machine word.
+        if keys.len() <= MAX_POWERSET_SETS && (1usize << keys.len()) <= entries.len() {
+            let masks = 1usize << keys.len();
+            budget.visit(masks - 1)?;
+            for mask in 1..masks {
+                crate::operation::check()?;
+                let sub = subset_of(keys, mask);
+                if let Some(&i) = index.get(&sub) {
+                    attach(&mut entries[i].2, budget)?;
+                }
+            }
+        } else {
+            budget.visit(entries.len())?;
+            for (subset, _, members) in entries.iter_mut() {
+                crate::operation::check()?;
+                if subset.iter().all(|key| keys.binary_search(key).is_ok()) {
+                    attach(members, budget)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// Each input slot belongs to exactly one exclusive bucket, and reaches a
+// given superset sum once. Sort by slot, retaining repeated observations.
+fn ordered_inclusive_rows(mut rows: Option<Vec<usize>>) -> Result<Option<Vec<usize>>> {
+    if let Some(slots) = &mut rows {
+        crate::data::source::sort_source_by(slots, Ord::cmp)?;
+    }
+    Ok(rows)
+}
+
+fn subset_of(keys: &[usize], mask: usize) -> Vec<usize> {
+    keys.iter()
+        .copied()
+        .enumerate()
+        .filter_map(|(bit, key)| ((mask & (1usize << bit)) != 0).then_some(key))
+        .collect()
+}
+
 impl SetMembership {
     /// Compute the exact exclusive set-algebra decomposition (reusable across set-intersection families).
     #[expect(
@@ -1817,6 +1950,7 @@ impl SetMembership {
             IntersectionMode::Exclusive => {
                 let mut present_subsets: HashSet<Vec<usize>> = HashSet::new();
                 for bucket in &algebra.buckets {
+                    crate::operation::check()?;
                     let is_pos = if let Some(exact) = &bucket.exact_mass {
                         exact.is_positive()
                     } else {
@@ -1881,6 +2015,8 @@ impl SetMembership {
                 }
             }
             IntersectionMode::Inclusive => {
+                let mut budget = InclusiveBudget::new(self, weights.is_some());
+                budget.preflight(&algebra, include_empty_subsets)?;
                 // If originally supplied in CountMode::Inclusive, preserve original entry order for Input sort.
                 let supplied_inclusive_order: Option<HashMap<Vec<usize>, usize>> =
                     if self.count_mode() == Some(CountMode::Inclusive) {
@@ -1903,6 +2039,7 @@ impl SetMembership {
                         .then(|| vec![Vec::new(); total_masks]);
 
                     for bucket in &algebra.buckets {
+                        crate::operation::check()?;
                         let mask = subset_to_mask(&bucket.subset);
                         if let Some(exact) = &bucket.exact_mass {
                             inclusive_vals[mask] += exact;
@@ -1919,18 +2056,20 @@ impl SetMembership {
                     for bit in 0..k {
                         let step = 1usize << bit;
                         for mask in 1..total_masks {
+                            crate::operation::check()?;
                             if (mask & step) == 0 {
                                 let sup = inclusive_vals[mask | step].clone();
                                 inclusive_vals[mask] += sup;
                                 if let Some(rows_map) = rows_by_mask.as_mut() {
-                                    let sup_rows = rows_map[mask | step].clone();
-                                    rows_map[mask].extend(sup_rows);
+                                    let (lower, upper) = rows_map.split_at_mut(mask | step);
+                                    lower[mask].extend_from_slice(&upper[0]);
                                 }
                             }
                         }
                         crate::operation::check()?;
                     }
                     for (mask, val) in inclusive_vals.into_iter().enumerate().skip(1) {
+                        crate::operation::check()?;
                         let subset = mask_to_indices(k, mask);
                         let (quantity, exact) = if algebra.is_mass {
                             let rounded = exact_mass_to_f64(
@@ -1941,12 +2080,9 @@ impl SetMembership {
                         } else {
                             (SetQuantity::Count(val), None)
                         };
-                        let member_rows = rows_by_mask.as_mut().map(|m| {
-                            let mut r = std::mem::take(&mut m[mask]);
-                            r.sort_unstable();
-                            r.dedup();
-                            r
-                        });
+                        let member_rows = ordered_inclusive_rows(
+                            rows_by_mask.as_mut().map(|m| std::mem::take(&mut m[mask])),
+                        )?;
                         let supplied_entry = supplied_inclusive_order
                             .as_ref()
                             .and_then(|map| map.get(&subset).copied());
@@ -1966,7 +2102,7 @@ impl SetMembership {
                     // Sparse inclusive expansion: enumerate non-empty subsets of each positive
                     // exclusive bucket while enforcing the combinatorial budget.
                     let mut idx_by_subset: HashMap<Vec<usize>, usize> = HashMap::new();
-                    let mut acc: Vec<(Vec<usize>, BigInt, Option<Vec<usize>>)> = Vec::new();
+                    let mut acc: Vec<InclusiveEntry> = Vec::new();
                     for bucket in &algebra.buckets {
                         let bucket_val = if let Some(exact) = &bucket.exact_mass {
                             exact
@@ -1985,12 +2121,7 @@ impl SetMembership {
                         )?;
                         for sub_mask in 1..sub_masks {
                             crate::operation::check()?;
-                            let mut sub = Vec::new();
-                            for (bit, &set_idx) in bucket.subset.iter().enumerate() {
-                                if (sub_mask & (1usize << bit)) != 0 {
-                                    sub.push(set_idx);
-                                }
-                            }
+                            let sub = subset_of(&bucket.subset, sub_mask);
                             if let Some(&pos) = idx_by_subset.get(&sub) {
                                 acc[pos].1 += bucket_val;
                                 if let (Some(dst), Some(src)) =
@@ -2013,6 +2144,14 @@ impl SetMembership {
                             }
                         }
                     }
+                    if weights.is_some() {
+                        attach_zero_mass_rows(
+                            &algebra.buckets,
+                            &idx_by_subset,
+                            &mut acc,
+                            &mut budget,
+                        )?;
+                    }
                     // For Input sort in supplied inclusive mode, order by original supplied entry order;
                     // otherwise order canonically (degree asc, then set-index tuple asc).
                     if let Some(order) = &supplied_inclusive_order {
@@ -2025,6 +2164,7 @@ impl SetMembership {
                         });
                     }
                     for (subset, val, member_rows) in acc {
+                        crate::operation::check()?;
                         let (quantity, exact) = if algebra.is_mass {
                             let rounded = exact_mass_to_f64(
                                 &val,
@@ -2034,11 +2174,7 @@ impl SetMembership {
                         } else {
                             (SetQuantity::Count(val), None)
                         };
-                        let member_rows = member_rows.map(|mut r| {
-                            r.sort_unstable();
-                            r.dedup();
-                            r
-                        });
+                        let member_rows = ordered_inclusive_rows(member_rows)?;
                         let supplied_entry = supplied_inclusive_order
                             .as_ref()
                             .and_then(|map| map.get(&subset).copied());

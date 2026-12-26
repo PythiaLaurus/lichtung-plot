@@ -4159,6 +4159,16 @@ or supplied nonnegative finite mass (`SetMembership::mass` / `mass_from_values`)
   population), enforce combinatorial budgets, and invert via exact superset
   Möbius inversion, rejecting negative implied exclusive components, duplicates,
   missing subsets, and non-finite mass overflow.
+  Weighted observations and supplied masses accumulate as exact multiples of
+  `2^-1074`. Inversion, ordering and threshold comparison use these exact
+  values; each public mass rounds to binary64 once, with ties to even. A
+  zero-weight observation remains a member of every retained intersection
+  that it satisfies, including in sparse inclusive mode.
+  Full powersets are limited to 16 sets. Sparse inclusive evaluation permits
+  at most 65,536 distinct combinations and 16,777,216 subset visits. Before
+  copying inclusive members, charge each contributing source field for each
+  row/intersection association, up to 1,048,576. Display filters cannot bypass
+  this limit. Ordinary exclusive evaluation does not expand a powerset.
 - **Display Filtering Separated from Domain Totals.** `intersection_mode`
   (`Exclusive` or `Inclusive`), `sort_by` (`Input`, `Cardinality`, `Degree`),
   `min_intersection`, `max_intersections`, `include_outside`, and
