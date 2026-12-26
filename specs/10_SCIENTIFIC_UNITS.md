@@ -556,6 +556,9 @@ source rebinding require a positive zero-preserving linear conversion
 (`is_affine()`, `convert(0.0) == 0.0`, `convert(1.0) > 0.0`), leaving all
 per-series ratios and width/area proportions invariant while presenting stage
 labels and `StageFunnelResult::values` in the effective named display unit.
+Compute stage ordering, ratios and geometry from the supplied quantities
+before display conversion. Rounding converted stage labels must never
+change which stages compare equal or any of the three denominators.
 
 ## Function curve source-quantity evaluation and display units
 

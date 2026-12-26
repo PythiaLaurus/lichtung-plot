@@ -1600,29 +1600,9 @@ impl PlotInput {
                     }
                 }
             }
-            Self::StageFunnel { value, .. } => {
-                if side == 0 {
-                    if !source.is_additive() || !target.is_additive() {
-                        return Err(Error::Data(
-                            "stage_funnel: requires an additive ratio-scale unit with a physical zero"
-                                .into(),
-                        ));
-                    }
-                    let converter = source.converter_in(target, relation)?;
-                    if !converter.is_affine()
-                        || converter.convert(0.0)? != 0.0
-                        || converter.convert(1.0)? <= 0.0
-                    {
-                        return Err(Error::Data(
-                            "stage_funnel: requires a positive zero-preserving linear unit conversion"
-                                .into(),
-                        ));
-                    }
-                    convert(value, source, target, relation)?;
-                }
-            }
             // The prepared producer maps its finished fields.
-            Self::Timeline { .. }
+            Self::StageFunnel { .. }
+            | Self::Timeline { .. }
             | Self::Ohlc { .. }
             | Self::Stackplot(_)
             | Self::Area { .. }

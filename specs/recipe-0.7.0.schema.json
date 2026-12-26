@@ -2014,6 +2014,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "stage_funnel",
                     "drawing",
                     "table"
                   ]
@@ -2096,6 +2097,7 @@
                     "marginal",
                     "matrix",
                     "waterfall",
+                    "stage_funnel",
                     "table"
                   ]
                 }
@@ -2159,6 +2161,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "stage_funnel",
                     "drawing",
                     "table"
                   ]
@@ -2222,6 +2225,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "stage_funnel",
                     "drawing",
                     "table"
                   ]
@@ -2286,6 +2290,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "stage_funnel",
                     "drawing",
                     "table"
                   ]
@@ -2349,6 +2354,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "stage_funnel",
                     "drawing",
                     "table"
                   ]
@@ -2413,6 +2419,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "stage_funnel",
                     "drawing",
                     "table"
                   ]
@@ -2477,6 +2484,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "stage_funnel",
                     "drawing",
                     "table"
                   ]
@@ -2745,6 +2753,7 @@
               "matrix",
               "beeswarm",
               "waterfall",
+              "stage_funnel",
               "drawing",
               "table"
             ]
@@ -35323,6 +35332,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -36765,6 +36780,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -38126,6 +38147,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -39406,6 +39433,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -40646,6 +40679,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -41914,6 +41953,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -43339,6 +43384,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -44680,6 +44731,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -46140,6 +46197,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -47418,6 +47481,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -48655,6 +48724,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -50100,6 +50175,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -51391,6 +51472,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -52698,6 +52785,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -53996,6 +54089,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -55556,6 +55655,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -57928,6 +58033,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -59455,6 +59566,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -60736,6 +60853,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -62040,6 +62163,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -63340,6 +63469,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -64668,6 +64803,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -66228,6 +66369,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -67493,6 +67640,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -68798,6 +68951,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -69578,6 +69737,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "total_format",
                         "heatmap_annotations",
@@ -70373,6 +70538,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -71147,6 +71318,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -72464,6 +72641,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -72853,6 +73036,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -74923,6 +75112,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -76997,6 +77192,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -78297,6 +78498,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -79600,6 +79807,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -81327,6 +81540,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -83329,6 +83548,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -85736,6 +85961,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -88001,6 +88232,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -89786,6 +90023,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -91024,6 +91267,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -92275,6 +92524,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -92571,6 +92826,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -93895,6 +94156,12 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -94584,6 +94851,770 @@
                         "table",
                         "marginal",
                         "matrix",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "hue",
+                        "series",
+                        "series_key",
+                        "labels_at",
+                        "group",
+                        "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
+                        "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "histogram_bin_space",
+                        "histogram_bin_measure",
+                        "histogram_bin_closure",
+                        "histogram_cumulative",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
+                        "density_support",
+                        "density_boundary",
+                        "density_support_norm",
+                        "density_grid_scope",
+                        "histogram_bin_scope",
+                        "histogram_normalization",
+                        "density_normalization",
+                        "ecdf_normalization",
+                        "ecdf_complementary",
+                        "ecdf_tail",
+                        "ecdf_stat",
+                        "summary_statistic",
+                        "summary_interval",
+                        "summary_omit_null",
+                        "summary_output_unit",
+                        "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "alignment",
+                        "normalization",
+                        "stack_baseline",
+                        "line_path_style",
+                        "stem_head",
+                        "orientation",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "overlap",
+                        "style",
+                        "connection",
+                        "gaps",
+                        "step_where",
+                        "interpolate",
+                        "condition",
+                        "position",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interaction_connectors",
+                        "point_outline_visible",
+                        "heatmap_layout",
+                        "native_scale",
+                        "x_order",
+                        "y_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "drawing_axes",
+                        "band",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "matrix_units",
+                        "continuous_color_scale",
+                        "significance_layout",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "histogram_composite",
+                        "histogram_kde_overlay",
+                        "histogram_element",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "interval_selection",
+                        "x_interval_selection",
+                        "y_interval_selection",
+                        "errorbar_center",
+                        "errorbar_caps",
+                        "errorbar_arm_order",
+                        "errorbar_arm_color",
+                        "errorbar_arm_width",
+                        "errorbar_arm_pattern",
+                        "errorbar_cap_width",
+                        "point_alpha",
+                        "line_alpha",
+                        "significance",
+                        "point_size_label",
+                        "line_width_label"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "breaks": {
+                          "items": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
+                        "equivalency": {
+                          "$ref": "#/$defs/Equivalency"
+                        },
+                        "format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "minor_ticks": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count": {
+                              "maximum": 20,
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "enum": [
+                                "none",
+                                "automatic",
+                                "subdivisions",
+                                "log_subdivisions",
+                                "positions"
+                              ],
+                              "type": "string"
+                            },
+                            "positions": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "type": "array"
+                            },
+                            "show_labels": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "references": {
+                          "$ref": "#/$defs/AxisMeasurementReferences"
+                        },
+                        "reversed": {
+                          "$ref": "#/$defs/bool"
+                        },
+                        "scale": {
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "linear",
+                                "log10",
+                                "logit"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "log"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "base"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 1.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "symlog"
+                                },
+                                "linscale": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "linthresh": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linthresh"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "asinh"
+                                },
+                                "linear_width": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linear_width"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "source_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "target_unit": {
+                          "$ref": "#/$defs/UnitTarget"
+                        },
+                        "ticks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "label": {
+                                "$ref": "#/$defs/TextContent"
+                              },
+                              "position": {
+                                "oneOf": [
+                                  {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "date": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "date"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "fold": {
+                                        "$ref": "#/$defs/Option_u32"
+                                      },
+                                      "offset_seconds": {
+                                        "$ref": "#/$defs/Option_i32"
+                                      },
+                                      "timestamp": {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      "timezone": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/String"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "offset_seconds": {
+                                                "$ref": "#/$defs/i32"
+                                              }
+                                            },
+                                            "required": [
+                                              "offset_seconds"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "timestamp"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "duration_ns": {
+                                        "pattern": "^-?[0-9]+$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "duration_ns"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "position",
+                              "label"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "time_generation": {
+                          "additionalProperties": false,
+                          "dependentSchemas": {
+                            "week_anchor": {
+                              "properties": {
+                                "kind": {
+                                  "const": "calendar"
+                                },
+                                "unit": {
+                                  "const": "week"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "unit"
+                              ]
+                            }
+                          },
+                          "if": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "ambiguous"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "nonexistent"
+                                ]
+                              }
+                            ]
+                          },
+                          "properties": {
+                            "ambiguous": {
+                              "enum": [
+                                "both",
+                                "earlier",
+                                "later",
+                                "error"
+                              ]
+                            },
+                            "elapsed_ns": {
+                              "pattern": "^[1-9][0-9]*$",
+                              "type": "string"
+                            },
+                            "format": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "context_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 0,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    },
+                                    "kind": {
+                                      "const": "concise"
+                                    },
+                                    "locale": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "show_context": {
+                                      "type": "boolean"
+                                    },
+                                    "zero_formats": {
+                                      "additionalProperties": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "propertyNames": {
+                                        "enum": [
+                                          "year",
+                                          "month",
+                                          "day",
+                                          "hour",
+                                          "minute",
+                                          "second",
+                                          "subsecond"
+                                        ]
+                                      },
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "enum": [
+                                "automatic",
+                                "calendar",
+                                "elapsed"
+                              ],
+                              "type": "string"
+                            },
+                            "nonexistent": {
+                              "enum": [
+                                "skip",
+                                "next_valid",
+                                "error"
+                              ]
+                            },
+                            "step": {
+                              "maximum": 4294967295,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "enum": [
+                                "year",
+                                "quarter",
+                                "month",
+                                "week",
+                                "day",
+                                "hour",
+                                "minute",
+                                "second"
+                              ],
+                              "type": "string"
+                            },
+                            "week_anchor": {
+                              "pattern": "^-?[0-9]{4,10}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
+                            "zone": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "maximum": 86399,
+                                  "minimum": -86399,
+                                  "type": "integer"
+                                }
+                              ]
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "kind": {
+                                "const": "calendar"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "unit"
+                            ]
+                          },
+                          "type": "object"
+                        },
+                        "window": {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "date": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "date"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fold": {
+                                    "$ref": "#/$defs/Option_u32"
+                                  },
+                                  "offset_seconds": {
+                                    "$ref": "#/$defs/Option_i32"
+                                  },
+                                  "timestamp": {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  "timezone": {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/$defs/String"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "offset_seconds": {
+                                            "$ref": "#/$defs/i32"
+                                          }
+                                        },
+                                        "required": [
+                                          "offset_seconds"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "timestamp"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "duration_ns": {
+                                    "pattern": "^-?[0-9]+$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "duration_ns"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "category_labels": {
+                          "$ref": "#/$defs/CategoryLabelSelection"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "stages": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "series": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "stage": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "value": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "stage",
+                            "value"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "stages"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "stage_funnel"
+                },
+                "labels": {
+                  "$ref": "#/$defs/NonGridLabels"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "marginal",
+                        "matrix",
                         "raincloud_hue_label",
                         "series",
                         "series_key",
@@ -94687,6 +95718,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -95947,6 +96984,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -100422,6 +101465,9 @@
           },
           "type": "array"
         },
+        "encoding": {
+          "$ref": "#/$defs/StageFunnelEncoding"
+        },
         "errorbar_arm_color": {
           "$ref": "#/$defs/Option_Color"
         },
@@ -101630,6 +102676,7 @@
             "matrix",
             "beeswarm",
             "waterfall",
+            "stage_funnel",
             "drawing",
             "table"
           ]
@@ -104247,6 +105294,21 @@
         "stack_ratio": {
           "$ref": "#/$defs/f64"
         },
+        "stage_funnel_connectors": {
+          "$ref": "#/$defs/bool"
+        },
+        "stage_funnel_percent_labels": {
+          "$ref": "#/$defs/Vec_StageFunnelDenominator"
+        },
+        "stage_funnel_show_values": {
+          "$ref": "#/$defs/bool"
+        },
+        "stage_percent_format": {
+          "$ref": "#/$defs/NumericFormat"
+        },
+        "stage_value_format": {
+          "$ref": "#/$defs/NumericFormat"
+        },
         "stairs_close_chord": {
           "$ref": "#/$defs/bool"
         },
@@ -105174,6 +106236,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -105345,6 +106413,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "bar_width",
                         "bar_align",
@@ -105494,6 +106568,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -105643,6 +106723,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -105792,6 +106878,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -105943,6 +107035,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -106091,6 +107189,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -106241,6 +107345,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -106390,6 +107500,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_align",
@@ -106540,6 +107656,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -106690,6 +107812,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -106867,6 +107995,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -107042,6 +108176,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -107217,6 +108357,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -107393,6 +108539,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -107560,6 +108712,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -107706,6 +108864,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -107872,6 +109036,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -108043,6 +109213,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -108211,6 +109387,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -108372,6 +109554,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -108543,6 +109731,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -108714,6 +109908,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -108858,6 +110058,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -109028,6 +110234,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -109165,6 +110377,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -109292,6 +110510,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -109427,6 +110651,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -109599,6 +110829,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -109717,6 +110953,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -109880,6 +111122,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -110041,6 +111289,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -110206,6 +111460,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -110369,6 +111629,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -110533,6 +111799,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -110696,6 +111968,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -110860,6 +112138,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -111035,6 +112319,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -111199,6 +112489,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -111348,6 +112644,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -111508,6 +112810,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -111637,6 +112945,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -111806,6 +113120,12 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -111913,6 +113233,7 @@
                       "enum": [
                         "cells",
                         "table",
+                        "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -111940,6 +113261,153 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "stage_funnel"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "style",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -112114,6 +113582,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "legend",
                         "legend_content",
                         "legend_composition",
@@ -112816,6 +114290,9 @@
         "element_overrides": {
           "$ref": "#/$defs/ElementOverrideStyles"
         },
+        "encoding": {
+          "$ref": "#/$defs/StageFunnelEncoding"
+        },
         "endpoints": {
           "additionalProperties": false,
           "properties": {
@@ -113090,6 +114567,7 @@
             "matrix",
             "beeswarm",
             "waterfall",
+            "stage_funnel",
             "drawing",
             "table"
           ]
@@ -113408,6 +114886,21 @@
         },
         "stack_ratio": {
           "$ref": "#/$defs/f64"
+        },
+        "stage_funnel_connectors": {
+          "$ref": "#/$defs/bool"
+        },
+        "stage_funnel_percent_labels": {
+          "$ref": "#/$defs/Vec_StageFunnelDenominator"
+        },
+        "stage_funnel_show_values": {
+          "$ref": "#/$defs/bool"
+        },
+        "stage_percent_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "stage_value_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
         },
         "stairs_close_chord": {
           "$ref": "#/$defs/bool"
@@ -113747,6 +115240,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -113918,6 +115417,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "bar_width",
                         "bar_align",
@@ -114067,6 +115572,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -114216,6 +115727,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -114365,6 +115882,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -114516,6 +116039,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -114664,6 +116193,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -114814,6 +116349,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -114963,6 +116504,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_align",
@@ -115113,6 +116660,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -115263,6 +116816,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -115440,6 +116999,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -115615,6 +117180,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -115790,6 +117361,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -115966,6 +117543,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -116133,6 +117716,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -116279,6 +117868,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -116445,6 +118040,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -116616,6 +118217,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -116784,6 +118391,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -116945,6 +118558,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -117116,6 +118735,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -117287,6 +118912,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -117431,6 +119062,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -117601,6 +119238,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -117738,6 +119381,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -117865,6 +119514,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -118000,6 +119655,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -118172,6 +119833,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -118290,6 +119957,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -118453,6 +120126,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -118614,6 +120293,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -118779,6 +120464,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "histogram_element",
                         "point_outline_visible",
                         "markers_visible",
@@ -118942,6 +120633,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -119106,6 +120803,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -119269,6 +120972,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -119433,6 +121142,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -119608,6 +121323,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -119772,6 +121493,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -119921,6 +121648,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -120081,6 +121814,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -120210,6 +121949,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -120379,6 +122124,12 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -120486,6 +122237,7 @@
                       "enum": [
                         "cells",
                         "table",
+                        "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -120513,6 +122265,153 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "stage_funnel"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "style",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -120687,6 +122586,12 @@
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
+                        "encoding",
+                        "stage_funnel_connectors",
+                        "stage_funnel_show_values",
+                        "stage_funnel_percent_labels",
+                        "stage_value_format",
+                        "stage_percent_format",
                         "legend",
                         "legend_content",
                         "legend_composition",
@@ -121389,6 +123294,9 @@
         "element_overrides": {
           "$ref": "#/$defs/ElementOverrideStyles"
         },
+        "encoding": {
+          "$ref": "#/$defs/StageFunnelEncoding"
+        },
         "endpoints": {
           "additionalProperties": false,
           "properties": {
@@ -121663,6 +123571,7 @@
             "matrix",
             "beeswarm",
             "waterfall",
+            "stage_funnel",
             "drawing",
             "table"
           ]
@@ -121981,6 +123890,21 @@
         },
         "stack_ratio": {
           "$ref": "#/$defs/f64"
+        },
+        "stage_funnel_connectors": {
+          "$ref": "#/$defs/bool"
+        },
+        "stage_funnel_percent_labels": {
+          "$ref": "#/$defs/Vec_StageFunnelDenominator"
+        },
+        "stage_funnel_show_values": {
+          "$ref": "#/$defs/bool"
+        },
+        "stage_percent_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "stage_value_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
         },
         "stairs_close_chord": {
           "$ref": "#/$defs/bool"
@@ -126202,6 +128126,19 @@
         "none",
         "total",
         "sign"
+      ]
+    },
+    "StageFunnelDenominator": {
+      "enum": [
+        "initial",
+        "previous",
+        "total"
+      ]
+    },
+    "StageFunnelEncoding": {
+      "enum": [
+        "width",
+        "area"
       ]
     },
     "StandaloneLayer": {
@@ -130674,6 +132611,12 @@
     "Vec_RectRef": {
       "items": {
         "$ref": "#/$defs/RectRef"
+      },
+      "type": "array"
+    },
+    "Vec_StageFunnelDenominator": {
+      "items": {
+        "$ref": "#/$defs/StageFunnelDenominator"
       },
       "type": "array"
     },

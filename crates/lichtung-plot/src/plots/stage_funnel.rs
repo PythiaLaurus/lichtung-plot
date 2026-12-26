@@ -1,43 +1,31 @@
 //! Standalone stage funnel plots with width and area geometric encodings,
 //! per-series stacking, adjacent connectors, and on-demand value/percentage labels.
 
-#![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
-    clippy::too_many_lines
-)]
-
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-
-use num_bigint::BigUint;
-use num_traits::Zero;
-
 use crate::alpha::{
     marks::{fill_style, ObservationAlpha},
-    AlphaTarget, AlphaUnitKind,
+    AlphaUnitKind,
 };
 use crate::builder::PlotDescription;
 use crate::data::RawKey;
 use crate::decorations::legend::source::{FillRole, GuideSourceKey};
-use crate::input::PlotInput;
 use crate::layout::{PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
-use crate::numeric::binary::units;
 use crate::numeric::set::NumericPresentation;
 use crate::orchestrator::registration::CategoricalBinding;
 use crate::render::backend::{
     with_clip, Backend, FillStyle, LineStyle, PlacedText, PlannedTextPlacement, Point2D, TextAnchor,
 };
 use crate::spec::{
-    CategoryOrder, PlotMeasureContext, PlotRenderResult, StageFunnelDenominator,
-    StageFunnelEncoding, ValueSort,
+    PlotMeasureContext, PlotRenderResult, StageFunnelDenominator, StageFunnelEncoding,
 };
 use crate::units::Unit;
 use crate::{Color, Error, Result};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 mod geometry;
+mod prepare;
 mod result;
+pub(crate) use prepare::prepare_scoped;
 
 pub use result::StageFunnelResult;
 
@@ -78,6 +66,7 @@ pub(crate) struct PreparedStageFunnel {
     percent_presentation: Option<Arc<NumericPresentation>>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct StageFunnelLabelsPrepare<'v> {
     pub(crate) numeric: crate::numeric::source::NumericBinding<'v>,
     pub(crate) value_format: Option<&'v Arc<crate::numeric::format::NumericFormat>>,
@@ -197,25 +186,47 @@ impl PreparedStageFunnel {
             .filter_map(|numeric| numeric.set.explanation.as_ref())
     }
 
-    pub(crate) fn primary_mark_count(&self) -> usize {
-        self.records.len()
-    }
-
-    /// Format value and percentage labels once before font discovery so canonical font
-    /// coverage, measurement, and final drawing use identical strings.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "one preparation pass consumes its short-lived numeric and format inputs"
-    )]
+    /// Prepare both sets once so font discovery and drawing see the same text.
     pub(crate) fn prepare_labels(&mut self, input: StageFunnelLabelsPrepare<'_>) -> Result<()> {
         if !self.show_values && self.percent_denominators.is_empty() {
-            self.label_texts = vec![None; self.records.len()];
+            self.label_texts.clear();
             self.value_presentation = None;
             self.percent_presentation = None;
             return Ok(());
         }
+        let values = self.value_labels(&input)?;
+        let percents = self.percentage_labels(&input)?;
+        let multi = self.percent_denominators.len() > 1;
+        self.label_texts = crate::data::source::collect_source(
+            percents.into_iter().enumerate().map(|(i, parts)| {
+                let value = values.as_ref().map(|items| items[i].as_str());
+                let empty = parts.is_empty();
+                let joined = parts
+                    .into_iter()
+                    .map(|(denom, text)| {
+                        if multi {
+                            format!("{text} {}", denom.short_label())
+                        } else {
+                            text
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Ok(match (value, empty) {
+                    (None, true) => None,
+                    (Some(v), true) => Some(crate::Text::from(v)),
+                    (None, false) => Some(crate::Text::from(joined)),
+                    (Some(v), false) => Some(crate::Text::from(format!("{v} ({joined})"))),
+                })
+            }),
+        )?;
+        Ok(())
+    }
 
-        // Format displayed values using the independent STAGE_VALUE format target.
+    fn value_labels(
+        &mut self,
+        input: &StageFunnelLabelsPrepare<'_>,
+    ) -> Result<Option<Vec<String>>> {
         let value_labels: Option<Vec<String>> = if self.show_values {
             let values = crate::numeric::source::collect_values(
                 self.records.len(),
@@ -244,7 +255,7 @@ impl PreparedStageFunnel {
                 {
                     None
                 } else {
-                    Some(unit.format(crate::units::UnitFormat::Scientific)?)
+                    Some(unit.format(crate::units::UnitFormat::Unicode)?)
                 }
             } else {
                 None
@@ -263,7 +274,13 @@ impl PreparedStageFunnel {
             None
         };
 
-        // Format all present requested ratios using the independent STAGE_PERCENT format target.
+        Ok(value_labels)
+    }
+
+    fn percentage_labels(
+        &mut self,
+        input: &StageFunnelLabelsPrepare<'_>,
+    ) -> Result<Vec<Vec<(StageFunnelDenominator, String)>>> {
         let mut percent_slots: Vec<(usize, StageFunnelDenominator, f64)> = Vec::new();
         if !self.percent_denominators.is_empty() {
             for (rec_idx, rec) in self.records.iter().enumerate() {
@@ -282,7 +299,9 @@ impl PreparedStageFunnel {
 
         let mut formatted_percents: Vec<Vec<(StageFunnelDenominator, String)>> =
             vec![Vec::new(); self.records.len()];
-        if !percent_slots.is_empty() {
+        if percent_slots.is_empty() {
+            self.percent_presentation = None;
+        } else {
             let default_pct_fmt = if input.percent_format.is_none() {
                 Some(Arc::new(
                     crate::NumericFormat::new(
@@ -321,66 +340,9 @@ impl PreparedStageFunnel {
                     .push((denom, crate::data::source::copy_source_string(label)?));
             }
             self.percent_presentation = Some(pres);
-        } else {
-            self.percent_presentation = None;
         }
 
-        let multi_pct = self.percent_denominators.len() > 1;
-        let mut texts = Vec::new();
-        crate::data::source::reserve_source(&mut texts, self.records.len())?;
-        for idx in 0..self.records.len() {
-            let val_part = value_labels.as_ref().map(|v| v[idx].as_str());
-            let pct_parts = &formatted_percents[idx];
-            let composed = match (val_part, pct_parts.is_empty()) {
-                (None, true) => None,
-                (Some(v), true) => Some(crate::data::source::copy_source_string(v)?),
-                (None, false) => {
-                    let joined = pct_parts
-                        .iter()
-                        .map(|(denom, text)| {
-                            if multi_pct {
-                                format!("{text} {}", denom.short_label())
-                            } else {
-                                text.clone()
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    Some(crate::data::source::copy_source_string(&joined)?)
-                }
-                (Some(v), false) => {
-                    let joined = pct_parts
-                        .iter()
-                        .map(|(denom, text)| {
-                            if multi_pct {
-                                format!("{text} {}", denom.short_label())
-                            } else {
-                                text.clone()
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    Some(crate::data::source::copy_source_string(&format!(
-                        "{v} ({joined})"
-                    ))?)
-                }
-            };
-            texts.push(composed.map(crate::Text::from));
-        }
-        self.label_texts = texts;
-        Ok(())
-    }
-}
-
-fn format_stage_context(
-    stage_key: &RawKey,
-    series_key: Option<&RawKey>,
-    source_row: usize,
-) -> String {
-    if let Some(series) = series_key {
-        format!("stage {stage_key:?} in series {series:?} (source row {source_row})")
-    } else {
-        format!("stage {stage_key:?} (source row {source_row})")
+        Ok(formatted_percents)
     }
 }
 
@@ -398,437 +360,6 @@ fn retained<'v>(
             "StageFunnel requires root-prepared stages".into(),
         )),
     }
-}
-
-/// Exact nonnegative `BigUint` binary64 magnitude (`units(v)`).
-fn exact_nonnegative_units(value: f64, ctx: &str) -> Result<BigUint> {
-    if !value.is_finite() {
-        return Err(Error::Data(
-            format!("stage_funnel: non-finite value {value} at {ctx}").into(),
-        ));
-    }
-    if value < 0.0 {
-        return Err(Error::Data(
-            format!(
-                "stage_funnel: negative value {value} at {ctx}; stage funnel quantities must be nonnegative"
-            )
-            .into(),
-        ));
-    }
-    if value == 0.0 {
-        return Ok(BigUint::zero());
-    }
-    let signed = units(value)?;
-    Ok(signed.into_parts().1)
-}
-
-pub(crate) fn prepare_scoped(
-    chart: &PlotDescription,
-    data: crate::data::PlotData<'_, '_>,
-    facet: Option<crate::data::FacetAxisSources<'_>>,
-) -> Result<(PreparedStageFunnel, Vec<String>, Vec<RawKey>)> {
-    let PlotInput::StageFunnel {
-        stage,
-        value,
-        series,
-    } = chart.input_ref()
-    else {
-        return Err(Error::Data("stage_funnel: input missing".into()));
-    };
-
-    crate::input::stage_funnel::validate_stage_funnel_input(stage, value, series.as_ref())?;
-
-    let row_count = data.height();
-    if row_count == 0 {
-        return Err(Error::Data(
-            "stage_funnel: panel has no stage rows to display".into(),
-        ));
-    }
-    data.validate_row_source()?;
-
-    // Enforce additive ratio-scale physical units and positive-linear conversion.
-    let source_unit = chart.source_unit(0);
-    let effective_unit = chart.payload.axes[0].effective_unit().or(source_unit);
-    if let Some(u) = source_unit {
-        if !u.is_additive() {
-            return Err(Error::Data(
-                format!(
-                    "stage_funnel: source unit {} is not an additive ratio scale",
-                    u.expression()
-                )
-                .into(),
-            ));
-        }
-    }
-    if let Some(u) = effective_unit {
-        if !u.is_additive() {
-            return Err(Error::Data(
-                format!(
-                    "stage_funnel: display unit {} is not an additive ratio scale",
-                    u.expression()
-                )
-                .into(),
-            ));
-        }
-    }
-    if let (Some(src), Some(dst)) = (source_unit, effective_unit) {
-        if !src.same_representation(dst) {
-            let conv = src.converter_in(dst, chart.axis_equivalency(0))?;
-            if !conv.is_affine() || conv.convert(0.0)? != 0.0 || conv.convert(1.0)? <= 0.0 {
-                return Err(Error::Data(
-                    format!(
-                        "stage_funnel: conversion from {} to {} is not a positive zero-preserving ratio scale",
-                        src.expression(),
-                        dst.expression()
-                    )
-                    .into(),
-                ));
-            }
-        }
-    }
-
-    let alpha = chart.prepare_alpha(AlphaTarget::Fill, AlphaUnitKind::Observation, &[])?;
-    let series_col = series.as_ref();
-
-    let mut stage_labels: Vec<String> = Vec::new();
-    let mut stage_keys: Vec<RawKey> = Vec::new();
-    let mut stage_index_by_key: HashMap<RawKey, usize> = HashMap::new();
-
-    let mut series_labels: Vec<String> = Vec::new();
-    let mut series_keys: Vec<RawKey> = Vec::new();
-    let mut series_index_by_key: HashMap<RawKey, usize> = HashMap::new();
-    let mut observed_series: Vec<bool> = Vec::new();
-
-    if let Some(series_vals) = series_col {
-        if facet.is_some() {
-            for r in 0..series_vals.len() {
-                crate::operation::check()?;
-                let (Some(s_str), Some(s_key)) =
-                    (series_vals.get(r).flatten(), series_vals.key_at(r))
-                else {
-                    continue;
-                };
-                if let std::collections::hash_map::Entry::Vacant(entry) =
-                    series_index_by_key.entry(s_key.clone())
-                {
-                    let pos = series_keys.len();
-                    crate::data::source::reserve_source(&mut series_labels, 1)?;
-                    crate::data::source::reserve_source(&mut series_keys, 1)?;
-                    crate::data::source::reserve_source(&mut observed_series, 1)?;
-                    series_labels.push(crate::data::source::copy_source_string(s_str)?);
-                    series_keys.push(s_key);
-                    entry.insert(pos);
-                    observed_series.push(false);
-                }
-            }
-        }
-    }
-
-    struct RawEntry {
-        alpha: ObservationAlpha,
-        stage_index: usize,
-        series_index: usize,
-        stage_key: RawKey,
-        series_key: Option<RawKey>,
-        display_value: f64,
-        magnitude: BigUint,
-        source_row: usize,
-    }
-
-    let mut raw_entries: Vec<RawEntry> = Vec::new();
-    crate::data::source::reserve_source(&mut raw_entries, row_count)?;
-    let mut seen_pairs: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut last_stage_per_series: HashMap<usize, (usize, usize)> = HashMap::new();
-
-    for index in 0..row_count {
-        crate::operation::check()?;
-        let raw_row = data.row_index(index);
-        let source_row = data.source_row(index);
-
-        let stage_str = stage.get(raw_row).flatten().ok_or_else(|| {
-            Error::Data(
-                format!(
-                    "stage_funnel: missing stage key at source row {source_row}; stage funnel does not invent missing stages"
-                )
-                .into(),
-            )
-        })?;
-        let stage_key = stage.key_at(raw_row).ok_or_else(|| {
-            Error::Data(
-                format!("stage_funnel: missing stage key at source row {source_row}").into(),
-            )
-        })?;
-        let stage_index = if let Some(&pos) = stage_index_by_key.get(&stage_key) {
-            pos
-        } else {
-            let pos = stage_keys.len();
-            crate::data::source::reserve_source(&mut stage_labels, 1)?;
-            crate::data::source::reserve_source(&mut stage_keys, 1)?;
-            stage_labels.push(crate::data::source::copy_source_string(stage_str)?);
-            stage_keys.push(stage_key.clone());
-            stage_index_by_key.insert(stage_key.clone(), pos);
-            pos
-        };
-
-        let (series_index, series_key) = if let Some(series_vals) = series_col {
-            let s_str = series_vals.get(raw_row).flatten().ok_or_else(|| {
-                Error::Data(
-                    format!(
-                        "stage_funnel: missing series key at stage {stage_key:?} (source row {source_row}); stage funnel does not invent missing series"
-                    )
-                    .into(),
-                )
-            })?;
-            let s_key = series_vals.key_at(raw_row).ok_or_else(|| {
-                Error::Data(
-                    format!(
-                        "stage_funnel: missing series key at stage {stage_key:?} (source row {source_row})"
-                    )
-                    .into(),
-                )
-            })?;
-            let pos = if let Some(&pos) = series_index_by_key.get(&s_key) {
-                pos
-            } else {
-                let pos = series_keys.len();
-                let owned = crate::data::source::copy_source_string(s_str)?;
-                crate::data::source::reserve_source(&mut series_labels, 1)?;
-                crate::data::source::reserve_source(&mut series_keys, 1)?;
-                crate::data::source::reserve_source(&mut observed_series, 1)?;
-                series_index_by_key.insert(s_key.clone(), pos);
-                series_labels.push(owned);
-                series_keys.push(s_key.clone());
-                observed_series.push(false);
-                pos
-            };
-            observed_series[pos] = true;
-            (pos, Some(s_key))
-        } else {
-            (0, None)
-        };
-
-        let ctx = format_stage_context(&stage_key, series_key.as_ref(), source_row);
-        if let Some(first_row) = seen_pairs.insert((series_index, stage_index), source_row) {
-            return Err(Error::Data(
-                format!(
-                    "stage_funnel: duplicate {ctx} (first seen at source row {first_row}); each (series, stage) pair must be unique"
-                )
-                .into(),
-            ));
-        }
-
-        // Under Observed stage order, reject contradictory per-series stage sequences
-        // rather than silently guessing which order wins.
-        if matches!(chart.category_order_spec(), CategoryOrder::Observed) {
-            if let Some(&(prev_stage_idx, prev_row)) = last_stage_per_series.get(&series_index) {
-                if stage_index < prev_stage_idx {
-                    let prev_key = &stage_keys[prev_stage_idx];
-                    return Err(Error::Data(
-                        format!(
-                            "stage_funnel: ambiguous stage order at {ctx}; stage {stage_key:?} appears after {prev_key:?} (source row {prev_row}) in this series, contradicting earlier stage order; align input order or specify an explicit category_order"
-                        )
-                        .into(),
-                    ));
-                }
-            }
-            last_stage_per_series.insert(series_index, (stage_index, source_row));
-        }
-
-        let raw_val = value.get(raw_row).flatten().ok_or_else(|| {
-            Error::Data(
-                format!(
-                    "stage_funnel: missing value at {ctx}; stage funnel does not invent missing stage quantities"
-                )
-                .into(),
-            )
-        })?;
-        let display_val = if raw_val == 0.0 { 0.0 } else { raw_val };
-        let magnitude = exact_nonnegative_units(display_val, &ctx)?;
-
-        raw_entries.push(RawEntry {
-            alpha: ObservationAlpha::resolve(data, &alpha, index)?,
-            stage_index,
-            series_index,
-            stage_key,
-            series_key,
-            display_value: display_val,
-            magnitude,
-            source_row,
-        });
-    }
-
-    // Apply explicit or value-sorted stage ordering if configured.
-    let stage_count = stage_keys.len();
-    let stage_order_remap: Vec<usize> = match chart.category_order_spec() {
-        CategoryOrder::Observed => (0..stage_count).collect(),
-        CategoryOrder::Explicit(requested) => {
-            let mut seen_display = HashSet::new();
-            for label in &stage_labels {
-                if !seen_display.insert(label.as_str()) {
-                    return Err(Error::Data(
-                        format!(
-                            "stage_funnel: ambiguous explicit category_order because multiple distinct raw stage keys share display text {label:?}"
-                        )
-                        .into(),
-                    ));
-                }
-            }
-            let ordered = crate::data::explicit_category_order(
-                &stage_labels,
-                requested,
-                "stage_funnel category order",
-                !data.is_full_plot(),
-            )?;
-            let mut remap = vec![0_usize; stage_count];
-            let mut new_labels = Vec::new();
-            let mut new_keys = Vec::new();
-            crate::data::source::reserve_source(&mut new_labels, stage_count)?;
-            crate::data::source::reserve_source(&mut new_keys, stage_count)?;
-            for (new_idx, label) in ordered.iter().enumerate() {
-                let old_idx = stage_labels
-                    .iter()
-                    .position(|candidate| candidate == label)
-                    .ok_or_else(|| {
-                        Error::Render(
-                            format!("stage_funnel stage {label:?} lost during explicit ordering")
-                                .into(),
-                        )
-                    })?;
-                remap[old_idx] = new_idx;
-                new_labels.push(stage_labels[old_idx].clone());
-                new_keys.push(stage_keys[old_idx].clone());
-            }
-            stage_labels = new_labels;
-            stage_keys = new_keys;
-            remap
-        }
-        CategoryOrder::Value(sort) => {
-            let mut totals = vec![BigUint::zero(); stage_count];
-            for entry in &raw_entries {
-                totals[entry.stage_index] += &entry.magnitude;
-            }
-            let mut order: Vec<usize> = (0..stage_count).collect();
-            crate::data::source::sort_source_by(&mut order, |&a, &b| {
-                let cmp = match sort {
-                    ValueSort::Ascending => totals[a].cmp(&totals[b]),
-                    ValueSort::Descending => totals[b].cmp(&totals[a]),
-                };
-                cmp.then_with(|| a.cmp(&b))
-            })?;
-            let mut remap = vec![0_usize; stage_count];
-            let mut new_labels = Vec::new();
-            let mut new_keys = Vec::new();
-            crate::data::source::reserve_source(&mut new_labels, stage_count)?;
-            crate::data::source::reserve_source(&mut new_keys, stage_count)?;
-            for (new_idx, &old_idx) in order.iter().enumerate() {
-                remap[old_idx] = new_idx;
-                new_labels.push(stage_labels[old_idx].clone());
-                new_keys.push(stage_keys[old_idx].clone());
-            }
-            stage_labels = new_labels;
-            stage_keys = new_keys;
-            remap
-        }
-    };
-
-    for entry in &mut raw_entries {
-        entry.stage_index = stage_order_remap[entry.stage_index];
-    }
-
-    // Sort records into canonical `(stage_index, series_index)` order.
-    crate::data::source::sort_source_by(&mut raw_entries, |left, right| {
-        (left.stage_index, left.series_index, left.source_row).cmp(&(
-            right.stage_index,
-            right.series_index,
-            right.source_row,
-        ))
-    })?;
-
-    // Compute per-series totals, initial values, and previous values in exact BigUint.
-    let series_count = series_keys.len().max(1);
-    let mut series_totals: Vec<BigUint> = vec![BigUint::zero(); series_count];
-    let mut series_initials: Vec<Option<BigUint>> = vec![None; series_count];
-    let mut stage_totals: Vec<BigUint> = vec![BigUint::zero(); stage_count];
-
-    for entry in &raw_entries {
-        crate::operation::check()?;
-        series_totals[entry.series_index] += &entry.magnitude;
-        if series_initials[entry.series_index].is_none() {
-            series_initials[entry.series_index] = Some(entry.magnitude.clone());
-        }
-        stage_totals[entry.stage_index] += &entry.magnitude;
-    }
-
-    let record_stage_indices: Vec<usize> = raw_entries.iter().map(|e| e.stage_index).collect();
-    let record_magnitudes: Vec<BigUint> = raw_entries.iter().map(|e| e.magnitude.clone()).collect();
-    let encoding = chart.stage_funnel_encoding();
-    let (stage_geom, record_geoms) = geometry::solve_geometry(
-        encoding,
-        stage_count,
-        &stage_totals,
-        &record_stage_indices,
-        &record_magnitudes,
-    )?;
-
-    let mut series_prev: Vec<Option<BigUint>> = vec![None; series_count];
-    let mut records = Vec::new();
-    crate::data::source::reserve_source(&mut records, raw_entries.len())?;
-
-    for (entry, geom) in raw_entries.into_iter().zip(record_geoms) {
-        crate::operation::check()?;
-        let initial_denom = series_initials[entry.series_index]
-            .as_ref()
-            .filter(|v| !v.is_zero());
-        let ratio_to_initial = match initial_denom {
-            Some(denom) => Some(geometry::exact_ratio(&entry.magnitude, denom)?),
-            None => None,
-        };
-        let ratio_to_previous = match series_prev[entry.series_index].as_ref() {
-            Some(prev) if !prev.is_zero() => Some(geometry::exact_ratio(&entry.magnitude, prev)?),
-            _ => None,
-        };
-        series_prev[entry.series_index] = Some(entry.magnitude.clone());
-
-        let total_denom = &series_totals[entry.series_index];
-        let ratio_to_total = if total_denom.is_zero() {
-            None
-        } else {
-            Some(geometry::exact_ratio(&entry.magnitude, total_denom)?)
-        };
-
-        records.push(FunnelRecord {
-            alpha: entry.alpha,
-            stage_index: entry.stage_index,
-            series_index: entry.series_index,
-            stage_key: entry.stage_key,
-            series_key: entry.series_key,
-            display_value: entry.display_value,
-            ratio_to_initial,
-            ratio_to_previous,
-            ratio_to_total,
-            geometry: geom,
-        });
-    }
-
-    let prepared = PreparedStageFunnel {
-        encoding,
-        x_range: (-0.5, 0.5),
-        stage_count,
-        series: series_labels,
-        series_keys,
-        observed_series,
-        records,
-        stage_geom,
-        display_unit: effective_unit.cloned(),
-        show_connectors: chart.stage_funnel_connectors(),
-        show_values: chart.stage_funnel_show_values(),
-        percent_denominators: chart.stage_funnel_percent_labels().to_vec(),
-        label_texts: Vec::new(),
-        value_presentation: None,
-        percent_presentation: None,
-    };
-
-    Ok((prepared, stage_labels, stage_keys))
 }
 
 fn body_breadth(theme: &crate::text::TextRequestContext<'_, '_>) -> f64 {
@@ -957,7 +488,7 @@ pub(crate) fn natural_body_height(
         .1,
     );
     Ok(hard
-        .max(2.5 * theme.typography.axes.tick_label.font_size * labels.len() as f64)
+        .max(2.5 * theme.typography.axes.tick_label.font_size * stage_number(labels.len()))
         .max(3.0 * width / 4.0))
 }
 
@@ -975,10 +506,10 @@ fn stage_fill_color(
             return colors.color(label);
         }
     }
-    if !prepared.series.is_empty() {
-        accents.color(rec.series_index)
-    } else {
+    if prepared.series.is_empty() {
         accents.color(rec.stage_index)
+    } else {
+        accents.color(rec.series_index)
     }
 }
 
@@ -1000,7 +531,7 @@ fn compute_area_bands(
         // All-zero input: place m zero-height bands evenly across panel so tick labels do not collide.
         let mut bands = Vec::with_capacity(m);
         for i in 0..m {
-            let t = (i as f64 + 0.5) / (m as f64);
+            let t = (stage_number(i) + 0.5) / stage_number(m);
             let y = if top_to_bottom {
                 panel.y1 - t * panel_h
             } else {
@@ -1012,7 +543,7 @@ fn compute_area_bands(
     }
 
     let base_gap = if prepared.show_connectors && m > 1 {
-        8.0_f64.min((panel_h * 0.20) / (m - 1) as f64)
+        8.0_f64.min((panel_h * 0.20) / stage_number(m - 1))
     } else {
         0.0
     };
@@ -1060,8 +591,12 @@ fn compute_area_bands(
 
     let mut bands = Vec::with_capacity(m);
     let mut cursor = if top_to_bottom { panel.y1 } else { panel.y0 };
-    for i in 0..m {
-        let h_i = (prepared.stage_geom[i].height / total_height_frac) * h_ink;
+    for (geometry, gap) in prepared
+        .stage_geom
+        .iter()
+        .zip(gaps.into_iter().chain([0.0]))
+    {
+        let h_i = (geometry.height / total_height_frac) * h_ink;
         let (low, high) = if top_to_bottom {
             let next = cursor - h_i;
             cursor = next;
@@ -1072,17 +607,15 @@ fn compute_area_bands(
             (next - h_i, next)
         };
         bands.push((low, high));
-        if i + 1 < m {
-            if top_to_bottom {
-                cursor -= gaps[i];
-            } else {
-                cursor += gaps[i];
-            }
-        }
+        cursor += if top_to_bottom { -gap } else { gap };
     }
     Ok(bands)
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "pixel positions within a validated panel have exactly representable spatial quanta"
+)]
 fn place_centered_label(
     plan: &ResolvedTextPlan,
     center_x: f64,
@@ -1106,25 +639,28 @@ fn points_separated(a: Point2D, b: Point2D) -> bool {
     (a.x - b.x).abs() > 1e-3 || (a.y - b.y).abs() > 1e-3
 }
 
-pub(crate) fn measure(
-    context: &PlotMeasureContext<'_, '_>,
-    request: &crate::text::TextRequestContext<'_, '_>,
-) -> std::result::Result<PlotRenderResult, crate::layout::fit::PlanError> {
-    let prepared = retained(Some(context.registered))?;
-    let theme = request;
-    let labels = &context
-        .registered
-        .axes
-        .categories(1)
-        .expect("prepared StageFunnel categories")
-        .raw;
-    let panel = context.assignment.local.body;
-    let x_range = context.axis_range(crate::layout::AxisSide::Bottom)?;
-    let y_range = context.axis_range(crate::layout::AxisSide::Left)?;
-    let y_reversed = context.registered.local_ticks(1).0.reversed;
-    let top_to_bottom = !y_reversed;
-    let has_explicit_y_window = context.registered.raw_windows()[1].is_some();
+type Band = (f64, f64);
+type Measured<T> = std::result::Result<T, crate::layout::fit::PlanError>;
+type Theme<'a, 'b> = crate::text::TextRequestContext<'a, 'b>;
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "stage counts and indices are bounded by the admitted categorical domain"
+)]
+fn stage_number(n: usize) -> f64 {
+    n as f64
+}
+
+struct LabelSpace {
+    heights: Vec<f64>,
+    pitch: f64,
+    width: f64,
+}
+
+fn label_space(
+    context: &PlotMeasureContext<'_, '_>,
+    theme: &Theme<'_, '_>,
+) -> Measured<LabelSpace> {
     let axes = context
         .registered
         .axes
@@ -1141,7 +677,7 @@ pub(crate) fn measure(
     let width = context.assignment.local.axis_label_width.max(1.0 / 1024.0);
     let tick_appearance = theme.tick_text_appearance(crate::layout::AxisSide::Left);
     let mut tick_heights = vec![0.0_f64; display.len()];
-    let mut pitch = mark_minimum.1 / labels.len() as f64;
+    let mut pitch = mark_minimum.1 / stage_number(display.len());
     if crate::orchestrator::registration::axis_tick_labels_visible(Some(context.registered), 1)
         && !tick_appearance.hidden()
         && !tick_appearance.layout.is_some_and(|req| {
@@ -1178,121 +714,134 @@ pub(crate) fn measure(
             display.len(),
             |index| Ok(tick_heights[index]),
         )?;
-        pitch = pitch.max(span / display.len() as f64);
+        pitch = pitch.max(span / stage_number(display.len()));
     }
 
+    Ok(LabelSpace {
+        heights: tick_heights,
+        pitch,
+        width,
+    })
+}
+
+fn width_tracks(
+    context: &PlotMeasureContext<'_, '_>,
+    theme: &Theme<'_, '_>,
+    count: usize,
+    pitch: f64,
+    top_to_bottom: bool,
+) -> Measured<Vec<Band>> {
+    let panel = context.assignment.local.body;
+    let min = crate::layout::kernel::ceil_spatial_quanta(pitch)?;
+    let preferred = min.max(crate::layout::kernel::ceil_spatial_quanta(
+        2.0 * theme.typography.axes.tick_label.font_size,
+    )?);
+    let specs = crate::data::source::collect_source((0..count).map(|_| {
+        Ok(crate::layout::kernel::TrackSpec {
+            min,
+            preferred,
+            max: None,
+            flexible: true,
+            sizing: crate::layout::kernel::TrackSizing::Legacy,
+            weight: 0.0,
+        })
+    }))?;
+    // `reverse = top_to_bottom` puts stage 0 at panel.y1 (top) by default,
+    // and flips to panel.y0 (bottom) when `y_axis_reversed(true)`.
+    crate::layout::interior::tracks::assign(
+        &specs,
+        (panel.y0, panel.y1),
+        0.0,
+        top_to_bottom,
+        context.fit_scope(),
+    )
+}
+
+fn width_bands(tracks: &[Band], theme: &Theme<'_, '_>) -> Vec<Band> {
+    let inset = (1.0 - body_breadth(theme)).max(0.) * 0.5;
+    tracks
+        .iter()
+        .map(|&(lo, hi)| {
+            let trim = inset * (hi - lo);
+            (lo + trim, hi - trim)
+        })
+        .collect()
+}
+
+fn projected_bands(
+    prepared: &PreparedStageFunnel,
+    projection: &crate::layout::Projection,
+) -> Vec<Band> {
+    let m = stage_number(prepared.stage_count);
+    let total: f64 = prepared.stage_geom.iter().map(|g| g.height).sum();
+    let mut position = 0.;
+    prepared
+        .stage_geom
+        .iter()
+        .enumerate()
+        .map(|(i, g)| {
+            let upper = m - stage_number(i);
+            let (top, bottom) = match prepared.encoding {
+                StageFunnelEncoding::Width => (upper, upper - 1.),
+                StageFunnelEncoding::Area if total == 0. => (upper - 0.5, upper - 0.5),
+                StageFunnelEncoding::Area => {
+                    let top = (1. - position) * m;
+                    position += g.height / total;
+                    (top, (1. - position) * m)
+                }
+            };
+            let a = projection.project(0., top).1;
+            let b = projection.project(0., bottom).1;
+            (a.min(b), a.max(b))
+        })
+        .collect()
+}
+
+pub(crate) fn measure(
+    context: &PlotMeasureContext<'_, '_>,
+    theme: &Theme<'_, '_>,
+) -> Measured<PlotRenderResult> {
+    let prepared = retained(Some(context.registered))?;
+    let panel = context.assignment.local.body;
+    let top_to_bottom = !context.registered.local_ticks(1).0.reversed;
+    let windowed = context.registered.raw_windows()[1].is_some();
+    let LabelSpace {
+        heights,
+        pitch,
+        width,
+    } = label_space(context, theme)?;
     let projection = crate::layout::interior::tracks::projection(
         context.registered,
-        x_range,
-        if has_explicit_y_window {
-            y_range
+        context.axis_range(crate::layout::AxisSide::Bottom)?,
+        if windowed {
+            context.axis_range(crate::layout::AxisSide::Left)?
         } else {
-            (0.0, labels.len() as f64)
+            (0., stage_number(prepared.stage_count))
         },
         panel,
     )?;
-
-    // Stage pixel bands `(low_y, high_y)` for each stage 0..m.
-    let (bands, body_bands): (Vec<(f64, f64)>, Vec<(f64, f64)>) = match prepared.encoding {
-        StageFunnelEncoding::Width => {
-            let breadth = body_breadth(theme);
-            let free = (1.0 - breadth).max(0.0);
-            let inset = free * 0.5;
-            if has_explicit_y_window {
-                // Project stage i's logical interval `[m - 1 - i, m - i]` through y_range so
-                // `y_limits` clips/zooms stages cleanly while keeping stage 0 on top by default.
-                let m = labels.len();
-                let mut track_bands = Vec::with_capacity(m);
-                let mut inner_bands = Vec::with_capacity(m);
-                for i in 0..m {
-                    let y_lo_data = (m - 1 - i) as f64;
-                    let y_hi_data = (m - i) as f64;
-                    let py0 = projection.project(0.0, y_lo_data).1;
-                    let py1 = projection.project(0.0, y_hi_data).1;
-                    let (lo, hi) = (py0.min(py1), py0.max(py1));
-                    let h = hi - lo;
-                    track_bands.push((lo, hi));
-                    inner_bands.push((lo + inset * h, hi - inset * h));
-                }
-                (track_bands, inner_bands)
-            } else {
-                let min = crate::layout::kernel::ceil_spatial_quanta(pitch)?;
-                let preferred = min.max(crate::layout::kernel::ceil_spatial_quanta(
-                    2.0 * theme.typography.axes.tick_label.font_size,
-                )?);
-                let specs = crate::data::source::collect_source(labels.iter().map(|_| {
-                    Ok(crate::layout::kernel::TrackSpec {
-                        min,
-                        preferred,
-                        max: None,
-                        flexible: true,
-                        sizing: crate::layout::kernel::TrackSizing::Legacy,
-                        weight: 0.0,
-                    })
-                }))?;
-                // `reverse = top_to_bottom` puts stage 0 at panel.y1 (top) by default,
-                // and flips to panel.y0 (bottom) when `y_axis_reversed(true)`.
-                let assigned = crate::layout::interior::tracks::assign(
-                    &specs,
-                    (panel.y0, panel.y1),
-                    0.0,
-                    top_to_bottom,
-                    context.fit_scope(),
-                )?;
-                let inner = assigned
-                    .iter()
-                    .map(|&(lo, hi)| {
-                        let h = hi - lo;
-                        (lo + inset * h, hi - inset * h)
-                    })
-                    .collect();
-                (assigned, inner)
+    let tracks = if windowed {
+        projected_bands(prepared, &projection)
+    } else {
+        match prepared.encoding {
+            StageFunnelEncoding::Width => {
+                width_tracks(context, theme, prepared.stage_count, pitch, top_to_bottom)?
             }
-        }
-        StageFunnelEncoding::Area => {
-            if has_explicit_y_window {
-                // Project area-solved cumulative frustum intervals in `[0, m]` through `projection`
-                // so `y_limits` clips cleanly while maintaining exact affine area proportionality.
-                let m = labels.len();
-                let m_f = m as f64;
-                let total_h: f64 = prepared.stage_geom.iter().map(|g| g.height).sum();
-                let mut area_bands = Vec::with_capacity(m);
-                let mut t_acc = 0.0_f64;
-                for i in 0..m {
-                    let frac = if total_h > 0.0 {
-                        prepared.stage_geom[i].height / total_h
-                    } else {
-                        0.0
-                    };
-                    let y_top_data = (1.0 - t_acc) * m_f;
-                    t_acc += frac;
-                    let y_bot_data = (1.0 - t_acc) * m_f;
-                    let py0 = projection.project(0.0, y_bot_data).1;
-                    let py1 = projection.project(0.0, y_top_data).1;
-                    area_bands.push((py0.min(py1), py0.max(py1)));
-                }
-                (area_bands.clone(), area_bands)
-            } else {
-                let area_bands = compute_area_bands(
-                    prepared,
-                    panel,
-                    top_to_bottom,
-                    &tick_heights,
-                    context.fit_scope(),
-                )?;
-                (area_bands.clone(), area_bands)
-            }
+            StageFunnelEncoding::Area => compute_area_bands(
+                prepared,
+                panel,
+                top_to_bottom,
+                &heights,
+                context.fit_scope(),
+            )?,
         }
     };
-
     let mut result = crate::layout::interior::InteriorRoute::measure_pair(
         context,
         theme,
         projection,
-        Some((&bands, width)),
+        Some((&tracks, width)),
     )?;
-    let layout = &result.layout;
-
     let series_colors = if prepared.series.is_empty() {
         None
     } else {
@@ -1304,353 +853,202 @@ pub(crate) fn measure(
         let levels = prepared.observed_hue_levels(binding.local_values());
         Some(binding.resolve(levels.into_iter(), theme, context.operation)?)
     };
-    let accent_count = if prepared.series.is_empty() {
-        prepared.stage_count.max(1)
-    } else {
-        prepared.series.len().max(1)
-    };
-    let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), accent_count)?;
-    let contrast = theme.text_contrast()?;
-    let series_count = prepared.series.len().max(1);
 
-    let mut polygons = Vec::new();
-    let mut stage_meta = Vec::new();
-    let mut source_rows = Vec::new();
-    let mut connectors = Vec::new();
-    let mut connector_meta = Vec::new();
-    let mut data_labels = Vec::new();
-    let mut label_meta = Vec::new();
-
-    crate::data::source::reserve_source(&mut polygons, prepared.records.len())?;
-    crate::data::source::reserve_source(&mut stage_meta, prepared.records.len())?;
-    crate::data::source::reserve_source(&mut source_rows, prepared.records.len())?;
-
-    // Track previous stage corners per series for adjacent connectors:
-    // (record_index, bottom_left_pt, bottom_right_pt)
-    let mut last_by_series: Vec<Option<(usize, Point2D, Point2D)>> = vec![None; series_count];
-
-    for (rec_idx, rec) in prepared.records.iter().enumerate() {
-        let (band_lo, band_hi) = body_bands[rec.stage_index];
-        // Leading edge is top when top_to_bottom, bottom when reversed.
-        let (lead_y, trail_y) = if top_to_bottom {
-            (band_hi, band_lo)
-        } else {
-            (band_lo, band_hi)
-        };
-
-        let tl_x = layout
-            .projection
-            .project(rec.geometry.top_left * HORIZONTAL_FILL_FACTOR, 0.5)
-            .0;
-        let tr_x = layout
-            .projection
-            .project(rec.geometry.top_right * HORIZONTAL_FILL_FACTOR, 0.5)
-            .0;
-        let bl_x = layout
-            .projection
-            .project(rec.geometry.bottom_left * HORIZONTAL_FILL_FACTOR, 0.5)
-            .0;
-        let br_x = layout
-            .projection
-            .project(rec.geometry.bottom_right * HORIZONTAL_FILL_FACTOR, 0.5)
-            .0;
-
-        // Canonical polygon ring: leading-left -> leading-right -> trailing-right -> trailing-left.
-        let p_lead_l = Point2D::new(tl_x, lead_y);
-        let p_lead_r = Point2D::new(tr_x, lead_y);
-        let p_trail_r = Point2D::new(br_x, trail_y);
-        let p_trail_l = Point2D::new(bl_x, trail_y);
-        let ring = [p_lead_l, p_lead_r, p_trail_r, p_trail_l];
-
-        let rgb = stage_fill_color(rec, prepared, series_colors.as_deref(), &accents)?;
-        let style = fill_style(
-            rec.alpha.value,
-            theme
-                .marks
-                .get_fills()
-                .get_bodies()
-                .get_waterfall_bar()
-                .backend_style(rgb),
-        );
-        polygons.push((ring, style.clone()));
-        let meta = StageMeta {
-            row_slot: rec.alpha.slot,
-            source_row: rec.alpha.source_row,
-            stage_key: rec.stage_key.clone(),
-            series_key: rec.series_key.clone(),
-        };
-        stage_meta.push(meta.clone());
-        source_rows.push(rec.alpha.source_row);
-
-        if prepared.show_connectors {
-            if let Some((prev_rec_idx, prev_trail_l, prev_trail_r)) =
-                last_by_series[rec.series_index]
-            {
-                let conn_style = theme
-                    .marks
-                    .get_strokes()
-                    .get_connectors()
-                    .get_waterfall_connector()
-                    .backend_style();
-                let prev = &prepared.records[prev_rec_idx];
-                let cmeta = StageMeta {
-                    row_slot: prev.alpha.slot,
-                    source_row: prev.alpha.source_row,
-                    stage_key: prev.stage_key.clone(),
-                    series_key: prev.series_key.clone(),
-                };
-                if points_separated(prev_trail_l, p_lead_l) {
-                    connectors.push(([prev_trail_l, p_lead_l], conn_style.clone()));
-                    connector_meta.push(cmeta.clone());
-                }
-                if points_separated(prev_trail_r, p_lead_r) {
-                    connectors.push(([prev_trail_r, p_lead_r], conn_style));
-                    connector_meta.push(cmeta);
-                }
-            }
-        }
-        last_by_series[rec.series_index] = Some((rec_idx, p_trail_l, p_trail_r));
-
-        if let Some(text) = prepared.label_texts.get(rec_idx).and_then(Option::as_ref) {
-            let center_x = 0.25 * (tl_x + tr_x + bl_x + br_x);
-            let center_y = 0.5 * (band_lo + band_hi);
-            if center_x >= panel.x0
-                && center_x <= panel.x1
-                && center_y >= panel.y0
-                && center_y <= panel.y1
-            {
-                let mid_w = 0.5 * ((tr_x - tl_x).abs() + (br_x - bl_x).abs());
-                let body_h = (band_hi - band_lo).abs();
-                // Select contrast against the stage fill when the label sits over positive body area,
-                // and against bare panel background for zero-width/zero-height marks.
-                let over_fill = mid_w >= 8.0 && body_h >= 8.0;
-                let fill_alpha = rec.alpha.value.map_or_else(
-                    || {
-                        theme
-                            .marks
-                            .get_fills()
-                            .get_bodies()
-                            .get_waterfall_bar()
-                            .get_fill_alpha()
-                    },
-                    |resolved| resolved.alpha,
-                );
-                let bg = if over_fill {
-                    Color::rgba(rgb.0, rgb.1, rgb.2, fill_alpha.clamp(0.0, 1.0))?
-                } else {
-                    Color::TRANSPARENT
-                };
-                let text_theme = contrast.select(bg);
-                let max_w = panel.width().max(1.0);
-                let plan = crate::layout::fit::measured(crate::layout::fit::text(
-                    theme,
-                    text,
-                    text_theme,
-                    max_w,
-                    PhysicalTextAlignment::Center,
-                    "stage_funnel data label",
-                    &context
-                        .fit_scope()
-                        .child(crate::layout::AddressRole::StageFunnelLabel, rec_idx)?,
-                ))?;
-                let placed = place_centered_label(&plan, center_x, center_y, panel)?;
-                data_labels.push(placed);
-                label_meta.push(meta);
-            }
-        }
-    }
-
-    let payload = StageFunnelPayload {
-        clip: layout.projection.panel_box(),
-        polygons,
-        stage_meta,
-        source_rows,
-        connectors,
-        connector_meta,
-        data_labels,
-        label_meta,
-        domain_expansions: [None; 2],
-    };
-
-    let mut geometry = crate::render::geometry::GeometrySnapshot::new();
-    let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
-    for (points, style) in &payload.polygons {
-        geometry.polygon(points, style, Some(clip))?;
-    }
-    for (points, style) in &payload.connectors {
-        geometry.line(points, style, Some(clip))?;
-    }
-    for label in &payload.data_labels {
-        geometry.text(label.placement, &label.plan, Some(clip))?;
-    }
-
+    let mut payload = stage_marks(
+        prepared,
+        &result.layout.projection,
+        theme,
+        &tracks,
+        series_colors.as_deref(),
+    )?;
+    payload.place_labels(context, theme, prepared)?;
     result.numeric_presentation = prepared
         .value_presentation
         .clone()
         .or_else(|| prepared.percent_presentation.clone());
     result.producer_text =
         crate::data::source::collect_source(payload.data_labels.iter().map(|t| Ok(t.clone())))?;
-    result.marks = Some(crate::data::source::source_arc(
-        crate::layout::interior::SelectedMarkPlan {
-            payload: crate::layout::interior::MarkPayload::StageFunnel(payload),
-            geometry,
-        },
-    )?);
+    result.marks = Some(payload.plan()?);
     Ok(result)
 }
 
-/// Measure native `StageFunnel` marks on an already-assigned host `Projection` for scientific overlays.
-pub(crate) fn measure_overlay_marks(
-    _chart: &PlotDescription,
+fn stage_marks(
     prepared: &PreparedStageFunnel,
     projection: &crate::layout::Projection,
-    request: &crate::text::TextRequestContext<'_, '_>,
-) -> std::result::Result<
-    Arc<crate::layout::interior::SelectedMarkPlan>,
-    crate::layout::fit::PlanError,
-> {
-    let theme = request;
-    let panel = projection.panel_box();
-    let y_reversed = projection.y_reversed();
-    let top_to_bottom = !y_reversed;
+    theme: &Theme<'_, '_>,
+    tracks: &[Band],
+    series_colors: Option<&crate::theme::CategoryColors>,
+) -> Result<StageFunnelPayload> {
     let accent_count = if prepared.series.is_empty() {
-        prepared.stage_count.max(1)
+        prepared.stage_count
     } else {
-        prepared.series.len().max(1)
+        prepared.series.len()
     };
     let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), accent_count)?;
-    let breadth = body_breadth(theme);
-    let inset = (1.0 - breadth).max(0.0) * 0.5;
-    let m = prepared.stage_count;
-    let tick_heights = vec![0.0_f64; m];
-
-    let body_bands: Vec<(f64, f64)> = match prepared.encoding {
+    let inner;
+    let bands = match prepared.encoding {
         StageFunnelEncoding::Width => {
-            let mut out = Vec::with_capacity(m);
-            for i in 0..m {
-                let py0 = projection.project(0.0, (m - 1 - i) as f64).1;
-                let py1 = projection.project(0.0, (m - i) as f64).1;
-                let (lo, hi) = (py0.min(py1), py0.max(py1));
-                let h = hi - lo;
-                out.push((lo + inset * h, hi - inset * h));
-            }
-            out
+            inner = width_bands(tracks, theme);
+            &inner[..]
         }
-        StageFunnelEncoding::Area => compute_area_bands(
-            prepared,
-            panel,
-            top_to_bottom,
-            &tick_heights,
-            &crate::layout::fit::ROOT_SCOPE,
-        )?,
+        StageFunnelEncoding::Area => tracks,
     };
-
-    let series_count = prepared.series.len().max(1);
-    let mut polygons = Vec::new();
-    let mut stage_meta = Vec::new();
-    let mut source_rows = Vec::new();
-    let mut connectors = Vec::new();
-    let mut connector_meta = Vec::new();
-    let mut last_by_series: Vec<Option<(usize, Point2D, Point2D)>> = vec![None; series_count];
-
-    for (rec_idx, rec) in prepared.records.iter().enumerate() {
-        let (band_lo, band_hi) = body_bands[rec.stage_index];
-        let (lead_y, trail_y) = if top_to_bottom {
-            (band_hi, band_lo)
+    let mut payload = StageFunnelPayload {
+        clip: projection.panel_box(),
+        polygons: Vec::new(),
+        stage_meta: Vec::new(),
+        connectors: Vec::new(),
+        connector_meta: Vec::new(),
+        data_labels: Vec::new(),
+        label_meta: Vec::new(),
+        domain_expansions: [None; 2],
+    };
+    crate::data::source::reserve_source(&mut payload.polygons, prepared.records.len())?;
+    crate::data::source::reserve_source(&mut payload.stage_meta, prepared.records.len())?;
+    let mut previous = vec![None; prepared.series.len().max(1)];
+    let project =
+        |x: f64, y| Point2D::new(projection.project(x * HORIZONTAL_FILL_FACTOR, 0.5).0, y);
+    let body = theme.marks.get_fills().get_bodies().get_waterfall_bar();
+    for rec in &prepared.records {
+        crate::operation::check()?;
+        let (lo, hi) = bands[rec.stage_index];
+        let (lead, trail) = if projection.y_reversed() {
+            (lo, hi)
         } else {
-            (band_lo, band_hi)
+            (hi, lo)
         };
-        let tl_x = projection
-            .project(rec.geometry.top_left * HORIZONTAL_FILL_FACTOR, 0.5)
-            .0;
-        let tr_x = projection
-            .project(rec.geometry.top_right * HORIZONTAL_FILL_FACTOR, 0.5)
-            .0;
-        let bl_x = projection
-            .project(rec.geometry.bottom_left * HORIZONTAL_FILL_FACTOR, 0.5)
-            .0;
-        let br_x = projection
-            .project(rec.geometry.bottom_right * HORIZONTAL_FILL_FACTOR, 0.5)
-            .0;
-        let p_lead_l = Point2D::new(tl_x, lead_y);
-        let p_lead_r = Point2D::new(tr_x, lead_y);
-        let p_trail_r = Point2D::new(br_x, trail_y);
-        let p_trail_l = Point2D::new(bl_x, trail_y);
-        let rgb = stage_fill_color(rec, prepared, None, &accents)?;
-        polygons.push((
-            [p_lead_l, p_lead_r, p_trail_r, p_trail_l],
-            fill_style(
-                rec.alpha.value,
-                theme
-                    .marks
-                    .get_fills()
-                    .get_bodies()
-                    .get_waterfall_bar()
-                    .backend_style(rgb),
-            ),
-        ));
-        stage_meta.push(StageMeta {
+        let g = rec.geometry;
+        let ring = [
+            project(g.top_left, lead),
+            project(g.top_right, lead),
+            project(g.bottom_right, trail),
+            project(g.bottom_left, trail),
+        ];
+        let color = stage_fill_color(rec, prepared, series_colors, &accents)?;
+        let style = fill_style(rec.alpha.value, body.backend_style(color));
+        let index = payload.polygons.len();
+        payload.polygons.push((ring, style));
+        payload.stage_meta.push(StageMeta {
             row_slot: rec.alpha.slot,
             source_row: rec.alpha.source_row,
             stage_key: rec.stage_key.clone(),
             series_key: rec.series_key.clone(),
         });
-        source_rows.push(rec.alpha.source_row);
         if prepared.show_connectors {
-            if let Some((prev_rec_idx, prev_trail_l, prev_trail_r)) =
-                last_by_series[rec.series_index]
-            {
-                let conn_style = theme
-                    .marks
-                    .get_strokes()
-                    .get_connectors()
-                    .get_waterfall_connector()
-                    .backend_style();
-                let prev = &prepared.records[prev_rec_idx];
-                let cmeta = StageMeta {
-                    row_slot: prev.alpha.slot,
-                    source_row: prev.alpha.source_row,
-                    stage_key: prev.stage_key.clone(),
-                    series_key: prev.series_key.clone(),
-                };
-                if points_separated(prev_trail_l, p_lead_l) {
-                    connectors.push(([prev_trail_l, p_lead_l], conn_style.clone()));
-                    connector_meta.push(cmeta.clone());
-                }
-                if points_separated(prev_trail_r, p_lead_r) {
-                    connectors.push(([prev_trail_r, p_lead_r], conn_style));
-                    connector_meta.push(cmeta);
-                }
+            if let Some(prev) = previous[rec.series_index].replace(index) {
+                payload.link(prev, ring, theme)?;
             }
         }
-        last_by_series[rec.series_index] = Some((rec_idx, p_trail_l, p_trail_r));
     }
+    Ok(payload)
+}
 
-    let payload = StageFunnelPayload {
-        clip: panel,
-        polygons,
-        stage_meta,
-        source_rows,
-        connectors,
-        connector_meta,
-        data_labels: Vec::new(),
-        label_meta: Vec::new(),
-        domain_expansions: [None; 2],
-    };
-    let mut geometry = crate::render::geometry::GeometrySnapshot::new();
-    let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
-    for (points, style) in &payload.polygons {
-        geometry.polygon(points, style, Some(clip))?;
+impl StageFunnelPayload {
+    fn link(&mut self, prev: usize, ring: [Point2D; 4], theme: &Theme<'_, '_>) -> Result<()> {
+        let before = self.polygons[prev].0;
+        let stroke = theme
+            .marks
+            .get_strokes()
+            .get_connectors()
+            .get_waterfall_connector()
+            .backend_style();
+        for (a, b) in [(before[3], ring[0]), (before[2], ring[1])] {
+            if points_separated(a, b) {
+                crate::data::source::push_source(&mut self.connectors, ([a, b], stroke.clone()))?;
+                crate::data::source::push_source(
+                    &mut self.connector_meta,
+                    self.stage_meta[prev].clone(),
+                )?;
+            }
+        }
+        Ok(())
     }
-    for (points, style) in &payload.connectors {
-        geometry.line(points, style, Some(clip))?;
+    fn place_labels(
+        &mut self,
+        context: &PlotMeasureContext<'_, '_>,
+        theme: &Theme<'_, '_>,
+        prepared: &PreparedStageFunnel,
+    ) -> Measured<()> {
+        let panel = self.clip;
+        let contrast = theme.text_contrast()?;
+        for (rec_idx, (points, style)) in self.polygons.iter().enumerate() {
+            let Some(text) = prepared.label_texts.get(rec_idx).and_then(Option::as_ref) else {
+                continue;
+            };
+            let [tl, tr, br, bl] = points;
+            let center_x = 0.25 * (tl.x + tr.x + bl.x + br.x);
+            let center_y = tl.y.midpoint(bl.y);
+            if !(panel.x0..=panel.x1).contains(&center_x)
+                || !(panel.y0..=panel.y1).contains(&center_y)
+            {
+                continue;
+            }
+            let mid_w = 0.5 * ((tr.x - tl.x).abs() + (br.x - bl.x).abs());
+            let bg = if mid_w >= 8. && (tl.y - bl.y).abs() >= 8. {
+                style.color
+            } else {
+                Color::TRANSPARENT
+            };
+            let text_theme = contrast.select(bg);
+            let max_w = panel.width().max(1.0);
+            let plan = crate::layout::fit::measured(crate::layout::fit::single_authored(
+                theme,
+                text,
+                text_theme.into(),
+                max_w,
+                PhysicalTextAlignment::Center,
+                "stage_funnel data label",
+                &context
+                    .fit_scope()
+                    .child(crate::layout::AddressRole::StageFunnelLabel, rec_idx)?,
+            ))?;
+            let placed = place_centered_label(&plan, center_x, center_y, panel)?;
+
+            crate::data::source::push_source(&mut self.data_labels, placed)?;
+            crate::data::source::push_source(
+                &mut self.label_meta,
+                self.stage_meta[rec_idx].clone(),
+            )?;
+        }
+        Ok(())
     }
-    Ok(crate::data::source::source_arc(
-        crate::layout::interior::SelectedMarkPlan {
-            payload: crate::layout::interior::MarkPayload::StageFunnel(payload),
+    fn plan(self) -> Result<Arc<crate::layout::interior::SelectedMarkPlan>> {
+        let mut geometry = crate::render::geometry::GeometrySnapshot::new();
+        let clip = crate::render::backend::validate_clip_region(self.clip)?.panel();
+        for (points, style) in &self.polygons {
+            geometry.polygon(points, style, Some(clip))?;
+        }
+        for (points, style) in &self.connectors {
+            geometry.line(points, style, Some(clip))?;
+        }
+        for label in &self.data_labels {
+            geometry.text(label.placement, &label.plan, Some(clip))?;
+        }
+
+        crate::data::source::source_arc(crate::layout::interior::SelectedMarkPlan {
+            payload: crate::layout::interior::MarkPayload::StageFunnel(self),
             geometry,
-        },
-    )?)
+        })
+    }
+}
+
+pub(crate) fn measure_overlay_marks(
+    _chart: &PlotDescription,
+    prepared: &PreparedStageFunnel,
+    projection: &crate::layout::Projection,
+    theme: &Theme<'_, '_>,
+) -> Measured<Arc<crate::layout::interior::SelectedMarkPlan>> {
+    let tracks = match prepared.encoding {
+        StageFunnelEncoding::Width => projected_bands(prepared, projection),
+        StageFunnelEncoding::Area => compute_area_bands(
+            prepared,
+            projection.panel_box(),
+            !projection.y_reversed(),
+            &vec![0.; prepared.stage_count],
+            &crate::layout::fit::ROOT_SCOPE,
+        )?,
+    };
+    Ok(stage_marks(prepared, projection, theme, &tracks, None)?.plan()?)
 }
 
 #[derive(Debug, Clone)]
@@ -1666,7 +1064,6 @@ pub(crate) struct StageFunnelPayload {
     clip: PixelRect,
     polygons: Vec<([Point2D; 4], FillStyle)>,
     stage_meta: Vec<StageMeta>,
-    source_rows: Vec<usize>,
     connectors: Vec<([Point2D; 2], LineStyle)>,
     connector_meta: Vec<StageMeta>,
     data_labels: Vec<PlacedText>,
@@ -1679,8 +1076,9 @@ impl StageFunnelPayload {
         &self,
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<()> {
-        round.observe_count(self.source_rows.len())?;
-        for &row in &self.source_rows {
+        round.observe_count(self.stage_meta.len())?;
+        for meta in &self.stage_meta {
+            let row = meta.source_row;
             round.observe_count(row)?;
         }
         Ok(())

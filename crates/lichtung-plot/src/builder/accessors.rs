@@ -1671,7 +1671,6 @@ impl PlotDescription {
                 Some(DataColumn::Category(condition))
             }
             PlotInput::Waterfall { input } => Some(DataColumn::Category(input.category())),
-            PlotInput::StageFunnel { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Dumbbell {
                 category: condition,
                 ..
@@ -1731,7 +1730,9 @@ impl PlotDescription {
                 .samples_input()
                 .and_then(|(category, _)| category.groups(self.payload.native_scale).ok())
                 .map(DataColumn::Category),
-            PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
+            PlotInput::StageFunnel { value, .. } | PlotInput::Beeswarm { value, .. } => {
+                Some(DataColumn::Numeric(value))
+            }
             PlotInput::Drawing
             | PlotInput::Table(_)
             | PlotInput::Matrix { .. }
@@ -1756,7 +1757,9 @@ impl PlotDescription {
             | PlotInput::Line { y, .. }
             | PlotInput::Trajectory { y, .. }
             | PlotInput::LinePath { y, .. } => Self::axis_column(y),
-            PlotInput::Step { y, .. }
+            PlotInput::Ohlc { close: y, .. }
+            | PlotInput::Step { y, .. }
+            | PlotInput::DensityCurve { density: y, .. }
             | PlotInput::Regression { y, .. }
             | PlotInput::Marginal { y, .. } => Some(DataColumn::Numeric(y)),
             PlotInput::Stairs { edges, values, .. } => match self.payload.stairs_orientation {
@@ -1780,40 +1783,30 @@ impl PlotDescription {
                 ..
             } => Self::axis_column(&extent.lower),
             PlotInput::Timeline { lanes, .. } => lanes.as_ref().map(DataColumn::Category),
-            PlotInput::Ohlc { close, .. } => Some(DataColumn::Numeric(close)),
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
                     .ok()
                     .map(DataColumn::Category)
             }
-            PlotInput::Coefficient { term: category, .. }
+            PlotInput::StageFunnel {
+                stage: category, ..
+            }
+            | PlotInput::Heatmap { y: category, .. }
+            | PlotInput::Coefficient { term: category, .. }
             | PlotInput::Forest { term: category, .. } => Some(DataColumn::Category(category)),
-            PlotInput::Interaction { estimate, .. }
-            | PlotInput::SummaryLine {
-                value: estimate, ..
+            PlotInput::Interaction {
+                estimate: value, ..
             }
-            | PlotInput::Dumbbell { left: estimate, .. }
-            | PlotInput::StackedBar {
-                value: estimate, ..
-            }
-            | PlotInput::StackedHorizontalBar {
-                value: estimate, ..
-            }
-            | PlotInput::Boxplot {
-                value: estimate, ..
-            }
-            | PlotInput::Boxenplot {
-                value: estimate, ..
-            }
-            | PlotInput::Violin {
-                value: estimate, ..
-            }
-            | PlotInput::Ridgeline {
-                value: estimate, ..
-            } => Some(DataColumn::Numeric(estimate)),
+            | PlotInput::SummaryLine { value, .. }
+            | PlotInput::Dumbbell { left: value, .. }
+            | PlotInput::StackedBar { value, .. }
+            | PlotInput::StackedHorizontalBar { value, .. }
+            | PlotInput::Boxplot { value, .. }
+            | PlotInput::Boxenplot { value, .. }
+            | PlotInput::Violin { value, .. }
+            | PlotInput::Ridgeline { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Waterfall { input } => Some(DataColumn::Numeric(input.numeric())),
-            PlotInput::StageFunnel { stage, .. } => Some(DataColumn::Category(stage)),
             PlotInput::ViolinCurves { profiles, .. }
             | PlotInput::RidgelineCurves { profiles, .. } => {
                 Some(DataColumn::Numeric(profiles.coordinate()))
@@ -1830,8 +1823,6 @@ impl PlotDescription {
             PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
                 bar_value_column(input)
             }
-            PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
-            PlotInput::DensityCurve { density, .. } => Some(DataColumn::Numeric(density)),
             PlotInput::Drawing
             | PlotInput::Table(_)
             | PlotInput::Histogram { .. }

@@ -199,8 +199,8 @@ pub(crate) fn series<K: kind::Series<SeriesMode = ()>>(
         CategoryScope::Rows,
         CategoryKind::Text,
         |plot, values| Ok(plot.series(values)),
-        |adapter, input| adapter.series(input),
-        |adapter, input| adapter.series(input),
+        lichtung_plot_ndarray::PlotAdapter::<K>::series,
+        lichtung_plot_polars::PlotAdapter::<K>::series,
     )
 }
 
@@ -218,8 +218,8 @@ pub(crate) fn stage_funnel_series(
         CategoryScope::Rows,
         CategoryKind::Discrete,
         |plot, values| Ok(plot.series(values)),
-        |adapter, input| adapter.series(input),
-        |adapter, input| adapter.series(input),
+        lichtung_plot_ndarray::PlotAdapter::<kind::StageFunnel>::series,
+        lichtung_plot_polars::PlotAdapter::<kind::StageFunnel>::series,
     )
 }
 
@@ -288,8 +288,8 @@ pub(super) fn initial_series<K: kind::Series<SeriesMode = ()>>(
         config,
         values,
         |plot, values| Ok(plot.series(values)),
-        |adapter, values| adapter.series(values),
-        |adapter, values| adapter.series(values),
+        lichtung_plot_ndarray::PlotAdapter::<K>::series,
+        lichtung_plot_polars::PlotAdapter::<K>::series,
     )
 }
 

@@ -670,6 +670,26 @@ impl PlotDescription {
                 }
             }
         }
+        self.validate_target_measurement(side)?;
+        if let Some(column) = self
+            .input_measurement(side)
+            .and_then(NumericValues::variable_units)
+        {
+            if let Some(declared) = self.input_unit(side) {
+                for field in column.columns() {
+                    if field
+                        .get_unit()
+                        .is_some_and(|unit| !unit.accepts_declaration(declared))
+                    {
+                        return Err(Error::Data(format!("{axis} source conflicts with column {}; use a common target instead", field.name()).into()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_target_measurement(&self, side: usize) -> Result<()> {
         if side == 0 && matches!(self.input_ref(), PlotInput::StageFunnel { .. }) {
             if let Some(source) = self.source_unit(side) {
                 if !source.is_additive() {
@@ -722,21 +742,6 @@ impl PlotDescription {
                 source.converter_to_with(target, relation)?;
             } else {
                 source.converter_to(target)?;
-            }
-        }
-        if let Some(column) = self
-            .input_measurement(side)
-            .and_then(NumericValues::variable_units)
-        {
-            if let Some(declared) = self.input_unit(side) {
-                for field in column.columns() {
-                    if field
-                        .get_unit()
-                        .is_some_and(|unit| !unit.accepts_declaration(declared))
-                    {
-                        return Err(Error::Data(format!("{axis} source conflicts with column {}; use a common target instead", field.name()).into()));
-                    }
-                }
             }
         }
         Ok(())

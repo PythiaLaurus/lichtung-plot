@@ -1099,8 +1099,8 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         ) => {
             vec![M::Aggregate, M::Index]
         }
-        (PlotKind::Waterfall, R::Bar | R::Connector) => vec![M::Stage],
-        (PlotKind::StageFunnel, R::FunnelStage | R::Connector | R::DataLabel) => vec![M::Stage],
+        (PlotKind::Waterfall, R::Bar | R::Connector)
+        | (PlotKind::StageFunnel, R::FunnelStage | R::Connector | R::DataLabel) => vec![M::Stage],
         (PlotKind::PointInterval, R::ErrorBar) => {
             vec![M::Level, M::Interval, M::Index]
         }

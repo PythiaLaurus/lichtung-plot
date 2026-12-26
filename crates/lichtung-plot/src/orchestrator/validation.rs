@@ -550,7 +550,7 @@ impl PlotDescription {
                 )?;
             }
             PlotKind::StageFunnel => {
-                let PlotInput::StageFunnel { stage, .. } = self.input_ref() else {
+                let crate::input::PlotInput::StageFunnel { stage, .. } = self.input_ref() else {
                     return Ok(());
                 };
                 let observed = crate::data::stable_levels(&strict_source_strings(

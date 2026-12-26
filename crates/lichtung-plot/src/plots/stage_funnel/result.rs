@@ -39,7 +39,7 @@ struct StageFunnelResultData {
 impl StageFunnelResult {
     /// Active visual encoding (`Width` or `Area`) used to solve geometry.
     #[must_use]
-    pub const fn encoding(&self) -> StageFunnelEncoding {
+    pub fn encoding(&self) -> StageFunnelEncoding {
         self.0.encoding
     }
 
@@ -181,6 +181,20 @@ impl super::PreparedStageFunnel {
             )?,
             self.display_unit.as_ref(),
         );
+        let record_keys = if series.is_some() {
+            RawKeyValues::new(
+                "stage_series",
+                self.records.iter().map(|rec| {
+                    RawKey::Tuple(vec![
+                        rec.stage_key.clone(),
+                        rec.series_key.clone().expect("series key present"),
+                    ])
+                }),
+            )?
+        } else {
+            stages.clone()
+        };
+
         let ratio_to_initial = NumericValues::nullable(
             "ratio_to_initial",
             self.records.iter().map(|rec| rec.ratio_to_initial),
@@ -207,26 +221,38 @@ impl super::PreparedStageFunnel {
             self.records.iter().map(|rec| rec.geometry.area_share),
         )?;
 
-        let record_keys = if series.is_some() {
-            RawKeyValues::new(
-                "stage_series",
-                self.records.iter().map(|rec| {
-                    RawKey::Tuple(vec![
-                        rec.stage_key.clone(),
-                        rec.series_key.clone().expect("series key present"),
-                    ])
-                }),
-            )?
-        } else {
-            stages.clone()
+        let mut data = StageFunnelResultData {
+            encoding: self.encoding,
+            stages,
+            series,
+            values,
+            ratio_to_initial,
+            ratio_to_previous,
+            ratio_to_total,
+            top_widths,
+            bottom_widths,
+            heights,
+            area_shares,
+            domains: ResultDomains::default(),
         };
+        data.bind_domain(owner, &record_keys, members)?;
+        Ok(StageFunnelResult(crate::data::source::source_arc(data)?))
+    }
+}
 
+impl StageFunnelResultData {
+    fn bind_domain(
+        &mut self,
+        owner: &ElementRef,
+        record_keys: &RawKeyValues,
+        members: Vec<Option<SourceMembers>>,
+    ) -> Result<()> {
         let mut components = vec![DataComponentInfo::scientific_with_members(
             "stage",
-            &DataPayload::RawKeys(stages.clone()),
+            &DataPayload::RawKeys(self.stages.clone()),
             &members,
         )?];
-        if let Some(series_keys) = series.as_ref() {
+        if let Some(series_keys) = self.series.as_ref() {
             components.push(DataComponentInfo::scientific_with_members(
                 "series",
                 &DataPayload::RawKeys(series_keys.clone()),
@@ -234,14 +260,14 @@ impl super::PreparedStageFunnel {
             )?);
         }
         for (name, column) in [
-            ("value", &values),
-            ("ratio_to_initial", &ratio_to_initial),
-            ("ratio_to_previous", &ratio_to_previous),
-            ("ratio_to_total", &ratio_to_total),
-            ("top_width", &top_widths),
-            ("bottom_width", &bottom_widths),
-            ("height", &heights),
-            ("area_share", &area_shares),
+            ("value", &self.values),
+            ("ratio_to_initial", &self.ratio_to_initial),
+            ("ratio_to_previous", &self.ratio_to_previous),
+            ("ratio_to_total", &self.ratio_to_total),
+            ("top_width", &self.top_widths),
+            ("bottom_width", &self.bottom_widths),
+            ("height", &self.heights),
+            ("area_share", &self.area_shares),
         ] {
             components.push(DataComponentInfo::scientific_with_members(
                 name,
@@ -252,26 +278,9 @@ impl super::PreparedStageFunnel {
 
         let reference = DataDomainRef::scientific(owner, None);
         let info = DataDomainInfo::bound(reference, members.len(), None, components)
-            .with_keys(&record_keys);
-        let mut domains = ResultDomains::default();
-        domains.push_info(info, members)?;
-
-        Ok(StageFunnelResult(crate::data::source::source_arc(
-            StageFunnelResultData {
-                encoding: self.encoding,
-                stages,
-                series,
-                values,
-                ratio_to_initial,
-                ratio_to_previous,
-                ratio_to_total,
-                top_widths,
-                bottom_widths,
-                heights,
-                area_shares,
-                domains,
-            },
-        )?))
+            .with_keys(record_keys);
+        self.domains.push_info(info, members)?;
+        Ok(())
     }
 }
 

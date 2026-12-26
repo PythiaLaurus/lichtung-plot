@@ -1054,7 +1054,6 @@ impl PlotInput {
                 Some(condition.name())
             }
             Self::Waterfall { input } => Some(input.category().name()),
-            Self::StageFunnel { value, .. } => Some(value.raw_name()),
             Self::Stem {
                 position,
                 value,
@@ -1131,7 +1130,9 @@ impl PlotInput {
             Self::Raincloud { input } => input
                 .samples_input()
                 .map(|(category, _)| category.values().raw_name()),
-            Self::Beeswarm { value, .. } => Some(value.raw_name()),
+            Self::StageFunnel { value, .. } | Self::Beeswarm { value, .. } => {
+                Some(value.raw_name())
+            }
             Self::LineFunction(input) => input
                 .domain
                 .get_nodes()

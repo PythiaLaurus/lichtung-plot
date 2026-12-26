@@ -36,8 +36,6 @@ pub(crate) struct StageGeometry {
     pub(crate) bottom_width: f64,
     /// Normalized vertical height fraction of this stage in `[0, 1]`.
     pub(crate) height: f64,
-    /// Exact fraction of total funnel area belonging to this stage in `[0, 1]`.
-    pub(crate) area_share: f64,
 }
 
 /// Solved normalized polygon geometry for one `(stage, series)` record.
@@ -78,10 +76,83 @@ pub(crate) fn solve_geometry(
         crate::operation::check()?;
         grand_total += total;
         if *total > max_stage {
-            max_stage = total.clone();
+            max_stage.clone_from(total);
         }
     }
 
+    let stages = stage_geometry(encoding, stage_totals, &grand_total, &max_stage)?;
+    let mut stage_prefixes = vec![BigUint::zero(); stage_count];
+    let mut records = Vec::new();
+    crate::data::source::reserve_source(&mut records, record_stage_indices.len())?;
+
+    let two_max = &max_stage << 1_usize;
+    for (&stage_index, mag) in record_stage_indices.iter().zip(record_magnitudes) {
+        crate::operation::check()?;
+        let stage_total = &stage_totals[stage_index];
+        let stage_geom = stages[stage_index];
+        let before = &stage_prefixes[stage_index];
+        let after = before + mag;
+
+        let area_share = if grand_total.is_zero() {
+            0.0
+        } else {
+            exact_ratio(mag, &grand_total)?
+        };
+
+        let (top_left, top_right, bottom_left, bottom_right) = if stage_total.is_zero() {
+            (0.0, 0.0, 0.0, 0.0)
+        } else {
+            match encoding {
+                StageFunnelEncoding::Width => {
+                    // Single-rounding exact horizontal edges centered at 0:
+                    //   x = (2 * prefix - T_i) / (2 * max_stage)
+                    let num_left =
+                        BigInt::from(before << 1_usize) - BigInt::from(stage_total.clone());
+                    let num_right =
+                        BigInt::from(&after << 1_usize) - BigInt::from(stage_total.clone());
+                    let x_left = signed_ratio(num_left, two_max.clone()).map_err(|_| {
+                        Error::Data("stage_funnel: horizontal edge exceeds finite binary64".into())
+                    })?;
+                    let x_right = signed_ratio(num_right, two_max.clone()).map_err(|_| {
+                        Error::Data("stage_funnel: horizontal edge exceeds finite binary64".into())
+                    })?;
+                    (x_left, x_right, x_left, x_right)
+                }
+                StageFunnelEncoding::Area => {
+                    let f0 = exact_ratio(before, stage_total)?;
+                    let f1 = exact_ratio(&after, stage_total)?;
+                    let tl = (f0 - 0.5) * stage_geom.top_width;
+                    let tr = (f1 - 0.5) * stage_geom.top_width;
+                    let bl = (f0 - 0.5) * stage_geom.bottom_width;
+                    let br = (f1 - 0.5) * stage_geom.bottom_width;
+                    (tl, tr, bl, br)
+                }
+            }
+        };
+
+        stage_prefixes[stage_index] = after;
+        records.push(RecordGeometry {
+            top_left,
+            top_right,
+            bottom_left,
+            bottom_right,
+            top_width: (top_right - top_left).max(0.0),
+            bottom_width: (bottom_right - bottom_left).max(0.0),
+            height: stage_geom.height,
+            area_share,
+        });
+    }
+
+    Ok((stages, records))
+}
+
+fn stage_geometry(
+    encoding: StageFunnelEncoding,
+    stage_totals: &[BigUint],
+    grand_total: &BigUint,
+    max_stage: &BigUint,
+) -> Result<Vec<StageGeometry>> {
+    let stage_count = stage_totals.len();
     let mut stages = Vec::new();
     crate::data::source::reserve_source(&mut stages, stage_count)?;
     match encoding {
@@ -96,18 +167,12 @@ pub(crate) fn solve_geometry(
                 let width = if max_stage.is_zero() {
                     0.0
                 } else {
-                    exact_ratio(total, &max_stage)?
-                };
-                let area_share = if grand_total.is_zero() {
-                    0.0
-                } else {
-                    exact_ratio(total, &grand_total)?
+                    exact_ratio(total, max_stage)?
                 };
                 stages.push(StageGeometry {
                     top_width: width,
                     bottom_width: width,
                     height: uniform_height,
-                    area_share,
                 });
             }
         }
@@ -118,7 +183,6 @@ pub(crate) fn solve_geometry(
                         top_width: 0.0,
                         bottom_width: 0.0,
                         height: 0.0,
-                        area_share: 0.0,
                     });
                 }
             } else {
@@ -141,7 +205,7 @@ pub(crate) fn solve_geometry(
                     let width = if index + 1 == stage_count {
                         AREA_BOTTOM_WIDTH
                     } else {
-                        let p = exact_ratio(&prefix, &grand_total)?.clamp(0.0, 1.0);
+                        let p = exact_ratio(&prefix, grand_total)?.clamp(0.0, 1.0);
                         let rem = 1.0 - p;
                         (rem * top_sq + p * bot_sq).max(0.0).sqrt()
                     };
@@ -150,7 +214,7 @@ pub(crate) fn solve_geometry(
                 let width_sum = AREA_TOP_WIDTH + AREA_BOTTOM_WIDTH;
                 for (index, total) in stage_totals.iter().enumerate() {
                     crate::operation::check()?;
-                    let p = exact_ratio(total, &grand_total)?;
+                    let p = exact_ratio(total, grand_total)?;
                     let w_top = boundary_widths[index];
                     let w_bot = boundary_widths[index + 1];
                     let h = if p == 0.0 {
@@ -162,74 +226,11 @@ pub(crate) fn solve_geometry(
                         top_width: w_top,
                         bottom_width: w_bot,
                         height: h,
-                        area_share: p,
                     });
                 }
             }
         }
     }
 
-    let mut stage_prefixes = vec![BigUint::zero(); stage_count];
-    let mut records = Vec::new();
-    crate::data::source::reserve_source(&mut records, record_stage_indices.len())?;
-
-    let two_max = &max_stage << 1_usize;
-    for (&stage_index, mag) in record_stage_indices.iter().zip(record_magnitudes) {
-        crate::operation::check()?;
-        let stage_total = &stage_totals[stage_index];
-        let stage_geom = stages[stage_index];
-        let before = stage_prefixes[stage_index].clone();
-        let after = &before + mag;
-        stage_prefixes[stage_index] = after.clone();
-
-        let area_share = if grand_total.is_zero() {
-            0.0
-        } else {
-            exact_ratio(mag, &grand_total)?
-        };
-
-        let (top_left, top_right, bottom_left, bottom_right) = if stage_total.is_zero() {
-            (0.0, 0.0, 0.0, 0.0)
-        } else {
-            match encoding {
-                StageFunnelEncoding::Width => {
-                    // Single-rounding exact horizontal edges centered at 0:
-                    //   x = (2 * prefix - T_i) / (2 * max_stage)
-                    let num_left =
-                        BigInt::from(&before << 1_usize) - BigInt::from(stage_total.clone());
-                    let num_right =
-                        BigInt::from(&after << 1_usize) - BigInt::from(stage_total.clone());
-                    let x_left = signed_ratio(num_left, two_max.clone()).map_err(|_| {
-                        Error::Data("stage_funnel: horizontal edge exceeds finite binary64".into())
-                    })?;
-                    let x_right = signed_ratio(num_right, two_max.clone()).map_err(|_| {
-                        Error::Data("stage_funnel: horizontal edge exceeds finite binary64".into())
-                    })?;
-                    (x_left, x_right, x_left, x_right)
-                }
-                StageFunnelEncoding::Area => {
-                    let f0 = exact_ratio(&before, stage_total)?;
-                    let f1 = exact_ratio(&after, stage_total)?;
-                    let tl = (f0 - 0.5) * stage_geom.top_width;
-                    let tr = (f1 - 0.5) * stage_geom.top_width;
-                    let bl = (f0 - 0.5) * stage_geom.bottom_width;
-                    let br = (f1 - 0.5) * stage_geom.bottom_width;
-                    (tl, tr, bl, br)
-                }
-            }
-        };
-
-        records.push(RecordGeometry {
-            top_left,
-            top_right,
-            bottom_left,
-            bottom_right,
-            top_width: (top_right - top_left).max(0.0),
-            bottom_width: (bottom_right - bottom_left).max(0.0),
-            height: stage_geom.height,
-            area_share,
-        });
-    }
-
-    Ok((stages, records))
+    Ok(stages)
 }

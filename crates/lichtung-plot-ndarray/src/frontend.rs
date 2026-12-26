@@ -554,7 +554,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 }
 
-impl<K: kind::Series> PlotAdapter<'_, K, ()> {
+impl<K: kind::Series<SeriesMode = ()>> PlotAdapter<'_, K, ()> {
     /// Bind the series role from a column or categorical vector.
     pub fn series(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let values = self.category_rows(values, "series")?;
