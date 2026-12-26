@@ -76,5 +76,8 @@ fn mapped_width_sets_both_dash_clocks_before_cutting_one_visit() -> Result<()> {
     assert_eq!(after.pixel(133, 90), after.pixel(0, 0));
     let crossing = after.pixel(140, 90).unwrap();
     assert!(crossing.blue() > crossing.red());
+    // At station 471.5 the width-4 cycle is red; the base width would still be blue.
+    let beyond = after.pixel(140, 78).unwrap();
+    assert!(beyond.red() > beyond.blue());
     Ok(())
 }

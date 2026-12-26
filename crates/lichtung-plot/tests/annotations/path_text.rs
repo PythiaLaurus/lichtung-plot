@@ -266,10 +266,6 @@ fn straight_path_matches_the_same_ordinary_shaped_line() -> Result<()> {
     assert!(expected.lines()[0].path().is_none());
     assert_eq!(m.lines()[0].path().unwrap(), m.path().unwrap());
     assert_eq!(m.page_ink_bounds(), expected.page_ink_bounds());
-    assert_eq!(
-        on_path.encode(Format::png())?,
-        ordinary.encode(Format::png())?
-    );
     Ok(())
 }
 

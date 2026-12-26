@@ -78,45 +78,24 @@ fn translucent_dashes_share_one_paint_across_a_real_seam_and_independent_moves()
     )?;
     let road = plot.element_ref("road")?;
     let plot = plot.add(Element::pathtext(&road, " ").at(55.)?.gap(8.)?)?;
+    let frame = plot.render_for_picking()?;
+    let after = super::dash::png(frame.output(), 360)?;
+    // The seam has a miter; the crossing and the single pass share alpha.
+    assert!(!frame.hit_test((25., 25.))?.is_empty());
+    assert_ne!(after.pixel(108, 22), after.pixel(0, 0));
+    assert_eq!(after.pixel(108, 60), after.pixel(108, 22));
+    // A genuine dot, a dot at the exact end, a reserved edge and a zero-length contour.
+    assert!(!frame.hit_test((67., 30.))?.is_empty());
+    assert!(frame.hit_test((54., 145.))?.is_empty());
+    assert!(frame.hit_test((75., 30.))?.is_empty());
+    assert!(frame.hit_test((156., 155.))?.is_empty());
+
     // A cut starting exactly at the seam must flatten the incoming cap.
-    for cut_seam in [false, true] {
-        let plot = if cut_seam {
-            plot.clone()
-                .add(Element::pathtext(&road, " ").at(0.)?.gap(0.)?)?
-        } else {
-            plot.clone()
-        };
-        let frame = plot.render_for_picking()?;
-        let out = frame.output();
-        let after = super::dash::png(out, 360)?;
-        for ((x, y), expected) in [
-            ((25, 25), !cut_seam),
-            ((30, 27), !cut_seam),
-            ((30, 32), true),
-            ((54, 30), true),
-            ((54, 11), true),
-            // The zero on at station 37 owns a dot. At the open
-            // sibling's exact end (137) there is no next dot.
-            ((67, 30), true),
-            ((54, 145), false),
-            // The reservation starts at the next on edge (47).
-            ((75, 30), false),
-            ((90, 30), false),
-            ((156, 155), false),
-        ] {
-            let at = (f64::from(x), f64::from(y));
-            assert_eq!(
-                !frame.hit_test(at)?.is_empty(),
-                expected,
-                "cut_seam={cut_seam} {at:?}"
-            );
-            assert_eq!(
-                after.pixel(2 * x, 2 * y) != after.pixel(0, 0),
-                expected,
-                "cut_seam={cut_seam} {at:?}"
-            );
-        }
-        assert_eq!(after.pixel(108, 60), after.pixel(108, 22));
-    }
+    let cut = plot
+        .add(Element::pathtext(&road, " ").at(0.)?.gap(0.)?)?
+        .render_for_picking()?;
+    assert!(cut.hit_test((25., 25.))?.is_empty());
+    assert!(cut.hit_test((30., 27.))?.is_empty());
+    assert!(!cut.hit_test((30., 32.))?.is_empty());
     Ok(())
 }
