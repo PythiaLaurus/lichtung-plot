@@ -6,7 +6,7 @@ use crate::{
     coordinates::{AxisInterval, AxisRef},
     data::{AxisValues, Bounds},
     layout::RawWindow,
-    spec::BarSource,
+    spec::{BarErrorSpec, BarSource},
     units::Equivalency,
 };
 use std::sync::Arc;
@@ -1130,45 +1130,6 @@ impl PlotDescription {
                         spec.units_mut().source = Some(source.clone());
                     }
                     let rows = payload.measurement_rows[side].as_deref();
-                    if payload.bar_labels.is_some() {
-                        match input {
-                            PlotInput::Bar { input: bar, .. } if logical == 1 => {
-                                match &bar.source {
-                                    BarSource::Estimates { values, .. }
-                                    | BarSource::Intervals { values, .. } => {
-                                        payload.bar_source_values = Some(values.clone());
-                                    }
-                                    BarSource::Spans {
-                                        start: AxisValues::Numeric(s),
-                                        end: AxisValues::Numeric(e),
-                                        ..
-                                    } => {
-                                        payload.bar_source_span_start = Some(s.clone());
-                                        payload.bar_source_span_end = Some(e.clone());
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            PlotInput::HorizontalBar { input: bar, .. } if logical == 0 => {
-                                match &bar.source {
-                                    BarSource::Estimates { values, .. }
-                                    | BarSource::Intervals { values, .. } => {
-                                        payload.bar_source_values = Some(values.clone());
-                                    }
-                                    BarSource::Spans {
-                                        start: AxisValues::Numeric(s),
-                                        end: AxisValues::Numeric(e),
-                                        ..
-                                    } => {
-                                        payload.bar_source_span_start = Some(s.clone());
-                                        payload.bar_source_span_end = Some(e.clone());
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
                     if matches!(input, PlotInput::Stairs { .. }) {
                         convert_stairs_measurement(
                             input,
@@ -1347,7 +1308,7 @@ fn convert_delta(
     value.restrict_measurements(rows)?;
     if relation.is_some() {
         return Err(Error::Data(
-            "signed heights and relative errors require an affine unit conversion".into(),
+            "signed heights require an affine unit conversion".into(),
         ));
     }
     let declared = value.declared_source(Some(source)).unwrap_or(source);
@@ -1417,6 +1378,50 @@ fn convert_stairs_baseline(
         }
     }
     Ok(())
+}
+
+/// A nonlinear relation acts on positions. Apply the offsets at the original
+/// end and check each displayed arm against the converted center.
+fn bar_offset_bounds(
+    end: &NumericValues,
+    displayed: &NumericValues,
+    minus: &mut NumericValues,
+    plus: &mut NumericValues,
+    position: &crate::units::Converter,
+    rows: Option<&[usize]>,
+) -> Result<Bounds> {
+    let unit = position.source();
+    let endpoint = |offset: &mut NumericValues, subtract: bool| {
+        convert_delta(offset, unit, unit, None, rows)?;
+        offset.map_measurements(position.target(), |row, distance| {
+            if distance < 0.0 {
+                return Err(Error::Data(
+                    "bar relative errors must be nonnegative".into(),
+                ));
+            }
+            let center = end
+                .get(row)
+                .flatten()
+                .ok_or_else(|| Error::Data("missing bar endpoint for relative error".into()))?;
+            let value = if subtract {
+                center - distance
+            } else {
+                center + distance
+            };
+            let converted = position.convert(value)?;
+            if distance > 0.0 && displayed.get(row).flatten() == Some(converted) {
+                return Err(Error::Data("bar error endpoint collapses to center".into()));
+            }
+            Ok(converted)
+        })
+    };
+    let lower = endpoint(minus, true)?;
+    let upper = endpoint(plus, false)?;
+    Ok(if position.is_decreasing() {
+        Bounds::new(upper, lower)
+    } else {
+        Bounds::new(lower, upper)
+    })
 }
 
 fn convert_bounds(
@@ -1553,17 +1558,32 @@ impl PlotInput {
                 Self::retain_addends(value, source, target, relation)?;
             }
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
-                let convert_error = |error: &mut Option<crate::spec::BarErrorSpec>| -> Result<()> {
+                let convert_error = |error: &mut Option<BarErrorSpec>| -> Result<()> {
                     match error {
-                        Some(crate::spec::BarErrorSpec::Bounds(bounds)) => {
+                        Some(BarErrorSpec::Bounds(bounds)) => {
                             convert_bounds(bounds, source, target, relation, rows)
                         }
-                        Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) => {
+                        Some(BarErrorSpec::Offsets { minus, plus }) => {
                             convert_delta(minus, source, target, relation, rows)?;
                             convert_delta(plus, source, target, relation, rows)
                         }
                         None => Ok(()),
                     }
+                };
+                let convert_end = |end: &mut NumericValues, error: &mut Option<BarErrorSpec>| {
+                    let original = end.clone();
+                    convert(end, source, target, relation)?;
+                    if let Some(BarErrorSpec::Offsets { minus, plus }) = error {
+                        let unit = original.declared_source(Some(source)).unwrap_or(source);
+                        let position = unit.converter_in(target, relation)?;
+                        if !position.is_affine() {
+                            *error = Some(BarErrorSpec::Bounds(bar_offset_bounds(
+                                &original, end, minus, plus, &position, rows,
+                            )?));
+                            return Ok(());
+                        }
+                    }
+                    convert_error(error)
                 };
                 match &mut input.source {
                     BarSource::Samples {
@@ -1579,8 +1599,7 @@ impl PlotInput {
                         }
                     }
                     BarSource::Estimates { values, error } => {
-                        convert(values, source, target, relation)?;
-                        convert_error(error)?;
+                        convert_end(values, error)?;
                     }
                     BarSource::Intervals { values, bounds } => {
                         convert(values, source, target, relation)?;
@@ -1597,9 +1616,10 @@ impl PlotInput {
                             convert(start, source, target, relation)?;
                         }
                         if let AxisValues::Numeric(end) = end {
-                            convert(end, source, target, relation)?;
+                            convert_end(end, error)?;
+                        } else {
+                            convert_error(error)?;
                         }
-                        convert_error(error)?;
                     }
                     BarSource::Counts { weights } => {
                         if let Some(crate::stats::FitWeights::Numeric(weights)) = weights {

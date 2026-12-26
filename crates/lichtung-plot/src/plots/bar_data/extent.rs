@@ -1265,10 +1265,12 @@ fn finalize_spans(
                         && spec.get_value() == Some(crate::spec::BarLabelValue::Segment)
                 });
                 let segment = if needs_segment {
-                    if let (Some(src_start), Some(src_end)) = (
-                        chart.payload.bar_source_span_start.as_ref(),
-                        chart.payload.bar_source_span_end.as_ref(),
-                    ) {
+                    if let Some((AxisValues::Numeric(src_start), AxisValues::Numeric(src_end))) =
+                        chart
+                            .payload
+                            .original_bar_input()
+                            .and_then(BarInput::spans_values)
+                    {
                         if let (Some(Some(s0)), Some(Some(e0))) =
                             (src_start.get(original), src_end.get(original))
                         {

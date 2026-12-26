@@ -136,6 +136,12 @@ display value; a nonpositive log baseline reports the actual source/display valu
 Time-axis heights require exact duration deltas and a matching explicit baseline;
 time spans keep exact temporal endpoints.
 
+For a nonlinear display conversion, form relative error bounds at the original
+matrix estimate or numeric span end. Express both nonnegative distances in
+that point's difference unit, then convert `end - minus` and `end + plus`
+as positions. Order the displayed bounds while retaining the original offset
+bindings and members. Signed heights still require an affine conversion.
+
 Numeric bar labels evaluate `endpoint` and `segment` from the prepared
 scientific bar in target coordinates rather than reconstructing values from
 screen pixels. `endpoint` formats the converted point endpoint; `segment`

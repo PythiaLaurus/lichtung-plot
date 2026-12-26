@@ -2723,6 +2723,7 @@ impl<'a> RoleInventory<'a> {
                 self.numeric(Role::Value, values);
             }
             PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
+                let input = plot.payload.original_bar_input().unwrap_or(input);
                 if let Some(matrix) = input.matrix() {
                     self.axis(Role::Category, &matrix.categories);
                     self.axis(Role::Series, &matrix.series);

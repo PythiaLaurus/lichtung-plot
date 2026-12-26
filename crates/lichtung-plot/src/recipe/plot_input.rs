@@ -241,6 +241,21 @@ fn numeric_bounds(
     ))
 }
 
+/// Check these local bindings in the rebound end's difference unit. The
+/// published axis target only applies after the interval has been formed.
+fn bar_offset_target(
+    minus: &mut BindingRequirement,
+    plus: &mut BindingRequirement,
+    end: Option<&crate::units::Unit>,
+) -> Result<()> {
+    if let Some(unit) = end {
+        let target = crate::units::UnitTarget::Fixed(unit.difference()?);
+        minus.set_scale_target(&target, None);
+        plus.set_scale_target(&target, None);
+    }
+    Ok(())
+}
+
 fn optional_bounds(
     group: &mut Group<'_, '_>,
 ) -> Result<Option<(BindingRequirement, BindingRequirement)>> {
@@ -1541,8 +1556,18 @@ pub(crate) fn read(
                 let error_bounds = bounds
                     .map(|(lower, upper)| numeric_bounds(&lower, &upper, resolver))
                     .transpose()?;
+                let end = second
+                    .map(|request| resolve_axis(&request, &second_kind, second_dur, resolver))
+                    .transpose()?;
                 let offsets = match (minus, plus) {
-                    (Some(minus), Some(plus)) => {
+                    (Some(mut minus), Some(mut plus)) => {
+                        if let Some(end) = &end {
+                            let unit = end
+                                .as_numeric()
+                                .and_then(crate::NumericValues::get_unit)
+                                .or_else(|| start_axis.as_numeric()?.get_unit());
+                            bar_offset_target(&mut minus, &mut plus, unit)?;
+                        }
                         Some((minus.numeric(resolver)?, plus.numeric(resolver)?))
                     }
                     _ => None,
@@ -1559,8 +1584,7 @@ pub(crate) fn read(
                         _ => unreachable!("checked error branches"),
                     }
                 } else {
-                    let end_request = second.expect("span end request");
-                    let end = resolve_axis(&end_request, &second_kind, second_dur, resolver)?;
+                    let end = end.expect("span end request");
                     match (error_bounds, offsets) {
                         (Some(bounds), None) => {
                             BarInput::spans_with_error_bars(start_axis, end, bounds)
@@ -1612,7 +1636,13 @@ pub(crate) fn read(
                 let values = resolve_bar_matrix(&values, shape, resolver)?;
                 let (expanded_categories, mut input) =
                     captured_bar_matrix(category, series, values, heights)?;
-                if let Some((first, second, offsets)) = errors {
+                if let Some((mut first, mut second, offsets)) = errors {
+                    if offsets && !heights {
+                        let unit = input
+                            .numeric_values()
+                            .and_then(crate::NumericValues::get_unit);
+                        bar_offset_target(&mut first, &mut second, unit)?;
+                    }
                     input.set_matrix_errors(
                         [
                             resolve_bar_matrix(&first, shape, resolver)?,
