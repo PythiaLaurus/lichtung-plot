@@ -15,7 +15,6 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 
 use crate::builder::PlotDescription;
 use crate::data::{DataRole, ExactInteger, IntegerValues, PlotData, SourceMembers, SourceRows};
-use crate::decorations::legend::discrete::scoped::GuideUse;
 use crate::elements::model::LocalEditRecord;
 use crate::elements::primary_emit::{
     apply_text_theme_override, resolve_primary_role_override, PrimaryMarkTag,
@@ -43,7 +42,7 @@ use crate::orchestrator::elements_draw::apply_text_layout_record;
 use crate::orchestrator::registration::PlotRegistration;
 use crate::render::backend::{Backend, PlacedText};
 use crate::render::geometry::GeometrySnapshot;
-use crate::spec::{DecorationMode, PlotMeasureContext, PlotRenderResult, TextWeight};
+use crate::spec::{PlotMeasureContext, PlotRenderResult, TextWeight};
 use crate::stats::{SampleRows, SampleView, Summary};
 use crate::text::{TextAlignment, TextAppearance, TextLayout, TextRequestContext};
 use crate::theme::{AccentColors, ResolvedTheme, TextTheme};
@@ -1925,12 +1924,8 @@ pub(crate) fn measure(
     let mut result = PlotRenderResult::new(
         layout,
         crate::orchestrator::registration::guide_descriptor(Some(context.registered))?,
-    );
-    let local_guide =
-        context.guides.use_kind == GuideUse::Local && context.guides.local_guide.is_some();
-    if !local_guide {
-        result.decoration_mode = DecorationMode::SelfManaged;
-    }
+    )
+    .with_self_managed_decorations();
     result.grid_axis_gutters = Some([0.0; 4]);
     result.marks = Some(crate::data::source::source_arc(SelectedMarkPlan {
         payload: MarkPayload::Indicator(IndicatorPayload {
