@@ -189,11 +189,10 @@ pub(super) fn read_axis_order(
 
 fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     use Capability as Cap;
-    [
+    let mut permissions: Vec<(bool, &'static [&'static str])> = [
         (Cap::SourceRows, &["source_rows"][..]),
         (Cap::Hue, &["hue"]),
         (Cap::Group, &["group"]),
-        (Cap::Series, &["series"]),
         (Cap::SeriesKey, &["series_key"]),
         (Cap::Gaps, &["gaps"]),
         (
@@ -267,8 +266,22 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
     ]
     .into_iter()
     .map(|(capability, names)| (capability.admits(kind), names))
-    .collect()
+    .collect();
+    permissions.push((
+        Cap::Series.admits(kind) && kind != PlotKind::StageFunnel,
+        &["series"],
+    ));
+    permissions
 }
+
+const STAGE_FUNNEL_FIELDS: &[&str] = &[
+    "encoding",
+    "stage_funnel_connectors",
+    "stage_funnel_show_values",
+    "stage_funnel_percent_labels",
+    "stage_value_format",
+    "stage_percent_format",
+];
 
 const WATERFALL_FIELDS: &[&str] = &[
     "waterfall_labels",
@@ -450,6 +463,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["interaction_connectors", "interaction_styles"],
         ),
         (kind == PlotKind::Waterfall, WATERFALL_FIELDS),
+        (kind == PlotKind::StageFunnel, STAGE_FUNNEL_FIELDS),
     ]);
     permissions
 }

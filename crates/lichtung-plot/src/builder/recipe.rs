@@ -23,8 +23,8 @@ use crate::{
     spec::{
         AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
         HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, OhlcStyle,
-        PlotKind, QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead, TimelineOverlap,
-        ValueSort,
+        PlotKind, QqLine, RawOverlay, RegressionBand, RugBaseline, StageFunnelDenominator,
+        StageFunnelEncoding, StemHead, TimelineOverlap, ValueSort,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -134,6 +134,8 @@ choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
 choice!(StemHead {Circle=>"circle",None=>"none"});
 choice!(TimelineOverlap {Overlay=>"overlay",Pack=>"pack"});
 choice!(OhlcStyle {Candle=>"candle",Ticks=>"ticks"});
+choice!(StageFunnelEncoding {Width=>"width",Area=>"area"});
+choice!(StageFunnelDenominator {Initial=>"initial",Previous=>"previous",Total=>"total"});
 choice!(crate::coordinates::AxisSide {Bottom=>"bottom",Top=>"top",Left=>"left",Right=>"right"});
 impl Encode for RugBaseline {
     fn encode(&self) -> Value {
@@ -667,6 +669,95 @@ impl crate::spec::WaterfallDisplayOptions {
     }
 }
 
+#[derive(Default)]
+struct StageFunnelDisplayPatch {
+    encoding: Option<StageFunnelEncoding>,
+    connectors: Option<bool>,
+    show_values: Option<bool>,
+    percent_labels: Option<Vec<StageFunnelDenominator>>,
+}
+
+impl StageFunnelDisplayPatch {
+    fn read(fields: &dyn toml_edit::TableLike) -> crate::Result<Self> {
+        let encoding = fields
+            .get("encoding")
+            .map(|value| StageFunnelEncoding::decode(value, None))
+            .transpose()?;
+        let connectors = fields
+            .get("stage_funnel_connectors")
+            .map(|value| bool::decode(value, None))
+            .transpose()?;
+        let show_values = fields
+            .get("stage_funnel_show_values")
+            .map(|value| bool::decode(value, None))
+            .transpose()?;
+        let percent_labels = fields
+            .get("stage_funnel_percent_labels")
+            .map(|value| Vec::<StageFunnelDenominator>::decode(value, None))
+            .transpose()?;
+        if let Some(ref labels) = percent_labels {
+            let mut seen = Vec::with_capacity(labels.len());
+            for &denom in labels {
+                if seen.contains(&denom) {
+                    return Err(invalid(format!(
+                        "duplicate stage_funnel_percent_labels entry {:?}",
+                        denom.as_str()
+                    )));
+                }
+                seen.push(denom);
+            }
+        }
+        Ok(Self {
+            encoding,
+            connectors,
+            show_values,
+            percent_labels,
+        })
+    }
+
+    fn apply(self, target: &mut crate::spec::StageFunnelDisplayOptions) {
+        if let Some(encoding) = self.encoding {
+            target.encoding = encoding;
+        }
+        if let Some(connectors) = self.connectors {
+            target.connectors = connectors;
+        }
+        if let Some(show_values) = self.show_values {
+            target.show_values = show_values;
+        }
+        if let Some(percent_labels) = self.percent_labels {
+            target.percent_labels = percent_labels;
+        }
+    }
+}
+
+impl crate::spec::StageFunnelDisplayOptions {
+    fn read(fields: &dyn toml_edit::TableLike) -> crate::Result<Self> {
+        let mut out = Self::default();
+        StageFunnelDisplayPatch::read(fields)?.apply(&mut out);
+        Ok(out)
+    }
+
+    fn capture(&self, fields: &mut InlineTable) {
+        authored(
+            fields,
+            "encoding",
+            &self.encoding,
+            &StageFunnelEncoding::default(),
+        );
+        authored(fields, "stage_funnel_connectors", &self.connectors, &false);
+        authored(
+            fields,
+            "stage_funnel_show_values",
+            &self.show_values,
+            &false,
+        );
+        if !self.percent_labels.is_empty() {
+            fields.insert("stage_funnel_percent_labels", self.percent_labels.encode());
+        }
+    }
+}
+
 fn authored<T: Encode + PartialEq>(fields: &mut InlineTable, name: &str, value: &T, default: &T) {
     if value != default {
         fields.insert(name, value.encode());
@@ -865,6 +956,12 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("waterfall_connectors"),
     grammar::optional::<bool>("waterfall_terminal_total"),
     grammar::optional::<bool>("waterfall_direction_cues"),
+    grammar::optional::<StageFunnelEncoding>("encoding"),
+    grammar::optional::<bool>("stage_funnel_connectors"),
+    grammar::optional::<bool>("stage_funnel_show_values"),
+    grammar::optional::<Vec<StageFunnelDenominator>>("stage_funnel_percent_labels"),
+    grammar::custom("stage_value_format", false, NumericFormat::schema),
+    grammar::custom("stage_percent_format", false, NumericFormat::schema),
     grammar::custom("color_label_format", false, NumericFormat::schema),
     grammar::optional::<bool>("estimate_labels"),
     grammar::custom("estimate_label_format", false, NumericFormat::schema),
@@ -1683,6 +1780,11 @@ impl Blueprint {
             field(fields, "heatmap_null_row_annotations", Some(Vec::new()))?;
         let waterfall_labels = field(fields, "waterfall_labels", Some(None))?;
         let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
+        let stage_funnel_display = crate::spec::StageFunnelDisplayOptions::read(fields)?;
+        let stage_value_format =
+            read_format(fields, "stage_value_format")?.map(std::sync::Arc::new);
+        let stage_percent_format =
+            read_format(fields, "stage_percent_format")?.map(std::sync::Arc::new);
         let color_label_format =
             read_format(fields, "color_label_format")?.map(std::sync::Arc::new);
         let estimate_labels = field(fields, "estimate_labels", Some(false))?;
@@ -1985,6 +2087,9 @@ impl Blueprint {
                 payload.estimate_labels = estimate_labels;
                 payload.estimate_label_format = estimate_label_format;
                 payload.total_format = total_format;
+                payload.stage_funnel_display = stage_funnel_display;
+                payload.stage_value_format = stage_value_format;
+                payload.stage_percent_format = stage_percent_format;
                 payload.heatmap_annotations = heatmap_annotations;
                 payload.cell_value_format = cell_value_format;
                 payload.alpha_label_formats = alpha_label_formats;
@@ -3743,6 +3848,7 @@ impl PlotDescription {
             );
         }
         payload.waterfall_display.capture(&mut fields);
+        payload.stage_funnel_display.capture(&mut fields);
         for (name, value) in [
             ("color_label_format", payload.color_label_format.as_deref()),
             (
@@ -3751,6 +3857,11 @@ impl PlotDescription {
             ),
             ("cell_value_format", payload.cell_value_format.as_deref()),
             ("total_format", payload.total_format.as_deref()),
+            ("stage_value_format", payload.stage_value_format.as_deref()),
+            (
+                "stage_percent_format",
+                payload.stage_percent_format.as_deref(),
+            ),
             (
                 "point_alpha_label_format",
                 payload.alpha_label_formats[0].as_deref(),

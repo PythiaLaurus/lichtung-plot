@@ -1470,9 +1470,11 @@ impl PlotDescription {
                     crate::coordinates::Orientation::Horizontal => Role::Value,
                 },
                 PlotKind::Density if self.is_supplied_density() => Role::X,
-                PlotKind::Density | PlotKind::Qq | PlotKind::Beeswarm | PlotKind::Rugplot => {
-                    Role::Value
-                }
+                PlotKind::Density
+                | PlotKind::Qq
+                | PlotKind::Beeswarm
+                | PlotKind::Rugplot
+                | PlotKind::StageFunnel => Role::Value,
                 PlotKind::Eventplot => self.event_axis_role(0),
                 PlotKind::Dotplot => self.dotplot_axis_role(0)?,
                 PlotKind::Timeline => Role::Start,
@@ -1496,6 +1498,7 @@ impl PlotDescription {
             },
             Y => match self.kind() {
                 PlotKind::PointInterval | PlotKind::Beeswarm => Role::Category,
+                PlotKind::StageFunnel => Role::Stage,
                 PlotKind::Stem => match self.stem_orientation_spec() {
                     crate::coordinates::Orientation::Vertical => Role::Value,
                     crate::coordinates::Orientation::Horizontal => Role::Position,
@@ -1668,6 +1671,7 @@ impl PlotDescription {
                 Some(DataColumn::Category(condition))
             }
             PlotInput::Waterfall { input } => Some(DataColumn::Category(input.category())),
+            PlotInput::StageFunnel { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Dumbbell {
                 category: condition,
                 ..
@@ -1809,6 +1813,7 @@ impl PlotDescription {
                 value: estimate, ..
             } => Some(DataColumn::Numeric(estimate)),
             PlotInput::Waterfall { input } => Some(DataColumn::Numeric(input.numeric())),
+            PlotInput::StageFunnel { stage, .. } => Some(DataColumn::Category(stage)),
             PlotInput::ViolinCurves { profiles, .. }
             | PlotInput::RidgelineCurves { profiles, .. } => {
                 Some(DataColumn::Numeric(profiles.coordinate()))
@@ -1932,7 +1937,8 @@ impl PlotDescription {
                 | PlotKind::Rugplot
                 | PlotKind::Strip
                 | PlotKind::Timeline
-                | PlotKind::Ohlc => self.y_data_column(),
+                | PlotKind::Ohlc
+                | PlotKind::StageFunnel => self.y_data_column(),
                 PlotKind::Eventplot => self.eventplot_axis_column(1),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
@@ -2265,6 +2271,17 @@ impl PlotDescription {
                 }
                 cols
             }
+            PlotInput::StageFunnel {
+                stage,
+                value,
+                series,
+            } => {
+                let mut cols = vec![DataColumn::Category(stage), DataColumn::Numeric(value)];
+                if let Some(series) = series {
+                    cols.push(DataColumn::Category(series));
+                }
+                cols
+            }
             PlotInput::BoxplotSummary { .. }
             | PlotInput::BoxenplotSummary { .. }
             | PlotInput::ViolinCurves { .. }
@@ -2497,6 +2514,8 @@ impl PlotDescription {
             Target::CellValue => &payload.cell_value_format,
             Target::EstimateLabel => &payload.estimate_label_format,
             Target::Total => &payload.total_format,
+            Target::StageValue => &payload.stage_value_format,
+            Target::StagePercent => &payload.stage_percent_format,
             Target::AlphaLabel(target) => &payload.alpha_label_formats[target.index()],
             Target::MatrixTick(variable) => {
                 return payload.matrix_tick_formats.get(variable).map(Arc::as_ref);
@@ -2581,6 +2600,7 @@ impl PlotDescription {
             Target::CellValue => Capability::HeatmapOptions.admits(kind),
             Target::EstimateLabel => Capability::CoefficientOptions.admits(kind),
             Target::Total => kind == PlotKind::Waterfall,
+            Target::StageValue | Target::StagePercent => kind == PlotKind::StageFunnel,
             Target::AlphaLabel(target) => [
                 Capability::PointAlpha,
                 Capability::LineAlpha,
@@ -3134,6 +3154,34 @@ impl PlotDescription {
         &self,
     ) -> Option<&std::sync::Arc<crate::numeric::format::NumericFormat>> {
         self.payload.total_format.as_ref()
+    }
+
+    pub(crate) fn stage_funnel_encoding(&self) -> crate::plots::StageFunnelEncoding {
+        self.payload.stage_funnel_display.encoding
+    }
+
+    pub(crate) fn stage_funnel_connectors(&self) -> bool {
+        self.payload.stage_funnel_display.connectors
+    }
+
+    pub(crate) fn stage_funnel_show_values(&self) -> bool {
+        self.payload.stage_funnel_display.show_values
+    }
+
+    pub(crate) fn stage_funnel_percent_labels(&self) -> &[crate::plots::StageFunnelDenominator] {
+        &self.payload.stage_funnel_display.percent_labels
+    }
+
+    pub(crate) fn stage_value_format_spec(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::numeric::format::NumericFormat>> {
+        self.payload.stage_value_format.as_ref()
+    }
+
+    pub(crate) fn stage_percent_format_spec(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::numeric::format::NumericFormat>> {
+        self.payload.stage_percent_format.as_ref()
     }
 
     pub(crate) fn dumbbell_right_col(&self) -> Option<&'static str> {

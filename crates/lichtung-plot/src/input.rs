@@ -7,6 +7,7 @@ pub(crate) mod paired;
 mod position;
 pub(crate) mod samples;
 pub(crate) mod series;
+pub(crate) mod stage_funnel;
 pub(crate) mod timeline;
 pub(crate) use position::PositionLookup;
 pub(crate) use position::Positions;
@@ -794,6 +795,11 @@ pub(crate) enum PlotInput {
     Waterfall {
         input: WaterfallInput,
     },
+    StageFunnel {
+        stage: CategoryValues,
+        value: NumericValues,
+        series: Option<CategoryValues>,
+    },
     Drawing,
     Table(crate::plots::table::TableData),
 }
@@ -997,6 +1003,7 @@ impl PlotInput {
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
             Self::Waterfall { input } => input.category().len(),
+            Self::StageFunnel { stage, .. } => stage.len(),
             Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
                 profiles.groups().len()
             }
@@ -1047,6 +1054,7 @@ impl PlotInput {
                 Some(condition.name())
             }
             Self::Waterfall { input } => Some(input.category().name()),
+            Self::StageFunnel { value, .. } => Some(value.raw_name()),
             Self::Stem {
                 position,
                 value,
@@ -1200,6 +1208,7 @@ impl PlotInput {
                 value: estimate, ..
             } => Some(estimate.raw_name()),
             Self::Waterfall { input } => Some(input.numeric().raw_name()),
+            Self::StageFunnel { stage, .. } => Some(stage.name()),
             Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
                 Some(profiles.coordinate().raw_name())
             }
@@ -1237,6 +1246,7 @@ impl PlotInput {
             Self::StackedBar { series, .. } | Self::StackedHorizontalBar { series, .. } => {
                 Some(series)
             }
+            Self::StageFunnel { series, .. } => series.as_ref(),
             _ => None,
         }
     }

@@ -1690,6 +1690,10 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 DataRole::Close,
                 DataRole::BarWidth,
             ],
+            (
+                ElementRole::FunnelStage | ElementRole::Connector | ElementRole::DataLabel,
+                PlotInput::StageFunnel { .. },
+            ) => &[DataRole::Stage, DataRole::Value, DataRole::Series],
             (ElementRole::Rug, PlotInput::Rugplot { .. }) => &[DataRole::Value],
             (
                 ElementRole::RawPoint

@@ -2041,6 +2041,17 @@ impl<'a> RoleInventory<'a> {
                     }
                 }
             },
+            PlotInput::StageFunnel {
+                stage,
+                value,
+                series,
+            } => {
+                self.category(Role::Stage, stage);
+                self.numeric(Role::Value, value);
+                if let Some(series) = series {
+                    self.category(Role::Series, series);
+                }
+            }
             PlotInput::LineFunction(input) => {
                 if let Some(nodes) = input.domain.get_nodes() {
                     self.density_grid(&crate::data::EvaluationGrid::points(nodes.clone()));

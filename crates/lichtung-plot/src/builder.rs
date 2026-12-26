@@ -1518,6 +1518,25 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a standalone ordered stage funnel plot.
+    ///
+    /// Preserves supplied stage order, nonnegative quantities, and optional `.series(...)`
+    /// grouping without merging distinct raw keys by display text. Use
+    /// `.encoding(StageFunnelEncoding::Area)` for polygon-area proportionality,
+    /// `.connectors(true)` for adjacent stage bridges, `.show_values(true)` for quantity labels,
+    /// and `.percent_labels(...)` for per-series retention or share percentages.
+    #[must_use]
+    pub fn stage_funnel(
+        stage: CategoryValues,
+        value: NumericValues,
+    ) -> Plot<crate::kind::StageFunnel> {
+        Self::new(PlotInput::StageFunnel {
+            stage,
+            value,
+            series: None,
+        })
+    }
+
     /// Construct a blank authorable 2D drawing area with zero default axes (`01`).
     #[must_use]
     pub fn drawing() -> Plot<crate::kind::Drawing> {

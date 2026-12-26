@@ -140,6 +140,16 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             false,
         ),
         ("total_format", payload.total_format.as_deref(), false),
+        (
+            "stage_value_format",
+            payload.stage_value_format.as_deref(),
+            false,
+        ),
+        (
+            "stage_percent_format",
+            payload.stage_percent_format.as_deref(),
+            false,
+        ),
     ] {
         capture_format(fields, key, format, reference)?;
     }
@@ -369,6 +379,8 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
     let estimate_labels = field(fields, "estimate_labels", Some(false))?;
     let estimates = read_format(fields, "estimate_label_format")?;
     let totals = read_format(fields, "total_format")?;
+    let stage_values = read_format(fields, "stage_value_format")?;
+    let stage_percents = read_format(fields, "stage_percent_format")?;
     let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
     let cells = read_format(fields, "cell_value_format")?;
     let alpha = [
@@ -399,6 +411,18 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
         .map(Arc::new);
         payload.total_format =
             apply_format(totals, payload.total_format.as_deref(), "total_format")?.map(Arc::new);
+        payload.stage_value_format = apply_format(
+            stage_values,
+            payload.stage_value_format.as_deref(),
+            "stage_value_format",
+        )?
+        .map(Arc::new);
+        payload.stage_percent_format = apply_format(
+            stage_percents,
+            payload.stage_percent_format.as_deref(),
+            "stage_percent_format",
+        )?
+        .map(Arc::new);
         payload.cell_value_format = apply_format(
             cells,
             payload.cell_value_format.as_deref(),
@@ -630,6 +654,8 @@ pub(super) fn project(
         ("color_label_format", true),
         ("estimate_label_format", false),
         ("total_format", false),
+        ("stage_value_format", false),
+        ("stage_percent_format", false),
         ("cell_value_format", false),
         ("point_alpha_label_format", false),
         ("line_alpha_label_format", false),

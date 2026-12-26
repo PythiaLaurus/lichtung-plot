@@ -327,6 +327,41 @@ fn waterfall_pair(
     Ok((axes, PreparedFamily::Waterfall(marks)))
 }
 
+fn stage_funnel_pair(
+    panel: &PlotRegistrationBuild<'_>,
+    data: crate::data::PlotData<'_, '_>,
+    facet: Option<crate::data::FacetAxisSources<'_>>,
+) -> Result<(PreparedAxesOwner, PreparedFamily), Error> {
+    let (marks, raw, keys) = crate::plots::stage_funnel::prepare_scoped(panel.source, data, facet)?;
+    let source_displays =
+        crate::data::source::collect_source(raw.iter().zip(&keys).map(|(level, key)| {
+            panel
+                .source
+                .get_labels()
+                .source_explicit_display(level, key)
+                .map(crate::data::source::copy_source_string)
+                .transpose()
+        }))?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "category lengths are admitted source rows"
+    )]
+    let slots = (0.0, raw.len() as f64);
+    let categories = PreparedCategorySource {
+        added_levels: 0,
+        raw,
+        keys,
+        source_displays,
+        ticks: Vec::new(),
+    };
+    let axes = prepare_category_pair(
+        panel,
+        [marks.x_range, slots].map(Some),
+        [None, Some(categories)],
+    )?;
+    Ok((axes, PreparedFamily::StageFunnel(marks)))
+}
+
 fn prepare_summary_line(
     panel: &mut PlotRegistrationBuild<'_>,
     operation: &crate::font::canonical::OperationContext,
@@ -520,6 +555,16 @@ pub(crate) fn prepare_plot_registration(
         PlotKind::Waterfall => {
             let (axes, family) = waterfall_pair(panel, data, None)?;
             if let PreparedFamily::Waterfall(ref marks) = family {
+                if let Some(categorical) = panel.categorical.as_mut() {
+                    categorical.set_local_hues(marks.series.clone())?;
+                }
+            }
+            panel.axes = Some(axes);
+            Ok(family)
+        }
+        PlotKind::StageFunnel => {
+            let (axes, family) = stage_funnel_pair(panel, data, None)?;
+            if let PreparedFamily::StageFunnel(ref marks) = family {
                 if let Some(categorical) = panel.categorical.as_mut() {
                     categorical.set_local_hues(marks.series.clone())?;
                 }
@@ -999,6 +1044,15 @@ pub(crate) fn finish_panel(
             axes.sources()[0].base_provenance == crate::layout::RangeProvenance::Shared,
         )?;
     }
+    if let PreparedFamily::StageFunnel(marks) = family {
+        marks.prepare_labels(crate::plots::stage_funnel::StageFunnelLabelsPrepare {
+            numeric: panel
+                .scope
+                .numeric_binding(panel.source, &panel.row_source, resources)?,
+            value_format: source.stage_value_format_spec(),
+            percent_format: source.stage_percent_format_spec(),
+        })?;
+    }
     if let PreparedFamily::Qq(quantiles) = family {
         quantiles.validate_ranges(axes.ranges())?;
     }
@@ -1030,6 +1084,7 @@ pub(crate) fn prepare_single_plot_axes(
         PlotKind::Histogram
             | PlotKind::Matrix
             | PlotKind::Waterfall
+            | PlotKind::StageFunnel
             | PlotKind::Beeswarm
             | PlotKind::Heatmap
             | PlotKind::Marginal
@@ -1700,6 +1755,16 @@ pub(crate) fn prepare_registered(
                     panel.axes = Some(axes);
                     family
                 }
+                PlotKind::StageFunnel => {
+                    let (axes, family) = stage_funnel_pair(panel, data, Some(facet))?;
+                    if let PreparedFamily::StageFunnel(ref marks) = family {
+                        if let Some(categorical) = panel.categorical.as_mut() {
+                            categorical.set_local_hues(marks.series.clone())?;
+                        }
+                    }
+                    panel.axes = Some(axes);
+                    family
+                }
                 PlotKind::Interaction => {
                     let (marks, conditions) = crate::plots::interaction::prepare(
                         source,
@@ -1901,6 +1966,15 @@ pub(crate) fn finish_facets(
                 },
                 false,
             )?;
+        }
+        if let Some(PreparedFamily::StageFunnel(marks)) = &mut panel.family {
+            marks.prepare_labels(crate::plots::stage_funnel::StageFunnelLabelsPrepare {
+                numeric: panel
+                    .scope
+                    .numeric_binding(panel.source, &panel.row_source, resources)?,
+                value_format: source.stage_value_format_spec(),
+                percent_format: source.stage_percent_format_spec(),
+            })?;
         }
     }
     for panel in panels.iter() {
@@ -2471,6 +2545,21 @@ fn prepare(
                 )?,
                 slots,
             ]
+        }
+        PlotKind::StageFunnel => {
+            let marks = marks!(reference, PreparedFamily::StageFunnel(marks) => marks, "stage_funnel axes require retained semantics");
+            let levels = take_host_categories(
+                prepared_axes
+                    .as_mut()
+                    .expect("prepared StageFunnel axes")
+                    .sources_mut()[1]
+                    .categories
+                    .take()
+                    .expect("prepared StageFunnel categories"),
+            );
+            let slots = windows[1].unwrap_or((0.0, levels.len() as f64));
+            categories[1] = Some(levels);
+            [windows[0].unwrap_or(marks.x_range), slots]
         }
         PlotKind::Heatmap => {
             marks!(reference, PreparedFamily::Heatmap(marks) => marks, "heatmap axes require retained semantics");

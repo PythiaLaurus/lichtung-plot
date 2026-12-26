@@ -526,6 +526,15 @@ pub(crate) fn active_primary_children_in(
             out.push((R::ReferenceLine, None, 0));
             out.push((R::DataLabel, None, 0));
         }
+        PlotKind::StageFunnel => {
+            out.push((R::FunnelStage, None, 0));
+            if desc.stage_funnel_connectors() && desc.row_count() > 1 {
+                out.push((R::Connector, None, 0));
+            }
+            if desc.stage_funnel_show_values() || !desc.stage_funnel_percent_labels().is_empty() {
+                out.push((R::DataLabel, None, 0));
+            }
+        }
         PlotKind::Drawing | PlotKind::Table => {}
     }
     out
@@ -779,7 +788,8 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Area
         | R::Band
         | R::DensityFill
-        | R::ReferenceBand => {
+        | R::ReferenceBand
+        | R::FunnelStage => {
             vec![
                 F::Fill,
                 F::FillColor,
@@ -982,7 +992,9 @@ pub(crate) fn editable_fields_for_primary_role(
             fields.retain(|f| *f != F::PointColor);
         }
     }
-    if desc.kind == PlotKind::Waterfall && role == ElementRole::Connector {
+    if matches!(desc.kind, PlotKind::Waterfall | PlotKind::StageFunnel)
+        && role == ElementRole::Connector
+    {
         fields.retain(|f| *f != F::LineAlpha);
     }
     if desc.kind == PlotKind::Qq && role == ElementRole::ReferenceLine {
@@ -1046,7 +1058,9 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
             vec![G::Rectangle]
         }
         R::TimelineSpan | R::CandleBody => vec![G::Rectangle, G::Segment],
-        R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill => vec![G::Polygon],
+        R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill | R::FunnelStage => {
+            vec![G::Polygon]
+        }
         R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
         R::ScaleBar => vec![G::Segment, G::Text],
@@ -1086,6 +1100,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
             vec![M::Aggregate, M::Index]
         }
         (PlotKind::Waterfall, R::Bar | R::Connector) => vec![M::Stage],
+        (PlotKind::StageFunnel, R::FunnelStage | R::Connector | R::DataLabel) => vec![M::Stage],
         (PlotKind::PointInterval, R::ErrorBar) => {
             vec![M::Level, M::Interval, M::Index]
         }
@@ -1455,6 +1470,25 @@ fn validate_member_key_payload(
                     if !found {
                         return Err(unknown_key_error(format!(
                             "waterfall stage {stage_key:?} is not present in bound labels"
+                        )));
+                    }
+                } else if let PlotInput::StageFunnel { stage, series, .. } =
+                    src.payload.input.as_ref()
+                {
+                    let found = (0..stage.len()).any(|i| {
+                        stage.key_at(i).as_ref() == Some(stage_key)
+                            && mk.group_key().is_none_or(|group| {
+                                series
+                                    .as_ref()
+                                    .and_then(|s| s.key_at(i))
+                                    .map(GroupKey::single)
+                                    .as_ref()
+                                    == Some(group)
+                            })
+                    });
+                    if !found {
+                        return Err(unknown_key_error(format!(
+                            "stage_funnel stage {stage_key:?} is not present in bound stages"
                         )));
                     }
                 }
@@ -9236,6 +9270,17 @@ pub(crate) fn resolve_primary_mark_override_on(
     }
     // 3. Explicit MemberKey selection.
     if let Some(mk) = member_key {
+        if desc.kind == PlotKind::StageFunnel && mk.group_key().is_some() {
+            if let crate::elements::MemberKeyValue::Stage(stage_key) = mk.value() {
+                if let Ok(unqualified) = crate::elements::MemberKey::stage(stage_key.clone()) {
+                    let sel = ElementSelection::Member(unqualified);
+                    apply_layer(&mut merged, None, Some(sel.clone()));
+                    if let Some(occ) = facet_panel {
+                        apply_layer(&mut merged, Some(occ), Some(sel));
+                    }
+                }
+            }
+        }
         let sel = ElementSelection::Member(mk.clone());
         apply_layer(&mut merged, None, Some(sel.clone()));
         if let Some(occ) = facet_panel {

@@ -295,6 +295,7 @@ impl PlotDescription {
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Waterfall
+                | K::StageFunnel
                 | K::Drawing
                 | K::Stackplot
                 | K::Area
@@ -340,6 +341,7 @@ impl PlotDescription {
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
+                | K::StageFunnel
                 | K::Drawing
                 | K::Stackplot
                 | K::Area
@@ -370,6 +372,7 @@ impl PlotDescription {
             }
             K::Timeline => AlphaRoleOwnership::SingleRole(R::TimelineSpan),
             K::Ohlc => AlphaRoleOwnership::SingleRole(R::CandleBody),
+            K::StageFunnel => AlphaRoleOwnership::SingleRole(R::FunnelStage),
             K::Boxplot | K::Boxenplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
             K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
             K::Scatter
@@ -481,6 +484,7 @@ impl PlotDescription {
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
+                | K::StageFunnel
                 | K::Drawing
                 | K::Stackplot
                 | K::Area
@@ -491,7 +495,7 @@ impl PlotDescription {
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
                 K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
-                K::Heatmap | K::Waterfall | K::Timeline | K::Ohlc => {
+                K::Heatmap | K::Waterfall | K::StageFunnel | K::Timeline | K::Ohlc => {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
                 K::Density
@@ -799,6 +803,15 @@ impl PlotDescription {
                 close,
                 ..
             } => axis_ok(time) && num_ok(open) && num_ok(high) && num_ok(low) && num_ok(close),
+            PlotInput::StageFunnel {
+                stage,
+                value,
+                series,
+            } => {
+                stage.key_at(row).is_some()
+                    && num_ok(value)
+                    && series.as_ref().is_none_or(|s| s.key_at(row).is_some())
+            }
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
             PlotInput::Ribbon {

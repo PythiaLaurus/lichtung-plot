@@ -61,7 +61,7 @@ macro_rules! interior_routes {
 interior_routes! {
     StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
-    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
+    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, StageFunnel, Drawing, Table },
 }
 
 impl InteriorRoute {
@@ -78,6 +78,7 @@ impl InteriorRoute {
                 Self::SpecializedGrid(
                     SpecializedGrid::Beeswarm
                         | SpecializedGrid::Waterfall
+                        | SpecializedGrid::StageFunnel
                         | SpecializedGrid::Drawing
                 )
             )
@@ -148,6 +149,9 @@ pub(crate) fn measure(
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Waterfall) => {
             crate::plots::waterfall::measure(context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::StageFunnel) => {
+            crate::plots::stage_funnel::measure(context, request)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Table) => {
             unreachable!("tables have no scientific registration")
@@ -443,6 +447,9 @@ impl PlotDescription {
             PlotKind::Waterfall => Some(crate::plots::waterfall::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme, ranges,
             )?),
+            PlotKind::StageFunnel => Some(crate::plots::stage_funnel::intrinsic_body_minimum(
+                self, registered, intrinsic, operation, theme, ranges,
+            )?),
             PlotKind::Drawing => Some(crate::plots::drawing::intrinsic_body_minimum()),
             PlotKind::Marginal => Some(crate::plots::marginal::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme,
@@ -728,6 +735,7 @@ pub(crate) struct SelectedMarkPlan {
 pub(crate) enum MarkPayload {
     Drawing(crate::plots::drawing::DrawingPayload),
     Waterfall(crate::plots::waterfall::WaterfallPayload),
+    StageFunnel(crate::plots::stage_funnel::StageFunnelPayload),
     Beeswarm(crate::plots::beeswarm::BeeswarmPayload),
     Matrix(crate::plots::matrix::MatrixPayload),
     Marginal(crate::plots::marginal::MarginalPayload),
@@ -804,6 +812,7 @@ impl SelectedMarkPlan {
         match &self.payload {
             MarkPayload::Drawing(payload) => payload.draw(backend),
             MarkPayload::Waterfall(payload) => payload.draw(source, backend),
+            MarkPayload::StageFunnel(payload) => payload.draw(source, backend),
             MarkPayload::Interaction(payload) => payload.draw(backend),
             MarkPayload::Distribution(payload) => payload.draw(backend),
             MarkPayload::Bars(payload) => payload.draw(source, backend),

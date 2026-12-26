@@ -305,6 +305,8 @@ impl<K: crate::kind::Marker> Plot<K> {
             Target::CellValue => &mut payload.cell_value_format,
             Target::EstimateLabel => &mut payload.estimate_label_format,
             Target::Total => &mut payload.total_format,
+            Target::StageValue => &mut payload.stage_value_format,
+            Target::StagePercent => &mut payload.stage_percent_format,
             Target::AlphaLabel(target) => &mut payload.alpha_label_formats[target.index()],
             Target::TableValue(key) => {
                 let crate::input::PlotInput::Table(data) =
@@ -412,7 +414,17 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Series,
     {
         let previous = self.description.line_group_domain();
-        self.description.payload_mut().series = Some(values);
+        if matches!(
+            self.description.input_ref(),
+            crate::input::PlotInput::StageFunnel { .. }
+        ) {
+            let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+            if let crate::input::PlotInput::StageFunnel { series, .. } = input {
+                *series = Some(values);
+            }
+        } else {
+            self.description.payload_mut().series = Some(values);
+        }
         self.description.prune_group_overrides(previous.as_deref());
         self.description.renew_role(DataRole::Series);
         self
@@ -5195,6 +5207,93 @@ impl Plot<crate::kind::Waterfall> {
     pub fn total_labels(mut self, labels: WaterfallLabels) -> Self {
         self.description.payload_mut().waterfall_labels = Some(labels);
         self
+    }
+}
+
+impl Plot<crate::kind::StageFunnel> {
+    /// Select the geometric stage encoding (`Width` by default, or `Area`).
+    #[must_use]
+    pub fn encoding(mut self, encoding: crate::plots::StageFunnelEncoding) -> Self {
+        self.description.payload_mut().stage_funnel_display.encoding = encoding;
+        self
+    }
+
+    /// Return the configured geometric stage encoding.
+    #[must_use]
+    pub fn get_encoding(&self) -> crate::plots::StageFunnelEncoding {
+        self.description.stage_funnel_encoding()
+    }
+
+    /// Show or hide connector bridges between adjacent stages of each series.
+    #[must_use]
+    pub fn connectors(mut self, visible: bool) -> Self {
+        self.description
+            .payload_mut()
+            .stage_funnel_display
+            .connectors = visible;
+        self
+    }
+
+    /// Whether connector bridges between adjacent stages are shown.
+    #[must_use]
+    pub fn get_connectors(&self) -> bool {
+        self.description.stage_funnel_connectors()
+    }
+
+    /// Show or hide stage quantity labels.
+    #[must_use]
+    pub fn show_values(mut self, visible: bool) -> Self {
+        self.description
+            .payload_mut()
+            .stage_funnel_display
+            .show_values = visible;
+        self
+    }
+
+    /// Whether stage quantity labels are shown.
+    #[must_use]
+    pub fn get_show_values(&self) -> bool {
+        self.description.stage_funnel_show_values()
+    }
+
+    /// Select per-series percentage denominators to display on stage labels.
+    ///
+    /// Duplicates are removed while preserving first-seen order; passing an empty
+    /// sequence disables percentage labels.
+    #[must_use]
+    pub fn percent_labels(
+        mut self,
+        denominators: impl IntoIterator<Item = crate::plots::StageFunnelDenominator>,
+    ) -> Self {
+        let mut unique = Vec::new();
+        for denom in denominators {
+            if !unique.contains(&denom) {
+                unique.push(denom);
+            }
+        }
+        self.description
+            .payload_mut()
+            .stage_funnel_display
+            .percent_labels = unique;
+        self
+    }
+
+    /// Return the configured per-series percentage denominators for stage labels.
+    #[must_use]
+    pub fn get_percent_labels(&self) -> &[crate::plots::StageFunnelDenominator] {
+        self.description.stage_funnel_percent_labels()
+    }
+
+    /// Replace numeric presentation for stage funnel quantity labels.
+    #[must_use]
+    pub fn value_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::STAGE_VALUE, format.into())
+    }
+
+    /// Replace numeric presentation for stage funnel percentage labels.
+    #[must_use]
+    pub fn percent_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::STAGE_PERCENT, format.into())
     }
 }
 

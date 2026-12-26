@@ -88,6 +88,12 @@ const FIELDS: &[&str] = &[
     "waterfall_connectors",
     "waterfall_terminal_total",
     "waterfall_direction_cues",
+    "encoding",
+    "stage_funnel_connectors",
+    "stage_funnel_show_values",
+    "stage_funnel_percent_labels",
+    "stage_value_format",
+    "stage_percent_format",
     "legend",
     "legend_content",
     "legend_composition",
@@ -436,6 +442,7 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         fields.insert("interaction_connectors", value.encode());
     }
     payload.waterfall_display.capture(fields);
+    payload.stage_funnel_display.capture(fields);
     authored(
         fields,
         "legend_composition",
@@ -921,6 +928,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .map(|item| bool::decode(item, None))
         .transpose()?;
     let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
+    let stage_funnel_display = super::StageFunnelDisplayPatch::read(fields)?;
     let legend_composition = field(
         fields,
         "legend_composition",
@@ -980,6 +988,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         description.significance_mark_style = significance;
         let payload = description.payload_mut();
         waterfall_display.apply(&mut payload.waterfall_display);
+        stage_funnel_display.apply(&mut payload.stage_funnel_display);
         payload.legend_policy = legend;
         if let Some(style) = content {
             style.apply(&mut payload.legend_content)?;
@@ -1054,7 +1063,9 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     | "point_alpha_label_format"
                     | "line_alpha_label_format"
                     | "fill_alpha_label_format"
-                    | "total_format" => NumericFormat::style_schema(ctx),
+                    | "total_format"
+                    | "stage_value_format"
+                    | "stage_percent_format" => NumericFormat::style_schema(ctx),
                     super::matrix_numbers::FIELD => super::matrix_numbers::style_schema(ctx),
                     "point_alpha" | "line_alpha" | "fill_alpha" => {
                         super::opacity::style_schema(ctx)

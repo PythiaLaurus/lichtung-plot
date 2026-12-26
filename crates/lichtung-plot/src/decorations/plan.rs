@@ -1486,6 +1486,7 @@ fn plan_plot_attempt(
             crate::layout::interior::MarkPayload::Interaction(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Beeswarm(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Waterfall(payload) => payload.domain_expansions,
+            crate::layout::interior::MarkPayload::StageFunnel(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Marginal(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Estimate(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Dumbbell(payload) => payload.domain_expansions,
@@ -1680,6 +1681,13 @@ fn plan_plot_attempt(
     }
     if let Some(crate::layout::interior::SelectedMarkPlan {
         payload: crate::layout::interior::MarkPayload::Waterfall(payload),
+        ..
+    }) = result.marks.as_deref()
+    {
+        payload.observe_sources(round)?;
+    }
+    if let Some(crate::layout::interior::SelectedMarkPlan {
+        payload: crate::layout::interior::MarkPayload::StageFunnel(payload),
         ..
     }) = result.marks.as_deref()
     {
@@ -1996,7 +2004,7 @@ fn plan_plot_attempt(
                     result
                         .producer_text
                         .iter()
-                        .filter(|_| kind == PlotKind::Waterfall)
+                        .filter(|_| matches!(kind, PlotKind::Waterfall | PlotKind::StageFunnel))
                         .map(|text| &text.plan),
                 )
                 .chain(

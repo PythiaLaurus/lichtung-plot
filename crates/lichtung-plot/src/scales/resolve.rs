@@ -385,6 +385,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Density
         | PlotKind::Stairs
         | PlotKind::Waterfall
+        | PlotKind::StageFunnel
         | PlotKind::Heatmap => ScaleChannel::FillColor,
         _ => ScaleChannel::PointColor,
     }

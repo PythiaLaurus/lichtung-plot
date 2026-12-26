@@ -1802,6 +1802,7 @@ pub(crate) enum PreparedFamily {
     Heatmap(crate::plots::heatmap::HeatmapData),
     Beeswarm(crate::plots::beeswarm::PreparedBeeswarm),
     Waterfall(crate::plots::waterfall::PreparedWaterfall),
+    StageFunnel(crate::plots::stage_funnel::PreparedStageFunnel),
     Drawing(crate::plots::drawing::PreparedDrawing),
     Marginal(crate::plots::marginal::PreparedMarginal),
     Matrix(crate::plots::matrix::PreparedMatrixAxes),
@@ -1835,6 +1836,7 @@ impl PreparedFamily {
             Self::Distribution { marks, .. } if side == 1 => Some(marks.range()),
             Self::Interaction(marks) if side == 1 => Some(marks.range),
             Self::Waterfall(marks) if side == 0 => Some(marks.range),
+            Self::StageFunnel(marks) if side == 0 => Some(marks.x_range),
             _ => None,
         }
     }
@@ -1868,6 +1870,7 @@ impl PreparedFamily {
             Self::Heatmap(marks) => FamilyRef::Heatmap(marks),
             Self::Beeswarm(marks) => FamilyRef::Beeswarm(marks),
             Self::Waterfall(marks) => FamilyRef::Waterfall(marks),
+            Self::StageFunnel(marks) => FamilyRef::StageFunnel(marks),
             Self::Drawing(marks) => FamilyRef::Drawing(marks),
             Self::Marginal(marks) => FamilyRef::Marginal(marks),
             Self::Matrix(marks) => FamilyRef::Matrix(marks),
@@ -1923,6 +1926,7 @@ pub(crate) enum FamilyRef<'v> {
     Heatmap(&'v crate::plots::heatmap::HeatmapData),
     Beeswarm(&'v crate::plots::beeswarm::PreparedBeeswarm),
     Waterfall(&'v crate::plots::waterfall::PreparedWaterfall),
+    StageFunnel(&'v crate::plots::stage_funnel::PreparedStageFunnel),
     Drawing(&'v crate::plots::drawing::PreparedDrawing),
     Marginal(&'v crate::plots::marginal::PreparedMarginal),
     Matrix(&'v crate::plots::matrix::PreparedMatrixAxes),
@@ -1934,6 +1938,7 @@ impl<'v> FamilyRef<'v> {
             Self::Bars { marks, .. } => Some(&marks.series),
             Self::Distribution { marks, .. } => marks.positioned_groups(),
             Self::Waterfall(marks) => marks.positioned_groups(),
+            Self::StageFunnel(marks) => (!marks.series.is_empty()).then_some(&marks.series),
             _ => None,
         }
     }
@@ -1966,6 +1971,7 @@ impl<'v> FamilyRef<'v> {
             Self::Heatmap(_) => crate::plots::PlotKind::Heatmap,
             Self::Beeswarm(_) => crate::plots::PlotKind::Beeswarm,
             Self::Waterfall(_) => crate::plots::PlotKind::Waterfall,
+            Self::StageFunnel(_) => crate::plots::PlotKind::StageFunnel,
             Self::Drawing(_) => crate::plots::PlotKind::Drawing,
             Self::Marginal(_) => crate::plots::PlotKind::Marginal,
             Self::Matrix(_) => crate::plots::PlotKind::Matrix,

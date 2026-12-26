@@ -1083,6 +1083,12 @@ pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
 
 pub(super) const DENSITY_CURVE: &[Field] = &[numeric("x", true), numeric("density", true)];
 
+pub(super) const STAGE_FUNNEL_STAGES: &[Field] = &[
+    category("stage", true),
+    numeric("value", true),
+    category("series", false),
+];
+
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive PlotKind recipe input mode table"
@@ -1231,6 +1237,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("deltas", WATERFALL),
             group("stages", WATERFALL_STAGES),
         ],
+        K::StageFunnel => vec![group("stages", STAGE_FUNNEL_STAGES)],
         K::Drawing => vec![empty("blank")],
         K::Table => vec![group("columns", &[]), group("rows", &[]), empty("empty")],
     }

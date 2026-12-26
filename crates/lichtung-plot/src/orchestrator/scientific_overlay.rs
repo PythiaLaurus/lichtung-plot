@@ -2014,6 +2014,12 @@ fn measure_registered_marks(
             };
             crate::plots::waterfall::measure_overlay_marks(source, prepared, projection, request)
         }
+        PlotKind::StageFunnel => {
+            let PreparedFamily::StageFunnel(ref prepared) = registered.family else {
+                return Err(Error::Render("StageFunnel overlay preparation missing".into()).into());
+            };
+            crate::plots::stage_funnel::measure_overlay_marks(source, prepared, projection, request)
+        }
         _ => measure_selected_interior(context, layout, request).map(|m| m.marks),
     }
 }

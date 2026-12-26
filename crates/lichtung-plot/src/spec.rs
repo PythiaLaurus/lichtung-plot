@@ -115,6 +115,94 @@ impl OhlcStyle {
     }
 }
 
+/// Visual geometric encoding for a [`crate::Plot::stage_funnel`] plot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum StageFunnelEncoding {
+    /// Horizontal stage width is strictly proportional to stage quantity (default).
+    #[default]
+    Width,
+    /// Two-dimensional polygon area is solved geometrically to be proportional to stage quantity.
+    Area,
+}
+
+impl StageFunnelEncoding {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Width => "width",
+            Self::Area => "area",
+        }
+    }
+
+    /// Parse a canonical stage-funnel encoding spelling.
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "width" => Ok(Self::Width),
+            "area" => Ok(Self::Area),
+            _ => Err(crate::Error::Data(
+                format!("unknown stage_funnel encoding {name:?}; expected \"width\" or \"area\"")
+                    .into(),
+            )),
+        }
+    }
+}
+
+/// Percentage denominator for [`crate::Plot::stage_funnel`] stage labels, evaluated within the same series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StageFunnelDenominator {
+    /// Share relative to the first (initial) stage of the same series (`value / initial`).
+    Initial,
+    /// Share relative to the immediately preceding stage of the same series (`value / previous`;
+    /// absent at the first stage of a series or when the preceding stage value is zero).
+    Previous,
+    /// Share of the sum of all stage values in the same series (`value / total`).
+    Total,
+}
+
+impl StageFunnelDenominator {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Initial => "initial",
+            Self::Previous => "previous",
+            Self::Total => "total",
+        }
+    }
+
+    pub(crate) const fn short_label(self) -> &'static str {
+        match self {
+            Self::Initial => "initial",
+            Self::Previous => "prev",
+            Self::Total => "total",
+        }
+    }
+
+    /// Parse a canonical stage-funnel denominator spelling.
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "initial" => Ok(Self::Initial),
+            "previous" => Ok(Self::Previous),
+            "total" => Ok(Self::Total),
+            _ => Err(crate::Error::Data(
+                format!(
+                    "unknown stage_funnel percent denominator {name:?}; expected \"initial\", \"previous\", or \"total\""
+                )
+                .into(),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct StageFunnelDisplayOptions {
+    pub(crate) encoding: StageFunnelEncoding,
+    pub(crate) connectors: bool,
+    pub(crate) show_values: bool,
+    pub(crate) percent_labels: Vec<StageFunnelDenominator>,
+}
+
 /// Endpoint marker rendered at each stem value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum StemHead {
@@ -1449,6 +1537,7 @@ define_plot_kinds! {
     Matrix => "Scatter matrix (small multiples).",
     Beeswarm => "Categorical rows of collision-separated points with continuous x and color values.",
     Waterfall => "Cumulative changes, resets and totals by stage and series.",
+    StageFunnel => "Ordered stage retention and volume funnel with width or area encoding.",
     Table => "Native table of independently editable cells.",
     Drawing => "Blank authorable 2D drawing area with opt-in scientific axes.",
 }
@@ -1500,6 +1589,7 @@ impl PlotKind {
             Self::Matrix => "matrix",
             Self::Beeswarm => "beeswarm",
             Self::Waterfall => "waterfall",
+            Self::StageFunnel => "stage_funnel",
             Self::Drawing => "drawing",
             Self::Table => "table",
         }
@@ -1519,6 +1609,7 @@ impl PlotKind {
                 | Self::Ridgeline
                 | Self::Raincloud
                 | Self::Waterfall
+                | Self::StageFunnel
         )
     }
 

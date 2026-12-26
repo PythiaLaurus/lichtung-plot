@@ -39,6 +39,9 @@ macro_rules! families {
         pub(crate) fn plot_kind(name:&str)->Result<PlotKind> {
             match name {
                 $($name=>Ok(PlotKind::$family),)+
+                "funnel" => Err(Error::Data(
+                    "ambiguous plot kind \"funnel\"; use \"stage_funnel\" for ordered stage retention and volume funnels (effect/standard-error diagnostic funnels are not provided)".into(),
+                )),
                 _=>Err(Error::Data(format!("unknown plot kind {name:?}").into())),
             }
         }
@@ -391,6 +394,6 @@ families! {
     Interaction=>"interaction", Coefficient=>"coefficient", Forest=>"forest", Dumbbell=>"dumbbell",
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",
     StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Boxenplot=>"boxenplot", Violin=>"violin", Ridgeline=>"ridgeline", Raincloud=>"raincloud",
-    Regression=>"regression", Marginal=>"marginal" [MappedMarginal], Matrix=>"matrix" [MappedMatrix], Beeswarm=>"beeswarm", Waterfall=>"waterfall",
+    Regression=>"regression", Marginal=>"marginal" [MappedMarginal], Matrix=>"matrix" [MappedMatrix], Beeswarm=>"beeswarm", Waterfall=>"waterfall", StageFunnel=>"stage_funnel",
     Drawing=>"drawing",Table=>"table",
 }

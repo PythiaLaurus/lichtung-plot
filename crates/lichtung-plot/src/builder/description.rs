@@ -1956,6 +1956,9 @@ pub(crate) struct SharedPayload {
     pub(crate) waterfall_labels: Option<WaterfallLabels>,
     pub(crate) waterfall_display: crate::spec::WaterfallDisplayOptions,
     pub(crate) waterfall_invalid_base_column: bool,
+    pub(crate) stage_funnel_display: crate::spec::StageFunnelDisplayOptions,
+    pub(super) stage_value_format: Option<Arc<NumericFormat>>,
+    pub(super) stage_percent_format: Option<Arc<NumericFormat>>,
     pub(crate) invalid_function_option: Option<&'static str>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
     pub(crate) series_key: crate::elements::LayerKey,
@@ -2019,6 +2022,14 @@ impl SharedPayload {
         self.waterfall_invalid_base_column = src.waterfall_invalid_base_column;
         self.waterfall_labels.clone_from(&src.waterfall_labels);
         self.total_format.clone_from(&src.total_format);
+    }
+
+    fn inherit_stage_funnel_settings(&mut self, src: &Self) {
+        self.stage_funnel_display
+            .clone_from(&src.stage_funnel_display);
+        self.stage_value_format.clone_from(&src.stage_value_format);
+        self.stage_percent_format
+            .clone_from(&src.stage_percent_format);
     }
 
     fn inherit_primary_bindings(&mut self, src: &Self) {
@@ -2179,6 +2190,7 @@ impl PlotDescription {
         dst.categorical_color_scale
             .clone_from(&src.categorical_color_scale);
         dst.inherit_waterfall_settings(src);
+        dst.inherit_stage_funnel_settings(src);
         dst.series_key.clone_from(&src.series_key);
         dst.position.clone_from(&src.position);
         dst.point_labels.clone_from(&src.point_labels);
@@ -2458,6 +2470,9 @@ impl PlotDescription {
                 waterfall_labels: None,
                 waterfall_display: crate::spec::WaterfallDisplayOptions::default(),
                 waterfall_invalid_base_column: false,
+                stage_funnel_display: crate::spec::StageFunnelDisplayOptions::default(),
+                stage_value_format: None,
+                stage_percent_format: None,
                 invalid_function_option: None,
                 total_format: None,
                 series_key: crate::elements::LayerKey::Auto,
@@ -3699,6 +3714,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::FillBetween
         | PlotKind::StackedHorizontalBar
         | PlotKind::Waterfall
+        | PlotKind::StageFunnel
         | PlotKind::Ridgeline
         | PlotKind::Drawing
         | PlotKind::Table => None,

@@ -127,7 +127,7 @@ impl CategoricalBinding {
                 | PlotKind::Interaction
                 | PlotKind::Marginal
                 | PlotKind::Matrix
-        ) || (source.kind() == PlotKind::Waterfall
+        ) || (matches!(source.kind(), PlotKind::Waterfall | PlotKind::StageFunnel)
             && source.series_values().is_some());
         if !supported {
             return None;
@@ -1049,10 +1049,11 @@ fn desc_hue_usage(
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
         | PlotKind::StackedHorizontalBar
-        | PlotKind::Waterfall)
+        | PlotKind::Waterfall
+        | PlotKind::StageFunnel)
             if chart.hue_col().is_some() =>
         {
-            let body = if kind == PlotKind::Waterfall {
+            let body = if matches!(kind, PlotKind::Waterfall | PlotKind::StageFunnel) {
                 theme.marks.get_fills().get_bodies().get_waterfall_bar()
             } else {
                 theme.marks.get_fills().get_bodies().get_bar_body()

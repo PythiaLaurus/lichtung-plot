@@ -1372,6 +1372,50 @@ fn push_deferred_plot_requirements(
                 )?;
             }
         }
+    } else if kind == PlotKind::StageFunnel {
+        let funnel = plots
+            .filter(|_| plot.kind() == PlotKind::StageFunnel)
+            .ok_or_else(|| {
+                Error::Render("stage_funnel census requires root-prepared semantics".into())
+            })?;
+        for registered in funnel {
+            let theme = &registered.appearance;
+            let crate::orchestrator::registration::PreparedFamily::StageFunnel(marks) =
+                &registered.family
+            else {
+                continue;
+            };
+            let contrast_roles = theme.typography.get_annotations().get_contrast();
+            let contrast = theme.text_contrast()?;
+            for label in marks.label_font_sources() {
+                push_annotation(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    label,
+                    contrast_roles.get_light(),
+                    prepared_stage.as_deref_mut(),
+                )?;
+                push_annotation(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    label,
+                    contrast_roles.get_dark(),
+                    prepared_stage.as_deref_mut(),
+                )?;
+            }
+            for label in marks.label_explanations() {
+                push_annotation(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    label,
+                    contrast.select(Color::TRANSPARENT),
+                    prepared_stage.as_deref_mut(),
+                )?;
+            }
+        }
     } else if kind == PlotKind::Heatmap {
         let heatmap = plots
             .filter(|_| plot.kind() == PlotKind::Heatmap)

@@ -56,6 +56,16 @@ fn input_mode(kind: PlotKind, requested: Option<&str>) -> Result<Mode> {
 }
 
 fn unknown_task(task: &str) -> crate::Error {
+    if task == "funnel" {
+        return invalid(
+            "ambiguous template task \"funnel\"; use \"stage_funnel\" for ordered stage retention and volume funnels (effect/standard-error diagnostic funnels are not provided)",
+        );
+    }
+    if task == "funnel_style" {
+        return invalid(
+            "ambiguous template task \"funnel_style\"; use \"stage_funnel_style\" for stage funnel visual recipes",
+        );
+    }
     let tasks = FAMILIES
         .iter()
         .map(|(_, name)| *name)

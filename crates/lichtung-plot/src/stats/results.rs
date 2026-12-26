@@ -996,6 +996,8 @@ pub enum ScientificResult {
     Ecdf(crate::plots::EcdfResult),
     /// Aligned stack contributions and boundaries.
     Stackplot(crate::plots::StackplotResult),
+    /// Actual prepared stage funnel quantities, per-series ratios, and solved geometry.
+    StageFunnel(crate::plots::StageFunnelResult),
     /// Actual probability-plot quantile pairs.
     ProbabilityPlot(crate::plots::ProbabilityPlotResult),
     /// Actual fitted model parameters, predictions and observation diagnostics.

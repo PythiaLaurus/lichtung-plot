@@ -454,6 +454,7 @@ impl PlotDescription {
                     | PlotKind::StackedBar
                     | PlotKind::StackedHorizontalBar
                     | PlotKind::Dumbbell
+                    | PlotKind::StageFunnel
             )
         {
             return Err(Error::Data(
@@ -546,6 +547,22 @@ impl PlotDescription {
                     &observed,
                     "point_interval category order",
                     true,
+                )?;
+            }
+            PlotKind::StageFunnel => {
+                let PlotInput::StageFunnel { stage, .. } = self.input_ref() else {
+                    return Ok(());
+                };
+                let observed = crate::data::stable_levels(&strict_source_strings(
+                    stage,
+                    configured_source_rows,
+                    "faceted stage_funnel category order",
+                )?);
+                validate_full_explicit_order(
+                    self.category_order_spec(),
+                    &observed,
+                    "stage_funnel category order",
+                    false,
                 )?;
             }
             PlotKind::Heatmap => {
@@ -1074,6 +1091,7 @@ impl PlotDescription {
                 | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
+                | PlotKind::StageFunnel
                 | PlotKind::Marginal
                 | PlotKind::Matrix
         );
@@ -1121,6 +1139,7 @@ impl PlotDescription {
                 | PlotKind::Ridgeline
                 | PlotKind::Raincloud
                 | PlotKind::Waterfall
+                | PlotKind::StageFunnel
                 | PlotKind::Dumbbell
         );
         if let Some(column) = self.group_col().filter(|_| !supports_group) {

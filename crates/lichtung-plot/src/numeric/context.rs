@@ -29,6 +29,10 @@ pub enum NumericRole {
     CoefficientLabels,
     /// Eligible base/terminal totals.
     WaterfallTotals,
+    /// Stage funnel formatted stage value labels.
+    StageFunnelValues,
+    /// Stage funnel formatted stage percentage labels.
+    StageFunnelPercents,
     /// Original representative values or thresholds of a point-alpha guide.
     PointAlphaLabels,
     /// Original representative values or thresholds of a line-alpha guide.
@@ -143,6 +147,13 @@ pub enum NumericIdentity<'a> {
     WaterfallBase,
     /// Terminal total.
     WaterfallTerminal,
+    /// Stage funnel stage record (original stage key and optional series key).
+    StageFunnelStage {
+        /// Original stage key.
+        stage: &'a crate::data::RawKey,
+        /// Optional original series key.
+        series: Option<&'a crate::data::RawKey>,
+    },
     /// An intrinsic low/mid/high preference.
     Probe {
         /// Probe occurrence.
@@ -235,6 +246,10 @@ pub(crate) enum Identity {
     Estimate(String),
     Base,
     Terminal,
+    StageFunnel {
+        stage: crate::data::RawKey,
+        series: Option<crate::data::RawKey>,
+    },
     Probe(usize),
 }
 impl Identity {
@@ -256,6 +271,10 @@ impl Identity {
             Self::Estimate(category) => NumericIdentity::EstimateRow { category },
             Self::Base => NumericIdentity::WaterfallBase,
             Self::Terminal => NumericIdentity::WaterfallTerminal,
+            Self::StageFunnel { stage, series } => NumericIdentity::StageFunnelStage {
+                stage,
+                series: series.as_ref(),
+            },
             Self::Probe(index) => NumericIdentity::Probe { index: *index },
         }
     }

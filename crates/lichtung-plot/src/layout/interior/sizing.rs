@@ -248,7 +248,10 @@ pub(crate) fn body_preference(
             crate::plots::heatmap::natural_body_preference(registered, intrinsic, operation, theme)
         }
         InteriorRoute::SpecializedGrid(
-            SpecializedGrid::Beeswarm | SpecializedGrid::Waterfall | SpecializedGrid::Drawing,
+            SpecializedGrid::Beeswarm
+            | SpecializedGrid::Waterfall
+            | SpecializedGrid::StageFunnel
+            | SpecializedGrid::Drawing,
         ) => {
             let ch = theme
                 .measure_text(
@@ -1090,6 +1093,9 @@ impl PlotDescription {
                 ranges.map(|ranges| ranges[0]),
             ),
             PlotKind::Waterfall => crate::plots::waterfall::natural_body_height(
+                self, registered, intrinsic, operation, theme, width, ranges,
+            ),
+            PlotKind::StageFunnel => crate::plots::stage_funnel::natural_body_height(
                 self, registered, intrinsic, operation, theme, width, ranges,
             ),
             PlotKind::Matrix => {

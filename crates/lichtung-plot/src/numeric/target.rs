@@ -30,6 +30,8 @@ pub(crate) enum Target {
     TableValue(RawKey),
     EstimateLabel,
     Total,
+    StageValue,
+    StagePercent,
     AlphaLabel(AlphaTarget),
     MatrixTick(RawKey),
 }
@@ -55,6 +57,10 @@ impl NumericTarget {
     pub const ESTIMATE_LABEL: Self = Self(Target::EstimateLabel);
     /// Waterfall base and terminal totals.
     pub const TOTAL: Self = Self(Target::Total);
+    /// Stage funnel value labels.
+    pub const STAGE_VALUE: Self = Self(Target::StageValue);
+    /// Stage funnel percentage labels.
+    pub const STAGE_PERCENT: Self = Self(Target::StagePercent);
     /// Original numeric values of the point-opacity guide.
     pub const POINT_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Point));
     /// Original numeric values of the line-opacity guide.

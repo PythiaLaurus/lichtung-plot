@@ -267,6 +267,7 @@ impl PlotInput {
             | P::Ridgeline { value: values, .. }
             | P::StackedHorizontalBar { value: values, .. } => [Some(values), None],
             P::Waterfall { input } => [Some(input.numeric()), None],
+            P::StageFunnel { value, .. } => [Some(value), None],
             P::Coefficient { input, .. } => [Some(input.values()), None],
             P::HorizontalBar { input, .. } => [input.position_column(), None],
             P::Bar { input, .. } => [None, input.position_column()],
@@ -669,6 +670,30 @@ impl PlotDescription {
                 }
             }
         }
+        if side == 0 && matches!(self.input_ref(), PlotInput::StageFunnel { .. }) {
+            if let Some(source) = self.source_unit(side) {
+                if !source.is_additive() {
+                    return Err(Error::Data(
+                        format!(
+                            "stage_funnel: source unit {} is not an additive ratio scale with a physical zero",
+                            source.expression()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            if let Some(target) = self.target_unit(side).and_then(UnitTarget::fixed_unit) {
+                if !target.is_additive() {
+                    return Err(Error::Data(
+                        format!(
+                            "stage_funnel: target unit {} is not an additive ratio scale with a physical zero",
+                            target.expression()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
         // A supplied density can use a different physical measure after
         // changing the position axis. Validate its target against that measure.
         let derived = self.distribution_axis_unit(side)?;
@@ -678,6 +703,21 @@ impl PlotDescription {
         ) {
             if self.stack_share_side() == Some(side) {
                 crate::plots::stack::share_converter(target, self.axis_equivalency(side))?;
+            } else if matches!(self.input_ref(), PlotInput::StageFunnel { .. }) && side == 0 {
+                let converter = source.converter_in(target, self.axis_equivalency(side))?;
+                if !converter.is_affine()
+                    || converter.convert(0.0)? != 0.0
+                    || converter.convert(1.0)? <= 0.0
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "stage_funnel: conversion from {} to {} is not a positive zero-preserving ratio scale",
+                            source.expression(),
+                            target.expression()
+                        )
+                        .into(),
+                    ));
+                }
             } else if let Some(relation) = self.axis_equivalency(side) {
                 source.converter_to_with(target, relation)?;
             } else {

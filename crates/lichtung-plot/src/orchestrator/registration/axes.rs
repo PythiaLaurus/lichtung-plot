@@ -165,6 +165,7 @@ impl super::PlotRegistration<'_> {
         !matches!(
             self.kind(),
             crate::plots::PlotKind::Waterfall
+                | crate::plots::PlotKind::StageFunnel
                 | crate::plots::PlotKind::Beeswarm
                 | crate::plots::PlotKind::Drawing
         ) || (self.component_axis_declared(side) && self.local_ticks(side).1)

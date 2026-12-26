@@ -154,6 +154,7 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
             | PreparedFamily::Bars { .. }
             | PreparedFamily::Interaction(_)
             | PreparedFamily::Waterfall(_)
+            | PreparedFamily::StageFunnel(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
     ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
@@ -262,6 +263,15 @@ pub(crate) fn collect_family_results(
         PreparedFamily::Waterfall(marks) => {
             let value = marks.scientific_result(registered.source, layer)?;
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
+        }
+        PreparedFamily::StageFunnel(marks) => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::StageFunnel(value),
+            )?;
         }
         PreparedFamily::Distribution {
             marks: crate::plots::categorical_distribution::PreparedDistribution::Boxplot(marks),

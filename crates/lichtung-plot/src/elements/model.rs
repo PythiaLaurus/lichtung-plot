@@ -106,6 +106,8 @@ pub enum ElementRole {
     StripPoint,
     /// Bar / stacked bar / waterfall bar rectangle.
     Bar,
+    /// Stage funnel geometric stage mark (`stage_funnel`).
+    FunnelStage,
     /// Uncertainty error bar arm.
     ErrorBar,
     /// Uncertainty error bar cap.
@@ -189,6 +191,7 @@ impl ElementRole {
             Self::RawPoint => "raw_point",
             Self::StripPoint => "strip_point",
             Self::Bar => "bar",
+            Self::FunnelStage => "funnel_stage",
             Self::ErrorBar => "error_bar",
             Self::ErrorCap => "error_cap",
             Self::LimitMarker => "limit_marker",
@@ -210,9 +213,9 @@ impl ElementRole {
         }
     }
 
-    /// Parse canonical lowercase `snake_case` name for any of the 44 [`ElementRole`] variants
+    /// Parse canonical lowercase `snake_case` name for any [`ElementRole`] variant
     /// (see [`Self::as_str`] for the exact spelling of every variant, e.g. `"layer"`, `"point"`,
-    /// `"line"`, `"bar"`, `"box_body"`, `"cell"`, `"frozen"`).
+    /// `"line"`, `"bar"`, `"funnel_stage"`, `"box_body"`, `"cell"`, `"frozen"`).
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -256,6 +259,7 @@ impl ElementRole {
             "raw_point" => Self::RawPoint,
             "strip_point" => Self::StripPoint,
             "bar" => Self::Bar,
+            "funnel_stage" => Self::FunnelStage,
             "error_bar" => Self::ErrorBar,
             "error_cap" => Self::ErrorCap,
             "limit_marker" => Self::LimitMarker,
@@ -2503,6 +2507,11 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Bar, None, 0),
             (R::Connector, None, 0),
             (R::ReferenceLine, None, 0),
+            (R::DataLabel, None, 0),
+        ],
+        K::StageFunnel => &[
+            (R::FunnelStage, None, 0),
+            (R::Connector, None, 0),
             (R::DataLabel, None, 0),
         ],
         K::Drawing | K::Table => &[],

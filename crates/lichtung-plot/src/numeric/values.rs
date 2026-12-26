@@ -14,7 +14,9 @@ fn role<'a>(
     theme: &'a crate::text::TextRequestContext<'_, '_>,
 ) -> Result<&'a TextTheme> {
     match plot.kind() {
-        PlotKind::Heatmap => Ok(theme.text_contrast()?.select(Color::TRANSPARENT)),
+        PlotKind::Heatmap | PlotKind::StageFunnel => {
+            Ok(theme.text_contrast()?.select(Color::TRANSPARENT))
+        }
         PlotKind::Waterfall => Ok(&theme.typography.annotations.waterfall_total),
         _ => Ok(&theme.typography.annotations.estimate_detail),
     }
@@ -52,6 +54,16 @@ fn sources(
                 _ => None,
             })? {
                 for text in marks.total_explanations() {
+                    visit(text)?;
+                }
+            }
+        }
+        PlotKind::StageFunnel => {
+            if let Some(marks) = family(registered, "StageFunnel", |family| match family {
+                PreparedFamily::StageFunnel(marks) => Some(marks),
+                _ => None,
+            })? {
+                for text in marks.label_explanations() {
                     visit(text)?;
                 }
             }
@@ -115,6 +127,17 @@ fn source<'a>(context: &PlotMeasureContext<'a, '_>) -> Result<Option<&'a Text>> 
                 y,
                 context.assignment.local.body.as_tuple(),
             ))
+        }
+        PlotKind::StageFunnel => {
+            Ok(family(
+                Some(context.registered),
+                "StageFunnel",
+                |family| match family {
+                    PreparedFamily::StageFunnel(marks) => Some(marks),
+                    _ => None,
+                },
+            )?
+            .and_then(|marks| marks.label_explanations().next()))
         }
         _ => Ok(None),
     }

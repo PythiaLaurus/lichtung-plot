@@ -59,10 +59,12 @@ pub(crate) mod scatter;
 pub(crate) mod shared_x;
 pub(crate) mod stack;
 pub(crate) mod stackplot;
+pub(crate) mod stage_funnel;
 pub use stack::StackNorm;
 pub use stackplot::{
     StackAlignment, StackBaseline, StackNode, StackObservation, StackSpan, StackplotResult,
 };
+pub use stage_funnel::StageFunnelResult;
 pub(crate) mod stairs;
 pub(crate) mod stem;
 pub(crate) mod table;
@@ -86,7 +88,7 @@ pub use crate::spec::{
     ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter, GapPolicy, GapUnit, HeatmapLayout,
     HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde, InteractionStyle,
     KDepth, KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, OhlcStyle, PlotKind, QqLine,
-    QuartileMethod, RawOverlay, RugBaseline, Side, StemHead, StepWhere, TimelineOverlap,
-    ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure,
-    WidthUnit,
+    QuartileMethod, RawOverlay, RugBaseline, Side, StageFunnelDenominator, StageFunnelEncoding,
+    StemHead, StepWhere, TimelineOverlap, ViolinInner, ViolinNormalization, ViolinSide,
+    ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

@@ -1001,7 +1001,8 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         PlotInput::PointInterval { .. }
         | PlotInput::Coefficient { .. }
         | PlotInput::Forest { .. }
-        | PlotInput::Dumbbell { .. } => [
+        | PlotInput::Dumbbell { .. }
+        | PlotInput::StageFunnel { .. } => [
             AxisDomainKind::Numeric,
             AxisDomainKind::Categorical { reversed: true },
         ],

@@ -130,6 +130,22 @@ pub(crate) fn read(
         return Err(invalid("exactly one plot input mode is required"));
     }
     let (mode, item) = input.iter().next().expect("one mode");
+    if kind == PlotKind::StageFunnel && mode != "stages" {
+        return Err(invalid(format!(
+            "stage_funnel accepts only input.stages (stage, value, optional series), not input.{mode}; effect/standard-error diagnostic funnels are not provided"
+        )));
+    }
+    if kind == PlotKind::StageFunnel {
+        if let Some(fields) = item.as_table_like() {
+            for forbidden in ["effect", "se", "variance"] {
+                if fields.contains_key(forbidden) {
+                    return Err(invalid(format!(
+                        "stage_funnel input.stages does not accept {forbidden:?}; stage_funnel models ordered stage quantities (stage, value, optional series), not effect/standard-error diagnostic funnels"
+                    )));
+                }
+            }
+        }
+    }
     let declaration = modes::select(kind, mode)?;
     let allowed = grammar::names(declaration.fields);
     let prefix = format!("{path}.input.{mode}");
@@ -1513,6 +1529,27 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::StageFunnel, "stages") => {
+            let mut group = group!()?;
+            let stage = group.required("stage", Category)?;
+            let value = group.required("value", Numeric)?;
+            let series = group.optional("series", Category)?;
+            Ok(Box::new(move |resolver| {
+                let stage = stage.discrete_keys(resolver)?;
+                let value = value.numeric(resolver)?;
+                let series = series.map(|col| col.discrete_keys(resolver)).transpose()?;
+                crate::input::stage_funnel::validate_stage_funnel_input(
+                    &stage,
+                    &value,
+                    series.as_ref(),
+                )?;
+                Ok(PlotInput::StageFunnel {
+                    stage,
+                    value,
+                    series,
+                })
+            }))
+        }
         (PlotKind::Drawing, "blank") => Ok(Box::new(|_| Ok(PlotInput::Drawing))),
         _ => Err(invalid(format!(
             "{} has no input mode {mode:?}",
@@ -2774,6 +2811,18 @@ pub(crate) fn capture(
                 Ok(group_record("stages", fields))
             }
         },
+        PlotInput::StageFunnel {
+            stage,
+            value,
+            series,
+        } => {
+            put!("stages", "stage", stage, category);
+            put!("stages", "value", value, numeric);
+            if let Some(series) = series {
+                put!("stages", "series", series, category);
+            }
+            Ok(group_record("stages", fields))
+        }
         PlotInput::Table(data) => super::table::capture_input(data, context, path),
         PlotInput::LineFunction(input) => function::capture_line(input, context, path),
         PlotInput::LinePathFunction(input) => function::capture_line_path(input, context, path),
