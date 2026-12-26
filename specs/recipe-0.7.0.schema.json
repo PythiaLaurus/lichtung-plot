@@ -2013,6 +2013,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "euler",
                     "upset",
                     "drawing",
                     "table"
@@ -2095,6 +2096,7 @@
                     "marginal",
                     "matrix",
                     "waterfall",
+                    "euler",
                     "upset",
                     "table"
                   ]
@@ -2158,6 +2160,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "euler",
                     "upset",
                     "drawing",
                     "table"
@@ -2221,6 +2224,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "euler",
                     "upset",
                     "drawing",
                     "table"
@@ -2285,6 +2289,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "euler",
                     "upset",
                     "drawing",
                     "table"
@@ -2348,6 +2353,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "euler",
                     "upset",
                     "drawing",
                     "table"
@@ -2412,6 +2418,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "euler",
                     "upset",
                     "drawing",
                     "table"
@@ -2476,6 +2483,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "euler",
                     "upset",
                     "drawing",
                     "table"
@@ -2744,6 +2752,7 @@
               "matrix",
               "beeswarm",
               "waterfall",
+              "euler",
               "upset",
               "drawing",
               "table"
@@ -13629,6 +13638,18 @@
         "values"
       ],
       "type": "object"
+    },
+    "EulerMode": {
+      "enum": [
+        "euler",
+        "venn"
+      ]
+    },
+    "EulerShape": {
+      "enum": [
+        "circle",
+        "ellipse"
+      ]
     },
     "ExactInteger": {
       "anyOf": [
@@ -35322,6 +35343,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -36770,6 +36799,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -38139,6 +38176,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -39424,6 +39469,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -40671,6 +40724,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -41946,6 +42007,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -43380,6 +43449,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -44726,6 +44803,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -46194,6 +46279,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -47437,6 +47530,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -48890,6 +48991,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -50188,6 +50297,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -51503,6 +51620,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -52810,6 +52935,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -54376,6 +54509,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "step_where",
@@ -56757,6 +56898,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "step_where",
                         "interpolate",
@@ -58289,6 +58438,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -59576,6 +59733,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -60888,6 +61053,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -62194,6 +62367,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "step_where",
@@ -63531,6 +63712,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "step_where",
                         "interpolate",
@@ -65096,6 +65285,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -66369,6 +66566,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -67681,6 +67886,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -68467,6 +68680,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -69268,6 +69489,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -70050,6 +70279,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -71376,6 +71613,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -71771,6 +72016,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -73850,6 +74103,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -75928,6 +76189,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -77236,6 +77505,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -78545,6 +78822,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -80279,6 +80564,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -82289,6 +82582,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -84701,6 +85002,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -86974,6 +87283,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -88765,6 +89082,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -90010,6 +90335,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -91267,6 +91600,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -91573,6 +91914,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -92905,6 +93254,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -93618,6 +93975,7 @@
                         "table",
                         "marginal",
                         "matrix",
+                        "attribute_panels",
                         "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
@@ -93699,6 +94057,533 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "intersection_mode",
+                        "sort_by",
+                        "min_intersection",
+                        "max_intersections",
+                        "include_outside",
+                        "include_empty_subsets",
+                        "connection",
+                        "gaps",
+                        "step_where",
+                        "interpolate",
+                        "condition",
+                        "position",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interaction_connectors",
+                        "point_outline_visible",
+                        "heatmap_layout",
+                        "native_scale",
+                        "category_order",
+                        "x_order",
+                        "y_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "drawing_axes",
+                        "band",
+                        "panel_text_annotations",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "matrix_units",
+                        "categorical_color_scale",
+                        "continuous_color_scale",
+                        "significance_layout",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "guides",
+                        "facet",
+                        "histogram_composite",
+                        "histogram_kde_overlay",
+                        "histogram_element",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "interval_selection",
+                        "x_interval_selection",
+                        "y_interval_selection",
+                        "errorbar_center",
+                        "errorbar_caps",
+                        "errorbar_arm_order",
+                        "errorbar_arm_color",
+                        "errorbar_arm_width",
+                        "errorbar_arm_pattern",
+                        "errorbar_cap_width",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "significance",
+                        "point_size_label",
+                        "line_width_label"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "indicators": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "sets": {
+                              "items": {
+                                "additionalProperties": false,
+                                "allOf": [
+                                  {
+                                    "anyOf": [
+                                      {
+                                        "oneOf": [
+                                          {
+                                            "required": [
+                                              "key"
+                                            ]
+                                          },
+                                          {
+                                            "required": [
+                                              "index"
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "not": {
+                                          "anyOf": [
+                                            {
+                                              "required": [
+                                                "key"
+                                              ]
+                                            },
+                                            {
+                                              "required": [
+                                                "index"
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "properties": {
+                                  "binding": {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  "index": {
+                                    "$ref": "#/$defs/isize"
+                                  },
+                                  "key": {
+                                    "$ref": "#/$defs/RawKey"
+                                  }
+                                },
+                                "required": [
+                                  "binding"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "weights": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "sets"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "indicators"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "indicator_matrix": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "flags": {
+                              "items": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "null": {
+                                          "const": true
+                                        }
+                                      },
+                                      "required": [
+                                        "null"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
+                                },
+                                "type": "array"
+                              },
+                              "type": "array"
+                            },
+                            "set_keys": {
+                              "items": {
+                                "$ref": "#/$defs/RawKey"
+                              },
+                              "type": "array"
+                            },
+                            "weights": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "set_keys",
+                            "flags"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "indicator_matrix"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "counts": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count_mode": {
+                              "enum": [
+                                "exclusive",
+                                "inclusive"
+                              ]
+                            },
+                            "intersections": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "count": {
+                                    "$ref": "#/$defs/ExactInteger"
+                                  },
+                                  "keys": {
+                                    "items": {
+                                      "$ref": "#/$defs/RawKey"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "required": [
+                                  "keys",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "set_keys": {
+                              "items": {
+                                "$ref": "#/$defs/RawKey"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "set_keys",
+                            "intersections"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "counts"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "mass": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count_mode": {
+                              "enum": [
+                                "exclusive",
+                                "inclusive"
+                              ]
+                            },
+                            "intersections": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "keys": {
+                                    "items": {
+                                      "$ref": "#/$defs/RawKey"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "mass": {
+                                    "$ref": "#/$defs/f64"
+                                  }
+                                },
+                                "required": [
+                                  "keys",
+                                  "mass"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "set_keys": {
+                              "items": {
+                                "$ref": "#/$defs/RawKey"
+                              },
+                              "type": "array"
+                            },
+                            "unit": {
+                              "$ref": "#/$defs/String"
+                            }
+                          },
+                          "required": [
+                            "set_keys",
+                            "intersections"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "mass"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "euler"
+                },
+                "labels": {
+                  "$ref": "#/$defs/NonGridLabels"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "marginal",
+                        "matrix",
+                        "panel_themes",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "hue",
+                        "series",
+                        "series_key",
+                        "labels_at",
+                        "group",
+                        "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
+                        "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "histogram_bin_space",
+                        "histogram_bin_measure",
+                        "histogram_bin_closure",
+                        "histogram_cumulative",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
+                        "density_support",
+                        "density_boundary",
+                        "density_support_norm",
+                        "density_grid_scope",
+                        "histogram_bin_scope",
+                        "histogram_normalization",
+                        "density_normalization",
+                        "ecdf_normalization",
+                        "ecdf_complementary",
+                        "ecdf_tail",
+                        "ecdf_stat",
+                        "summary_statistic",
+                        "summary_interval",
+                        "summary_omit_null",
+                        "summary_output_unit",
+                        "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "alignment",
+                        "normalization",
+                        "stack_baseline",
+                        "line_path_style",
+                        "stem_head",
+                        "orientation",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "overlap",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "connection",
                         "gaps",
                         "step_where",
@@ -94205,6 +95090,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -95460,6 +96353,14 @@
                         "max_intersections",
                         "include_outside",
                         "include_empty_subsets",
+                        "mode",
+                        "shape",
+                        "seed",
+                        "max_iterations",
+                        "area_tolerance",
+                        "region_labels",
+                        "allow_approximate",
+                        "boundaries",
                         "missing",
                         "connection",
                         "gaps",
@@ -96703,6 +97604,9 @@
         "alignment": {
           "$ref": "#/$defs/StackAlignment"
         },
+        "allow_approximate": {
+          "$ref": "#/$defs/bool"
+        },
         "alt_text": {
           "$ref": "#/$defs/TextContent"
         },
@@ -96714,6 +97618,10 @@
         },
         "annotation_values": {
           "$ref": "#/$defs/DataReference"
+        },
+        "area_tolerance": {
+          "exclusiveMinimum": 0,
+          "type": "number"
         },
         "aspect": {
           "oneOf": [
@@ -98191,6 +99099,138 @@
         },
         "binning": {
           "$ref": "#/$defs/DotplotBinning"
+        },
+        "boundaries": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "centers": {
+                  "items": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "keys": {
+                  "$ref": "#/$defs/Vec_RawKey"
+                },
+                "kind": {
+                  "const": "keyed_ellipses"
+                },
+                "rotation_deg": {
+                  "$ref": "#/$defs/Vec_f64"
+                },
+                "semi_axes": {
+                  "items": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "keys",
+                "centers",
+                "semi_axes",
+                "rotation_deg"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "keys": {
+                  "$ref": "#/$defs/Vec_RawKey"
+                },
+                "kind": {
+                  "const": "keyed_polygons"
+                },
+                "polygons": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "faces": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "exterior": {
+                              "items": {
+                                "items": {
+                                  "type": "number"
+                                },
+                                "maxItems": 2,
+                                "minItems": 2,
+                                "type": "array"
+                              },
+                              "type": "array"
+                            },
+                            "fill_rule": {
+                              "enum": [
+                                "evenodd",
+                                "nonzero"
+                              ]
+                            },
+                            "holes": {
+                              "items": {
+                                "items": {
+                                  "items": {
+                                    "type": "number"
+                                  },
+                                  "maxItems": 2,
+                                  "minItems": 2,
+                                  "type": "array"
+                                },
+                                "type": "array"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "exterior"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "fill_rule": {
+                        "enum": [
+                          "evenodd",
+                          "nonzero"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "faces"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "keys",
+                "polygons"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "boxenplot_k_depth": {
           "$ref": "#/$defs/KDepth"
@@ -101189,6 +102229,7 @@
             "matrix",
             "beeswarm",
             "waterfall",
+            "euler",
             "upset",
             "drawing",
             "table"
@@ -102417,11 +103458,17 @@
         "max_intersections": {
           "$ref": "#/$defs/usize"
         },
+        "max_iterations": {
+          "$ref": "#/$defs/usize"
+        },
         "min_intersection": {
           "$ref": "#/$defs/SetThreshold"
         },
         "missing": {
           "$ref": "#/$defs/SetMissingPolicy"
+        },
+        "mode": {
+          "$ref": "#/$defs/EulerMode"
         },
         "native_scale": {
           "$ref": "#/$defs/bool"
@@ -102592,6 +103639,9 @@
         },
         "raw_overlay": {
           "$ref": "#/$defs/RawOverlay"
+        },
+        "region_labels": {
+          "$ref": "#/$defs/bool"
         },
         "regression_band": {
           "$ref": "#/$defs/RegressionBand"
@@ -103783,11 +104833,17 @@
           },
           "type": "array"
         },
+        "seed": {
+          "$ref": "#/$defs/ExactInteger"
+        },
         "series": {
           "$ref": "#/$defs/CategoryReference"
         },
         "series_key": {
           "$ref": "#/$defs/LayerKey"
+        },
+        "shape": {
+          "$ref": "#/$defs/EulerShape"
         },
         "significance": {
           "type": "array"
@@ -111367,6 +112423,163 @@
                   "type": "object"
                 },
                 "kind": {
+                  "const": "euler"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "panel_themes",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "panel_text_annotations",
+                        "panel_tags",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
                   "const": "upset"
                 },
                 "text_layouts": {
@@ -112606,6 +113819,7 @@
             "matrix",
             "beeswarm",
             "waterfall",
+            "euler",
             "upset",
             "drawing",
             "table"
@@ -119888,6 +121102,163 @@
                   "type": "object"
                 },
                 "kind": {
+                  "const": "euler"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "panel_themes",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "panel_text_annotations",
+                        "panel_tags",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
                   "const": "upset"
                 },
                 "text_layouts": {
@@ -121127,6 +122498,7 @@
             "matrix",
             "beeswarm",
             "waterfall",
+            "euler",
             "upset",
             "drawing",
             "table"
