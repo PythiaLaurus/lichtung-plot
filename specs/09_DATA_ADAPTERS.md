@@ -184,7 +184,11 @@ may be shuffled or sparse; member addresses refer to the actual source records.
 
 Both Rust adapters generate `heights`, `spans` and matching `_with_error_bars`/
 `_with_offsets` constructors (with `_from_data`), plus `heights_matrix`/
-`estimates_matrix` on `Bar` (`*_from_data` on Polars). Adapters forward
+`estimates_matrix` on `Bar` (`*_from_data` on Polars). Relative error columns
+remain available together as `DataRole::ErrorArms` on the measurement axis.
+Keep both original column selections, their difference units and row addresses
+in the result membership, even when the displayed interval changes direction.
+Adapters forward
 `.bar_width(BarWidthInput)`, `.baseline(BaselineInput)`, `.bar_align(BarAlign)`,
 `.spacing_gap(GapInput)` and the `clear_*`/`get_*` readers on ordinary and
 stacked bar families. Binding forms take native `MarkWidth`/`Baseline`/

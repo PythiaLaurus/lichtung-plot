@@ -1897,6 +1897,45 @@ impl<'a> RoleInventory<'a> {
         self.push(role, payload, Some(shape), None, vec![domain]);
     }
 
+    fn error_arms(&mut self, arms: data::ErrorArms) {
+        let mut components = Vec::new();
+        arms.push_components(&mut components);
+        let shape = arms.first_vector_len().map(|len| vec![len]);
+        let domain = self.domain(DomainSlot::Observations, self.length, components);
+        self.push(
+            Role::ErrorArms,
+            DataPayload::ErrorArms(arms),
+            shape,
+            None,
+            vec![domain],
+        );
+    }
+
+    fn bar_offsets(&mut self, plot: &PlotDescription, minus: &NumericValues, plus: &NumericValues) {
+        let side = plot.payload.axis_order.pair([0, 1])
+            [usize::from(plot.kind() == crate::plots::PlotKind::Bar)];
+        let delta = plot
+            .input_unit(side)
+            .and_then(|unit| unit.difference().ok());
+        let source = |values: &NumericValues| {
+            let mut values = delta
+                .as_ref()
+                .map_or_else(|| values.clone(), |unit| values.with_default_unit(unit));
+            if plot.payload.source_rows.is_some() {
+                if let Some(panel) = &plot.payload.panel_rows {
+                    values.bind_panel(panel);
+                }
+            }
+            values
+        };
+        let offsets = data::RangeErrors::offsets(source(minus), source(plus));
+        self.error_arms(if side == 1 {
+            data::ErrorArms::vertical(offsets)
+        } else {
+            data::ErrorArms::horizontal(offsets)
+        });
+    }
+
     fn bar_matrix(
         &mut self,
         plot: &PlotDescription,
@@ -2210,17 +2249,7 @@ impl<'a> RoleInventory<'a> {
             PlotInput::Errorbar { x, y, arms } => {
                 self.axis(Role::X, x);
                 self.axis(Role::Y, y);
-                let mut components = Vec::new();
-                arms.push_components(&mut components);
-                let shape = arms.first_vector_len().map(|len| vec![len]);
-                let domain = self.domain(DomainSlot::Observations, self.length, components);
-                self.push(
-                    Role::ErrorArms,
-                    DataPayload::ErrorArms(arms.as_ref().clone()),
-                    shape,
-                    None,
-                    vec![domain],
-                );
+                self.error_arms(arms.as_ref().clone());
             }
             PlotInput::Step { x, y } => {
                 self.axis(Role::X, x);
@@ -2749,6 +2778,10 @@ impl<'a> RoleInventory<'a> {
                     }
                     if let Some(bounds) = input.bounds() {
                         self.bounds(bounds);
+                    } else if let Some(crate::spec::BarErrorSpec::Offsets { minus, plus }) =
+                        input.error_spec()
+                    {
+                        self.bar_offsets(plot, minus, plus);
                     }
                 }
                 if let Some(weights) = input.declared_weights() {
