@@ -856,24 +856,11 @@ fn seed_component_winding(
     }
 }
 
-/// Extract exact directed boundary loops (`left` filled, `right` empty) for
-/// `union_i (shape_i AND clips_i...)` with independent per-component `FillRule`s.
-pub(super) fn extract_region_boundary(
-    arr: &Arrangement,
-    fill_rules: &[FillRule],
-    targets: &[(usize, &[usize])],
-) -> Result<Vec<Vec<HalfEdgeId>>> {
-    operation::checkpoint()?;
-    if arr.half_edges.is_empty() || targets.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let predicate = CompiledPredicate::new(fill_rules, targets)?;
+fn compute_cycle_windings(arr: &Arrangement, dcel: &DcelCycles) -> Result<Vec<SparseWinding>> {
     let metas = build_edge_ray_meta(arr)?;
-    let dcel = extract_dcel_cycles(arr)?;
     let num_cycles = dcel.cycle_half_edges.len();
 
-    let (comp_edges_all, comp_bboxes) = discover_components(arr, &dcel, &metas)?;
+    let (comp_edges_all, comp_bboxes) = discover_components(arr, dcel, &metas)?;
     let num_comps = comp_edges_all.len();
     let comp_bvh = Bvh2D::build(&comp_bboxes)?;
     let mut ray_state = RaySearchState {
@@ -893,7 +880,7 @@ pub(super) fn extract_region_boundary(
     for comp_idx in 0..num_comps {
         operation::checkpoint()?;
         let (seed_cycle, seed_winding) =
-            seed_component_winding(arr, &dcel, comp_idx, &mut ray_state)?;
+            seed_component_winding(arr, dcel, comp_idx, &mut ray_state)?;
         cycle_winding[seed_cycle] = Some(seed_winding);
         queue.clear();
         queue.push(seed_cycle);
@@ -925,14 +912,89 @@ pub(super) fn extract_region_boundary(
         }
     }
 
-    let mut face_cycle_filled = try_vec_fill(false, num_cycles)?;
-    for (cid, w_opt) in cycle_winding.iter().enumerate() {
+    let mut resolved = try_vec_with_capacity::<SparseWinding>(num_cycles)?;
+    for w_opt in cycle_winding {
         operation::checkpoint()?;
-        let w = w_opt
-            .as_ref()
-            .ok_or_else(|| Error::Render("unvisited arrangement face cycle".into()))?;
+        let w = w_opt.ok_or_else(|| Error::Render("unvisited arrangement face cycle".into()))?;
+        resolved.push(w);
+    }
+    Ok(resolved)
+}
+
+/// Extract exact directed boundary loops (`left` filled, `right` empty) for
+/// `union_i (shape_i AND clips_i...)` with independent per-component `FillRule`s.
+pub(super) fn extract_region_boundary(
+    arr: &Arrangement,
+    fill_rules: &[FillRule],
+    targets: &[(usize, &[usize])],
+) -> Result<Vec<Vec<HalfEdgeId>>> {
+    operation::checkpoint()?;
+    if arr.half_edges.is_empty() || targets.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let predicate = CompiledPredicate::new(fill_rules, targets)?;
+    let dcel = extract_dcel_cycles(arr)?;
+    let cycle_winding = compute_cycle_windings(arr, &dcel)?;
+
+    let mut face_cycle_filled = try_vec_fill(false, cycle_winding.len())?;
+    for (cid, w) in cycle_winding.iter().enumerate() {
+        operation::checkpoint()?;
         face_cycle_filled[cid] = predicate.is_filled(w)?;
     }
 
     stitch_boundary_loops(arr, &dcel, &face_cycle_filled)
+}
+
+pub(super) type DisjointRegionLoops = (Vec<usize>, Vec<Vec<HalfEdgeId>>);
+
+/// Partition every non-empty face of the arrangement by its exact component
+/// membership set (including every component whose fill rule holds and excluding
+/// all remaining components), returning directed boundary loops per subset.
+#[allow(dead_code, reason = "consumed by Euler disjoint-region decomposition")]
+pub(super) fn extract_disjoint_regions(
+    arr: &Arrangement,
+    fill_rules: &[FillRule],
+) -> Result<Vec<DisjointRegionLoops>> {
+    operation::checkpoint()?;
+    if arr.half_edges.is_empty() || fill_rules.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let dcel = extract_dcel_cycles(arr)?;
+    let cycle_winding = compute_cycle_windings(arr, &dcel)?;
+    let num_cycles = cycle_winding.len();
+
+    let mut cycles_by_subset: std::collections::BTreeMap<Vec<usize>, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (cid, w) in cycle_winding.iter().enumerate() {
+        operation::checkpoint()?;
+        let mut members = Vec::new();
+        for &(comp, winding) in w {
+            let comp_idx = comp.0 as usize;
+            if rule_is_inside(fill_rules[comp_idx], winding) {
+                members.push(comp_idx);
+            }
+        }
+        if members.is_empty() {
+            continue;
+        }
+        members.sort_unstable();
+        members.dedup();
+        cycles_by_subset.entry(members).or_default().push(cid);
+    }
+
+    let mut out = Vec::new();
+    for (members, cids) in cycles_by_subset {
+        operation::checkpoint()?;
+        let mut face_cycle_filled = try_vec_fill(false, num_cycles)?;
+        for cid in cids {
+            face_cycle_filled[cid] = true;
+        }
+        let loops = stitch_boundary_loops(arr, &dcel, &face_cycle_filled)?;
+        if !loops.is_empty() {
+            try_push(&mut out, (members, loops))?;
+        }
+    }
+    Ok(out)
 }

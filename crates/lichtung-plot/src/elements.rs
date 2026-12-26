@@ -51,8 +51,8 @@ pub use model::{
 };
 pub use overlay::{DomainUse, LayerKey, Overlay, OverlayAxisTarget, ViewTarget};
 pub use path::{
-    AngleUnit, ArcEnd, ArcSegment, CurveShape, Geometry2D, MultiPolygon, Path2D, PathCommand,
-    Polygon,
+    AngleUnit, ArcEnd, ArcSegment, CurveShape, Geometry2D, KeyedEllipses, KeyedPolygons,
+    MultiPolygon, Path2D, PathCommand, Polygon,
 };
 pub use picking::{
     CellHit, CellRole, FrameId, Hit, PickAxisKind, PickFrame, PickedElement, PickedPart,

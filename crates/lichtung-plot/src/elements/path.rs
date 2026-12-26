@@ -10,10 +10,12 @@ use std::fmt::Write as _;
 
 use kurbo::{BezPath, PathEl, Point};
 
+use crate::data::{NdArray, RawKey, RawKeyValues};
 use crate::layers::LineSpace;
 use crate::render::ink::geometry;
 use crate::style::FillRule;
-use crate::{Error, Result};
+use crate::units::{IntoUnit, Unit};
+use crate::{Error, NumericValues, Result};
 
 /// Canonical `f64` bit key with `-0.0` normalized to `+0.0`.
 #[inline]
@@ -1596,8 +1598,349 @@ impl From<Polygon> for MultiPolygon {
     }
 }
 
+/// Keyed collection of 2D multi-polygons preserving per-key holes and multi-face identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyedPolygons {
+    keys: RawKeyValues,
+    polygons: Vec<MultiPolygon>,
+    unit: Option<Unit>,
+}
+
+fn validate_unique_geometry_keys(keys: &RawKeyValues, label: &str) -> Result<()> {
+    if keys.has_nulls() {
+        return Err(Error::Data(
+            format!("{label} keys must not contain missing values").into(),
+        ));
+    }
+    if keys.levels().len() != keys.len() {
+        return Err(Error::Data(
+            format!("{label} keys must be unique without duplicates").into(),
+        ));
+    }
+    Ok(())
+}
+
+impl KeyedPolygons {
+    /// Construct keyed multi-polygons with unique set keys and one [`MultiPolygon`] per key.
+    pub fn new<I, P>(keys: RawKeyValues, polygons: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = P>,
+        P: Into<MultiPolygon>,
+    {
+        validate_unique_geometry_keys(&keys, "keyed_polygons")?;
+        let polygons: Vec<MultiPolygon> = polygons.into_iter().map(Into::into).collect();
+        if keys.len() != polygons.len() {
+            return Err(Error::Data(
+                format!(
+                    "keyed_polygons requires one MultiPolygon per key: got {} keys and {} polygons",
+                    keys.len(),
+                    polygons.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(Self {
+            keys,
+            polygons,
+            unit: None,
+        })
+    }
+
+    /// Attach a common planar coordinate unit to every polygon.
+    pub fn unit(mut self, unit: impl IntoUnit) -> Result<Self> {
+        self.unit = Some(unit.into_unit()?);
+        Ok(self)
+    }
+
+    /// Original ordered set keys.
+    #[must_use]
+    pub fn keys(&self) -> &RawKeyValues {
+        &self.keys
+    }
+
+    /// Per-key multi-polygons aligned with [`Self::keys`].
+    #[must_use]
+    pub fn polygons(&self) -> &[MultiPolygon] {
+        &self.polygons
+    }
+
+    /// Common planar unit, if declared.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&Unit> {
+        self.unit.as_ref()
+    }
+
+    /// Number of keyed polygon entries.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.polygons.len()
+    }
+
+    /// True when no keyed polygons are stored.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.polygons.is_empty()
+    }
+
+    /// Look up the [`MultiPolygon`] bound to `key` by exact key identity.
+    #[must_use]
+    pub fn get(&self, key: &RawKey) -> Option<&MultiPolygon> {
+        (0..self.keys.len())
+            .find(|&i| self.keys.get(i).flatten() == Some(key))
+            .map(|i| &self.polygons[i])
+    }
+
+    /// Convert all keyed polygons into a single multi-contour [`Path2D`].
+    #[must_use]
+    pub fn to_path2d(&self) -> Path2D {
+        let mut path = Path2D::new().fill_rule(FillRule::EvenOdd);
+        for mp in &self.polygons {
+            for poly in &mp.polygons {
+                append_closed_ring(&mut path.commands, &poly.exterior);
+                for hole in &poly.holes {
+                    append_closed_ring(&mut path.commands, hole);
+                }
+            }
+        }
+        path
+    }
+}
+
+/// Keyed collection of analytic 2D ellipses (circles are ellipses with equal semi-axes).
+///
+/// Rotation angles are measured in mathematical degrees counter-clockwise from `+x` toward `+y`.
+#[derive(Debug, Clone)]
+pub struct KeyedEllipses {
+    keys: RawKeyValues,
+    centers: NdArray<f64, 2>,
+    semi_axes: NdArray<f64, 2>,
+    rotation_deg: NumericValues,
+    unit: Option<Unit>,
+}
+
+impl PartialEq for KeyedEllipses {
+    fn eq(&self, other: &Self) -> bool {
+        if self.keys != other.keys || self.unit != other.unit {
+            return false;
+        }
+        if self.centers.shape() != other.centers.shape()
+            || self.semi_axes.shape() != other.semi_axes.shape()
+            || self.rotation_deg.len() != other.rotation_deg.len()
+        {
+            return false;
+        }
+        let array_eq = |a: &NdArray<f64, 2>, b: &NdArray<f64, 2>| {
+            a.iter()
+                .zip(b.iter())
+                .all(|(x, y)| x.copied().map(canon_bits) == y.copied().map(canon_bits))
+        };
+        let rot_eq = (0..self.rotation_deg.len()).all(|i| {
+            self.rotation_deg.get(i).flatten().map(canon_bits)
+                == other.rotation_deg.get(i).flatten().map(canon_bits)
+        });
+        array_eq(&self.centers, &other.centers)
+            && array_eq(&self.semi_axes, &other.semi_axes)
+            && rot_eq
+    }
+}
+impl Eq for KeyedEllipses {}
+
+impl KeyedEllipses {
+    /// Construct keyed analytic ellipses from unique keys, `[n, 2]` centers,
+    /// `[n, 2]` strictly positive semi-axes, and `n` rotation angles in degrees.
+    pub fn new(
+        keys: RawKeyValues,
+        centers: NdArray<f64, 2>,
+        semi_axes: NdArray<f64, 2>,
+        rotation_deg: NumericValues,
+    ) -> Result<Self> {
+        validate_unique_geometry_keys(&keys, "keyed_ellipses")?;
+        let n = keys.len();
+        if centers.shape() != [n, 2] {
+            return Err(Error::Data(
+                format!(
+                    "keyed_ellipses centers must have shape [{n}, 2]; got {:?}",
+                    centers.shape()
+                )
+                .into(),
+            ));
+        }
+        if semi_axes.shape() != [n, 2] {
+            return Err(Error::Data(
+                format!(
+                    "keyed_ellipses semi_axes must have shape [{n}, 2]; got {:?}",
+                    semi_axes.shape()
+                )
+                .into(),
+            ));
+        }
+        if rotation_deg.len() != n {
+            return Err(Error::Data(
+                format!(
+                    "keyed_ellipses rotation_deg must have length {n}; got {}",
+                    rotation_deg.len()
+                )
+                .into(),
+            ));
+        }
+        for i in 0..n {
+            let cx = centers.get([i, 0]).flatten().copied().ok_or_else(|| {
+                Error::Data(format!("keyed_ellipses center[{i}, 0] is missing").into())
+            })?;
+            let cy = centers.get([i, 1]).flatten().copied().ok_or_else(|| {
+                Error::Data(format!("keyed_ellipses center[{i}, 1] is missing").into())
+            })?;
+            if !cx.is_finite() || !cy.is_finite() {
+                return Err(Error::Data(
+                    format!("keyed_ellipses center[{i}] must be finite; got ({cx}, {cy})").into(),
+                ));
+            }
+            let rx = semi_axes.get([i, 0]).flatten().copied().ok_or_else(|| {
+                Error::Data(format!("keyed_ellipses semi_axes[{i}, 0] is missing").into())
+            })?;
+            let ry = semi_axes.get([i, 1]).flatten().copied().ok_or_else(|| {
+                Error::Data(format!("keyed_ellipses semi_axes[{i}, 1] is missing").into())
+            })?;
+            if !rx.is_finite() || !ry.is_finite() || rx <= 0.0 || ry <= 0.0 {
+                return Err(Error::Data(
+                    format!(
+                        "keyed_ellipses semi_axes[{i}] must be finite and strictly positive; got ({rx}, {ry})"
+                    )
+                    .into(),
+                ));
+            }
+            let deg = rotation_deg.get(i).flatten().ok_or_else(|| {
+                Error::Data(format!("keyed_ellipses rotation_deg[{i}] is missing").into())
+            })?;
+            if !deg.is_finite() {
+                return Err(Error::Data(
+                    format!("keyed_ellipses rotation_deg[{i}] must be finite; got {deg}").into(),
+                ));
+            }
+        }
+        Ok(Self {
+            keys,
+            centers,
+            semi_axes,
+            rotation_deg,
+            unit: None,
+        })
+    }
+
+    /// Attach a common planar coordinate unit to all ellipses.
+    pub fn unit(mut self, unit: impl IntoUnit) -> Result<Self> {
+        self.unit = Some(unit.into_unit()?);
+        Ok(self)
+    }
+
+    /// Original ordered set keys.
+    #[must_use]
+    pub fn keys(&self) -> &RawKeyValues {
+        &self.keys
+    }
+
+    /// `[n, 2]` ellipse centers `(cx, cy)`.
+    #[must_use]
+    pub fn centers(&self) -> &NdArray<f64, 2> {
+        &self.centers
+    }
+
+    /// `[n, 2]` positive ellipse semi-axes `(rx, ry)`.
+    #[must_use]
+    pub fn semi_axes(&self) -> &NdArray<f64, 2> {
+        &self.semi_axes
+    }
+
+    /// Rotation angles in mathematical degrees (CCW from `+x` toward `+y`).
+    #[must_use]
+    pub fn rotation_deg(&self) -> &NumericValues {
+        &self.rotation_deg
+    }
+
+    /// Common planar unit, if declared.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&Unit> {
+        self.unit.as_ref()
+    }
+
+    /// Number of keyed ellipses.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// True when no ellipses are stored.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Read `(cx, cy, rx, ry, rotation_deg)` at index `i`.
+    #[must_use]
+    pub fn get_params(&self, index: usize) -> Option<(f64, f64, f64, f64, f64)> {
+        if index >= self.len() {
+            return None;
+        }
+        Some((
+            self.centers.get([index, 0])?.copied()?,
+            self.centers.get([index, 1])?.copied()?,
+            self.semi_axes.get([index, 0])?.copied()?,
+            self.semi_axes.get([index, 1])?.copied()?,
+            self.rotation_deg.get(index)??,
+        ))
+    }
+
+    /// Convert all ellipses into closed smooth 4-cubic-arc contours in [`Path2D`].
+    #[must_use]
+    pub fn to_path2d(&self) -> Path2D {
+        let mut path = Path2D::new().fill_rule(FillRule::NonZero);
+        for i in 0..self.len() {
+            if let Some((cx, cy, rx, ry, deg)) = self.get_params(i) {
+                append_analytic_ellipse(&mut path.commands, cx, cy, rx, ry, deg);
+            }
+        }
+        path
+    }
+}
+
+/// Append a smooth closed 4-cubic-arc contour for an analytic ellipse.
+pub(crate) fn append_analytic_ellipse(
+    commands: &mut Vec<PathCommand>,
+    cx: f64,
+    cy: f64,
+    rx: f64,
+    ry: f64,
+    rotation_deg: f64,
+) {
+    // Optimal quarter-circle cubic Bezier handle factor: (4/3) * tan(pi / 8).
+    const K: f64 = 0.552_284_749_830_793_6;
+    let rad = rotation_deg.to_radians();
+    let (sin_t, cos_t) = rad.sin_cos();
+    let pt = |lx: f64, ly: f64| -> (f64, f64) {
+        (cx + lx * cos_t - ly * sin_t, cy + lx * sin_t + ly * cos_t)
+    };
+    let p0 = pt(rx, 0.0);
+    let c01 = pt(rx, ry * K);
+    let c02 = pt(rx * K, ry);
+    let p1 = pt(0.0, ry);
+    let c11 = pt(-rx * K, ry);
+    let c12 = pt(-rx, ry * K);
+    let p2 = pt(-rx, 0.0);
+    let c21 = pt(-rx, -ry * K);
+    let c22 = pt(-rx * K, -ry);
+    let p3 = pt(0.0, -ry);
+    let c31 = pt(rx * K, -ry);
+    let c32 = pt(rx, -ry * K);
+    commands.push(PathCommand::MoveTo(p0.0, p0.1));
+    commands.push(PathCommand::CubicTo(c01.0, c01.1, c02.0, c02.1, p1.0, p1.1));
+    commands.push(PathCommand::CubicTo(c11.0, c11.1, c12.0, c12.1, p2.0, p2.1));
+    commands.push(PathCommand::CubicTo(c21.0, c21.1, c22.0, c22.1, p3.0, p3.1));
+    commands.push(PathCommand::CubicTo(c31.0, c31.1, c32.0, c32.1, p0.0, p0.1));
+    commands.push(PathCommand::Close);
+}
+
 /// Unified 2D geometric value accepted by fills, clips (`DataClip::path`),
-/// and direct placement.
+/// Euler/Venn boundaries, and direct placement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Geometry2D {
@@ -1607,9 +1950,78 @@ pub enum Geometry2D {
     Polygon(Polygon),
     /// Collection of polygons with optional holes (may be empty).
     MultiPolygon(MultiPolygon),
+    /// Keyed collection of multi-polygons preserving per-key holes and multi-face identity.
+    KeyedPolygons(Box<KeyedPolygons>),
+    /// Keyed collection of analytic ellipses (circles have equal semi-axes).
+    KeyedEllipses(Box<KeyedEllipses>),
 }
 
 impl Geometry2D {
+    /// Construct a keyed multi-polygon geometry.
+    pub fn keyed_polygons<I, P>(keys: RawKeyValues, polygons: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = P>,
+        P: Into<MultiPolygon>,
+    {
+        Ok(Self::KeyedPolygons(Box::new(KeyedPolygons::new(
+            keys, polygons,
+        )?)))
+    }
+
+    /// Construct a keyed analytic ellipse geometry.
+    pub fn keyed_ellipses(
+        keys: RawKeyValues,
+        centers: NdArray<f64, 2>,
+        semi_axes: NdArray<f64, 2>,
+        rotation_deg: NumericValues,
+    ) -> Result<Self> {
+        Ok(Self::KeyedEllipses(Box::new(KeyedEllipses::new(
+            keys,
+            centers,
+            semi_axes,
+            rotation_deg,
+        )?)))
+    }
+
+    /// Attach a common planar coordinate unit to a keyed geometry.
+    pub fn unit(self, unit: impl IntoUnit) -> Result<Self> {
+        match self {
+            Self::KeyedPolygons(kp) => Ok(Self::KeyedPolygons(Box::new(kp.unit(unit)?))),
+            Self::KeyedEllipses(ke) => Ok(Self::KeyedEllipses(Box::new(ke.unit(unit)?))),
+            _ => Err(Error::Data(
+                "Geometry2D::unit is only supported for keyed_polygons and keyed_ellipses".into(),
+            )),
+        }
+    }
+
+    /// Borrow keyed polygon data when this geometry is [`Geometry2D::KeyedPolygons`].
+    #[must_use]
+    pub fn get_keyed_polygons(&self) -> Option<&KeyedPolygons> {
+        match self {
+            Self::KeyedPolygons(kp) => Some(kp.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Borrow keyed analytic ellipse data when this geometry is [`Geometry2D::KeyedEllipses`].
+    #[must_use]
+    pub fn get_keyed_ellipses(&self) -> Option<&KeyedEllipses> {
+        match self {
+            Self::KeyedEllipses(ke) => Some(ke.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Borrow the common planar unit if present on a keyed geometry.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&Unit> {
+        match self {
+            Self::KeyedPolygons(kp) => kp.get_unit(),
+            Self::KeyedEllipses(ke) => ke.get_unit(),
+            _ => None,
+        }
+    }
+
     /// True if the geometry contains no contours.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -1617,6 +2029,8 @@ impl Geometry2D {
             Self::Path(p) => p.is_empty(),
             Self::Polygon(_) => false,
             Self::MultiPolygon(mp) => mp.is_empty(),
+            Self::KeyedPolygons(kp) => kp.is_empty(),
+            Self::KeyedEllipses(ke) => ke.is_empty(),
         }
     }
 
@@ -1627,6 +2041,8 @@ impl Geometry2D {
             Self::Path(p) => p.get_fill_rule(),
             Self::Polygon(p) => p.get_fill_rule(),
             Self::MultiPolygon(mp) => mp.get_fill_rule(),
+            Self::KeyedPolygons(_) => FillRule::EvenOdd,
+            Self::KeyedEllipses(_) => FillRule::NonZero,
         }
     }
 
@@ -1637,6 +2053,8 @@ impl Geometry2D {
             Self::Path(p) => p.clone(),
             Self::Polygon(p) => p.to_path2d(),
             Self::MultiPolygon(mp) => mp.to_path2d(),
+            Self::KeyedPolygons(kp) => kp.to_path2d(),
+            Self::KeyedEllipses(ke) => ke.to_path2d(),
         }
     }
 }
@@ -1654,6 +2072,16 @@ impl From<Polygon> for Geometry2D {
 impl From<MultiPolygon> for Geometry2D {
     fn from(value: MultiPolygon) -> Self {
         Self::MultiPolygon(value)
+    }
+}
+impl From<KeyedPolygons> for Geometry2D {
+    fn from(value: KeyedPolygons) -> Self {
+        Self::KeyedPolygons(Box::new(value))
+    }
+}
+impl From<KeyedEllipses> for Geometry2D {
+    fn from(value: KeyedEllipses) -> Self {
+        Self::KeyedEllipses(Box::new(value))
     }
 }
 
