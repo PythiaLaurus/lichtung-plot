@@ -109,6 +109,7 @@ fn borrowed_heatmap_axes_map_the_selected_cells_and_keep_typed_keys() -> Result<
                 (spine.left() - 2., spine.top() + spine.height() * f)
             };
             let hit = panel_tick_hit(&frame, panel, point, 1.)?;
+            assert_eq!(hit.axis(), &axis);
             assert_eq!(hit.category_key(), Some(key));
             assert_eq!(hit.source_index(), i);
             assert!(hit.numeric_operand().is_none() && hit.value().is_none());
@@ -119,6 +120,7 @@ fn borrowed_heatmap_axes_map_the_selected_cells_and_keep_typed_keys() -> Result<
             );
         }
     }
+    assert_eq!(calls.load(Relaxed), 4);
     let frozen = out.compose([
         Placement::boxed(&x, (20., 25., 550., 90.))?,
         Placement::boxed(Ticks::major(&y), (80., 100., 90., 420.))?,
@@ -212,7 +214,9 @@ fn heatmap_grids_use_self_independent_and_same_attempt_borrowed_ticks() -> Resul
                 assert!((pixel - area.top() - area.height() * fraction).abs() < 0.01);
             }
             let spines = crate::canvases::nodes_by_role(report, LayoutRole::AxisSpine);
-            let spine = spines[0];
+            let [spine] = spines.as_slice() else {
+                panic!("one borrowed component rail expected")
+            };
             let tick = crate::canvases::rail_tick(
                 &frame,
                 spine.owner(),
@@ -220,6 +224,7 @@ fn heatmap_grids_use_self_independent_and_same_attempt_borrowed_ticks() -> Resul
             )?;
             assert_eq!(tick.category_key(), Some(&RawKey::from(9)));
             assert_eq!(tick.source_index(), 1);
+            assert_eq!(tick.axis(), &AxisRef::X);
         }
     }
     assert_eq!(calls.load(Relaxed), 4);
