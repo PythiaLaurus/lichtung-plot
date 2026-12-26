@@ -100,12 +100,15 @@ fn clip_and_opacity_scope_both_paints_and_the_gap_pen() -> Result<()> {
                 assert!(stack.contains(&"group") && stack.contains(&"clip"));
                 fills += 1;
             }
-            PublicationItem::Stroke { paint, style, .. } => pens.push((
-                paint.opaque_srgb8(),
-                style.cap,
-                style.dashes.clone(),
-                style.dash_offset,
-            )),
+            PublicationItem::Stroke { paint, style, .. } => {
+                assert!(stack.contains(&"group") && stack.contains(&"clip"));
+                pens.push((
+                    paint.opaque_srgb8(),
+                    style.cap,
+                    style.dashes.clone(),
+                    style.dash_offset,
+                ));
+            }
             _ => {}
         }
     }
@@ -287,10 +290,10 @@ fn sub_millionth_controls_and_clip_survive_frozen_translation() -> Result<()> {
         .line_to(10., 53.)?
         .close()
         .fill_rule(FillRule::EvenOdd);
-    let clip = DataClip::path(mask.clone())?.transform(Transform2D::figure_px())?;
+    let clip = DataClip::path(mask)?.transform(Transform2D::figure_px())?;
     let plot = Plot::drawing()
         .size(128, 96)
-        .add_named(black(path.clone()).clip(clip), "ink")?;
+        .add_named(black(path).clip(clip), "ink")?;
     let out = plot.render()?;
     let piece = out.drawn_element(&plot.element_ref("ink")?)?;
     let shifted = Plot::drawing()
@@ -299,7 +302,6 @@ fn sub_millionth_controls_and_clip_survive_frozen_translation() -> Result<()> {
         .render()?;
     for (output, dx, dy) in [(&out, 0., 0.), (&shifted, 3., 4.)] {
         let page = output.publication_page()?;
-        let shift = |(x, y)| (x + dx, y + dy);
         let actual = page
             .items()
             .filter_map(|item| match item {
@@ -318,8 +320,25 @@ fn sub_millionth_controls_and_clip_survive_frozen_translation() -> Result<()> {
         assert_eq!(
             actual,
             [
-                mask.map_affine(shift).commands(),
-                path.map_affine(shift).commands()
+                vec![
+                    PathVerb::MoveTo(10. + dx, 6. + delta + dy),
+                    PathVerb::QuadTo(80. - delta + dx, 2. + dy, 75. + dx, 52. + dy),
+                    PathVerb::LineTo(10. + dx, 53. + dy),
+                    PathVerb::Close,
+                ],
+                vec![
+                    PathVerb::MoveTo(12. + delta + dx, 8. + dy),
+                    PathVerb::CubicTo(
+                        30. + dx,
+                        9. + delta + dy,
+                        55. - delta + dx,
+                        40. + dy,
+                        61. + dx,
+                        18. + dy
+                    ),
+                    PathVerb::LineTo(60. + dx, 50. + dy),
+                    PathVerb::Close,
+                ]
             ]
         );
     }
@@ -387,6 +406,7 @@ fn scientific_markers_are_inside_the_projected_domain_with_its_hole() -> Result<
             _ => {}
         }
     }
+    assert!(stack.is_empty());
     assert_eq!(count, 2);
     Ok(())
 }

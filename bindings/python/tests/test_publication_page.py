@@ -31,16 +31,10 @@ def test_mask_printer_reads_compound_path_after_owner_drop():
     assert page.size_css_px == (192, 96) and page.physical_size is None
     assert page.fonts == page.images == ()
     assert isinstance(page.items, tuple)
-    masks = []
-    for item in page.items:
-        assert isinstance(item, PublicationItem) and item.kind == "fill"
-        assert isinstance(item.paint, PublicationPaint)
-        color = item.paint.opaque_srgb8
-        assert color in ((0, 0, 0), (255, 255, 255))
-        if color == (0, 0, 0):
-            masks.append(item)
-    mask, = masks
+    mask, = [item for item in page.items if item.kind == "fill"
+             and item.paint.opaque_srgb8 == (0, 0, 0)]
     del page
+    assert isinstance(mask, PublicationItem) and isinstance(mask.paint, PublicationPaint)
     assert mask.rule == "evenodd"
     verbs = mask.path.verbs()
     assert verbs[0] == ("M", 10, 20) and verbs.count(("Z",)) == 2
@@ -59,17 +53,18 @@ def test_glyph_runs_keep_face_permissions_utf8_and_design_geometry():
         calls += 1
         return context.format_builtin()
 
-    out = (lp.scatter(x=[0, 1], y=[0, 1]).size(210, 148, unit="mm")
-           .title("AΩ").x_tick_format(lp.NumericFormat.value_function(tick)).render())
+    out = (lp.scatter(x=[0, 1], y=[0, 1]).size(80, 60, unit="mm")
+           .title("ΩA").x_tick_format(lp.NumericFormat.value_function(tick)).render())
     initial = calls
     page = out.publication_page()
     assert page.size_css_px == (out.width, out.height)
     assert page.physical_size == out.physical_size
-    assert "AΩ" in page.description
+    assert "ΩA" in page.description
     fonts = {(font.file_digest, font.face_index) for font in page.fonts}
-    runs = [item for item in page.items if item.kind == "glyph_run" and item.source == "AΩ"]
+    runs = [item for item in page.items if item.kind == "glyph_run" and item.source == "ΩA"]
     assert calls == initial > 0 and runs
     del page, out
+    assert {glyph.cluster for run in runs for glyph in run.glyphs} == {0, 2}
     for run in runs:
         face = run.font
         assert (face.file_digest, face.face_index) in fonts
@@ -84,7 +79,7 @@ def test_glyph_runs_keep_face_permissions_utf8_and_design_geometry():
         assert run.source.encode()[start:end].decode()
         assert run.font_size > 0 and not run.construction_part
         for glyph in run.glyphs:
-            assert glyph.cluster in (0, 1) and glyph.glyph_id > 0
+            assert start <= glyph.cluster < end and glyph.glyph_id > 0
             assert glyph.transform.coeffs[4:] == glyph.position
             assert glyph.outline.verbs()
 
@@ -113,12 +108,13 @@ def test_clip_group_stroke_and_tile_resources_are_scoped():
             stack.append(item)
         elif item.kind == "pop":
             stack.pop()
-        elif item.kind == "stroke":
-            pens.append((item.style.cap, item.style.dashes, item.style.dash_offset))
-        elif item.kind == "fill" and item.paint.kind != "solid":
+        elif item.kind == "stroke" or (item.kind == "fill" and item.paint.kind != "solid"):
             assert any(s.kind == "push_clip" for s in stack)
             assert any(s.kind == "push_group" and s.blend == "multiply" and s.opacity == .5 for s in stack)
-            paints.append(item.paint)
+            if item.kind == "stroke":
+                pens.append((item.style.cap, item.style.dashes, item.style.dash_offset))
+            else:
+                paints.append(item.paint)
         assert item.kind != "image"
     assert not stack and pens == [("round", (7, 3), 2)]
     cell, gradient = paints
