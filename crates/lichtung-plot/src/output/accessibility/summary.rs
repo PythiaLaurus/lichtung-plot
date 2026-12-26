@@ -113,6 +113,8 @@ impl Tree {
                 R::Histogram(v) => (S::Histogram(v.bin_stat()), v.domains()),
                 R::Density(v) => (S::Density, v.domains()),
                 R::Ecdf(v) => (S::Ecdf(v.stat(), v.tail()), v.domains()),
+                // Scalar or path results have no indexed result domains to summarize.
+                R::Indicator(_) => continue,
                 R::Stackplot(v) => (S::Stackplot, v.domains()),
                 R::ProbabilityPlot(v) => (S::ProbabilityPlot, v.domains()),
                 R::Fit(v) => (S::Fit, v.domains()),

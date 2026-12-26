@@ -2014,6 +2014,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "indicator",
                     "drawing",
                     "table"
                   ]
@@ -2096,6 +2097,7 @@
                     "marginal",
                     "matrix",
                     "waterfall",
+                    "indicator",
                     "table"
                   ]
                 }
@@ -2159,6 +2161,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "indicator",
                     "drawing",
                     "table"
                   ]
@@ -2222,6 +2225,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "indicator",
                     "drawing",
                     "table"
                   ]
@@ -2286,6 +2290,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "indicator",
                     "drawing",
                     "table"
                   ]
@@ -2349,6 +2354,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "indicator",
                     "drawing",
                     "table"
                   ]
@@ -2413,6 +2419,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "indicator",
                     "drawing",
                     "table"
                   ]
@@ -2477,6 +2484,7 @@
                     "matrix",
                     "beeswarm",
                     "waterfall",
+                    "indicator",
                     "drawing",
                     "table"
                   ]
@@ -2745,6 +2753,7 @@
               "matrix",
               "beeswarm",
               "waterfall",
+              "indicator",
               "drawing",
               "table"
             ]
@@ -9859,6 +9868,12 @@
       },
       "required": [],
       "type": "object"
+    },
+    "Delta": {
+      "enum": [
+        "absolute",
+        "relative"
+      ]
     },
     "DensityBoundary": {
       "enum": [
@@ -19909,6 +19924,103 @@
         "plot"
       ],
       "type": "object"
+    },
+    "IndicatorReduction": {
+      "oneOf": [
+        {
+          "enum": [
+            "last_valid",
+            "mean",
+            "median",
+            "sum"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "quantile": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "quantile"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "IndicatorScalar": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "type": "integer"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "integer": {
+                  "pattern": "^[+-]?[0-9][0-9_]*$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "integer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "unit": {
+              "$ref": "#/$defs/ScientificUnit"
+            },
+            "value": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "value",
+            "unit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "integer": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": -9223372036854775808,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^-?[0-9]+$",
+                  "type": "string"
+                }
+              ]
+            },
+            "unit": {
+              "$ref": "#/$defs/ScientificUnit"
+            }
+          },
+          "required": [
+            "integer",
+            "unit"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Inherited_AnnotationTextRoles": {
       "additionalProperties": false,
@@ -35326,6 +35438,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -36769,6 +36886,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -38130,6 +38252,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -39410,6 +39537,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -40650,6 +40782,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -41918,6 +42055,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -43343,6 +43485,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -44684,6 +44831,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -46144,6 +46296,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -47422,6 +47579,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -48659,6 +48821,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -50104,6 +50271,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -51395,6 +51567,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -52702,6 +52879,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -54000,6 +54182,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -55560,6 +55747,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -57932,6 +58124,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -59459,6 +59656,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -60740,6 +60942,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -62044,6 +62251,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -63344,6 +63556,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -64672,6 +64889,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -66232,6 +66454,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -67496,6 +67723,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -68802,6 +69034,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -69580,6 +69817,11 @@
                         "waterfall_direction_cues",
                         "color_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -70377,6 +70619,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -71151,6 +71398,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -72467,6 +72719,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -72857,6 +73114,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -74927,6 +75189,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -77001,6 +77268,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -78301,6 +78573,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -79604,6 +79881,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -81331,6 +81613,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -83333,6 +83620,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -85740,6 +86032,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -88005,6 +88302,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -89790,6 +90092,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -91028,6 +91335,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -92279,6 +92591,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -92574,6 +92891,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -93898,6 +94220,11 @@
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -94584,6 +94911,441 @@
                         "table",
                         "marginal",
                         "matrix",
+                        "panel_themes",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "hue",
+                        "series",
+                        "series_key",
+                        "labels_at",
+                        "group",
+                        "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
+                        "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "histogram_bin_space",
+                        "histogram_bin_measure",
+                        "histogram_bin_closure",
+                        "histogram_cumulative",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
+                        "density_support",
+                        "density_boundary",
+                        "density_support_norm",
+                        "density_grid_scope",
+                        "histogram_bin_scope",
+                        "histogram_normalization",
+                        "density_normalization",
+                        "ecdf_normalization",
+                        "ecdf_complementary",
+                        "ecdf_tail",
+                        "ecdf_stat",
+                        "summary_statistic",
+                        "summary_interval",
+                        "summary_omit_null",
+                        "summary_output_unit",
+                        "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "alignment",
+                        "normalization",
+                        "stack_baseline",
+                        "line_path_style",
+                        "stem_head",
+                        "orientation",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "overlap",
+                        "style",
+                        "connection",
+                        "gaps",
+                        "step_where",
+                        "interpolate",
+                        "condition",
+                        "position",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interaction_connectors",
+                        "point_outline_visible",
+                        "legend",
+                        "legend_content",
+                        "legend_composition",
+                        "heatmap_layout",
+                        "native_scale",
+                        "category_order",
+                        "x_order",
+                        "y_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "drawing_axes",
+                        "band",
+                        "panel_text_annotations",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "matrix_units",
+                        "categorical_color_scale",
+                        "continuous_color_scale",
+                        "significance_layout",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "guides",
+                        "facet",
+                        "histogram_composite",
+                        "histogram_kde_overlay",
+                        "histogram_element",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "interval_selection",
+                        "x_interval_selection",
+                        "y_interval_selection",
+                        "errorbar_center",
+                        "errorbar_caps",
+                        "errorbar_arm_order",
+                        "errorbar_arm_color",
+                        "errorbar_arm_width",
+                        "errorbar_arm_pattern",
+                        "errorbar_cap_width",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "significance",
+                        "point_size_label",
+                        "line_width_label"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "delta": {
+                              "$ref": "#/$defs/Delta"
+                            },
+                            "reference": {
+                              "$ref": "#/$defs/IndicatorScalar"
+                            },
+                            "value": {
+                              "$ref": "#/$defs/IndicatorScalar"
+                            }
+                          },
+                          "required": [
+                            "value"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "value"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "records": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "delta": {
+                              "$ref": "#/$defs/Delta"
+                            },
+                            "reduction": {
+                              "$ref": "#/$defs/IndicatorReduction"
+                            },
+                            "reference": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "reference_reduction": {
+                              "$ref": "#/$defs/IndicatorReduction"
+                            },
+                            "reference_scalar": {
+                              "$ref": "#/$defs/IndicatorScalar"
+                            },
+                            "reference_type": {
+                              "enum": [
+                                "numeric",
+                                "integer"
+                              ]
+                            },
+                            "value": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "value_type": {
+                              "enum": [
+                                "numeric",
+                                "integer"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "reduction"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "records"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "reference_records": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "delta": {
+                              "$ref": "#/$defs/Delta"
+                            },
+                            "reference": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "reference_reduction": {
+                              "$ref": "#/$defs/IndicatorReduction"
+                            },
+                            "reference_type": {
+                              "enum": [
+                                "numeric",
+                                "integer"
+                              ]
+                            },
+                            "value": {
+                              "$ref": "#/$defs/IndicatorScalar"
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "reference",
+                            "reference_reduction",
+                            "delta"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "reference_records"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "delta": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "delta_kind": {
+                              "$ref": "#/$defs/Delta"
+                            },
+                            "delta_value": {
+                              "$ref": "#/$defs/IndicatorScalar"
+                            }
+                          },
+                          "required": [
+                            "delta_value",
+                            "delta_kind"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "delta"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "indicator"
+                },
+                "labels": {
+                  "$ref": "#/$defs/NonGridLabels"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_title"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_entry"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_number"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "marginal",
+                        "matrix",
                         "raincloud_hue_label",
                         "series",
                         "series_key",
@@ -94690,6 +95452,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -95951,6 +96718,11 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "unit",
+                        "reference_unit",
+                        "target_unit",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -100255,6 +101027,9 @@
         "default_theme": {
           "$ref": "#/$defs/Theme"
         },
+        "delta_format": {
+          "$ref": "#/$defs/NumericFormat"
+        },
         "density_adjust": {
           "$ref": "#/$defs/f64"
         },
@@ -101630,6 +102405,7 @@
             "matrix",
             "beeswarm",
             "waterfall",
+            "indicator",
             "drawing",
             "table"
           ]
@@ -102854,6 +103630,9 @@
         "normalization": {
           "$ref": "#/$defs/StackNorm"
         },
+        "number_format": {
+          "$ref": "#/$defs/NumericFormat"
+        },
         "orientation": {
           "$ref": "#/$defs/Orientation"
         },
@@ -103026,6 +103805,9 @@
         },
         "raw_overlay": {
           "$ref": "#/$defs/RawOverlay"
+        },
+        "reference_unit": {
+          "$ref": "#/$defs/ScientificUnit"
         },
         "regression_band": {
           "$ref": "#/$defs/RegressionBand"
@@ -104705,6 +105487,9 @@
           "required": [],
           "type": "object"
         },
+        "target_unit": {
+          "$ref": "#/$defs/UnitTarget"
+        },
         "text_layouts": {
           "$ref": "#/$defs/TextRoles"
         },
@@ -104716,6 +105501,9 @@
         },
         "total_format": {
           "$ref": "#/$defs/NumericFormat"
+        },
+        "unit": {
+          "$ref": "#/$defs/ScientificUnit"
         },
         "violin_gap": {
           "$ref": "#/$defs/f64"
@@ -105184,6 +105972,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -105356,6 +106146,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -105505,6 +106297,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -105655,6 +106449,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -105804,6 +106600,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -105955,6 +106753,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -106102,6 +106902,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -106253,6 +107055,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -106401,6 +107205,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -106551,6 +107357,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -106702,6 +107510,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -106879,6 +107689,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -107054,6 +107866,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -107229,6 +108043,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -107403,6 +108219,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -107571,6 +108389,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -107716,6 +108536,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -107882,6 +108704,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -108053,6 +108877,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -108223,6 +109049,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -108383,6 +109211,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -108553,6 +109383,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -108724,6 +109556,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -108868,6 +109702,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -109038,6 +109874,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -109174,6 +110012,8 @@
                         "zero_line",
                         "color_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -109303,6 +110143,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -109438,6 +110280,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -109610,6 +110454,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -109726,6 +110572,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -109887,6 +110735,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -110050,6 +110900,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -110214,6 +111066,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -110380,6 +111234,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -110544,6 +111400,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -110707,6 +111565,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -110872,6 +111732,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -111046,6 +111908,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -111210,6 +112074,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -111359,6 +112225,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -111519,6 +112387,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -111646,6 +112516,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -111817,6 +112689,8 @@
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -111913,6 +112787,182 @@
                       "enum": [
                         "cells",
                         "table",
+                        "panel_themes",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "style",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "legend",
+                        "legend_content",
+                        "legend_composition",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "panel_text_annotations",
+                        "panel_tags",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "indicator"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_title"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_entry"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_number"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -111950,6 +113000,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -112132,6 +113184,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -112810,6 +113864,9 @@
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
+        "delta_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
         "dot_size": {
           "$ref": "#/$defs/f64"
         },
@@ -113090,6 +114147,7 @@
             "matrix",
             "beeswarm",
             "waterfall",
+            "indicator",
             "drawing",
             "table"
           ]
@@ -113198,6 +114256,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "number_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
         },
         "overlap": {
           "$ref": "#/$defs/TimelineOverlap"
@@ -113757,6 +114818,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -113929,6 +114992,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -114078,6 +115143,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -114228,6 +115295,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -114377,6 +115446,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -114528,6 +115599,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -114675,6 +115748,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -114826,6 +115901,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -114974,6 +116051,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -115124,6 +116203,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -115275,6 +116356,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -115452,6 +116535,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -115627,6 +116712,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -115802,6 +116889,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -115976,6 +117065,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -116144,6 +117235,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -116289,6 +117382,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -116455,6 +117550,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -116626,6 +117723,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -116796,6 +117895,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -116956,6 +118057,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -117126,6 +118229,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -117297,6 +118402,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -117441,6 +118548,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -117611,6 +118720,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -117747,6 +118858,8 @@
                         "zero_line",
                         "color_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -117876,6 +118989,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -118011,6 +119126,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "fill_alpha_label_format",
@@ -118183,6 +119300,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -118299,6 +119418,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -118460,6 +119581,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -118623,6 +119746,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -118787,6 +119912,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -118953,6 +120080,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -119117,6 +120246,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -119280,6 +120411,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -119445,6 +120578,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -119619,6 +120754,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -119783,6 +120920,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -119932,6 +121071,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -120092,6 +121233,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -120219,6 +121362,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "line_alpha_label_format",
@@ -120390,6 +121535,8 @@
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -120486,6 +121633,182 @@
                       "enum": [
                         "cells",
                         "table",
+                        "panel_themes",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "style",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "legend",
+                        "legend_content",
+                        "legend_composition",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "panel_text_annotations",
+                        "panel_tags",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "indicator"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_title"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_entry"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "guide_number"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
                         "raincloud_hue_label",
                         "point_size_label",
                         "line_width_label",
@@ -120523,6 +121846,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "matrix_tick_formats",
@@ -120705,6 +122030,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "number_format",
+                        "delta_format",
                         "heatmap_annotations",
                         "cell_value_format",
                         "point_alpha_label_format",
@@ -121383,6 +122710,9 @@
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
+        "delta_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
         "dot_size": {
           "$ref": "#/$defs/f64"
         },
@@ -121663,6 +122993,7 @@
             "matrix",
             "beeswarm",
             "waterfall",
+            "indicator",
             "drawing",
             "table"
           ]
@@ -121771,6 +123102,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "number_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
         },
         "overlap": {
           "$ref": "#/$defs/TimelineOverlap"

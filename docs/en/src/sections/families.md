@@ -55,7 +55,7 @@ The table lists all 43 families with links to examples and usage notes:
 | `marginal` | Two numeric variables shown jointly with marginal distributions | [Joint measurements](#joint-measurements) |
 | `matrix` | Scatter matrix of named numeric variables, not arbitrary cells | [Multivariate assay](#multivariate-assay) |
 | `beeswarm` | Packed points on categorical rows, optionally colored by a fixed color or numeric variable | [Composition profiles](#composition-profiles) |
-| `indicator` | One number, an absolute or relative change, or a supplied change | [Single indicators](#single-indicators) |
+| `indicator` | One number, an absolute or relative change, or a supplied change | [Single indicators](#indicator) |
 | `waterfall` | Ordered positive and negative deltas from an explicit starting total, or multi-series staged measures (`relative`, `absolute`, `total`) | [Ordered processes](#ordered-processes) |
 
 Each family defines which data channels are required; optional hue, group or
@@ -65,6 +65,7 @@ row and a numeric position. When you supply geometry such as bin heights or
 raincloud summaries, the renderer draws those values directly; it does not
 rerun an analysis to compute them.
 
+<a id="indicator"></a>
 #### Single indicators
 
 Use `indicator(value=120, reference=100, delta="relative")` in Python or

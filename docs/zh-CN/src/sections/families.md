@@ -54,13 +54,14 @@
 | `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |
 | `matrix` | 具名数值变量的散点矩阵，不是任意单元矩阵 | [多变量实验](#multivariate-assay) |
 | `beeswarm` | 分类行上打包排列的散点，可用固定颜色或数值变量着色 | [组成剖面](#composition-profiles) |
-| `indicator` | 单个读数、绝对或相对差量，或直接给定的差量 | [单指标](#单指标) |
+| `indicator` | 单个读数、绝对或相对差量，或直接给定的差量 | [单指标](#indicator) |
 | `waterfall` | 从显式起始总量开始累积的有序正负增量，或按系列分阶段的 `relative`/`absolute`/`total` 瀑布 | [有序过程](#ordered-processes) |
 
 每个图族都规定了必需的数据通道；可选的 hue、group 或 color 设置不能替代它们。
 例如，堆叠柱形图需要类别和组成／系列标签，蜂群图则需要分类行和数值位置。给定箱高
 或雨云摘要等几何时，绘图器直接展示这些值，不会重新分析来生成它们。
 
+<a id="indicator"></a>
 #### 单指标
 
 Python 用 `indicator(value=120, reference=100, delta="relative")`，Rust 用
