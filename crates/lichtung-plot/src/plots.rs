@@ -38,6 +38,7 @@ mod kde_units;
 pub(crate) mod line;
 pub(crate) mod marginal;
 pub(crate) mod matrix;
+pub(crate) mod ohlc;
 pub(crate) mod summary_line;
 pub use matrix::regions::MatrixMark;
 #[doc(hidden)]
@@ -84,7 +85,8 @@ pub use crate::spec::{
     BoxWhiskers, BoxenWidthMethod, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail,
     ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter, GapPolicy, GapUnit, HeatmapLayout,
     HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde, InteractionStyle,
-    KDepth, KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, PlotKind, QqLine, QuartileMethod,
-    RawOverlay, RugBaseline, Side, StemHead, StepWhere, TimelineOverlap, ViolinInner,
-    ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
+    KDepth, KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, OhlcStyle, PlotKind, QqLine,
+    QuartileMethod, RawOverlay, RugBaseline, Side, StemHead, StepWhere, TimelineOverlap,
+    ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure,
+    WidthUnit,
 };

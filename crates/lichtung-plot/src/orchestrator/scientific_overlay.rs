@@ -392,6 +392,21 @@ fn observe_interval_domain(
     )? {
         return Ok(true);
     }
+    if side == 0 {
+        if let crate::input::PlotInput::Ohlc { time, .. } = source.input_ref() {
+            if time.temporal_kind().is_some() {
+                crate::plots::ohlc::observe_ohlc_temporal_domain(
+                    collector,
+                    time,
+                    source.bar_width_spec(),
+                    selected,
+                    include_bounds,
+                    axis_name,
+                )?;
+                return Ok(true);
+            }
+        }
+    }
     crate::plots::errorbar::observe_errorbar_temporal_domain(
         source,
         side,
