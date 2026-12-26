@@ -7398,13 +7398,39 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (values=None, scale=None, *, radius=None, name=None))]
     fn point_size(
         slf: &Bound<'_, Self>,
-        values: &Bound<'_, PyAny>,
+        values: Option<&Bound<'_, PyAny>>,
         scale: Option<&crate::values::numeric::coords::PySizeScale>,
-        name: &str,
+        radius: Option<&Bound<'_, PyAny>>,
+        name: Option<&str>,
     ) -> PyResult<()> {
+        if let Some(radius_obj) = radius {
+            if values.is_some() || scale.is_some() || name.is_some() {
+                return Err(PyTypeError::new_err(
+                    "point_size(radius=...) cannot be combined with values, scale, or name",
+                ));
+            }
+            let r: f64 = crate::input::numeric_argument(radius_obj)?;
+            let py = slf.py();
+            return Self::prepare_input(slf, |native, roots| match native {
+                NativePlot::Scatter(config) => input::point_radius(py, config, roots, r)
+                    .map(|prepared| PreparedPlot::new(prepared, NativePlot::Scatter)),
+                NativePlot::Strip(config) => input::point_radius(py, config, roots, r)
+                    .map(|prepared| PreparedPlot::new(prepared, NativePlot::Strip)),
+                _ => Err(PyTypeError::new_err(
+                    "point_size is only supported on Scatter or Strip",
+                )),
+            });
+        }
+        let Some(values) = values else {
+            return Err(PyTypeError::new_err(
+                "point_size requires either values or radius=",
+            ));
+        };
         let sc = scale.map_or_else(core::scales::SizeScale::default, |s| s.native.clone());
+        let name = name.unwrap_or("");
         Self::prepare_input(slf, |native, roots| match native {
             NativePlot::Scatter(config) => input::point_size(config, roots, values, sc, name)
                 .map(|prepared| PreparedPlot::new(prepared, NativePlot::Scatter)),
@@ -7414,6 +7440,17 @@ owner_api! {
                 "point_size is only supported on Scatter or Strip",
             )),
         })
+    }
+
+    fn get_point_radius(&self) -> PyResult<Option<f64>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Scatter(config) => Ok(config.native.get_point_radius()),
+            NativePlot::Strip(config) => Ok(config.native.get_point_radius()),
+            _ => Err(PyTypeError::new_err(
+                "get_point_radius is only supported on Scatter or Strip",
+            )),
+        }
     }
 
     fn show_point_size_legend(slf: &Bound<'_, Self>, visible: bool) -> PyResult<()> {
@@ -7468,11 +7505,7 @@ owner_api! {
                     ));
                 } else {
                     let py = obj.py();
-                    let iter = obj.try_iter().map_err(|_| {
-                        PyTypeError::new_err(
-                            "point_size_legend values must be a sequence or 1D iterable of real numbers",
-                        )
-                    })?;
+                    let iter = obj.try_iter()?;
                     let mut out = Vec::new();
                     for item in iter {
                         py.check_signals()?;
@@ -7490,10 +7523,10 @@ owner_api! {
         let title = title.map(values::text_value).transpose()?;
         Self::update(slf, |native| match (native, samples) {
             (NativePlot::Scatter(config), SampleInput::Measured(nv)) => Ok(NativePlot::Scatter(
-                config.try_map_native(|plot| plot.point_size_legend_measured(&nv, title))?,
+                config.try_map_native(|plot| plot.point_size_legend(&nv, title))?,
             )),
             (NativePlot::Strip(config), SampleInput::Measured(nv)) => Ok(NativePlot::Strip(
-                config.try_map_native(|plot| plot.point_size_legend_measured(&nv, title))?,
+                config.try_map_native(|plot| plot.point_size_legend(&nv, title))?,
             )),
             (NativePlot::Scatter(config), SampleInput::Bare(samples)) => Ok(NativePlot::Scatter(
                 config.try_map_native(|plot| plot.point_size_legend(&samples, title))?,
