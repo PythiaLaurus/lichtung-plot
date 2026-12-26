@@ -997,3 +997,43 @@ pub(super) fn extract_disjoint_regions(
     }
     Ok(out)
 }
+
+pub(super) fn validate_ring_nesting(
+    arr: &Arrangement,
+    parents: &[Option<usize>],
+    rule: FillRule,
+) -> Result<()> {
+    let dcel = extract_dcel_cycles(arr)?;
+    let mut seen = vec![false; parents.len()];
+    for winding in compute_cycle_windings(arr, &dcel)? {
+        let mut filled = 0;
+        for &(id, w) in &winding {
+            if w == 0 {
+                continue;
+            }
+            let i = id.0 as usize;
+            seen[i] = true;
+            if let Some(parent) = parents[i] {
+                if !winding.iter().any(|&(outer, v)| {
+                    outer.0 as usize == parent && v != 0 && (rule == FillRule::EvenOdd || w == -v)
+                }) {
+                    return Err(Error::Data(
+                        "polygon hole must lie inside its exterior with compatible winding".into(),
+                    ));
+                }
+                filled -= 1;
+            } else {
+                filled += 1;
+            }
+        }
+        if !(0..=1).contains(&filled) {
+            return Err(Error::Data(
+                "overlapping faces or nested holes within one polygon set".into(),
+            ));
+        }
+    }
+    if seen.contains(&false) {
+        return Err(Error::Data("degenerate polygon ring".into()));
+    }
+    Ok(())
+}

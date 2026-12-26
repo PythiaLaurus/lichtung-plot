@@ -42,8 +42,9 @@ pub enum AccessibilityStatistic {
     Dotplot,
     /// Equal-probability quantile dots.
     QuantileDots,
-    /// UpSet set-intersection counts or masses.
+    /// Exclusive regions of an Euler or Venn diagram.
     Euler,
+    /// UpSet set-intersection counts or masses.
     Upset,
 }
 

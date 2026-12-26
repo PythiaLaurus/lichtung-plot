@@ -2483,7 +2483,11 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ReferenceLine, None, 0),
             (R::DataLabel, None, 0),
         ],
-        K::Euler=>&[(R::Polygon,None,0),(R::Path,None,0),(R::DataLabel,None,0)],
+        K::Euler => &[
+            (R::Polygon, None, 0),
+            (R::Path, None, 0),
+            (R::DataLabel, None, 0),
+        ],
         K::Upset => &[
             (R::Bar, Some(S::Upper), 0),
             (R::Bar, Some(S::Left), 0),

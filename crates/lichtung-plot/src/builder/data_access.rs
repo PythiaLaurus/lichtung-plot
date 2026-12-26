@@ -1905,20 +1905,50 @@ impl<'a> RoleInventory<'a> {
                     self.axis(Role::LaneHeight, &extent.height);
                 }
             }
-            PlotInput::Euler {membership,weights,spec}=>{
+            PlotInput::Euler {
+                membership,
+                weights,
+                spec,
+            } => {
                 self.set_membership(membership);
-                if let Some(w)=weights {self.numeric(Role::Weights,w);}
-                if let Some(g)=&spec.boundaries {
-                    let keys=crate::plots::euler::keys(g).expect("validated boundaries");
-                    let mut components=vec![DataComponentInfo::raw_keys(vec!["keys".into()],keys,None)];
-                    if let Some(e)=g.get_keyed_ellipses(){
-                        for (name,a) in [("centers",e.centers()),("semi_axes",e.semi_axes())] {
-                            components.push(DataComponentInfo::captured(name,&DataPayload::Array(data::ArrayValues::F64D2(a.clone()))).expect("array").with_unit(g.get_unit().cloned()));
+                if let Some(w) = weights {
+                    self.numeric(Role::Weights, w);
+                }
+                if let Some(g) = &spec.boundaries {
+                    let keys = crate::plots::euler::keys(g).expect("validated boundaries");
+                    let mut components =
+                        vec![DataComponentInfo::raw_keys(vec!["keys".into()], keys, None)];
+                    if let Some(e) = g.get_keyed_ellipses() {
+                        for (name, a) in [("centers", e.centers()), ("semi_axes", e.semi_axes())] {
+                            components.push(
+                                DataComponentInfo::captured(
+                                    name,
+                                    &DataPayload::Array(data::ArrayValues::F64D2(a.clone())),
+                                )
+                                .expect("array")
+                                .with_unit(g.get_unit().cloned()),
+                            );
                         }
-                        components.push(numeric_field("rotation_deg",e.rotation_deg()));
+                        components.push(numeric_field("rotation_deg", e.rotation_deg()));
+                    } else {
+                        components.push(
+                            DataComponentInfo::captured(
+                                "polygons",
+                                &DataPayload::Geometry2D(g.clone()),
+                            )
+                            .expect("keyed polygons"),
+                        );
                     }
-                    let domain=self.domain(DomainSlot::BoundaryKeys,keys.len(),components).with_keys(keys);
-                    self.push(Role::Geometry,DataPayload::Geometry2D(g.clone()),Some(vec![keys.len()]),None,vec![domain]);
+                    let domain = self
+                        .domain(DomainSlot::BoundaryKeys, keys.len(), components)
+                        .with_keys(keys);
+                    self.push(
+                        Role::Geometry,
+                        DataPayload::Geometry2D(g.clone()),
+                        Some(vec![keys.len()]),
+                        None,
+                        vec![domain],
+                    );
                 }
             }
             PlotInput::Upset {

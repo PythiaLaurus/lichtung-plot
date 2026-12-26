@@ -146,6 +146,9 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
         kind.name()
     )
     .expect("write to String");
+    if kind == PlotKind::Euler {
+        writeln!(text, "# Use mode = \"venn\" for schematic regions, including zero quantities.\n# mode = \"euler\"\n# shape = \"circle\"\n# seed = 0\n# max_iterations = 2000\n# area_tolerance = 0.01\n# allow_approximate = false\n# region_labels = true").expect("write to String");
+    }
     let input = format!("{owner}.input.{}", mode.name);
     if mode.name == "sample_sets"
         || matches!(kind, PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series"

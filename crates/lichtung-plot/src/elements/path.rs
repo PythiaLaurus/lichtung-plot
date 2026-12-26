@@ -1628,7 +1628,11 @@ impl KeyedPolygons {
         P: Into<MultiPolygon>,
     {
         validate_unique_geometry_keys(&keys, "keyed_polygons")?;
-        let polygons: Vec<MultiPolygon> = polygons.into_iter().take(keys.len().saturating_add(1)).map(Into::into).collect();
+        let polygons: Vec<MultiPolygon> = polygons
+            .into_iter()
+            .take(keys.len().saturating_add(1))
+            .map(Into::into)
+            .collect();
         if keys.len() != polygons.len() {
             return Err(Error::Data(
                 format!(
@@ -1775,7 +1779,9 @@ impl KeyedEllipses {
             ));
         }
         if rotation_deg.get_unit().is_some() {
-            return Err(Error::Data("rotation_deg requires numeric degrees without an attached unit".into()));
+            return Err(Error::Data(
+                "rotation_deg requires numeric degrees without an attached unit".into(),
+            ));
         }
         if rotation_deg.len() != n {
             return Err(Error::Data(

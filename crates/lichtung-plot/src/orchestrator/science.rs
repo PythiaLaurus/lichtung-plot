@@ -154,7 +154,8 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
             | PreparedFamily::Bars { .. }
             | PreparedFamily::Interaction(_)
             | PreparedFamily::Waterfall(_)
-            | PreparedFamily::Euler(_) | PreparedFamily::Upset(_)
+            | PreparedFamily::Euler(_)
+            | PreparedFamily::Upset(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
     ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())

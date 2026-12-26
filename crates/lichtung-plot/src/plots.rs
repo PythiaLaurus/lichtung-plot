@@ -62,13 +62,13 @@ pub use stack::StackNorm;
 pub use stackplot::{
     StackAlignment, StackBaseline, StackNode, StackObservation, StackSpan, StackplotResult,
 };
+pub(crate) mod euler;
 pub(crate) mod stairs;
 pub(crate) mod stem;
 pub(crate) mod table;
 pub(crate) mod ticks;
 pub(crate) mod timeline;
-pub(crate) mod euler;
-pub use euler::{EulerMode,EulerShape,EulerStatus,EulerResult};
+pub use euler::{EulerMode, EulerResult, EulerShape, EulerStatus};
 pub(crate) mod upset;
 pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,

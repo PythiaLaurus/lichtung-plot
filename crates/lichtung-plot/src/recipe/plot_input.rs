@@ -993,7 +993,7 @@ pub(crate) fn read(
                 let membership =
                     crate::data::SetMembership::from_indicator_columns(set_keys, columns)?;
                 let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
-                Ok(set_input(kind,membership,weights))
+                Ok(set_input(kind, membership, weights))
             }))
         }
         (PlotKind::Euler | PlotKind::Upset, "indicator_matrix") => {
@@ -1038,7 +1038,7 @@ pub(crate) fn read(
             let weights = group.optional("weights", Numeric)?;
             Ok(Box::new(move |resolver| {
                 let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
-                Ok(set_input(kind,membership.clone(),weights))
+                Ok(set_input(kind, membership.clone(), weights))
             }))
         }
         (PlotKind::Euler | PlotKind::Upset, "counts") => {
@@ -1059,7 +1059,7 @@ pub(crate) fn read(
             let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
             let membership = crate::data::SetMembership::counts(set_keys, entries, count_mode)?;
             Ok(Box::new(move |_| {
-                Ok(set_input(kind,membership.clone(),None))
+                Ok(set_input(kind, membership.clone(), None))
             }))
         }
         (PlotKind::Euler | PlotKind::Upset, "mass") => {
@@ -1084,7 +1084,7 @@ pub(crate) fn read(
                 membership = membership.unit(u)?;
             }
             Ok(Box::new(move |_| {
-                Ok(set_input(kind,membership.clone(),None))
+                Ok(set_input(kind, membership.clone(), None))
             }))
         }
         (
@@ -2484,7 +2484,12 @@ pub(crate) fn capture(
             }
             Ok(group_record(mode, fields))
         }
-        PlotInput::Euler{membership,weights,..} | PlotInput::Upset {
+        PlotInput::Euler {
+            membership,
+            weights,
+            ..
+        }
+        | PlotInput::Upset {
             membership,
             weights,
             ..
@@ -4163,7 +4168,22 @@ fn capture_density_profiles(
     Ok(group_record("curves", outer))
 }
 
-fn set_input(kind:PlotKind,membership:crate::data::SetMembership, weights:Option<crate::NumericValues>)->PlotInput {
-    if kind==PlotKind::Euler { PlotInput::Euler{membership,weights,spec:Default::default()} }
-    else {PlotInput::Upset{membership,weights,spec:Default::default()}}
+fn set_input(
+    kind: PlotKind,
+    membership: crate::data::SetMembership,
+    weights: Option<crate::NumericValues>,
+) -> PlotInput {
+    if kind == PlotKind::Euler {
+        PlotInput::Euler {
+            membership,
+            weights,
+            spec: Default::default(),
+        }
+    } else {
+        PlotInput::Upset {
+            membership,
+            weights,
+            spec: Default::default(),
+        }
+    }
 }

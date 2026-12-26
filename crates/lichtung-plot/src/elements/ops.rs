@@ -516,10 +516,13 @@ pub(crate) fn active_primary_children_in(
             out.push((R::ReferenceLine, None, 0));
             out.push((R::DataLabel, None, 0));
         }
-        PlotKind::Euler=>{
-            out.push((R::Polygon,None,0));
-            out.push((R::Path,None,0));
-            if matches!(desc.payload.input.as_ref(),crate::input::PlotInput::Euler{spec,..} if spec.region_labels){out.push((R::DataLabel,None,0));}
+        PlotKind::Euler => {
+            out.push((R::Polygon, None, 0));
+            out.push((R::Path, None, 0));
+            if matches!(desc.payload.input.as_ref(),crate::input::PlotInput::Euler{spec,..} if spec.region_labels)
+            {
+                out.push((R::DataLabel, None, 0));
+            }
         }
         PlotKind::Upset => {
             out.push((R::Bar, Some(ElementSide::Upper), 0));
@@ -1028,7 +1031,8 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
             PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
             R::BoxBody | R::ViolinBody | R::Median | R::Whisker | R::WhiskerCap,
         )
-        | (PlotKind::Euler,R::Polygon|R::Path|R::DataLabel) | (PlotKind::Upset, R::Bar | R::Connector) => vec![M::Aggregate],
+        | (PlotKind::Euler, R::Polygon | R::Path | R::DataLabel)
+        | (PlotKind::Upset, R::Bar | R::Connector) => vec![M::Aggregate],
         (
             PlotKind::Bar
             | PlotKind::HorizontalBar
@@ -1207,6 +1211,48 @@ impl AuthoredLayer {
         }
         collect_group_keys(self.hue.as_ref(), self.group.as_ref(), None)
     }
+}
+
+fn child_group_keys(
+    desc: &PlotDescription,
+    role: ElementRole,
+) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    let PlotInput::Euler { membership, .. } = desc.input_ref() else {
+        return primary_group_keys(desc);
+    };
+    let keys = membership.set_keys();
+    if keys.len() > 10 {
+        return (vec![], vec![]);
+    }
+    let (name, groups) = if role == ElementRole::Path {
+        (
+            "set",
+            keys.iter()
+                .flatten()
+                .cloned()
+                .map(GroupKey::single)
+                .collect(),
+        )
+    } else {
+        let groups = (1..1usize << keys.len())
+            .map(|mask| {
+                let subset = keys
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, k)| {
+                        if mask & (1 << i) == 0 {
+                            None
+                        } else {
+                            k.cloned()
+                        }
+                    })
+                    .collect();
+                GroupKey::single(RawKey::Tuple(subset))
+            })
+            .collect();
+        ("region", groups)
+    };
+    (vec![GroupDimensionRef::Named(RawKey::from(name))], groups)
 }
 
 pub(crate) fn primary_group_keys(
@@ -1422,17 +1468,32 @@ fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
-            if let Some(PlotInput::Euler{membership,..})=subject.map(PlotDescription::input_ref) {
-                let boundary=matches!(target,ResolvedTarget::PrimaryChild{role:ElementRole::Path,..}|ResolvedTarget::ScientificChild{role:ElementRole::Path,..});
-                let known=match gk.get_single(){
-                    Some(k) if boundary=>membership.set_keys().iter().any(|v|v==Some(k)),
-                    Some(RawKey::Tuple(parts)) if !parts.is_empty()=>{
-                        let mut ordered=membership.set_keys().iter();
-                        parts.iter().all(|part|ordered.any(|v|v==Some(part)))
+            if let Some(PlotInput::Euler { membership, .. }) =
+                subject.map(PlotDescription::input_ref)
+            {
+                let boundary = matches!(
+                    target,
+                    ResolvedTarget::PrimaryChild {
+                        role: ElementRole::Path,
+                        ..
+                    } | ResolvedTarget::ScientificChild {
+                        role: ElementRole::Path,
+                        ..
                     }
-                    _=>false,
+                );
+                let known = match gk.get_single() {
+                    Some(k) if boundary => membership.set_keys().iter().any(|v| v == Some(k)),
+                    Some(RawKey::Tuple(parts)) if !parts.is_empty() => {
+                        let mut ordered = membership.set_keys().iter();
+                        parts.iter().all(|part| ordered.any(|v| v == Some(part)))
+                    }
+                    _ => false,
                 };
-                if !known{return Err(unknown_key_error(format!("unknown Euler set or region {gk:?}")));}
+                if !known {
+                    return Err(unknown_key_error(format!(
+                        "unknown Euler set or region {gk:?}"
+                    )));
+                }
             }
             let known = if let Some(source) = subject.filter(|s| {
                 matches!(
@@ -3810,7 +3871,7 @@ pub(crate) fn validate_selection(
             desc.source_row_map(),
             desc.row_count(),
             primary_obs_revision(desc, placement),
-            primary_group_keys(desc).1,
+            child_group_keys(desc, *role).1,
             member_kinds_for_primary(desc.kind, *role),
         ),
         ResolvedTarget::PointLayer { vec_index, .. } => {
@@ -4098,7 +4159,7 @@ pub(crate) fn element_info(
             )
             .with_domain_revision(Some(primary_obs_revision(desc, placement)))
             .with_line_domain(desc.line_group_domain());
-            let (dims, keys) = primary_group_keys(desc);
+            let (dims, keys) = child_group_keys(desc, *role);
             let child_vis = desc
                 .payload
                 .element_overrides
@@ -4270,7 +4331,7 @@ pub(crate) fn element_info(
             )
             .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)))
             .with_line_domain(sci.source.line_group_domain());
-            let (dims, keys) = primary_group_keys(&sci.source);
+            let (dims, keys) = child_group_keys(&sci.source, *role);
             let child_vis = sci
                 .source
                 .payload

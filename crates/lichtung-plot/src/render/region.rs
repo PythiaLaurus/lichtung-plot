@@ -8,9 +8,9 @@
 
 mod arrange;
 mod curve_ops;
+pub(crate) mod ellipses;
 mod exact;
 mod extract;
-pub(crate) mod ellipses;
 mod reconstruct;
 mod roots;
 mod rotation;
@@ -200,6 +200,59 @@ pub(crate) fn union_clipped_regions(
     reconstruct_verified_bez_path(&arrangement, &boundary_loops, false)
 }
 
+/// Check each original ring independently before merging its winding with
+/// the other rings of the same set. This prevents a stray exterior "hole"
+/// from silently becoming another filled island under the parity rule.
+pub(crate) fn validate_polygon_set(mp: &crate::elements::MultiPolygon) -> Result<()> {
+    let mut rings = Vec::new();
+    let mut parents = Vec::new();
+    for p in mp.polygons() {
+        let exterior = rings.len();
+        for (i, ring) in std::iter::once(p.exterior())
+            .chain(p.hole_rings().iter().map(Vec::as_slice))
+            .enumerate()
+        {
+            operation::checkpoint()?;
+            let mut path = BezPath::new();
+            path.move_to(ring[0]);
+            for &v in &ring[1..] {
+                path.line_to(v);
+            }
+            path.close_path();
+            parents.push(if i == 0 { None } else { Some(exterior) });
+            rings.push(path);
+        }
+    }
+    if rings.is_empty() {
+        return Ok(());
+    }
+    let inputs = rings
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            Ok((
+                ComponentId(
+                    u32::try_from(i).map_err(|_| Error::Data("too many polygon rings".into()))?,
+                ),
+                i,
+                path,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let arrangement = build_arrangement(&inputs)?;
+    if arrangement
+        .vertices
+        .iter()
+        .any(|v| v.outgoing_ccw.len() != 2)
+        || arrangement.edges.iter().any(|e| e.contributions.len() != 1)
+    {
+        return Err(Error::Data(
+            "each set requires simple, separate polygon rings".into(),
+        ));
+    }
+    extract::validate_ring_nesting(&arrangement, &parents, mp.get_fill_rule())
+}
+
 /// One mutually exclusive region extracted from an exact planar arrangement.
 #[derive(Debug, Clone)]
 pub(crate) struct DisjointRegion {
@@ -249,20 +302,28 @@ pub(crate) fn decompose_disjoint_regions(
         for id in loops.iter().flatten() {
             operation::checkpoint()?;
             let edge = &arrangement.half_edges[id.0 as usize];
-            let (roots::RealRoot::Rational(t), roots::RealRoot::Rational(u), kurbo::PathSeg::Line(_)) =
-                (&edge.t_origin, &edge.t_dest, edge.curve) else {
-                    return Err(Error::Data("expected linear polygon boundaries".into()));
-                };
+            let (
+                roots::RealRoot::Rational(t),
+                roots::RealRoot::Rational(u),
+                kurbo::PathSeg::Line(_),
+            ) = (&edge.t_origin, &edge.t_dest, edge.curve)
+            else {
+                return Err(Error::Data("expected linear polygon boundaries".into()));
+            };
             let curve = exact::ExactCurve::from_path_seg(edge.curve)?;
-            let (x,y) = curve.eval_point(t);
-            let (a,b) = curve.eval_point(u);
+            let (x, y) = curve.eval_point(t);
+            let (a, b) = curve.eval_point(u);
             twice = &twice + &(&(&x * &b) - &(&y * &a));
-            if twice.den().bits() > 65536 {
-                return Err(Error::Data("polygon intersection exceeds rational area budget".into()));
+            if twice.den().bits() > 65_536 {
+                return Err(Error::Data(
+                    "polygon intersection exceeds rational area budget".into(),
+                ));
             }
         }
         let area = exact::bigrat_to_f64_exact(&exact::scale_rat_pow2(&twice.abs(), -1))
-            .filter(|r| r.value.is_normal()).ok_or_else(|| Error::Data("polygon area outside normal f64 range".into()))?.value;
+            .filter(|r| r.value.is_normal())
+            .ok_or_else(|| Error::Data("polygon area outside normal f64 range".into()))?
+            .value;
         let mut members: Vec<usize> = local_members
             .into_iter()
             .map(|local| original_index[local])

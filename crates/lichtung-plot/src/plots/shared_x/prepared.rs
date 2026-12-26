@@ -779,7 +779,11 @@ pub(crate) fn prepare_plot_registration(
                 &occurrence.declaring_panel,
             );
             let marks = crate::plots::euler::prepare(source, &owner)?;
-            panel.axes=Some(prepare_pair_axes(panel,marks.ranges.map(Some),[None,None])?);
+            panel.axes = Some(prepare_pair_axes(
+                panel,
+                marks.ranges.map(Some),
+                [None, None],
+            )?);
             Ok(PreparedFamily::Euler(Box::new(marks)))
         }
         PlotKind::Upset => {
@@ -1070,7 +1074,8 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Eventplot
             | PlotKind::Dotplot
             | PlotKind::Timeline
-            | PlotKind::Euler | PlotKind::Upset
+            | PlotKind::Euler
+            | PlotKind::Upset
             | PlotKind::Stackplot
             | PlotKind::Area
             | PlotKind::Ribbon

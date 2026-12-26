@@ -250,7 +250,8 @@ pub(crate) fn body_preference(
         InteriorRoute::SpecializedGrid(
             SpecializedGrid::Beeswarm
             | SpecializedGrid::Waterfall
-            | SpecializedGrid::Euler | SpecializedGrid::Upset
+            | SpecializedGrid::Euler
+            | SpecializedGrid::Upset
             | SpecializedGrid::Drawing,
         ) => {
             let ch = theme

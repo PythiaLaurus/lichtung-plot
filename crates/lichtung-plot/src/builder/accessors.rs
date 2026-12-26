@@ -1727,7 +1727,8 @@ impl PlotDescription {
             PlotInput::Drawing
             | PlotInput::Table(_)
             | PlotInput::Matrix { .. }
-            | PlotInput::Euler { .. } | PlotInput::Upset { .. }
+            | PlotInput::Euler { .. }
+            | PlotInput::Upset { .. }
             | PlotInput::LineFunction(_)
             | PlotInput::LinePathFunction(_) => None,
         }
@@ -1830,7 +1831,8 @@ impl PlotDescription {
             | PlotInput::Ecdf { .. }
             | PlotInput::Qq { .. }
             | PlotInput::Matrix { .. }
-            | PlotInput::Euler { .. } | PlotInput::Upset { .. }
+            | PlotInput::Euler { .. }
+            | PlotInput::Upset { .. }
             | PlotInput::LineFunction(_)
             | PlotInput::LinePathFunction(_) => None,
         }
@@ -2245,7 +2247,12 @@ impl PlotDescription {
                 }
                 cols
             }
-            PlotInput::Euler{membership,weights,..} | PlotInput::Upset {
+            PlotInput::Euler {
+                membership,
+                weights,
+                ..
+            }
+            | PlotInput::Upset {
                 membership,
                 weights,
                 ..

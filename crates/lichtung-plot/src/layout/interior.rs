@@ -149,7 +149,9 @@ pub(crate) fn measure(
         InteriorRoute::SpecializedGrid(SpecializedGrid::Waterfall) => {
             crate::plots::waterfall::measure(context, request)
         }
-        InteriorRoute::SpecializedGrid(SpecializedGrid::Euler)=>crate::plots::euler::measure(source,context,request),
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Euler) => {
+            crate::plots::euler::measure(source, context, request)
+        }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Upset) => {
             crate::plots::upset::measure(source, context, request)
         }
@@ -443,7 +445,7 @@ impl PlotDescription {
             PlotKind::Waterfall => Some(crate::plots::waterfall::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme, ranges,
             )?),
-            PlotKind::Euler=>Some((180.,160.)),
+            PlotKind::Euler => Some((180., 160.)),
             PlotKind::Upset => Some(crate::plots::upset::intrinsic_body_minimum(
                 self, registered, theme,
             )),
@@ -786,7 +788,7 @@ impl SelectedMarkPlan {
             MarkPayload::Marginal(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Beeswarm(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Heatmap(payload) => return payload.draw(owner, backend),
-            MarkPayload::Euler(payload)=>return payload.draw(owner,backend),
+            MarkPayload::Euler(payload) => return payload.draw(owner, backend),
             MarkPayload::Upset(payload) => return payload.draw(owner, backend),
             _ => {}
         }
@@ -810,7 +812,9 @@ impl SelectedMarkPlan {
     ) -> Result<(), Error> {
         match &self.payload {
             MarkPayload::Drawing(payload) => payload.draw(backend),
-            MarkPayload::Euler(_) | MarkPayload::Upset(_) => unreachable!("UpSet draws directly in SelectedMarkPlan::draw"),
+            MarkPayload::Euler(_) | MarkPayload::Upset(_) => {
+                unreachable!("UpSet draws directly in SelectedMarkPlan::draw")
+            }
             MarkPayload::Waterfall(payload) => payload.draw(source, backend),
             MarkPayload::Interaction(payload) => payload.draw(backend),
             MarkPayload::Distribution(payload) => payload.draw(backend),

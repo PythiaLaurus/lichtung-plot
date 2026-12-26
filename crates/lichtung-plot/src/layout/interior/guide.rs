@@ -558,7 +558,8 @@ pub(crate) fn guide_sources(
         | PlotKind::Forest
         | PlotKind::Heatmap
         | PlotKind::Beeswarm
-        | PlotKind::Euler | PlotKind::Upset
+        | PlotKind::Euler
+        | PlotKind::Upset
         | PlotKind::Drawing
         | PlotKind::Table => Ok(Vec::new()),
         PlotKind::Matrix => Err(Error::Render(
@@ -1235,7 +1236,11 @@ pub(crate) fn alpha_sources(
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),
         PlotKind::Heatmap => standard!(F::Heatmap(marks) => marks),
         PlotKind::Waterfall => standard!(F::Waterfall(marks) => marks),
-        PlotKind::Stackplot | PlotKind::Euler | PlotKind::Upset | PlotKind::Drawing | PlotKind::Table => {}
+        PlotKind::Stackplot
+        | PlotKind::Euler
+        | PlotKind::Upset
+        | PlotKind::Drawing
+        | PlotKind::Table => {}
         PlotKind::Marginal => match family {
             F::Marginal(marks) => Some(marks),
             _ => None,

@@ -430,8 +430,23 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (kind == PlotKind::Eventplot, &["event_length"]),
         (kind == PlotKind::Dotplot, DOTPLOT_FIELDS),
-        (kind==PlotKind::Euler,&["mode","shape","seed","max_iterations","area_tolerance","allow_approximate","region_labels","boundaries"]),
-        (matches!(kind,PlotKind::Upset|PlotKind::Euler),&["missing"]),
+        (
+            kind == PlotKind::Euler,
+            &[
+                "mode",
+                "shape",
+                "seed",
+                "max_iterations",
+                "area_tolerance",
+                "allow_approximate",
+                "region_labels",
+                "boundaries",
+            ],
+        ),
+        (
+            matches!(kind, PlotKind::Upset | PlotKind::Euler),
+            &["missing"],
+        ),
         (kind == PlotKind::Timeline, &["overlap"]),
         (
             kind == PlotKind::Upset,
