@@ -267,11 +267,7 @@ impl Default for WaffleSpec {
 }
 
 impl WaffleSpec {
-    /// Validate configuration invariants against the supplied waffle input.
-    pub(crate) fn validate(&self, input: &WaffleInput) -> Result<()> {
-        input
-            .categories()
-            .validate_discrete_keys("waffle category")?;
+    fn validate_grid(&self) -> Result<()> {
         if !self.gap.is_finite() || !(0.0..1.0).contains(&self.gap) {
             return Err(Error::Data(
                 format!("waffle: gap must be finite and in [0, 1); got {}", self.gap).into(),
@@ -288,6 +284,15 @@ impl WaffleSpec {
         if let (Some(r), Some(c)) = (self.rows, self.columns) {
             capacity(r, c)?;
         }
+        Ok(())
+    }
+
+    /// Validate configuration invariants against the supplied waffle input.
+    pub(crate) fn validate(&self, input: &WaffleInput) -> Result<()> {
+        input
+            .categories()
+            .validate_discrete_keys("waffle category")?;
+        self.validate_grid()?;
         if let Some(uv) = self.unit_value.filter(|v| !v.is_finite() || *v <= 0.0) {
             return Err(Error::Data(
                 format!("waffle: unit_value must be finite and positive; got {uv}").into(),

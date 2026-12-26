@@ -348,6 +348,17 @@ const SUMMARY_LINE_FIELDS: &[&str] = &[
     "summary_output_unit",
 ];
 
+const WAFFLE_FIELDS: &[&str] = &[
+    "rows",
+    "columns",
+    "order",
+    "start",
+    "gap",
+    "unit_value",
+    "unit_value_unit",
+    "rounding",
+];
+
 const ERRORBAR_FIELDS: &[&str] = &[
     "errorbar_center",
     "errorbar_caps",
@@ -449,19 +460,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             kind == PlotKind::Interaction,
             &["interaction_connectors", "interaction_styles"],
         ),
-        (
-            kind == PlotKind::Waffle,
-            &[
-                "rows",
-                "columns",
-                "order",
-                "start",
-                "gap",
-                "unit_value",
-                "unit_value_unit",
-                "rounding",
-            ],
-        ),
+        (kind == PlotKind::Waffle, WAFFLE_FIELDS),
         (kind == PlotKind::Waterfall, WATERFALL_FIELDS),
     ]);
     permissions
