@@ -894,14 +894,18 @@ fn default_text_anchor_point(
                     )
                 }
             } else if outward_screen >= 0.0 {
+                // Layout space is bottom-up (+Y is up): v = 1.0 places text center
+                // at anchor_point.y + height/2, so the text sits ABOVE anchor_point.
                 (
-                    LayoutTextAnchor::fractions(0.5, 1.0).expect("bottom-center fractions"),
+                    LayoutTextAnchor::fractions(0.5, 1.0).expect("above-anchor fractions"),
                     TextAnchor::Middle,
                     PhysicalTextAlignment::Center,
                 )
             } else {
+                // Layout space is bottom-up (-Y is down): v = 0.0 places text center
+                // at anchor_point.y - height/2, so the text sits BELOW anchor_point.
                 (
-                    LayoutTextAnchor::fractions(0.5, 0.0).expect("top-center fractions"),
+                    LayoutTextAnchor::fractions(0.5, 0.0).expect("below-anchor fractions"),
                     TextAnchor::Middle,
                     PhysicalTextAlignment::Center,
                 )
@@ -949,7 +953,13 @@ pub(crate) fn measure_bar_labels(
     } else {
         layout.projection.y_range()
     };
-    let axis_screen_dir = if value_range.1 < value_range.0 {
+    let axis_screen_dir = if horizontal {
+        if layout.projection.x_reversed() {
+            -1.0
+        } else {
+            1.0
+        }
+    } else if layout.projection.y_reversed() {
         -1.0
     } else {
         1.0
@@ -1119,6 +1129,135 @@ pub(crate) fn measure_bar_labels(
     }
 
     Ok((payloads, deferred))
+}
+
+fn label_ink_bounds(
+    labels: &[BarLabelPayload],
+) -> std::result::Result<Option<crate::render::geometry::GeometryBox>, PlanError> {
+    let mut ink = crate::render::geometry::GeometrySnapshot::new();
+    for label in labels {
+        if !label.unclipped {
+            ink.text(label.placed.placement, &label.placed.plan, None)?;
+        }
+    }
+    Ok(ink
+        .bounds()
+        .iter()
+        .copied()
+        .reduce(crate::render::geometry::GeometryBox::union))
+}
+
+/// Request an automatic value-axis expansion when measured bar labels extend
+/// beyond the panel along the value axis, protecting default margins without
+/// altering unlabeled plots or explicit axis windows.
+pub(crate) fn automatic_label_domain_expansion(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    projection: &crate::layout::Projection,
+    labels: &[BarLabelPayload],
+    horizontal: bool,
+) -> std::result::Result<[Option<crate::layout::interior::DomainExpansion>; 2], PlanError> {
+    use crate::layout::interior::{ClearanceAxis, DomainExpansion};
+    use crate::layout::AxisSide;
+
+    let value_side = usize::from(!horizontal);
+    if labels.is_empty()
+        || registered.raw_windows()[value_side].is_some()
+        || projection.has_custom_coordinates()
+    {
+        return Ok([None, None]);
+    }
+    let Some(bounds) = label_ink_bounds(labels)? else {
+        return Ok([None, None]);
+    };
+    let panel = projection.panel_box();
+    let (panel_start, panel_end, ink_min, ink_max, reversed, side, axis) = if horizontal {
+        (
+            panel.x0,
+            panel.x1,
+            bounds.left,
+            bounds.right,
+            projection.x_reversed(),
+            AxisSide::Bottom,
+            ClearanceAxis::X,
+        )
+    } else {
+        // Layout coordinates are bottom-up: panel.y0 is bottom (low Y) and panel.y1 is top (high Y),
+        // matching GeometryBox { bottom <= top }.
+        (
+            panel.y0,
+            panel.y1,
+            bounds.bottom,
+            bounds.top,
+            projection.y_reversed(),
+            AxisSide::Left,
+            ClearanceAxis::Y,
+        )
+    };
+    let overflow_start = (panel_start - ink_min).max(0.0);
+    let overflow_end = (ink_max - panel_end).max(0.0);
+    if overflow_start <= 0.0 && overflow_end <= 0.0 {
+        return Ok([None, None]);
+    }
+    let margin = 2.0;
+    let pad_start = if overflow_start > 0.0 {
+        overflow_start + margin
+    } else {
+        0.0
+    };
+    let pad_end = if overflow_end > 0.0 {
+        overflow_end + margin
+    } else {
+        0.0
+    };
+    let (data_lo_pad, data_hi_pad) = if reversed {
+        (pad_end, pad_start)
+    } else {
+        (pad_start, pad_end)
+    };
+    let panel_span = panel_end - panel_start;
+    let available = panel_span - data_lo_pad - data_hi_pad;
+    if !available.is_finite() || available <= 1.0 {
+        return Ok([None, None]);
+    }
+    let mapping = projection.axis_mapping(side);
+    let current = mapping.scaled_range;
+    let span = current.1 - current.0;
+    if !span.is_finite() || span <= 0.0 {
+        return Ok([None, None]);
+    }
+    let scaled_lo = if data_lo_pad > 0.0 {
+        current.0 - span * data_lo_pad / available
+    } else {
+        current.0
+    };
+    let scaled_hi = if data_hi_pad > 0.0 {
+        current.1 + span * data_hi_pad / available
+    } else {
+        current.1
+    };
+    let original = [projection.x_range(), projection.y_range()][value_side];
+    let limits = if mapping.scale.is_nonlinear() {
+        (
+            if scaled_lo < current.0 {
+                mapping.scale.inverse(scaled_lo)?.min(original.0)
+            } else {
+                original.0
+            },
+            if scaled_hi > current.1 {
+                mapping.scale.inverse(scaled_hi)?.max(original.1)
+            } else {
+                original.1
+            },
+        )
+    } else {
+        (original.0.min(scaled_lo), original.1.max(scaled_hi))
+    };
+    if !limits.0.is_finite() || !limits.1.is_finite() || limits == original {
+        return Ok([None, None]);
+    }
+    let mut out = [None, None];
+    out[value_side] = Some(DomainExpansion { axis, limits });
+    Ok(out)
 }
 
 /// Emit one bar label with its full `ElementRole::DataLabel` picking metadata.

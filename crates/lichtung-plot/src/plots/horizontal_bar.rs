@@ -249,13 +249,22 @@ pub(crate) fn measure_marks(
         true,
     )?;
     payload.bar_labels = bar_labels;
-    payload.domain_expansions = bar_data::automatic_ink_expansions(
+    let label_expansions = bar_data::labels::automatic_label_domain_expansion(
         context.registered,
-        prepared,
-        &payload,
         &layout.projection,
-        context.fit_scope(),
+        &payload.bar_labels,
+        true,
     )?;
+    payload.domain_expansions = crate::layout::interior::merge_mark_domain_expansions(
+        bar_data::automatic_ink_expansions(
+            context.registered,
+            prepared,
+            &payload,
+            &layout.projection,
+            context.fit_scope(),
+        )?,
+        label_expansions,
+    );
     let mut deferred =
         crate::data::source::collect_source(attached_label_plans.into_iter().map(|plan| {
             Ok(crate::layout::DeferredAnnotationTextPlan::from_resolved(
