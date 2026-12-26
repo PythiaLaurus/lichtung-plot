@@ -1,0 +1,1143 @@
+//! Preparation, formatting, layout, clipping, margin protection, and picking
+//! for attached bar-entity labels (`Bar`, `HorizontalBar`, `StackedBar`,
+//! `StackedHorizontalBar`).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::builder::PlotDescription;
+use crate::coordinates::{DataClip, DataCoordinate, DataPosition, NumericCoordinate};
+use crate::data::{CellValueData, CellValues, DataRole, GroupKey, PlotData, RawKey, SourceMembers};
+use crate::elements::model::LocalEditRecord;
+use crate::elements::ops::resolve_primary_mark_override_on;
+use crate::elements::primary_emit::{apply_text_theme_override, PrimaryMarkTag};
+use crate::elements::{ElementRole, MemberKey};
+use crate::errors::{Diagnostic, DiagnosticKind};
+use crate::layout::fit::PlanError;
+use crate::layout::text::placement;
+use crate::layout::{Layout, PhysicalTextAlignment, PixelRect};
+use crate::numeric::context::{ContextValue, Identity, NumericPurpose, NumericRole};
+use crate::numeric::operand::Operand;
+use crate::numeric::set::NumericPresentation;
+use crate::numeric::source::NumericBinding;
+use crate::plots::bar_data::{self, geometry::BarEntity, PreparedBar, PreparedBars};
+use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
+use crate::spec::{
+    BarLabelAnchor, BarLabelPaddingValues, BarLabelText, BarLabelValue, BarLabels,
+    PlotMeasureContext,
+};
+use crate::text::{TextAnchor as LayoutTextAnchor, TextRequestContext};
+use crate::theme::TextTheme;
+use crate::units::Unit;
+use crate::{Error, NumericValues, Result, Text};
+
+/// One prepared bar label resolved during scientific preparation, before font census.
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedBarLabel {
+    pub(crate) bar_index: usize,
+    pub(crate) text: Text,
+    pub(crate) padding_px: f64,
+    pub(crate) text_slot: Option<usize>,
+    pub(crate) padding_slot: Option<usize>,
+    pub(crate) anchor_data: f64,
+    pub(crate) outward_data: f64,
+    pub(crate) anchor_kind: BarLabelAnchor,
+}
+
+/// Complete prepared bar-label state retained on [`PreparedBars`].
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedBarLabels {
+    pub(crate) labels: Vec<PreparedBarLabel>,
+    pub(crate) numeric: Option<Arc<NumericPresentation>>,
+}
+
+impl PreparedBarLabels {
+    pub(crate) fn numeric_explanation(&self) -> Option<&Text> {
+        self.numeric
+            .as_ref()
+            .and_then(|presentation| presentation.set.explanation.as_ref())
+    }
+}
+
+/// Measured and placed bar label ready for geometry capture, picking, and drawing.
+#[derive(Debug)]
+pub(crate) struct BarLabelPayload {
+    pub(crate) bar_index: usize,
+    pub(crate) group: Option<GroupKey>,
+    pub(crate) observation: Option<(usize, Option<usize>)>,
+    pub(crate) data_position: Option<DataPosition>,
+    pub(crate) anchor_data: f64,
+    pub(crate) placed: PlacedText,
+    pub(crate) unclipped: bool,
+    pub(crate) member_rows: Option<Arc<crate::data::SourceRows>>,
+    pub(crate) source_members: Option<Arc<SourceMembers>>,
+}
+
+fn error(message: impl Into<String>) -> Error {
+    Error::Data(message.into().into())
+}
+
+fn bar_label_context(bar: &PreparedBar, categories: &[String], series: &[String]) -> String {
+    match bar.series_index {
+        Some(series_index) => format!(
+            "category {:?}, series {:?}",
+            categories[bar.category_index], series[series_index]
+        ),
+        None => format!("category {:?}", categories[bar.category_index]),
+    }
+}
+
+fn build_keyed_lookup(
+    cells: &CellValues,
+    facet_identity: &crate::stats::cell::FacetIdentity,
+    has_series: bool,
+    role: &str,
+) -> Result<HashMap<Vec<RawKey>, usize>> {
+    let expected_dimensions = facet_identity.0.len() + 1 + usize::from(has_series);
+    let dimensions = cells.keys().dimensions().len();
+    if dimensions != expected_dimensions {
+        let mut roles = Vec::new();
+        if !facet_identity.0.is_empty() {
+            roles.push("facet");
+        }
+        roles.push("position");
+        if has_series {
+            roles.push("series");
+        }
+        return Err(error(format!(
+            "bar label {role} keyed table requires {expected_dimensions} keys ({}), got {dimensions}",
+            roles.join(", ")
+        )));
+    }
+    let mut lookup = HashMap::new();
+    lookup
+        .try_reserve(cells.keys().len())
+        .map_err(|_| error("bar label keyed lookup allocation failed"))?;
+    for (row, key) in cells.keys().keys().iter().enumerate() {
+        crate::operation::check()?;
+        lookup.insert(key.keys().to_vec(), row);
+    }
+    Ok(lookup)
+}
+
+fn entity_key_parts(
+    bar: &PreparedBar,
+    categories: &[String],
+    series: &[String],
+    category_column: &crate::CategoryValues,
+    series_column: Option<&crate::CategoryValues>,
+    facet_identity: &crate::stats::cell::FacetIdentity,
+    role: &str,
+) -> Result<Vec<RawKey>> {
+    let label = bar_label_context(bar, categories, series);
+    let category_key = category_column
+        .key_for_level(&categories[bar.category_index])
+        .ok_or_else(|| error(format!("bar label {role} for {label} has no original key")))?;
+    let mut parts = Vec::with_capacity(facet_identity.0.len() + 2);
+    parts.extend(facet_identity.0.iter().map(|(_, key)| key.clone()));
+    parts.push(category_key);
+    if let Some(series_index) = bar.series_index {
+        let series_values = series_column.ok_or_else(|| {
+            error(format!(
+                "bar label {role} for {label} has no series key domain"
+            ))
+        })?;
+        let key = series_values
+            .key_for_level(&series[series_index])
+            .ok_or_else(|| {
+                error(format!(
+                    "bar label {role} series for {label} has no original key"
+                ))
+            })?;
+        parts.push(key);
+    }
+    Ok(parts)
+}
+
+fn validate_padding_unit(values: &NumericValues) -> Result<()> {
+    let Some(unit) = values.get_unit() else {
+        return Ok(());
+    };
+    let css_px = Unit::parse("CSS_px")?;
+    if unit.same_representation(&css_px) {
+        return Ok(());
+    }
+    Err(error(format!(
+        "bar label padding must be unitless or CSS_px, got unit {}",
+        unit.expression()
+    )))
+}
+
+fn validate_flat_entity_length(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    prepared: &PreparedBars,
+    actual: usize,
+    role: &str,
+) -> Result<bool> {
+    let aggregated = bar_data::reduces_rows(chart);
+    if aggregated {
+        if !data.is_full_plot() {
+            return Err(error(format!(
+                "faceted aggregated bar label {role} requires a keyed CellValues table matching (facet, position[, series])"
+            )));
+        }
+        let expected = prepared.bars.len();
+        if actual != expected {
+            return Err(Error::Data(Diagnostic::new(
+                DiagnosticKind::ShapeMismatch {
+                    expected: vec![expected],
+                    actual: vec![actual],
+                },
+                format!(
+                    "bar label {role} length {actual} does not match prepared bar entity count {expected} (aggregate bar labels align to entities, not pre-aggregation observations)"
+                ),
+            )));
+        }
+        Ok(true)
+    } else {
+        let expected = if data.is_full_plot() {
+            prepared.bars.len()
+        } else {
+            // Faceted direct bar records index by original source row slot.
+            let max_row = prepared
+                .bars
+                .iter()
+                .filter_map(|bar| bar.first_row.map(|row| data.row_index(row)))
+                .max()
+                .map_or(0, |row| row + 1);
+            max_row.max(prepared.bars.len())
+        };
+        if data.is_full_plot() && actual != expected {
+            return Err(Error::Data(Diagnostic::new(
+                DiagnosticKind::ShapeMismatch {
+                    expected: vec![expected],
+                    actual: vec![actual],
+                },
+                format!(
+                    "bar label {role} length {actual} does not match prepared bar entity count {expected}"
+                ),
+            )));
+        }
+        if !data.is_full_plot() && actual < expected {
+            return Err(Error::Data(Diagnostic::new(
+                DiagnosticKind::ShapeMismatch {
+                    expected: vec![expected],
+                    actual: vec![actual],
+                },
+                format!(
+                    "bar label {role} length {actual} does not cover original bar entity slots (need at least {expected})"
+                ),
+            )));
+        }
+        Ok(false)
+    }
+}
+
+fn flat_slot(
+    bar: &PreparedBar,
+    data: PlotData<'_, '_>,
+    aggregated: bool,
+    role: &str,
+) -> Result<usize> {
+    if aggregated {
+        Ok(bar.entity_slot)
+    } else {
+        let local = bar
+            .first_row
+            .ok_or_else(|| error(format!("bar label {role} has no original entity slot")))?;
+        Ok(data.row_index(local))
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "padding resolution validates flat or keyed bindings against exact bar entities"
+)]
+fn resolve_paddings(
+    spec: &BarLabels,
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    prepared: &PreparedBars,
+    categories: &[String],
+    series: &[String],
+    category_column: &crate::CategoryValues,
+    series_column: Option<&crate::CategoryValues>,
+    facet_identity: &crate::stats::cell::FacetIdentity,
+) -> Result<Vec<(f64, Option<usize>)>> {
+    if let Some(px) = spec.get_padding() {
+        return Ok(vec![(px, None); prepared.bars.len()]);
+    }
+    let Some(binding) = spec.get_padding_values() else {
+        return Ok(vec![(spec.default_padding_px(), None); prepared.bars.len()]);
+    };
+    let mut out = Vec::new();
+    crate::data::source::reserve_source(&mut out, prepared.bars.len())?;
+    match binding {
+        BarLabelPaddingValues::Values(values) => {
+            validate_padding_unit(values)?;
+            let aggregated =
+                validate_flat_entity_length(chart, data, prepared, values.len(), "padding")?;
+            for bar in &prepared.bars {
+                crate::operation::check()?;
+                let slot = flat_slot(bar, data, aggregated, "padding")?;
+                let label = bar_label_context(bar, categories, series);
+                let value = values
+                    .get(slot)
+                    .ok_or_else(|| {
+                        error(format!(
+                            "bar label padding for {label} is missing slot {slot}"
+                        ))
+                    })?
+                    .ok_or_else(|| {
+                        error(format!(
+                            "bar label padding for {label} contains null at slot {slot}"
+                        ))
+                    })?;
+                if !value.is_finite() {
+                    return Err(error(format!(
+                        "bar label padding for {label} must be finite CSS px, got {value}"
+                    )));
+                }
+                out.push((value, Some(slot)));
+            }
+        }
+        BarLabelPaddingValues::Keyed(cells) => {
+            let CellValueData::Numeric(values) = cells.values() else {
+                return Err(error(
+                    "keyed bar label padding requires numeric CSS pixel values",
+                ));
+            };
+            validate_padding_unit(values)?;
+            let lookup =
+                build_keyed_lookup(cells, facet_identity, series_column.is_some(), "padding")?;
+            for bar in &prepared.bars {
+                crate::operation::check()?;
+                let label = bar_label_context(bar, categories, series);
+                let parts = entity_key_parts(
+                    bar,
+                    categories,
+                    series,
+                    category_column,
+                    series_column,
+                    facet_identity,
+                    "padding",
+                )?;
+                let row = lookup.get(&parts).copied().ok_or_else(|| {
+                    error(format!(
+                        "bar label padding keyed table is missing the key for {label}"
+                    ))
+                })?;
+                let value = values
+                    .get(row)
+                    .ok_or_else(|| {
+                        error(format!(
+                            "bar label padding for {label} is missing keyed row {row}"
+                        ))
+                    })?
+                    .ok_or_else(|| {
+                        error(format!(
+                            "bar label padding for {label} contains null at keyed row {row}"
+                        ))
+                    })?;
+                if !value.is_finite() {
+                    return Err(error(format!(
+                        "bar label padding for {label} must be finite CSS px, got {value}"
+                    )));
+                }
+                out.push((value, Some(row)));
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "authored text resolution validates flat or keyed bindings against exact bar entities"
+)]
+fn resolve_authored_texts(
+    binding: &BarLabelText,
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    prepared: &PreparedBars,
+    categories: &[String],
+    series: &[String],
+    category_column: &crate::CategoryValues,
+    series_column: Option<&crate::CategoryValues>,
+    facet_identity: &crate::stats::cell::FacetIdentity,
+) -> Result<Vec<Option<(Text, usize)>>> {
+    let mut out = Vec::new();
+    crate::data::source::reserve_source(&mut out, prepared.bars.len())?;
+    match binding {
+        BarLabelText::Values(values) => {
+            let aggregated =
+                validate_flat_entity_length(chart, data, prepared, values.len(), "text")?;
+            for bar in &prepared.bars {
+                crate::operation::check()?;
+                let slot = flat_slot(bar, data, aggregated, "text")?;
+                let entry = values.get(slot).flatten();
+                if let Some(text) = entry {
+                    text.validate_content("bar label")?;
+                    out.push(Some((text.try_copy()?, slot)));
+                } else {
+                    out.push(None);
+                }
+            }
+        }
+        BarLabelText::Keyed(cells) => {
+            let CellValueData::Text(values) = cells.values() else {
+                return Err(error("keyed bar label text requires text values"));
+            };
+            let lookup =
+                build_keyed_lookup(cells, facet_identity, series_column.is_some(), "text")?;
+            for bar in &prepared.bars {
+                crate::operation::check()?;
+                let label = bar_label_context(bar, categories, series);
+                let parts = entity_key_parts(
+                    bar,
+                    categories,
+                    series,
+                    category_column,
+                    series_column,
+                    facet_identity,
+                    "text",
+                )?;
+                let row = lookup.get(&parts).copied().ok_or_else(|| {
+                    error(format!(
+                        "bar label text keyed table is missing the key for {label}"
+                    ))
+                })?;
+                if let Some(text) = values.get(row).flatten() {
+                    text.validate_content("bar label")?;
+                    out.push(Some((text.try_copy()?, row)));
+                } else {
+                    out.push(None);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn format_duration_text(
+    duration: crate::data::Duration,
+    unit: crate::data::DurationUnit,
+) -> String {
+    let ns = duration.nanoseconds();
+    let divisor = unit.nanoseconds();
+    let suffix = unit.as_str();
+    if ns % divisor == 0 {
+        format!("{} {suffix}", ns / divisor)
+    } else {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "display fractional duration label"
+        )]
+        let value = (ns as f64) / (divisor as f64);
+        format!("{value:.3} {suffix}")
+    }
+}
+
+fn format_temporal_label(bar: &PreparedBar, mode: BarLabelValue) -> Option<String> {
+    match mode {
+        BarLabelValue::Endpoint => match bar.scientific.as_ref()?.endpoint.as_ref()? {
+            bar_data::BarEndpoint::Date(date) => Some(date.to_string()),
+            bar_data::BarEndpoint::Instant(ts) => {
+                let zone = ts
+                    .zone()
+                    .cloned()
+                    .unwrap_or_else(crate::data::TimeZone::utc);
+                zone.format_instant(ts, "%Y-%m-%d %H:%M:%S").ok()
+            }
+            bar_data::BarEndpoint::Duration(d, unit) => Some(format_duration_text(*d, *unit)),
+        },
+        BarLabelValue::Segment => {
+            let (duration, unit) = bar.temporal_segment?;
+            Some(format_duration_text(duration, unit))
+        }
+    }
+}
+
+fn compute_anchor_and_direction(
+    bar: &PreparedBar,
+    anchor_kind: BarLabelAnchor,
+    log_value_axis: bool,
+) -> (f64, f64) {
+    let outward_data = if bar.end > bar.start {
+        1.0
+    } else if bar.end < bar.start {
+        -1.0
+    } else if let Some((lo, hi)) = bar.drawn_interval() {
+        if (hi - bar.end) >= (bar.end - lo) {
+            1.0
+        } else {
+            -1.0
+        }
+    } else {
+        1.0
+    };
+    let anchor_data = match anchor_kind {
+        BarLabelAnchor::Center => {
+            if log_value_axis && bar.start > 0.0 && bar.end > 0.0 {
+                10.0_f64.powf(0.5 * (bar.start.log10() + bar.end.log10()))
+            } else {
+                0.5 * (bar.start + bar.end)
+            }
+        }
+        BarLabelAnchor::Edge => bar.end,
+        BarLabelAnchor::ErrorEnd => {
+            if let Some((lower, upper)) = bar.drawn_interval() {
+                if outward_data >= 0.0 {
+                    upper
+                } else {
+                    lower
+                }
+            } else {
+                // No drawn error bar on this entity: fall back to Edge.
+                bar.end
+            }
+        }
+    };
+    (anchor_data, outward_data)
+}
+
+/// Prepare bar labels during scientific preparation, before font discovery.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one preparation pass resolves text/numeric values, padding, and scientific anchors"
+)]
+pub(crate) fn prepare(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    prepared: &PreparedBars,
+    categories: &[String],
+    series: &[String],
+    category_column: &crate::CategoryValues,
+    series_column: Option<&crate::CategoryValues>,
+    facet_identity: &crate::stats::cell::FacetIdentity,
+    numeric: Option<NumericBinding<'_>>,
+) -> Result<Option<PreparedBarLabels>> {
+    let Some(spec) = chart.bar_labels_spec() else {
+        return Ok(None);
+    };
+    let paddings = resolve_paddings(
+        spec,
+        chart,
+        data,
+        prepared,
+        categories,
+        series,
+        category_column,
+        series_column,
+        facet_identity,
+    )?;
+    let horizontal = matches!(
+        chart.kind(),
+        crate::plots::PlotKind::HorizontalBar | crate::plots::PlotKind::StackedHorizontalBar
+    );
+    let value_scale = if horizontal {
+        &chart.x_axis_spec().scale
+    } else {
+        &chart.y_axis_spec().scale
+    };
+    let log_value_axis = value_scale.is_log10();
+
+    let mut labels = Vec::new();
+    crate::data::source::reserve_source(&mut labels, prepared.bars.len())?;
+
+    if let Some(text_binding) = spec.get_text() {
+        let texts = resolve_authored_texts(
+            text_binding,
+            chart,
+            data,
+            prepared,
+            categories,
+            series,
+            category_column,
+            series_column,
+            facet_identity,
+        )?;
+        for (bar_index, ((bar, entry), (padding_px, padding_slot))) in
+            prepared.bars.iter().zip(texts).zip(paddings).enumerate()
+        {
+            let Some((text, text_slot)) = entry else {
+                continue;
+            };
+            let (anchor_data, outward_data) =
+                compute_anchor_and_direction(bar, spec.get_anchor(), log_value_axis);
+            labels.push(PreparedBarLabel {
+                bar_index,
+                text,
+                padding_px,
+                text_slot: Some(text_slot),
+                padding_slot,
+                anchor_data,
+                outward_data,
+                anchor_kind: spec.get_anchor(),
+            });
+        }
+        return Ok(Some(PreparedBarLabels {
+            labels,
+            numeric: None,
+        }));
+    }
+
+    let value_mode = spec.get_value().unwrap_or(BarLabelValue::Endpoint);
+    let all_temporal = !prepared.bars.is_empty()
+        && prepared
+            .bars
+            .iter()
+            .all(|bar| format_temporal_label(bar, value_mode).is_some());
+
+    if all_temporal {
+        for (bar_index, (bar, (padding_px, padding_slot))) in
+            prepared.bars.iter().zip(paddings).enumerate()
+        {
+            let text_str =
+                format_temporal_label(bar, value_mode).expect("checked temporal bar label");
+            let (anchor_data, outward_data) =
+                compute_anchor_and_direction(bar, spec.get_anchor(), log_value_axis);
+            labels.push(PreparedBarLabel {
+                bar_index,
+                text: Text::new(text_str),
+                padding_px,
+                text_slot: None,
+                padding_slot,
+                anchor_data,
+                outward_data,
+                anchor_kind: spec.get_anchor(),
+            });
+        }
+        return Ok(Some(PreparedBarLabels {
+            labels,
+            numeric: None,
+        }));
+    }
+
+    let (formatted_labels, presentation) = if let Some(numeric) = numeric {
+        let values = crate::numeric::source::collect_values(
+            prepared.bars.len(),
+            prepared.bars.iter().map(|bar| {
+                let raw = match value_mode {
+                    BarLabelValue::Endpoint => bar.end,
+                    BarLabelValue::Segment => bar.segment,
+                };
+                let category =
+                    crate::data::source::copy_source_string(&categories[bar.category_index])?;
+                let series_name = bar
+                    .series_index
+                    .map(|idx| crate::data::source::copy_source_string(&series[idx]))
+                    .transpose()?;
+                Ok(ContextValue {
+                    operand: Operand::number(raw, false),
+                    identity: Identity::BarEntity(category, series_name),
+                })
+            }),
+        )?;
+        let info = numeric.context(
+            NumericRole::BarLabels,
+            NumericPurpose::ActualSet,
+            values,
+            None,
+        )?;
+        let presentation =
+            NumericPresentation::annotations(chart.bar_label_format_spec(), numeric, info)?;
+        let texts = crate::data::source::collect_source(
+            presentation
+                .set
+                .labels
+                .iter()
+                .map(|s| crate::data::source::copy_source_string(s)),
+        )?;
+        (texts, Some(presentation))
+    } else {
+        let raw_values: Vec<f64> = prepared
+            .bars
+            .iter()
+            .map(|bar| match value_mode {
+                BarLabelValue::Endpoint => bar.end,
+                BarLabelValue::Segment => bar.segment,
+            })
+            .collect();
+        let texts = crate::numeric::profiles::format_automatic_values(&raw_values)?;
+        (texts, None)
+    };
+
+    for (bar_index, ((bar, formatted), (padding_px, padding_slot))) in prepared
+        .bars
+        .iter()
+        .zip(formatted_labels)
+        .zip(paddings)
+        .enumerate()
+    {
+        let (anchor_data, outward_data) =
+            compute_anchor_and_direction(bar, spec.get_anchor(), log_value_axis);
+        labels.push(PreparedBarLabel {
+            bar_index,
+            text: Text::new(formatted),
+            padding_px,
+            text_slot: None,
+            padding_slot,
+            anchor_data,
+            outward_data,
+            anchor_kind: spec.get_anchor(),
+        });
+    }
+
+    Ok(Some(PreparedBarLabels {
+        labels,
+        numeric: presentation,
+    }))
+}
+
+fn bar_label_edit(
+    chart: &PlotDescription,
+    bar_index: usize,
+    observation: Option<(usize, Option<usize>)>,
+    group: Option<&GroupKey>,
+    facet_panel: Option<&crate::layout::PanelPath>,
+) -> Result<LocalEditRecord> {
+    let member = if observation.is_none() {
+        Some(MemberKey::index([bar_index])?)
+    } else {
+        None
+    };
+    Ok(resolve_primary_mark_override_on(
+        chart,
+        None,
+        ElementRole::DataLabel,
+        None,
+        None,
+        observation.map(|(slot, _)| slot),
+        observation.and_then(|(_, id)| id),
+        group,
+        member.as_ref(),
+        facet_panel,
+    ))
+}
+
+fn build_effective_text(
+    spec: &BarLabels,
+    label: &PreparedBarLabel,
+    edit: &LocalEditRecord,
+    base_role: &TextTheme,
+) -> Result<(Text, Option<crate::layout::Anchor>)> {
+    let mut text = label.text.try_copy()?;
+    if spec.has_authored_text() {
+        if let Some(replacement) = &edit.text {
+            text.replace_from(replacement.try_copy()?)?;
+        }
+    }
+    if text.get_layout().is_none() {
+        if let Some(layout) = spec.get_layout() {
+            text.edit_layout(layout.clone());
+        }
+    }
+    let mut local_anchor = None;
+    crate::orchestrator::elements_draw::apply_text_layout_record(
+        &mut text,
+        edit,
+        &mut local_anchor,
+    );
+    let color = spec.get_color();
+    let alpha = spec.get_alpha();
+    if color.is_some()
+        || alpha.is_some()
+        || edit.text_style.is_some()
+        || edit.text_color.is_some()
+        || edit.text_alpha.is_some()
+        || edit.font_size.is_some()
+        || edit.family.is_some()
+        || edit.weight.is_some()
+        || edit.line_height.is_some()
+    {
+        let mut base = text.get_style().unwrap_or(base_role).try_copy()?;
+        if let Some(color) = color {
+            base.paint = color;
+        }
+        let mut style = apply_text_theme_override(&base, edit);
+        if edit.text_alpha.is_none() {
+            if let Some(alpha) = alpha {
+                style.paint = style.paint.with_alpha(alpha);
+            }
+        }
+        text.edit_style(style);
+    }
+    Ok((text, local_anchor))
+}
+
+/// Register all prepared bar labels (including edited text and numeric explanations)
+/// during font census before layout.
+pub(crate) fn census_labels(
+    chart: &PlotDescription,
+    prepared: &PreparedBars,
+    theme: &crate::theme::ResolvedTheme,
+    facet_panel: Option<&crate::layout::PanelPath>,
+    mut push: impl FnMut(&Text, &TextTheme) -> Result<()>,
+) -> Result<()> {
+    let Some(spec) = chart.bar_labels_spec() else {
+        return Ok(());
+    };
+    let Some(prepared_labels) = &prepared.bar_labels else {
+        return Ok(());
+    };
+    let default_role = &theme.typography.annotations.point_layer_label;
+    if let Some(explanation) = prepared_labels.numeric_explanation() {
+        push(explanation, default_role)?;
+    }
+    for label in &prepared_labels.labels {
+        let bar = &prepared.bars[label.bar_index];
+        let group = bar
+            .hue_key
+            .as_ref()
+            .map(|key| GroupKey::single(key.raw_key().clone()));
+        let obs = bar
+            .first_row
+            .filter(|_| !bar_data::reduces_rows(chart))
+            .map(|row| (row, chart.source_row_map().and_then(|ids| ids.get(row))));
+        let edit = bar_label_edit(chart, label.bar_index, obs, group.as_ref(), facet_panel)?;
+        if edit.visible == Some(false) {
+            continue;
+        }
+        let (text, _) = build_effective_text(spec, label, &edit, default_role)?;
+        if text.appearance(default_role).hidden() {
+            continue;
+        }
+        push(&text, default_role)?;
+    }
+    Ok(())
+}
+
+fn bar_label_pick_position(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    bar: &PreparedBar,
+    anchor_data: f64,
+    horizontal: bool,
+) -> Option<DataPosition> {
+    let value_side = usize::from(!horizontal);
+    let value_unit = chart
+        .estimate_unit(value_side)
+        .or_else(|| chart.source_unit(value_side))
+        .cloned();
+    let value_coord = DataCoordinate::numeric(NumericCoordinate(anchor_data, value_unit)).ok()?;
+    let base = bar_data::bar_pick_data_position(chart, data, bar, anchor_data);
+    if let Some(pos) = base {
+        let (x, y) = if horizontal {
+            (value_coord, pos.y.clone())
+        } else {
+            (pos.x.clone(), value_coord)
+        };
+        return Some(DataPosition::new(x, y));
+    }
+    let slot_coord =
+        DataCoordinate::numeric(NumericCoordinate(bar.category_index as f64, None)).ok()?;
+    Some(if horizontal {
+        DataPosition::new(value_coord, slot_coord)
+    } else {
+        DataPosition::new(slot_coord, value_coord)
+    })
+}
+
+fn label_source_members(
+    base: Option<&bar_data::result::BarMembers>,
+    text_domain: Option<&crate::data::DataDomainInfo>,
+    text_slot: Option<usize>,
+    padding_domain: Option<&crate::data::DataDomainInfo>,
+    padding_slot: Option<usize>,
+) -> Result<Option<Arc<SourceMembers>>> {
+    let mut parts: Vec<Option<SourceMembers>> = Vec::new();
+    if let Some(base) = base {
+        parts.push(Some((*base.members).clone()));
+    }
+    if let (Some(domain), Some(slot)) = (text_domain, text_slot) {
+        parts.push(Some(SourceMembers::from_domains(&[domain], [slot])?));
+    }
+    if let (Some(domain), Some(slot)) = (padding_domain, padding_slot) {
+        parts.push(Some(SourceMembers::from_domains(&[domain], [slot])?));
+    }
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    if parts.len() == 1 {
+        return Ok(parts.pop().flatten().map(Arc::new));
+    }
+    Ok(SourceMembers::concatenate(&parts)?.map(Arc::new))
+}
+
+fn default_text_anchor_point(
+    anchor_kind: BarLabelAnchor,
+    horizontal: bool,
+    outward_screen: f64,
+) -> (LayoutTextAnchor, TextAnchor, PhysicalTextAlignment) {
+    match anchor_kind {
+        BarLabelAnchor::Center => (
+            LayoutTextAnchor::fractions(0.5, 0.5).expect("center fractions"),
+            TextAnchor::Middle,
+            PhysicalTextAlignment::Center,
+        ),
+        BarLabelAnchor::Edge | BarLabelAnchor::ErrorEnd => {
+            if horizontal {
+                if outward_screen >= 0.0 {
+                    (
+                        LayoutTextAnchor::fractions(0.0, 0.5).expect("center-left fractions"),
+                        TextAnchor::Start,
+                        PhysicalTextAlignment::Start,
+                    )
+                } else {
+                    (
+                        LayoutTextAnchor::fractions(1.0, 0.5).expect("center-right fractions"),
+                        TextAnchor::End,
+                        PhysicalTextAlignment::End,
+                    )
+                }
+            } else if outward_screen >= 0.0 {
+                (
+                    LayoutTextAnchor::fractions(0.5, 1.0).expect("bottom-center fractions"),
+                    TextAnchor::Middle,
+                    PhysicalTextAlignment::Center,
+                )
+            } else {
+                (
+                    LayoutTextAnchor::fractions(0.5, 0.0).expect("top-center fractions"),
+                    TextAnchor::Middle,
+                    PhysicalTextAlignment::Center,
+                )
+            }
+        }
+    }
+}
+
+/// Measure and position prepared bar labels for either vertical or horizontal bars.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "single pass projects anchors, applies element overrides, clips explicit windows, and collects provenance"
+)]
+pub(crate) fn measure_bar_labels(
+    chart: &PlotDescription,
+    context: &PlotMeasureContext<'_, '_>,
+    request: &TextRequestContext<'_, '_>,
+    layout: &Layout,
+    prepared: &PreparedBars,
+    entities: &[BarEntity],
+    bar_colors: &[(u8, u8, u8)],
+    members: &[bar_data::result::BarMembers],
+    horizontal: bool,
+) -> std::result::Result<
+    (
+        Vec<BarLabelPayload>,
+        Vec<crate::layout::DeferredAnnotationTextPlan>,
+    ),
+    PlanError,
+> {
+    let Some(spec) = chart.bar_labels_spec() else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let Some(prepared_labels) = &prepared.bar_labels else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let data = context.data()?;
+    let panel: PixelRect = layout.projection.panel_box();
+    let max_width = crate::layout::maximum_width_quanta(panel.width()).map_err(Error::from)?;
+    let value_side = usize::from(!horizontal);
+    let explicit_value_window = context.registered.raw_windows()[value_side].is_some();
+    let value_range = if horizontal {
+        layout.projection.x_range()
+    } else {
+        layout.projection.y_range()
+    };
+    let axis_screen_dir = if value_range.1 < value_range.0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let (win_lo, win_hi) = (
+        value_range.0.min(value_range.1),
+        value_range.0.max(value_range.1),
+    );
+    let facet_panel = context
+        .registered
+        .scope
+        .numeric_owner
+        .original_facet
+        .as_ref()
+        .map(|_| context.registered.scope.local_panel_path());
+
+    // Capture DataRole::Text and DataRole::Padding domains once for pick provenance.
+    let (text_domain, padding_domain) =
+        if context.operation.pick_collector.is_some() && chart.primary_present_spec() {
+            let owner = crate::orchestrator::science::primary(
+                context.registered,
+                &context.registered.scope.panel_path(),
+            )?;
+            let originals = chart.primary_layer_data(&owner.declaration());
+            let find_domain = |role: DataRole| {
+                originals
+                    .iter()
+                    .find(|v| v.info().role() == Some(role))
+                    .and_then(|v| v.info().domains().first().cloned())
+            };
+            (find_domain(DataRole::Text), find_domain(DataRole::Padding))
+        } else {
+            (None, None)
+        };
+
+    let contrast = request.theme.text_contrast()?;
+    let default_role = &request.theme.typography.annotations.point_layer_label;
+    let eligible: Vec<usize> = (0..prepared_labels.labels.len()).collect();
+
+    let mut payloads = Vec::new();
+    let mut deferred = Vec::new();
+    crate::data::source::reserve_source(&mut payloads, prepared_labels.labels.len())?;
+    crate::data::source::reserve_source(&mut deferred, prepared_labels.labels.len())?;
+
+    for (label_idx, label) in prepared_labels.labels.iter().enumerate() {
+        crate::operation::check()?;
+        let bar = &prepared.bars[label.bar_index];
+        let entity = &entities[label.bar_index];
+        let group = bar
+            .hue_key
+            .as_ref()
+            .map(|key| GroupKey::single(key.raw_key().clone()));
+        let observation = bar.observation(chart, data);
+        let edit = bar_label_edit(
+            chart,
+            label.bar_index,
+            observation,
+            group.as_ref(),
+            facet_panel.as_ref(),
+        )?;
+        if edit.visible == Some(false) {
+            continue;
+        }
+        let unclipped = matches!(edit.clip, Some(DataClip::Visible));
+        if explicit_value_window
+            && !unclipped
+            && (label.anchor_data < win_lo || label.anchor_data > win_hi)
+        {
+            continue;
+        }
+        let projection = layout.projection.for_mark_slot(bar.category_index);
+        let projected = if horizontal {
+            projection.try_project(label.anchor_data, entity.center)
+        } else {
+            projection.try_project(entity.center, label.anchor_data)
+        };
+        let Ok((px, py)) = projected else {
+            continue;
+        };
+        let outward_screen = label.outward_data * axis_screen_dir;
+        let anchor_point = if horizontal {
+            Point2D::new(px + outward_screen * label.padding_px, py)
+        } else {
+            Point2D::new(px, py + outward_screen * label.padding_px)
+        };
+        let (default_anchor_pt, default_text_anchor, default_align) =
+            default_text_anchor_point(label.anchor_kind, horizontal, outward_screen);
+        let base_role = if label.anchor_kind == BarLabelAnchor::Center
+            && spec.get_color().is_none()
+            && edit.text_color.is_none()
+            && label.text.get_style().is_none()
+        {
+            let rgb = bar_colors
+                .get(label.bar_index)
+                .copied()
+                .unwrap_or((128, 128, 128));
+            contrast.select(crate::Color::rgb(rgb.0, rgb.1, rgb.2))
+        } else {
+            default_role
+        };
+        let (mut text, local_anchor) = build_effective_text(spec, label, &edit, base_role)?;
+        if text.appearance(base_role).hidden() {
+            continue;
+        }
+        let has_explicit_anchor = local_anchor.is_some()
+            || text
+                .get_layout()
+                .is_some_and(|layout| layout.get_anchor().is_some());
+        if !has_explicit_anchor {
+            let mut layout_spec = text.get_layout().cloned().unwrap_or_default();
+            layout_spec = layout_spec.anchor(default_anchor_pt);
+            text.edit_layout(layout_spec);
+        }
+        let appearance = text.appearance(base_role);
+        let alignment = text
+            .get_layout()
+            .and_then(crate::text::TextLayout::get_alignment)
+            .map_or(default_align, PhysicalTextAlignment::from);
+        let plan = crate::layout::fit::measured(
+            crate::layout::text::request::measure_authored_occurrence(
+                request,
+                &text,
+                appearance,
+                max_width,
+                alignment,
+                "bar label",
+                &context
+                    .fit_scope()
+                    .child(crate::layout::AddressRole::Annotation, label_idx)?,
+                (label_idx, &eligible),
+            ),
+        )?;
+        if plan.lines.is_empty() {
+            continue;
+        }
+        let placed = PlacedText {
+            placement: placement::resolve(
+                PlannedTextPlacement::middle(anchor_point, default_text_anchor, 0.0),
+                &plan,
+                None,
+            )?,
+            plan: plan.clone(),
+        };
+        let base_member = members.get(label.bar_index);
+        let member_rows = base_member.and_then(|m| m.rows.clone());
+        let source_members = label_source_members(
+            base_member,
+            text_domain.as_ref(),
+            label.text_slot,
+            padding_domain.as_ref(),
+            label.padding_slot,
+        )?;
+        deferred.push(crate::layout::DeferredAnnotationTextPlan::from_resolved(
+            plan,
+        ));
+        payloads.push(BarLabelPayload {
+            bar_index: label.bar_index,
+            group,
+            observation,
+            data_position: bar_label_pick_position(chart, data, bar, label.anchor_data, horizontal),
+            anchor_data: label.anchor_data,
+            placed,
+            unclipped,
+            member_rows,
+            source_members,
+        });
+    }
+
+    Ok((payloads, deferred))
+}
+
+/// Emit one bar label with its full `ElementRole::DataLabel` picking metadata.
+pub(crate) fn draw_bar_label(
+    backend: &mut dyn crate::render::backend::Backend,
+    label: &BarLabelPayload,
+) -> Result<()> {
+    let mut mark = PrimaryMarkTag::role(ElementRole::DataLabel).with_group(label.group.clone());
+    if let Some((slot, id)) = label.observation {
+        mark = mark.with_label_row(slot, id);
+    } else {
+        mark = mark.with_member(MemberKey::index([label.bar_index])?);
+    }
+    if let Some(rows) = &label.member_rows {
+        mark.member_rows = Some(Arc::clone(rows));
+    }
+    if let Some(members) = &label.source_members {
+        mark.source_members = Some(Arc::clone(members));
+    }
+    mark.data_pos.clone_from(&label.data_position);
+    mark.draw_label(backend, &label.placed)
+}

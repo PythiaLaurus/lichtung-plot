@@ -130,16 +130,24 @@ pub(crate) fn measure_marks(
             .backend_style(),
         members: prepared.pick_members(context)?,
         bars: Vec::new(),
+        bar_labels: Vec::new(),
         text: Vec::new(),
         points: Vec::new(),
     };
     crate::data::source::reserve_source(&mut payload.bars, prepared.bars.len())?;
     crate::data::source::reserve_source(&mut payload.text, prepared.significance.len())?;
     crate::data::source::reserve_source(&mut payload.points, prepared.points.len())?;
+    let mut resolved_bar_colors = Vec::new();
+    if prepared.bar_labels.is_some() {
+        crate::data::source::reserve_source(&mut resolved_bar_colors, prepared.bars.len())?;
+    }
     for (bar, entity) in prepared.bars.iter().zip(&entities) {
         let (left, right, center) = (entity.left, entity.right, entity.center);
         let (color, slot) =
             bar_data::bar_color_and_slot(chart, categories, bar, &colors, &accents)?;
+        if prepared.bar_labels.is_some() {
+            resolved_bar_colors.push(color);
+        }
         let projection = layout.projection.for_mark_slot(bar.category_index);
         let polygon = project_bar(
             &projection,
@@ -218,6 +226,18 @@ pub(crate) fn measure_marks(
             row_index: point.row_index,
         });
     }
+    let (bar_labels, bar_label_deferred) = bar_data::labels::measure_bar_labels(
+        chart,
+        context,
+        request,
+        layout,
+        prepared,
+        &entities,
+        &resolved_bar_colors,
+        &payload.members,
+        false,
+    )?;
+    payload.bar_labels = bar_labels;
     payload.domain_expansions = bar_data::automatic_ink_expansions(
         context.registered,
         prepared,
@@ -225,12 +245,13 @@ pub(crate) fn measure_marks(
         &layout.projection,
         context.fit_scope(),
     )?;
-    let deferred =
+    let mut deferred =
         crate::data::source::collect_source(attached_label_plans.into_iter().map(|plan| {
             Ok(crate::layout::DeferredAnnotationTextPlan::from_resolved(
                 plan,
             ))
         }))?;
+    deferred.extend(bar_label_deferred);
     payload.retain(layout, significance, deferred, context, chart, prepared)
 }
 
