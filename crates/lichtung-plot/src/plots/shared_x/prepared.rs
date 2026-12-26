@@ -1019,13 +1019,8 @@ pub(crate) fn prepare_single_plot_panel(
     finish_panel(panel, resources)
 }
 
-pub(crate) fn prepare_single_plot_axes(
-    panel: &mut PlotRegistrationBuild<'_>,
-    resources: &crate::font::canonical::OperationContext,
-) -> Result<(), Error> {
-    let source = panel.source;
-    let kind = source.kind();
-    if matches!(
+fn uses_plot_registration(kind: PlotKind) -> bool {
+    matches!(
         kind,
         PlotKind::Histogram
             | PlotKind::Matrix
@@ -1066,7 +1061,16 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Raincloud
             | PlotKind::Interaction
             | PlotKind::Drawing
-    ) {
+    )
+}
+
+pub(crate) fn prepare_single_plot_axes(
+    panel: &mut PlotRegistrationBuild<'_>,
+    resources: &crate::font::canonical::OperationContext,
+) -> Result<(), Error> {
+    let source = panel.source;
+    let kind = source.kind();
+    if uses_plot_registration(kind) {
         prepare_plot_registration(panel, resources)?;
         prepare_panel_axes(panel, false, resources)?;
         return Ok(());

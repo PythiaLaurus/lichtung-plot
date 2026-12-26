@@ -1788,29 +1788,17 @@ impl PlotDescription {
             }
             PlotInput::Coefficient { term: category, .. }
             | PlotInput::Forest { term: category, .. } => Some(DataColumn::Category(category)),
-            PlotInput::Interaction { estimate, .. }
-            | PlotInput::SummaryLine {
-                value: estimate, ..
+            PlotInput::Interaction {
+                estimate: value, ..
             }
-            | PlotInput::Dumbbell { left: estimate, .. }
-            | PlotInput::StackedBar {
-                value: estimate, ..
-            }
-            | PlotInput::StackedHorizontalBar {
-                value: estimate, ..
-            }
-            | PlotInput::Boxplot {
-                value: estimate, ..
-            }
-            | PlotInput::Boxenplot {
-                value: estimate, ..
-            }
-            | PlotInput::Violin {
-                value: estimate, ..
-            }
-            | PlotInput::Ridgeline {
-                value: estimate, ..
-            } => Some(DataColumn::Numeric(estimate)),
+            | PlotInput::SummaryLine { value, .. }
+            | PlotInput::Dumbbell { left: value, .. }
+            | PlotInput::StackedBar { value, .. }
+            | PlotInput::StackedHorizontalBar { value, .. }
+            | PlotInput::Boxplot { value, .. }
+            | PlotInput::Boxenplot { value, .. }
+            | PlotInput::Violin { value, .. }
+            | PlotInput::Ridgeline { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Waterfall { input } => Some(DataColumn::Numeric(input.numeric())),
             PlotInput::ViolinCurves { profiles, .. }
             | PlotInput::RidgelineCurves { profiles, .. } => {

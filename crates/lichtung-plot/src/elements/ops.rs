@@ -5034,11 +5034,10 @@ fn primary_child_data(
             .into_iter()
             .filter(|value| match value.info().role() {
                 Some(R::RugValues) => role == ElementRole::Rug,
-                Some(R::Mean) => role == ElementRole::Line && !individual,
+                Some(R::Mean | R::Weights) => role == ElementRole::Line && !individual,
                 Some(R::Individual) => {
                     role == ElementRole::Line && (individual || input.mean.is_none())
                 }
-                Some(R::Weights) => role == ElementRole::Line && !individual,
                 Some(R::LineAlpha) => individual,
                 _ => role == ElementRole::Line,
             })

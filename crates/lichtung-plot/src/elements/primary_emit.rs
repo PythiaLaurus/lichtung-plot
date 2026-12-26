@@ -854,6 +854,14 @@ struct PrimaryPickOwnerKey {
     member_key: Option<MemberKey>,
 }
 
+type ChildCaptureKey = (
+    ElementRole,
+    Option<ElementSide>,
+    Option<crate::coordinates::AxisRef>,
+    PanelPath,
+    usize,
+);
+
 /// Wrapping [`Backend`] used during `PlotRenderResult::draw_body`.
 pub(crate) struct PrimaryOverrideBackend<'a> {
     inner: &'a mut dyn Backend,
@@ -872,16 +880,7 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     group_interner: PaletteInterner<GroupKey>,
     member_interner: PaletteInterner<MemberKey>,
     primary_root_capture: ChildCapture,
-    child_captures: HashMap<
-        (
-            ElementRole,
-            Option<ElementSide>,
-            Option<crate::coordinates::AxisRef>,
-            PanelPath,
-            usize,
-        ),
-        ChildCapture,
-    >,
+    child_captures: HashMap<ChildCaptureKey, ChildCapture>,
     aux_captures: HashMap<(LayerSlot, InstanceId), ChildCapture>,
     pick_owner_cache: HashMap<PrimaryPickOwnerKey, u32>,
     cell_sources: Option<crate::input::series::CoordinateSources>,

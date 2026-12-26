@@ -1478,7 +1478,6 @@ impl PlotInput {
                     // Independent source vectors keep their original unit and row domain.
                 }
             }
-            Self::PartialDependence(_) => {} // Convert only finished coordinates.
             Self::SummaryLine { x, value, .. } => {
                 if side == 0 {
                     if let AxisValues::Numeric(xv) = x {
@@ -1619,7 +1618,8 @@ impl PlotInput {
                 }
             }
             // The prepared producer maps its finished fields.
-            Self::Timeline { .. }
+            Self::PartialDependence(_)
+            | Self::Timeline { .. }
             | Self::Ohlc { .. }
             | Self::Stackplot(_)
             | Self::Area { .. }

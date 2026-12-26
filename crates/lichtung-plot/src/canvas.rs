@@ -6300,7 +6300,11 @@ impl Canvas {
             )?;
             plot.configured_source_rows()?;
             let family = match plot.kind() {
-                PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+                PlotKind::PartialDependence
+                | PlotKind::Line
+                | PlotKind::Step
+                | PlotKind::Trajectory
+                | PlotKind::LinePath => {
                     let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
                         plot,
                         panel.data(resources)?,

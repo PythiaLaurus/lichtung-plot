@@ -465,7 +465,7 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         fields,
         "markers_visible",
         &payload.markers_visible,
-        &(description.kind != PlotKind::Step),
+        &description.kind.markers_visible_by_default(),
     );
     authored(fields, "color_by_sign", &payload.color_by_sign, &false);
     authored(fields, "zero_line", &payload.zero_line, &false);
@@ -944,7 +944,11 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .transpose()?
         .unwrap_or_default();
     let outline = field(fields, "point_outline_visible", Some(true))?;
-    let markers = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
+    let markers = field(
+        fields,
+        "markers_visible",
+        Some(kind.markers_visible_by_default()),
+    )?;
     let color_by_sign = field(fields, "color_by_sign", Some(false))?;
     let zero_line = field(fields, "zero_line", Some(false))?;
     let layouts = field(fields, "text_layouts", Some(TextRoles::default()))?;

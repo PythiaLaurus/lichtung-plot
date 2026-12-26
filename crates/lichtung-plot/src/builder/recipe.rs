@@ -1052,16 +1052,23 @@ impl Blueprint {
         let share_axis = (kind == PlotKind::Stackplot
             && stack.normalization != crate::plots::StackNorm::None)
             .then(|| axis_order.pair([0, 1])[1]);
+        let centered_response = kind == PlotKind::PartialDependence
+            && root
+                .get("individual")
+                .or_else(|| root.get("average"))
+                .and_then(|input| input.get("centered"))
+                .and_then(Item::as_bool)
+                == Some(true);
         let axes = fields
             .get("axes")
             .map(read_axes)
             .transpose()?
             .unwrap_or_default();
-        // A percentage belongs only to the derived axis. The recipe binding
+        // Percentages and centered differences belong to the derived axis. The recipe binding
         // retains the input declaration and checks the observed quantity.
         let mut input_axes = axis_order.pair(axes.each_ref());
         let mut contribution;
-        if share_axis.is_some() {
+        if share_axis.is_some() || centered_response {
             contribution = input_axes[1].clone();
             if let Some(units) = &mut contribution.units {
                 units.target = None;
@@ -1433,6 +1440,7 @@ impl Blueprint {
                 axis_order,
                 fills: position.fills(),
                 share_axis,
+                difference_axis: centered_response.then(|| axis_order.pair([0, 1])[1]),
                 density_cumulative: density_domain.cumulative,
             },
         )?;
@@ -1611,7 +1619,11 @@ impl Blueprint {
         let y_order = field(fields, "y_order", Some(CategoryOrder::default()))?;
         let color_by_sign = field(fields, "color_by_sign", Some(false))?;
         let zero_line = field(fields, "zero_line", Some(false))?;
-        let markers_visible = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
+        let markers_visible = field(
+            fields,
+            "markers_visible",
+            Some(kind.markers_visible_by_default()),
+        )?;
         let coefficient_reference_line = field(fields, "coefficient_reference_line", Some(None))?;
         let aspect = fields
             .get("aspect")
@@ -3649,7 +3661,7 @@ impl PlotDescription {
             &mut fields,
             "markers_visible",
             &payload.markers_visible,
-            &(self.kind != PlotKind::Step),
+            &self.kind.markers_visible_by_default(),
         );
         if let Some(value) = payload.coefficient_reference_line {
             fields.insert("coefficient_reference_line", value.encode());

@@ -2419,7 +2419,7 @@ impl PlotDescription {
                 zero_line: false,
                 line_band: None,
                 estimate_status: None,
-                markers_visible: !matches!(kind, PlotKind::Step | PlotKind::PartialDependence),
+                markers_visible: kind.markers_visible_by_default(),
                 coefficient_reference_line: None,
                 interval_selection: None,
                 axis_interval_selections: [None, None],

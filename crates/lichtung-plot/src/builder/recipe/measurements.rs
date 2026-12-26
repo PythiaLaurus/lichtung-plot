@@ -88,6 +88,7 @@ pub(super) struct AxisUnitContext {
     pub fills: bool,
     pub density_cumulative: bool,
     pub share_axis: Option<usize>,
+    pub difference_axis: Option<usize>,
 }
 
 pub(super) fn validate_axes(axes: &[AuthoredAxisSpec; 2], context: AxisUnitContext) -> Result<()> {
@@ -121,7 +122,12 @@ pub(super) fn validate_axes(axes: &[AuthoredAxisSpec; 2], context: AxisUnitConte
         }
         if height_side != Some(side) {
             if let (Some(from), Some(to)) = (&units.source, target) {
-                check(from, to).map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+                let converted = if context.difference_axis == Some(side) {
+                    from.difference().and_then(|delta| check(&delta, to))
+                } else {
+                    check(from, to)
+                };
+                converted.map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
             }
             continue;
         }

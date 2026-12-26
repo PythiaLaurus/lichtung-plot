@@ -1455,6 +1455,10 @@ define_plot_kinds! {
 }
 
 impl PlotKind {
+    pub(crate) const fn markers_visible_by_default(self) -> bool {
+        !matches!(self, Self::Step | Self::PartialDependence)
+    }
+
     /// The canonical name of the actual plot family.
     pub const fn name(self) -> &'static str {
         match self {
