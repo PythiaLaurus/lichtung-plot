@@ -5002,7 +5002,12 @@ one prepared slot, side, spine, orientation and inner-mark geometry:
   type-7 Q1, median and Q3 lines across the active profile; `points` plots real
   observations along the active spine; `stick` draws one segment per real
   observation interpolated across the active profile width; `none` omits inner
-  marks. Independent `show_means`, `show_extrema`, `show_medians` and
+  marks. On separable axes, sticks, quartiles, independent median lines and
+  requested quantile lines meet the displayed polygon edges at the projected
+  value, including on nonlinear and reversed scales. Open value-axis breaks
+  split the profile before projection. Cross-sections inside a break are
+  omitted while their observations remain in the scientific result.
+  Independent `show_means`, `show_extrema`, `show_medians` and
   `quantiles` consume real summary/quantile domains. `raw_overlay` remains
   independent of `inner` and preserves its legacy jitter algorithm.
 - **Width normalization and scopes (`ViolinNormalization`, `DistributionScope`)**:
