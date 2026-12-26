@@ -247,7 +247,7 @@ fn nested_transforms_scale_measurements_and_flag_anisotropy() -> Result<()> {
         NumericValues::new("s", [1.0, 1.0]),
         SizeScale::radius(4.0, 4.0)?,
     )
-    .point_size_legend(false)
+    .show_point_size_legend(false)
     .render()?;
     let png = png_asset(200, 200)?;
     let child_with_img = child

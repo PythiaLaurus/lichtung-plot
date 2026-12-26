@@ -3263,14 +3263,44 @@ class _ObservationPoints(_Handle):
         values: _NumericColumnInput,
         scale: SizeScale | None = None,
         *,
-        name: str = "Size",
+        name: str = "",
     ) -> Self:
         self._owner.point_size(values, scale, name)
         return self
 
-    def point_size_legend(self, visible: bool) -> Self:
-        self._owner.point_size_legend(visible)
+    def show_point_size_legend(self, visible: bool) -> Self:
+        """Toggle whether the proportional point-size legend guide is rendered."""
+        self._owner.show_point_size_legend(visible)
         return self
+
+    def get_show_point_size_legend(self) -> bool:
+        """Return whether the proportional point-size legend guide is enabled."""
+        return self._owner.get_show_point_size_legend()
+
+    def point_size_legend(
+        self,
+        values: _DirectNumericColumn | Iterable[float] | None = None,
+        title: TextInput | None = None,
+    ) -> Self:
+        """Select explicit representative values (and optional title) for the
+        mapped point-size legend guide.
+
+        Pass ``values=None`` to restore automatic representative value selection.
+        Omitting ``title`` (or passing ``title=None``) preserves any existing
+        ``point_size_label``.
+        """
+        self._owner.point_size_legend(values, title)
+        return self
+
+    def clear_point_size_legend_values(self) -> Self:
+        """Clear explicit representative values for the point-size legend guide."""
+        self._owner.clear_point_size_legend_values()
+        return self
+
+    def get_point_size_legend_values(self) -> tuple[float, ...] | None:
+        """Return explicit representative values for the point-size legend guide."""
+        values = self._owner.get_point_size_legend_values()
+        return None if values is None else tuple(values)
 
     def get_point_size_label(self) -> Text | None:
         return self._owner.get_point_size_label()

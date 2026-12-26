@@ -444,6 +444,17 @@ alias. A field without a name shows just its unit. If both are absent, the
 heading disappears. A plain heatmap matrix omits the generated name `Value`;
 you can give it a title with an alias.
 
+On `Scatter` and `Strip` plots with a mapped `point_size` scale,
+`point_size_legend(values, title)` selects explicit representative values for
+the point-size key without changing scale training or data radii. Passing
+`None` for `title` preserves any existing `point_size_label`; without an
+explicit title, a named column uses `Labels` (plus any unit) and an anonymous
+unitless column shows only circles and numbers. Use
+`show_point_size_legend(false)` to hide the key,
+`clear_point_size_legend_values()` (or `point_size_legend(values=None)` in
+Python) to return to automatic values, and `get_point_size_legend_values()` to
+read back the configured samples.
+
 In Python, `.color_label(None)` removes the heading and frees its space.
 Use `.color_label("")` to keep one blank line. A later `.color_label("Dose (Gy)")`
 or styled `Text` restores the heading. In Rust, omit a heading with
