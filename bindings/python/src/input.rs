@@ -44,8 +44,8 @@ pub(crate) use channels::{
     bound_numeric, column_labels, direct_numeric, estimate_status, estimate_status_boolean,
     estimate_status_categorical, group, group_cells, group_columns, highlight_cells, hue,
     hue_cells, hue_columns, line_width, point_color_categorical, point_color_components,
-    point_color_numeric, point_size, series, series_cells, series_columns, waterfall_base,
-    x_labels, y_labels, LayerBinder,
+    point_color_numeric, point_radius, point_size, series, series_cells, series_columns,
+    waterfall_base, x_labels, y_labels, LayerBinder,
 };
 pub(crate) use columns::{
     bootstrap_units, direct_axis, direct_group_axis, direct_profile_axis, direct_profile_numeric,

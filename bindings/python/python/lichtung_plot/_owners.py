@@ -3259,15 +3259,37 @@ class _ObservationPoints(_Handle):
         self._owner.labels_at(values, layout, color, alpha, syntax, repel)
         return self
 
+    @overload
     def point_size(
         self,
         values: _NumericColumnInput,
         scale: SizeScale | None = None,
         *,
         name: str = "",
+    ) -> Self: ...
+
+    @overload
+    def point_size(
+        self,
+        *,
+        radius: float,
+    ) -> Self: ...
+
+    def point_size(
+        self,
+        values: _NumericColumnInput | None = None,
+        scale: SizeScale | None = None,
+        *,
+        radius: float | None = None,
+        name: str | None = None,
     ) -> Self:
-        self._owner.point_size(values, scale, name)
+        """Configure point marker size as either a mapped channel or a fixed CSS px radius."""
+        self._owner.point_size(values, scale, radius=radius, name=name)
         return self
+
+    def get_point_radius(self) -> float | None:
+        """Return the fixed point marker radius in CSS px, if configured."""
+        return self._owner.get_point_radius()
 
     def show_point_size_legend(self, visible: bool) -> Self:
         """Toggle whether the proportional point-size legend guide is rendered."""
