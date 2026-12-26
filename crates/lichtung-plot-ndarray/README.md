@@ -24,7 +24,7 @@ Use Rust 1.96 or newer. Cargo compiles the renderer from source and needs its
 [native build tools](https://github.com/PythiaLaurus/lichtung-plot/blob/main/docs/codec-distribution.md#building-from-source).
 
 ```sh
-cargo add lichtung-plot-ndarray@0.7.0 ndarray@0.17
+cargo add lichtung-plot-ndarray@0.8.0 ndarray@0.17
 ```
 
 ```rust
@@ -167,7 +167,7 @@ enable the adapter's `uom` feature and use the same version in your application:
 
 ```toml
 [dependencies]
-lichtung-plot-ndarray = { version = "0.7.0", features = ["uom"] }
+lichtung-plot-ndarray = { version = "0.8.0", features = ["uom"] }
 uom = { version = "=0.38.0", default-features = false, features = ["si", "f32", "f64", "std"] }
 ```
 

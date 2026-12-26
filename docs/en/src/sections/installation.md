@@ -3,18 +3,17 @@
 
 [简体中文](../zh-CN/index.html#installation)
 
-This guide covers the Rust and Python APIs in the local **0.8.0 development checkout**. Use that checkout for the examples, including the new plot families.
-Rust builds require Rust 1.96 or newer. The renderer, the [ndarray](#ndarray) adapter, the
-[Polars](#polars) adapter and the `lichtung-plot-cli` command are separate
-packages; a core-only dependency does not include either adapter or the command.
+This guide uses lichtung-plot **0.8.0**. Choose the package for your project:
 
-From a neighbouring Rust project, point the dependency at the workspace member
-(adjust the relative path to your checkout):
+- Rust library: `cargo add lichtung-plot@0.8.0`.
+- Python with CLI: `python -m pip install lichtung-plot==0.8.0`.
+- In a uv project: `uv add lichtung-plot==0.8.0`, then `uv run lichtung-plot --help`.
+- Standalone CLI: `uv tool install lichtung-plot==0.8.0` or
+  `cargo install lichtung-plot-cli --version 0.8.0 --locked`.
 
-```toml
-[dependencies]
-lichtung-plot = { path = "../lichtung-plot/crates/lichtung-plot" }
-```
+Rust builds require Rust 1.96 or newer. The renderer, the [ndarray](#ndarray)
+adapter, the [Polars](#polars) adapter and the `lichtung-plot-cli` command are
+separate packages. A core-only dependency includes just the renderer.
 
 ### Python and the command
 
@@ -32,23 +31,6 @@ Polars separately only when your data uses them. The Polars bridge requires
 PyArrow. See the [Python README](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/README.md)
 for a first figure and the [Python reference](https://github.com/PythiaLaurus/lichtung-plot/blob/main/bindings/python/REFERENCE.md)
 for column selection, missing values and supported data providers.
-
-To install the development version in an active Python virtual environment,
-run `python -m pip install ./bindings/python` from the repository root.
-This builds the extension and installs the `lichtung-plot` command. For the
-standalone Rust CLI, run `cargo install --locked --path crates/lichtung-plot-cli`
-from the same directory.
-
-### Published packages (0.7.0)
-
-The following commands install **0.7.0**. Examples that use newer APIs require
-the local checkout above.
-
-- Rust library: `cargo add lichtung-plot@0.7.0`.
-- Python with CLI: `python -m pip install lichtung-plot==0.7.0`.
-- In a uv project: `uv add lichtung-plot==0.7.0`, then `uv run lichtung-plot --help`.
-- Standalone CLI: `uv tool install lichtung-plot==0.7.0` or
-  `cargo install lichtung-plot-cli --version 0.7.0 --locked`.
 
 The [release page](https://github.com/PythiaLaurus/lichtung-plot/releases) lists the
 published packages and standalone commands, platform verification and checksums.

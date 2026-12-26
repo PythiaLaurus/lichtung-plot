@@ -26,7 +26,7 @@ to display.
 Add the renderer with Rust 1.96 or newer:
 
 ```sh
-cargo add lichtung-plot@0.7.0
+cargo add lichtung-plot@0.8.0
 ```
 
 Cargo builds the renderer from source, including when you use crates.io.

@@ -27,13 +27,13 @@ axis. Add mathematical labels and reuse the recipe with new observations.
 
 ## Install
 
-For the 0.7.0 release, install the matching package from
+Install the 0.8.0 package for your language from
 [crates.io](https://crates.io/crates/lichtung-plot) or
 [PyPI](https://pypi.org/project/lichtung-plot/):
 
 ```sh
-cargo add lichtung-plot@0.7.0
-python -m pip install lichtung-plot==0.7.0
+cargo add lichtung-plot@0.8.0
+python -m pip install lichtung-plot==0.8.0
 ```
 
 The renderer and the ndarray and Polars adapters are separate Rust packages; a
@@ -41,12 +41,12 @@ core-only dependency needs neither adapter. A pip install also includes the
 `lichtung-plot` command. Choose another route for the command:
 
 ```sh
-uv tool install lichtung-plot==0.7.0
+uv tool install lichtung-plot==0.8.0
 # Import the package and run the command in a uv project:
-uv add lichtung-plot==0.7.0
+uv add lichtung-plot==0.8.0
 uv run lichtung-plot --help
 # Native Rust installation:
-cargo install lichtung-plot-cli --version 0.7.0 --locked
+cargo install lichtung-plot-cli --version 0.8.0 --locked
 ```
 
 See [releases](https://github.com/PythiaLaurus/lichtung-plot/releases) for

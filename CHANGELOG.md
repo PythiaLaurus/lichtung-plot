@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.8.0 — Unreleased
+## 0.8.0 — 2026-12-27
 
 ### Migration from 0.7
 
+- Check keys used for grouping and discrete color. Missing, non-finite or
+  unavailable keys are rejected even inside a tuple. For example, replace
+  `("site", float("nan"))` with an explicit category before plotting.
 - Keep `recipe_version = "0.7.0"`. Check recipes that use the new input
   modes with the updated [schema](specs/recipe-0.7.0.schema.json) and
   `lichtung-plot check figure.toml`. When generating a geometry template,

@@ -27,23 +27,23 @@
 ## 安装
 
 可从 [crates.io](https://crates.io/crates/lichtung-plot)
-或 [PyPI](https://pypi.org/project/lichtung-plot/) 安装 0.7.0 版软件包：
+或 [PyPI](https://pypi.org/project/lichtung-plot/) 安装 0.8.0 版软件包：
 
 ```sh
-cargo add lichtung-plot@0.7.0
-python -m pip install lichtung-plot==0.7.0
+cargo add lichtung-plot@0.8.0
+python -m pip install lichtung-plot==0.8.0
 ```
 
 绘图核心与 ndarray、Polars 适配器分别打包；仅依赖核心不会安装适配器。
 pip 安装同时包含 `lichtung-plot` 命令。可按需要选择其他安装方式：
 
 ```sh
-uv tool install lichtung-plot==0.7.0
+uv tool install lichtung-plot==0.8.0
 # 在 uv 项目中导入包并运行命令：
-uv add lichtung-plot==0.7.0
+uv add lichtung-plot==0.8.0
 uv run lichtung-plot --help
 # Rust 原生命令：
-cargo install lichtung-plot-cli --version 0.7.0 --locked
+cargo install lichtung-plot-cli --version 0.8.0 --locked
 ```
 
 [发行页](https://github.com/PythiaLaurus/lichtung-plot/releases)列出已发布制品、
