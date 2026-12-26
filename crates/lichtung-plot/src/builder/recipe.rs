@@ -1862,9 +1862,11 @@ impl Blueprint {
                 payload.theme = theme;
                 payload.default_theme = default_theme;
                 payload.source_rows = rows.map(|value| value.source_rows(resolver)).transpose()?;
-                payload.hue = hue.map(|value| value.category(resolver)).transpose()?;
+                payload.hue = hue.map(|value| value.discrete_keys(resolver)).transpose()?;
                 payload.series = series.map(|value| value.category(resolver)).transpose()?;
-                payload.group = groups.map(|value| value.category(resolver)).transpose()?;
+                payload.group = groups
+                    .map(|value| value.discrete_keys(resolver))
+                    .transpose()?;
                 payload.interval_selection =
                     intervals.map(|rule| rule.build(resolver)).transpose()?;
                 payload.axis_interval_selections = [

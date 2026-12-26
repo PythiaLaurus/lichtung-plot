@@ -581,19 +581,25 @@ impl<'source> LayerAdapter<'source> {
         self.layer.get_sampling_units()
     }
 
-    /// Bind categorical hue keys.
-    pub fn hue(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+    /// Bind discrete hue keys.
+    pub fn hue(
+        mut self,
+        input: impl crate::binding::DiscreteKeyInput,
+    ) -> std::result::Result<Self, AdapterError> {
         let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
-        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer hue"))?;
+        let vals = cap.bind(input, 1, |i, s| i.bind_discrete_key(s, "layer hue"))?;
         self.source_ref = cap.reference();
         self.layer = self.layer.hue(vals)?;
         Ok(self)
     }
 
-    /// Bind graphical group keys.
-    pub fn group(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+    /// Bind discrete graphical group keys.
+    pub fn group(
+        mut self,
+        input: impl crate::binding::DiscreteKeyInput,
+    ) -> std::result::Result<Self, AdapterError> {
         let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
-        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer group"))?;
+        let vals = cap.bind(input, 1, |i, s| i.bind_discrete_key(s, "layer group"))?;
         self.source_ref = cap.reference();
         self.layer = self.layer.group(vals)?;
         Ok(self)

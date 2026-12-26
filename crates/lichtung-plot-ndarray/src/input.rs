@@ -433,6 +433,158 @@ impl<T: ArrayElement> BooleanInput for (ArrayView2<'_, T>, ArrayView2<'_, bool>)
     }
 }
 
+/// Sealed discrete group/hue key role: exact strings, integers, finite floats,
+/// Booleans, or native discrete key values. Physical-unit columns are rejected.
+pub trait DiscreteKeyInput: sealed::Sealed + Sized {
+    #[doc(hidden)]
+    fn bind_discrete_key(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+    ) -> BindingResult<CategoryValues> {
+        self.bind_discrete_key_repeated(source, role, 1)
+    }
+    #[doc(hidden)]
+    fn bind_discrete_key_repeated(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<CategoryValues>;
+}
+
+fn axis_to_discrete_key(
+    axis: AxisValues,
+    role: &'static str,
+    copies: usize,
+) -> BindingResult<CategoryValues> {
+    use crate::data::CapturedValue;
+    match axis {
+        AxisValues::Category(values) => {
+            values.validate_discrete_keys(role)?;
+            if copies > 1 {
+                Ok(values.repeat_rows(copies)?)
+            } else {
+                Ok(values)
+            }
+        }
+        AxisValues::Keys(raw) => {
+            raw.validate_discrete_keys(role)?;
+            let raw = if copies > 1 {
+                raw.repeat_rows(copies)?
+            } else {
+                raw
+            };
+            Ok(raw.to_categories()?)
+        }
+        _ => Err(binding(
+            role,
+            "discrete group/hue key requires string, integer, finite float, or Boolean values",
+        )),
+    }
+}
+
+impl DiscreteKeyInput for usize {
+    fn bind_discrete_key_repeated(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<CategoryValues> {
+        let source = crate::source::lookup(source, self, role)?;
+        if source.unit_map().is_some_and(|map| map.contains_key(&self)) {
+            return Err(binding(
+                role,
+                "measured numeric column with a physical unit cannot be used as a discrete key",
+            ));
+        }
+        let name = crate::source::identity(Some(source), self, role)?;
+        let axis = source.key_axis_column(self, role, &name, true)?;
+        axis_to_discrete_key(axis, role, copies)
+    }
+}
+
+impl<T: ArrayElement> DiscreteKeyInput for ArrayView1<'_, T> {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<CategoryValues> {
+        let axis = key_axis(self, None, role, role, true)?;
+        axis_to_discrete_key(axis, role, copies)
+    }
+}
+
+impl<T: ArrayElement> DiscreteKeyInput for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<CategoryValues> {
+        let axis = key_axis(self.0, Some(self.1), role, role, true)?;
+        axis_to_discrete_key(axis, role, copies)
+    }
+}
+
+impl DiscreteKeyInput for CategoryValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        role: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        self.validate_discrete_keys(role)?;
+        Ok(self)
+    }
+}
+
+impl DiscreteKeyInput for crate::data::RawKeyValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        role: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        self.validate_discrete_keys(role)?;
+        Ok(self.to_categories()?)
+    }
+}
+
+impl DiscreteKeyInput for NumericValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        role: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        Ok(CategoryValues::from_numeric_keys(&self, role)?)
+    }
+}
+
+impl DiscreteKeyInput for crate::data::IntegerValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        Ok(CategoryValues::from_integer_keys(&self)?)
+    }
+}
+
+impl DiscreteKeyInput for BooleanValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        Ok(CategoryValues::from_boolean_keys(&self)?)
+    }
+}
+
 /// Numeric or categorical trajectory x; Boolean input is never a numeric coordinate.
 pub trait AxisInput: sealed::Sealed {
     #[doc(hidden)]

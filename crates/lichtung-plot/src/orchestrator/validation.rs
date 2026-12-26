@@ -1081,6 +1081,9 @@ impl PlotDescription {
                 format!("plot kind {kind:?}: hue column {column:?} is not supported").into(),
             ));
         }
+        if let Some(hue) = &self.payload.hue {
+            hue.validate_discrete_keys("hue")?;
+        }
         let supports_group = matches!(
             kind,
             PlotKind::Scatter
@@ -1123,6 +1126,9 @@ impl PlotDescription {
                 format!("plot kind {kind:?}: graphical group column {column:?} is not supported")
                     .into(),
             ));
+        }
+        if let Some(group) = &self.payload.group {
+            group.validate_discrete_keys("group")?;
         }
         if matches!(
             kind,

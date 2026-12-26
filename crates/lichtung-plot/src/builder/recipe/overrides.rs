@@ -5369,8 +5369,8 @@ impl PendingAddedLayer {
                     layer.name = name;
                     layer.x = x.map(|axis| axis.resolve(res)).transpose()?;
                     layer.y = y.map(|axis| axis.resolve(res)).transpose()?;
-                    layer.hue = hue.map(|req| req.category(res)).transpose()?;
-                    layer.group = group.map(|req| req.category(res)).transpose()?;
+                    layer.hue = hue.map(|req| req.discrete_keys(res)).transpose()?;
+                    layer.group = group.map(|req| req.discrete_keys(res)).transpose()?;
                     layer.source_rows = source_rows.map(|req| req.source_rows(res)).transpose()?;
                     layer.weights = match weights {
                         None => None,

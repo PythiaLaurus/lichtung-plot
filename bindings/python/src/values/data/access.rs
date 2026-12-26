@@ -1137,6 +1137,14 @@ impl PyLayer {
                 }
             };
         }
+        macro_rules! l_key {
+            ($spec:expr, $role:expr) => {
+                match &mut table_binder {
+                    Some(binder) => binder.discrete_key($spec, $role)?,
+                    None => bind_layer_category(data, mapping_ref.as_ref(), $spec, $role)?,
+                }
+            };
+        }
         if let Some(n) = name {
             layer = layer.name(n).map_err(crate::native_error)?;
         }
@@ -1175,11 +1183,11 @@ impl PyLayer {
                 .map_err(crate::native_error)?;
         }
         if let Some(v) = hue {
-            layer = layer.hue(l_cat!(v, "hue")).map_err(crate::native_error)?;
+            layer = layer.hue(l_key!(v, "hue")).map_err(crate::native_error)?;
         }
         if let Some(v) = group {
             layer = layer
-                .group(l_cat!(v, "group"))
+                .group(l_key!(v, "group"))
                 .map_err(crate::native_error)?;
         }
         if let Some(v) = source_rows {
