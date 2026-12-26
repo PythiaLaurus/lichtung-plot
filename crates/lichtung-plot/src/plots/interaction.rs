@@ -273,6 +273,7 @@ impl PreparedInteraction {
         colors: &CategoryColors,
     ) -> Result<Vec<GuideSourceKey>, Error> {
         let mut entries = Vec::new();
+        let marker_plan = chart.marker_plan(None)?;
         crate::data::source::reserve_source(&mut entries, self.traces.len())?;
         for trace in &self.traces {
             if trace.identity.hue.is_none() && chart.interaction_styles_spec().is_none() {
@@ -301,7 +302,12 @@ impl PreparedInteraction {
             line.pattern = trace.style.line_pattern.clone();
             let mapped_styles = chart.interaction_styles_spec().is_some();
             let mut key = GuideSourceKey::collective(identity, chart, mapped_styles)?;
-            if chart.markers_visible() {
+            if chart.markers_visible()
+                && trace
+                    .cells
+                    .iter()
+                    .any(|c| marker_plan.includes(c.alpha.slot))
+            {
                 key = key.with_point(point, PointRole::Primary);
             }
             if chart.interaction_connectors_visible() {
@@ -644,6 +650,7 @@ pub(crate) fn measure_marks(
     crate::data::source::reserve_source(&mut payload.traces, marks.traces.len())?;
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
+    let marker_plan = chart.marker_plan(None)?;
     for trace in &marks.traces {
         let key = trace
             .identity
@@ -687,6 +694,14 @@ pub(crate) fn measure_marks(
         if chart.markers_visible() {
             crate::data::source::reserve_source(&mut selected.markers, trace.cells.len())?;
         }
+        let selected_slots = marker_plan.run(trace.cells.iter().map(|cell| {
+            (
+                cell.alpha.slot,
+                layout
+                    .projection
+                    .project(cell.condition as f64 + 0.5, cell.estimate),
+            )
+        }))?;
         for cell in &trace.cells {
             let slot = cell.alpha.slot;
             let id = chart.source_row_map().and_then(|ids| ids.get(slot));
@@ -707,7 +722,7 @@ pub(crate) fn measure_marks(
                 selected.intervals.push((interval, slot, id));
             }
             selected.points.push(Point2D::new(px, py));
-            if chart.markers_visible() {
+            if chart.markers_visible() && selected_slots.contains(&slot) {
                 selected.markers.push((
                     Point2D::new(px, py),
                     cell.alpha.point(point.clone()),

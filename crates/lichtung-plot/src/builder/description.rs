@@ -1915,6 +1915,7 @@ pub(crate) struct SharedPayload {
     pub(crate) line_band: Option<crate::input::SuppliedIntervals>,
     pub(crate) estimate_status: Option<crate::data::EstimateStatusBinding>,
     pub(crate) markers_visible: bool,
+    pub(crate) markers_at: Option<crate::elements::MarkerSelection>,
     pub(crate) coefficient_reference_line: Option<f64>,
     pub(crate) interval_selection: Option<crate::elements::IntervalSelection>,
     pub(crate) axis_interval_selections: [Option<crate::elements::IntervalSelection>; 2],
@@ -2159,6 +2160,7 @@ impl PlotDescription {
         dst.line_band.clone_from(&src.line_band);
         dst.estimate_status.clone_from(&src.estimate_status);
         dst.markers_visible = src.markers_visible;
+        dst.markers_at.clone_from(&src.markers_at);
         dst.coefficient_reference_line = src.coefficient_reference_line;
         dst.point_size.clone_from(&src.point_size);
         dst.point_size_legend = src.point_size_legend;
@@ -2420,6 +2422,7 @@ impl PlotDescription {
                 line_band: None,
                 estimate_status: None,
                 markers_visible: kind != PlotKind::Step,
+                markers_at: None,
                 coefficient_reference_line: None,
                 interval_selection: None,
                 axis_interval_selections: [None, None],

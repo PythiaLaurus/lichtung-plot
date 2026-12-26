@@ -365,6 +365,9 @@ macro_rules! prepare_capability {
     (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip], $config => $body)
     };
+    (Markers, $native:expr, $config:ident => $body:expr) => {
+        prepare_kinds!($native, [Line, SummaryLine, Step, LinePath, Interaction], $config => $body)
+    };
     (IntervalArms, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Errorbar, Forest, Coefficient, Interaction, Bar, HorizontalBar], $config => $body)
     };
@@ -1772,6 +1775,8 @@ owner_api! {
         fn x_labels(labels: &Bound<'_, PyAny>): Heatmap => input::x_labels(config, roots, labels);
         fn y_labels(labels: &Bound<'_, PyAny>): Heatmap => input::y_labels(config, roots, labels);
 
+        fn markers_at(rule:&str,value:&Bound<'_,PyAny>,by_series:bool): Markers =>
+            input::panel::markers_at(config,roots,rule,value,by_series);
         fn interval_selection(rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): IntervalArms =>
             input::panel::interval_selection(config, roots, rule, value, by_series, drawn);
         fn interval_selection_on(axis: &Bound<'_, PyAny>, rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): Errorbar => {

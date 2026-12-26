@@ -240,7 +240,10 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         (Cap::ZeroLine, &["zero_line"]),
         (Cap::IntervalArms, &["interval_selection"]),
         (Cap::EstimateStatus, &["estimate_status"]),
-        (Cap::Markers, &["markers_visible"]),
+        (
+            Cap::Markers,
+            &["markers_visible", "markers_at", "marker_distance"],
+        ),
         (Cap::CategoricalScale, &["categorical_color_scale"]),
         (
             Cap::TextAnnotation,

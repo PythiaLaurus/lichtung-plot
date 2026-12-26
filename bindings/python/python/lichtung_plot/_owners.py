@@ -2475,6 +2475,59 @@ class _Gaps(_Handle):
 class _Markers(_Handle):
     __slots__ = ()
 
+    def markers_at(
+        self: _H, selection: _native.IntervalSelection | Sequence[int] | _Slice | int | None = None, /, *,
+        every: int | None = None, start: int | None = None,
+        slice: _Slice | tuple[int, int, int] | None = None,
+        indices: Sequence[int] | None = None, mask: _BooleanColumnInput | None = None,
+        source_rows: Sequence[int] | None = None, distance: float | None = None,
+        by: Literal["series"] | None = None,
+    ) -> _H:
+        """Select primary vertices by source slot, ID, mask, stride or projected CSS distance."""
+        rules: list[tuple[str, object]] = [
+            ("selection", selection), ("every", every), ("slice", slice),
+            ("indices", indices), ("mask", mask), ("source_rows", source_rows),
+            ("distance", distance),
+        ]
+        selected = [(name, arg) for name, arg in rules if arg is not None]
+        if len(selected) > 1:
+            raise TypeError("markers_at requires one rule at a time")
+        rule, value = selected[0] if selected else ("clear", None)
+        if selection is not None and not isinstance(selection, _native.IntervalSelection):
+            if isinstance(selection, int):
+                rule, every = "every", selection
+            elif isinstance(selection, _Slice):
+                rule, slice = "slice", selection
+            elif all(isinstance(v, bool) for v in selection) and len(selection):
+                rule = "mask"
+            else:
+                rule, indices = "indices", selection
+        if start is not None and rule != "every":
+            raise TypeError("markers_at start requires every")
+        if by is not None and (by != "series" or rule not in ("indices", "slice", "every")):
+            raise ValueError("markers_at by='series' requires a positional rule")
+        def slot(item: object) -> int:
+            if isinstance(item, bool) or not isinstance(item, Integral) or item < 0:
+                raise ValueError(f"markers_at requires nonnegative integer slots, got {item!r}")
+            return int(item)
+
+        if every is not None:
+            value = slot(every), slot(0 if start is None else start)
+        elif slice is not None:
+            if isinstance(slice, _Slice):
+                first = slot(0 if slice.start is None else slice.start)
+                step = slot(1 if slice.step is None else slice.step)
+                if slice.stop is None:
+                    rule, value = "every", (step, first)
+                else:
+                    value = first, slot(slice.stop), step
+            else:
+                value = tuple(slot(i) for i in slice)
+        elif indices is not None or source_rows is not None:
+            value = tuple(slot(i) for i in (indices if indices is not None else cast(Sequence[int], source_rows)))
+        self._owner.markers_at(rule, value, by == "series")
+        return self
+
     def show_markers(self: _H, visible: bool) -> _H:
         self._owner.show_markers(visible)
         return self

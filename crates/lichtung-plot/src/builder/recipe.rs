@@ -842,6 +842,8 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<CategoryOrder>("y_order"),
     grammar::optional::<bool>("color_by_sign"),
     grammar::optional::<bool>("zero_line"),
+    grammar::custom("markers_at", false, intervals::marker_schema),
+    grammar::optional::<f64>("marker_distance"),
     grammar::optional::<bool>("markers_visible"),
     grammar::optional::<Option<f64>>("coefficient_reference_line"),
     grammar::custom("aspect", false, |_| crate::coordinates::Aspect::schema()),
@@ -1118,6 +1120,11 @@ impl Blueprint {
         let mut series = CategoryRequest::optional(&mut group, "series")?;
         let series_key = field(fields, "series_key", Some(LayerKey::Auto))?;
         let mut groups = CategoryRequest::optional(&mut group, "group")?;
+        let marker_slots = intervals::Request::read_field(&mut group, "markers_at")?;
+        let marker_distance = field::<Option<f64>>(fields, "marker_distance", Some(None))?;
+        if marker_distance.is_some() && marker_slots.is_some() {
+            return Err(invalid("markers_at and marker_distance are exclusive"));
+        }
         let intervals = intervals::Request::read(&mut group)?;
         let x_intervals = intervals::Request::read_field(&mut group, "x_interval_selection")?;
         let y_intervals = intervals::Request::read_field(&mut group, "y_interval_selection")?;
@@ -1886,6 +1893,11 @@ impl Blueprint {
                 payload.group = groups
                     .map(|value| value.discrete_keys(resolver))
                     .transpose()?;
+                payload.markers_at = marker_slots
+                    .map(|rule| rule.build(resolver))
+                    .transpose()?
+                    .map(crate::elements::MarkerSelection::Slots)
+                    .or_else(|| marker_distance.map(crate::elements::MarkerSelection::Distance));
                 payload.interval_selection =
                     intervals.map(|rule| rule.build(resolver)).transpose()?;
                 payload.axis_interval_selections = [
@@ -2958,6 +2970,7 @@ impl PlotDescription {
                 context.boolean(value, "highlight_cells", &format!("{path}.highlight_cells"))?,
             );
         }
+        intervals::capture_markers(payload.markers_at.as_ref(), &mut fields, context, path)?;
         if let Some(selection) = &payload.interval_selection {
             fields.insert(
                 "interval_selection",

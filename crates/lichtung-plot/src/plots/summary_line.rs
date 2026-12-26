@@ -1036,6 +1036,15 @@ fn project(
         && crate::orchestrator::registration::line_auxiliary_pattern_allowed(chart, theme);
 
     let projection = &layout.projection;
+    let marker_plan = chart.marker_plan(Some(
+        prepared
+            .groups
+            .iter()
+            .flat_map(|g| &g.points)
+            .map(|p| p.center_index + 1)
+            .max()
+            .unwrap_or_default(),
+    ))?;
     let ordered = |x, y| chart.payload.axis_order.pair([x, y]);
     let project_pt = |[x, y]: [f64; 2]| -> Result<Point2D> {
         let (sx, sy) = projection.try_project(x, y)?;
@@ -1167,7 +1176,7 @@ fn project(
             }
 
             // 3. Optional markers (or single-point fallback when a group has 1 summary cell).
-            if chart.markers_visible() || group.points.len() == 1 {
+            if chart.markers_visible() {
                 let mut pt_style = chart.point_style(
                     theme,
                     color,
@@ -1178,7 +1187,17 @@ fn project(
                 }
                 let mut metas = Vec::new();
                 let mut line_pts = Vec::new();
+                let selected = marker_plan.run(
+                    group
+                        .points
+                        .iter()
+                        .zip(&data_pts)
+                        .map(|(p, xy)| (p.center_index, projection.project(xy[0], xy[1]))),
+                )?;
                 for (pt, [dx, dy]) in group.points.iter().zip(data_pts) {
+                    if !selected.contains(&pt.center_index) {
+                        continue;
+                    }
                     if projection.x_breaks().iter().any(|b| b.contains_open(dx))
                         || projection.y_breaks().iter().any(|b| b.contains_open(dy))
                     {

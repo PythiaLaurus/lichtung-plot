@@ -97,6 +97,8 @@ const FIELDS: &[&str] = &[
     "bar_align",
     "point_outline_visible",
     "markers_visible",
+    "markers_at",
+    "marker_distance",
     "color_by_sign",
     "zero_line",
     "text_layouts",
@@ -467,6 +469,15 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         &payload.markers_visible,
         &(description.kind != PlotKind::Step),
     );
+    if !matches!(&payload.markers_at,Some(crate::elements::MarkerSelection::Slots(s)) if matches!(s.get_rule(),crate::elements::IntervalRule::Mask(_)))
+    {
+        super::intervals::capture_markers(
+            payload.markers_at.as_ref(),
+            fields,
+            &mut super::Capture::new(),
+            "style",
+        )?;
+    }
     authored(fields, "color_by_sign", &payload.color_by_sign, &false);
     authored(fields, "zero_line", &payload.zero_line, &false);
     if let Some(value) = &payload.categorical_color_scale {
@@ -944,6 +955,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .transpose()?
         .unwrap_or_default();
     let outline = field(fields, "point_outline_visible", Some(true))?;
+    let markers_at = super::intervals::marker_style(fields)?;
     let markers = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
     let color_by_sign = field(fields, "color_by_sign", Some(false))?;
     let zero_line = field(fields, "zero_line", Some(false))?;
@@ -989,6 +1001,11 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         payload.bar_width = bar_width;
         payload.bar_align = bar_align;
         payload.markers_visible = markers;
+        if markers_at.is_some()
+            || !matches!(&payload.markers_at,Some(crate::elements::MarkerSelection::Slots(s)) if matches!(s.get_rule(),crate::elements::IntervalRule::Mask(_)))
+        {
+            payload.markers_at = markers_at;
+        }
         payload.color_by_sign = color_by_sign;
         payload.zero_line = zero_line;
         layouts.apply_visual(&mut payload.text_layouts);
@@ -1348,6 +1365,13 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "zero_line",
         ],
     )?;
+    if !source
+        .get("markers_at")
+        .and_then(Item::as_table_like)
+        .is_some_and(|t| t.contains_key("mask"))
+    {
+        copy_fields(source, &mut style, &["markers_at", "marker_distance"])?;
+    }
     if let Some(item) = source.get("bar_spacing") {
         if crate::recipe::bar_controls::decode_static_spacing(item).is_ok() {
             if let Some(value) = item.as_value().cloned() {

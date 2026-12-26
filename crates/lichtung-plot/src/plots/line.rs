@@ -854,6 +854,8 @@ impl PreparedLine {
         map: &CategoryColors,
         accent: &AccentColors,
     ) -> Result<(u8, u8, u8), Error> {
+        let marker_plan =
+            chart.marker_plan(self.sample_result.as_ref().map(|r| r.parameters().len()))?;
         let hue_paths = chart.kind() == PlotKind::LinePath
             && chart.line_path_style_spec() == LinePathStyle::Hue;
         if is_series_line(chart.kind()) {
@@ -991,7 +993,12 @@ impl PreparedLine {
             if use_auxiliary_pattern {
                 key = key.with_hue_auxiliary_line_pattern()?;
             }
-            if chart.markers_visible() {
+            if chart.markers_visible()
+                && group
+                    .points
+                    .iter()
+                    .any(|p| marker_plan.includes(p.alpha.slot))
+            {
                 key = key.with_point(
                     chart.legend_point_style(
                         theme,
@@ -1020,8 +1027,16 @@ impl PreparedLine {
         {
             let levels = binding.values();
             crate::data::source::reserve_source(&mut entries, levels.clone().count())?;
-            for label in levels.filter(|label| binding.local_values().any(|value| value == *label))
-            {
+            for label in levels.filter(|label| {
+                binding.local_values().any(|value| value == *label)
+                    && (chart.payload.markers_at.is_none()
+                        || self.groups.iter().flat_map(|g| &g.points).any(|p| {
+                            marker_plan.includes(p.alpha.slot)
+                                && p.hue_key
+                                    .as_ref()
+                                    .is_some_and(|k| k.as_ref().value == *label)
+                        }))
+            }) {
                 entries.push(
                     GuideSourceKey::row_hue(chart.point_legend_identity(label)?)?.with_point(
                         chart.legend_point_style(
@@ -1775,6 +1790,13 @@ fn project(
         data.source_resources(),
     )?;
 
+    let marker_plan = chart.marker_plan(
+        prepared
+            .sample_result
+            .as_ref()
+            .map(|r| r.parameters().len()),
+    )?;
+    let mut selected_markers = std::collections::HashSet::new();
     let ribbons = ribbon::Projector::new(chart, layout, context, &prepared.levels)?;
     let source_rows = chart.source_row_map();
     let is_function = chart.is_function_curve();
@@ -1893,6 +1915,16 @@ fn project(
         );
         for run in &stroke_runs {
             let run: &[LinePoint] = run.as_ref();
+            if chart.markers_visible() && chart.payload.markers_at.is_some() {
+                selected_markers.extend(marker_plan.run(run.iter().map(|p| {
+                    let xy = if in_break(p) {
+                        (f64::NAN, f64::NAN)
+                    } else {
+                        layout.projection.project(p.x, p.y)
+                    };
+                    (p.alpha.slot, xy)
+                }))?);
+            }
             let connection_pieces = if let Some(template) = chart.line_connection_spec() {
                 let mut fit_project = |x, y| Projected::primary(&layout.projection, x, y);
                 let context = format!("{} connection group {:?}", chart.kind().name(), group.key);
@@ -2039,7 +2071,10 @@ fn project(
                     let mut marker_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> =
                         Vec::new();
                     for (index, source) in run.iter().enumerate() {
-                        if in_break(source) {
+                        if in_break(source)
+                            || (chart.payload.markers_at.is_some()
+                                && !selected_markers.contains(&source.alpha.slot))
+                        {
                             continue;
                         }
                         let cached = connection_pieces.as_ref().and_then(|pieces| {
@@ -2267,6 +2302,11 @@ fn project(
                 let mut marker_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> =
                     Vec::new();
                 for (point, source) in points.iter().zip(run) {
+                    if chart.payload.markers_at.is_some()
+                        && !selected_markers.contains(&source.alpha.slot)
+                    {
+                        continue;
+                    }
                     let prev = markers.len();
                     push_point(
                         &mut markers,
@@ -2328,7 +2368,10 @@ fn project(
             let group = &prepared.groups[index];
             let group_key = &group.key;
             for point in &group.points {
-                if in_break(point) {
+                if in_break(point)
+                    || (chart.payload.markers_at.is_some()
+                        && !selected_markers.contains(&point.alpha.slot))
+                {
                     continue;
                 }
                 let color = if hue_paths {

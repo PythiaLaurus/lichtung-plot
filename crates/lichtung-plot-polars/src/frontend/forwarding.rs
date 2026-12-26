@@ -1041,6 +1041,8 @@ impl<K: kind::Gaps> PlotAdapter<'_, K> {
     }
 }
 forward!(show_markers(visible: bool) => Markers);
+forward!(markers_at(selection: impl Into<lichtung_plot::elements::MarkerSelection>)=>Markers);
+forward!(clear_markers_at()=>Markers);
 forward!(series_key(key: impl Into<LayerKey>) => SeriesKey);
 
 impl<K: kind::SeriesKey> PlotAdapter<'_, K> {
