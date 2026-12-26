@@ -700,6 +700,24 @@ p.significance_layout(None)  # 恢复主题间距和锚点顺序
 半留白围绕原锚分配。绑定向量、矩阵和 `CellValues.keyed` 按键匹配原实体。误差臂、
 附着显著性标签、附加柱点、命中与配方读回共用同一份准备好的中心和端点。
 
+矩阵按 `categories` 的顺序逐行排列，列序由 `series_keys` 指定。`minus` 与
+`plus` 分别给出从柱端向下、向上的非负距离。下面第一根柱的端值是 7，
+因此误差下限为 6，上限为 9。
+
+```python
+import lichtung_plot as lp
+
+plot = lp.bar(
+    categories=["Control", "Treated"], series_keys=["A", "B"], baseline=10.,
+    heights=[[-3., 2.], [4., 5.]],
+    minus=[[1., 1.], [2., 3.]], plus=[[2., 1.], [1., 4.]],
+)
+plot.encode("svg")
+```
+
+已有绝对上下限时，改传同形的 `lower` 和 `upper` 矩阵，每对上下限须包含
+对应柱端。使用 `estimates` 时，矩阵直接给出柱端，即使基线非零也无需再加基线。
+
 ### 透明度、系列名称与数值策略
 
 透明度是 0 到 1 之间的有限不透明度系数。list、tuple 和外部数值数组都使用同一

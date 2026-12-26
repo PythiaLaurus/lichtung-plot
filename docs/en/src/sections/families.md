@@ -229,6 +229,8 @@ and zero stages are preserved without inventing missing stages or merging
 distinct raw keys by display text. Enable adjacent connectors, quantity labels,
 and per-series percentage denominators (`Initial`, `Previous`, `Total`) on
 demand. `Previous` is undefined at the first stage and after a zero stage.
+Keep the measurement axis linear and unbroken. A nonlinear scale or a gap
+would distort the encoded widths or areas and is rejected.
 In Python, `stat_result()` returns the ratios and geometry in a `StageFunnelResult`.
 For the rendered plot, read the corresponding entry’s `value` in `render_with_results().results`.
 
@@ -527,6 +529,11 @@ of two describes scatter and makes no confidence claim about the mean.
 
 For a known matrix, use `covariance_ellipse(center=[0, 0], covariance=[[4, 0], [0, 1]], n_std=2)`.
 The radii are 4 and 2. A singular matrix can give a segment or point.
+
+Both covariance and data ellipses are fitted in the original units. An affine
+change of display units preserves the fit. To fit frequencies from periods,
+convert the observations to frequencies first. A logarithmic axis changes how
+the fitted contour is drawn.
 
 <a id="data-ellipse"></a>
 ### Choosing the scale of a data ellipse

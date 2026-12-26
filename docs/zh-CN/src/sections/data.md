@@ -349,6 +349,10 @@ let frame = plot.render_for_picking()?;
   `bar(df, categories="cat", series_keys=keys, heights=matrix, baseline=b)`；
   `estimates=matrix` 提供绝对矩阵端点。给定 `estimates`／`samples` 仍从基线画到
   绝对数值。
+- 矩阵柱的误差也按 `[类别, 系列]` 排列。Rust 用 `.matrix_offsets(minus, plus)?`
+  指定距离，或用 `.matrix_bounds(lower, upper)?` 指定绝对上下限。核心接收一对
+  `NdArray`，ndarray 适配器接收两个 `ArrayView2`，Polars 适配器按顺序选择列，
+  例如 `.matrix_offsets(["a_minus", "b_minus"], ["a_plus", "b_plus"])?`。
 - 宽度、基线、间隙与对齐是独立声明：`.bar_width(MarkWidth::slot/data/duration/px(...))`、
   `.baseline(Baseline::constant(...)/values(...))`、
   `.spacing(BarSpacing::gap_fraction/data/duration/px(...))` 与

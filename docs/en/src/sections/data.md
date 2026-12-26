@@ -402,6 +402,11 @@ keeps the displayed positions. Full recipes cannot store a function.
   `bar(df, categories="cat", series_keys=keys, heights=matrix, baseline=b)`;
   `estimates=matrix` supplies absolute matrix endpoints. Supplied
   `estimates`/`samples` still draw from the baseline to the absolute value.
+- For matrix bars, supply errors in `[category, series]` order. Rust accepts
+  `.matrix_offsets(minus, plus)?` for distances or `.matrix_bounds(lower, upper)?`
+  for absolute limits. Pass a pair of `NdArray` values to the core, two `ArrayView2`
+  views to the ndarray adapter, or ordered column selectors such as
+  `.matrix_offsets(["a_minus", "b_minus"], ["a_plus", "b_plus"])?` to Polars.
 - Width, baseline, gap and alignment are independent declarations:
   `.bar_width(MarkWidth::slot/data/duration/px(...))`,
   `.baseline(Baseline::constant(...)/values(...))`,

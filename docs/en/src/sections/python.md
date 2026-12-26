@@ -840,6 +840,26 @@ matrices and `CellValues.keyed` tables follow original entity keys. The same
 prepared centers and endpoints drive error arms, attached significance labels,
 supplemental bar points, picking and recipe readback.
 
+Each matrix has one row per category and one column per series, in the order
+of `categories` and `series_keys`. Use `minus` and `plus` for nonnegative
+distances from each bar end. The first bar below ends at 7, so its error
+limits are 6 and 9.
+
+```python
+import lichtung_plot as lp
+
+plot = lp.bar(
+    categories=["Control", "Treated"], series_keys=["A", "B"], baseline=10.,
+    heights=[[-3., 2.], [4., 5.]],
+    minus=[[1., 1.], [2., 3.]], plus=[[2., 1.], [1., 4.]],
+)
+plot.encode("svg")
+```
+
+To specify absolute limits, replace the two distance matrices with `lower`
+and `upper` matrices of the same shape. Each pair must enclose its bar end.
+With `estimates` the matrix already gives the end, even with a nonzero baseline.
+
 ### Alpha, series keys and numeric policies
 
 Alpha values are finite opacity coefficients from 0 to 1. Lists, tuples and

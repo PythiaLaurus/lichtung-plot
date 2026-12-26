@@ -208,6 +208,7 @@ plot = lp.waterfall(
 也不虚构缺项；按需启用 `.connectors(true)`、`.show_values(true)` 与按同系列
 `Initial`/`Previous`/`Total` 计算的 `.percent_labels(...)`（前段为 0 或首段时
 `Previous` 缺值）。Python 的 `stat_result()` 返回包含比例和几何的 `StageFunnelResult`。
+漏斗的测量轴须连续且为线性尺度。非线性尺度或断口会改变宽度或面积比例，绘制时会报错。
 要查看渲染时使用的结果，可读 `render_with_results().results` 中对应条目的 `value`。
 
 ```rust
@@ -478,6 +479,9 @@ p = (
 
 已有矩阵时用 `covariance_ellipse(center=[0, 0], covariance=[[4, 0], [0, 1]], n_std=2)`，
 半轴为 4 和 2。奇异矩阵可退化为线段或点。
+
+协方差椭圆和数据椭圆均在原始单位下拟合。显示单位可作仿射换算。若要从周期
+数据拟合频率分布，先将各观测换成频率。对数坐标轴只改变拟合轮廓的投影。
 
 <a id="data-ellipse"></a>
 ### 选择数据椭圆的尺度
