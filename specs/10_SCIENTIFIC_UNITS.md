@@ -685,7 +685,11 @@ to indicator rows, or supplying `SetMembership::mass` with `.unit(...)`, switche
 intersection totals, marginal set totals, union, population, and outside mass to
 `f64` mass preserving the source unit (`UpsetResult::mass_unit()`), while
 indicator-mode `member_counts` remain exact observation counts. Unit-bearing
-weights and supplied mass preserve their units across display filtering,
+weights and supplied mass must each use one common additive unit. Linear
+quantities and explicit temperature differences are valid. Reject temperature
+points, unresolved temperature roles and logarithmic levels or ratios before
+aggregation, including when a recipe binds replacement weights. Unitless
+mass remains valid. Preserve the source unit across display filtering,
 `UpsetResult` readback, and recipe capture/rebinding.
 
 ### Paired scatter

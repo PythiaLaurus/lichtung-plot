@@ -5269,7 +5269,7 @@ impl Plot<crate::kind::Timeline> {
 impl Plot<crate::kind::Upset> {
     /// Attach nonnegative observation weights to an indicator-mode UpSet plot.
     ///
-    /// Preserves the weights' physical unit in `EulerResult::region_mass`. Rejected
+    /// Preserves the weights' additive unit in `UpsetResult::intersection_mass`. Rejected
     /// for supplied counts or supplied mass.
     pub fn weights(mut self, weights: NumericValues) -> crate::Result<Self> {
         {
@@ -5280,21 +5280,7 @@ impl Plot<crate::kind::Upset> {
                 ..
             } = input
             {
-                if membership.kind() != crate::data::SetMembershipKind::Indicators {
-                    return Err(crate::Error::Data(
-                        "upset.weights() is only valid for indicator-mode SetMembership; supplied counts and mass cannot attach observation weights".into(),
-                    ));
-                }
-                let expected = membership.observation_count().unwrap_or(0);
-                if weights.len() != expected {
-                    return Err(crate::Error::Data(
-                        format!(
-                            "upset.weights() length {} does not match {expected} indicator observations",
-                            weights.len()
-                        )
-                        .into(),
-                    ));
-                }
+                membership.validate_weights(&weights)?;
                 *slot = Some(weights);
             }
         }
@@ -7129,8 +7115,7 @@ impl Plot<crate::kind::Boxenplot> {
 impl Plot<crate::kind::Euler> {
     /// Attach nonnegative observation weights to an indicator-mode Euler plot.
     ///
-    /// Preserves the weights' physical unit and switches the plot into mass mode
-    /// (`intersection_mass`/`set_mass`/`population_mass`/`union_mass`). Rejected
+    /// Preserves the weights' additive unit in `EulerResult::region_mass`. Rejected
     /// for supplied counts or supplied mass.
     pub fn weights(mut self, weights: NumericValues) -> crate::Result<Self> {
         {
@@ -7141,21 +7126,7 @@ impl Plot<crate::kind::Euler> {
                 ..
             } = input
             {
-                if membership.kind() != crate::data::SetMembershipKind::Indicators {
-                    return Err(crate::Error::Data(
-                        "euler.weights() is only valid for indicator-mode SetMembership; supplied counts and mass cannot attach observation weights".into(),
-                    ));
-                }
-                let expected = membership.observation_count().unwrap_or(0);
-                if weights.len() != expected {
-                    return Err(crate::Error::Data(
-                        format!(
-                            "euler.weights() length {} does not match {expected} indicator observations",
-                            weights.len()
-                        )
-                        .into(),
-                    ));
-                }
+                membership.validate_weights(&weights)?;
                 *slot = Some(weights);
             }
         }

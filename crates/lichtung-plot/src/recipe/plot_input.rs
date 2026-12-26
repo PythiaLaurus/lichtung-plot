@@ -1242,7 +1242,7 @@ pub(crate) fn read(
                 let membership =
                     crate::data::SetMembership::from_indicator_columns(set_keys, columns)?;
                 let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
-                Ok(set_input(kind, membership, weights))
+                set_input(kind, membership, weights)
             }))
         }
         (PlotKind::Euler | PlotKind::Upset, "indicator_matrix") => {
@@ -1291,7 +1291,7 @@ pub(crate) fn read(
             let weights = group.optional("weights", Numeric)?;
             Ok(Box::new(move |resolver| {
                 let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
-                Ok(set_input(kind, membership.clone(), weights))
+                set_input(kind, membership, weights)
             }))
         }
         (PlotKind::Euler | PlotKind::Upset, "counts") => {
@@ -1311,9 +1311,7 @@ pub(crate) fn read(
             }
             let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
             let membership = crate::data::SetMembership::counts(set_keys, entries, count_mode)?;
-            Ok(Box::new(move |_| {
-                Ok(set_input(kind, membership.clone(), None))
-            }))
+            Ok(Box::new(move |_| set_input(kind, membership, None)))
         }
         (PlotKind::Euler | PlotKind::Upset, "mass") => {
             let fields = table(item, &["set_keys", "count_mode", "unit", "intersections"])?;
@@ -1336,9 +1334,7 @@ pub(crate) fn read(
             if let Some(u) = unit_expr {
                 membership = membership.unit(u)?;
             }
-            Ok(Box::new(move |_| {
-                Ok(set_input(kind, membership.clone(), None))
-            }))
+            Ok(Box::new(move |_| set_input(kind, membership, None)))
         }
         (PlotKind::Ohlc, "records") => {
             let mut rows = group!()?;
@@ -4944,8 +4940,11 @@ fn set_input(
     kind: PlotKind,
     membership: crate::data::SetMembership,
     weights: Option<crate::NumericValues>,
-) -> PlotInput {
-    if kind == PlotKind::Euler {
+) -> Result<PlotInput> {
+    if let Some(w) = &weights {
+        membership.validate_weights(w)?;
+    }
+    Ok(if kind == PlotKind::Euler {
         PlotInput::Euler {
             membership,
             weights,
@@ -4957,5 +4956,5 @@ fn set_input(
             weights,
             spec: crate::plots::upset::UpsetSpec::default(),
         }
-    }
+    })
 }
