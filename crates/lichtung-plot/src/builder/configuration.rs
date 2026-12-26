@@ -4097,6 +4097,78 @@ impl Plot<crate::kind::LinePath> {
         Ok(self)
     }
 
+    /// Attach a normal-direction error band evaluated along the source-order path
+    /// in the declared metric.
+    ///
+    /// Replacing an existing normal band replaces its error column and metric while
+    /// clearing any previously supplied explicit normals.
+    #[must_use]
+    pub fn normal_band(
+        mut self,
+        error: NumericValues,
+        metric: impl Into<Option<crate::plots::NormalMetric>>,
+    ) -> Self {
+        let metric = metric.into().unwrap_or_default();
+        self.description.payload_mut().normal_band = Some(crate::input::NormalBandInput {
+            error,
+            metric,
+            normals: None,
+        });
+        self
+    }
+
+    /// Supply explicit 2D normal vectors (`[n, 2]`) for an existing [`Self::normal_band`].
+    ///
+    /// Supplied vectors are normalized in the declared metric and bypass finite-difference
+    /// tangent estimation, allowing coincident path points.
+    pub fn normals(mut self, normals: crate::data::NdArray<f64, 2>) -> crate::Result<Self> {
+        let [rows, cols] = normals.shape();
+        if cols != 2 {
+            return Err(crate::Error::Data(
+                format!("line path normals: expected shape [n, 2], got [{rows}, {cols}]").into(),
+            ));
+        }
+        let expected = self.description.row_count();
+        if expected > 0 && rows != expected {
+            return Err(crate::Error::Data(
+                format!(
+                    "line path normals: row count {rows} does not match path row count {expected}"
+                )
+                .into(),
+            ));
+        }
+        let Some(band) = self.description.payload_mut().normal_band.as_mut() else {
+            return Err(crate::Error::Data(
+                "line path normals: call normal_band(error, metric) before supplying normals"
+                    .into(),
+            ));
+        };
+        band.normals = Some(normals);
+        Ok(self)
+    }
+
+    /// Clear any declared normal-direction error band and supplied normals.
+    #[must_use]
+    pub fn clear_normal_band(mut self) -> Self {
+        self.description.payload_mut().normal_band = None;
+        self
+    }
+
+    /// Clear supplied explicit normals while retaining the normal-band error and metric.
+    #[must_use]
+    pub fn clear_normals(mut self) -> Self {
+        if let Some(band) = self.description.payload_mut().normal_band.as_mut() {
+            band.normals = None;
+        }
+        self
+    }
+
+    /// Read the declared normal-band metric, or `None` when no normal band is configured.
+    #[must_use]
+    pub fn get_normal_metric(&self) -> Option<crate::plots::NormalMetric> {
+        self.description.normal_metric_spec()
+    }
+
     /// Borrow the declared dual-axis connection template.
     #[must_use]
     pub fn get_connection(&self) -> Option<&crate::plots::ConnectionTemplate> {

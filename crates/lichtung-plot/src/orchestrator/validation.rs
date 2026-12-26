@@ -748,6 +748,45 @@ impl PlotDescription {
                 format!("{kind:?}: band is supported only by Line").into(),
             ));
         }
+        if let Some(band) = self.normal_band_spec() {
+            if kind != PlotKind::LinePath {
+                return Err(Error::Data(
+                    format!("{kind:?}: normal_band is supported only by LinePath").into(),
+                ));
+            }
+            if matches!(
+                self.input_ref(),
+                crate::input::PlotInput::LinePathFunction(_)
+            ) {
+                return Err(Error::Data(
+                    "line path: normal_band is supported only for data-backed line_path, not parametric function curves"
+                        .into(),
+                ));
+            }
+            let expected = self.row_count();
+            if band.error.len() != expected {
+                return Err(Error::Data(
+                    format!(
+                        "line path normal_band: normal_error length {} does not match path row count {expected} under metric {}",
+                        band.error.len(),
+                        band.metric
+                    )
+                    .into(),
+                ));
+            }
+            if let Some(normals) = &band.normals {
+                let [rows, cols] = normals.shape();
+                if cols != 2 || rows != expected {
+                    return Err(Error::Data(
+                        format!(
+                            "line path normal_band: normals shape [{rows}, {cols}] does not match expected [{expected}, 2] under metric {}",
+                            band.metric
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
         if matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar) {
             if self.interval_bound_cols().is_some() {
                 return Err(Error::Data(format!(

@@ -278,7 +278,7 @@ capabilities! {
         Coefficient, Forest, Dumbbell, Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression, Drawing,
     ];
     FillAlpha, "Plots that accept explicit alpha for admitted area/body/cell fills, independently of outlines and supplemental layers." => [
-        Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
+        Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, LinePath, Stairs, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
         Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Regression, Marginal, Matrix, Waterfall, Timeline, Drawing,
     ];
     RawOverlay, "Distribution plots that accept raw-observation overlays." => [

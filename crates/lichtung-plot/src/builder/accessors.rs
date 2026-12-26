@@ -2759,6 +2759,18 @@ impl PlotDescription {
         self.payload.line_band.is_some()
     }
 
+    pub(crate) fn normal_band_spec(&self) -> Option<&crate::input::NormalBandInput> {
+        self.payload.normal_band.as_ref()
+    }
+
+    pub(crate) fn normal_band_configured(&self) -> bool {
+        self.payload.normal_band.is_some()
+    }
+
+    pub(crate) fn normal_metric_spec(&self) -> Option<crate::plots::NormalMetric> {
+        self.payload.normal_band.as_ref().map(|b| b.metric)
+    }
+
     pub(crate) fn bar_input(&self) -> Option<&BarInput> {
         match self.payload.input.as_ref() {
             PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => Some(input),

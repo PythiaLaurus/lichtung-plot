@@ -32,6 +32,7 @@ use crate::{plots::PlotKind, Error};
 
 #[cfg(test)]
 mod labels_tests;
+pub(crate) mod normal_band;
 mod ribbon;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,7 @@ pub(crate) struct PreparedLine {
     temporal_divisors: [Option<u128>; 2],
     converters: [Option<crate::units::Converter>; 2],
     categorical_x: bool,
+    has_normal_band: bool,
     sample_result: Option<crate::stats::SampleResult>,
 }
 
@@ -65,6 +67,7 @@ struct LineGroup {
     identity: Option<CollectivePair>,
     points: Vec<LinePoint>,
     has_band: bool,
+    normal_band_spans: Vec<normal_band::NormalBandSpan>,
     line_alpha: Option<ResolvedAlpha>,
     fill_alpha: Option<ResolvedAlpha>,
 }
@@ -409,7 +412,9 @@ pub(crate) fn intrinsic_body_minimum(
         (0.0, 0.0)
     };
     let mut ribbon = (0.0_f64, 0.0_f64);
-    if chart.kind() == PlotKind::Line && chart.line_band_configured() {
+    if (chart.kind() == PlotKind::Line && chart.line_band_configured())
+        || (chart.kind() == PlotKind::LinePath && chart.normal_band_configured())
+    {
         for group in &prepared.groups {
             if !group.has_band {
                 continue;
@@ -447,8 +452,9 @@ pub(crate) enum LineMark {
         polygon: Vec<Point2D>,
         style: FillStyle,
         group_key: Option<GroupKey>,
-        member_key: Option<crate::elements::MemberKey>,
+        member_key: Option<Box<crate::elements::MemberKey>>,
         members: Option<std::sync::Arc<crate::data::SourceMembers>>,
+        member_rows: Option<std::sync::Arc<crate::data::SourceRows>>,
     },
     Line {
         points: Vec<Point2D>,
@@ -780,6 +786,10 @@ impl PreparedLine {
         !self.groups.is_empty() && self.groups.iter().all(|g| g.has_band)
     }
 
+    pub(crate) const fn has_normal_band(&self) -> bool {
+        self.has_normal_band
+    }
+
     pub(crate) fn alpha_guide(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -814,7 +824,10 @@ impl PreparedLine {
                     guide.point(AlphaGlyphRole::Primary, vertex.alpha, point.clone(), false)?;
                 }
             }
-            if chart.kind() == PlotKind::Line && chart.line_band_configured() && group.has_band {
+            if ((chart.kind() == PlotKind::Line && chart.line_band_configured())
+                || (chart.kind() == PlotKind::LinePath && chart.normal_band_configured()))
+                && group.has_band
+            {
                 guide.fill(
                     AlphaGlyphRole::Fill,
                     AlphaUnitKind::Series,
@@ -961,7 +974,8 @@ impl PreparedLine {
                 continue;
             };
 
-            let has_fill = chart.kind() == PlotKind::Line && group.has_band;
+            let has_fill =
+                matches!(chart.kind(), PlotKind::Line | PlotKind::LinePath) && group.has_band;
             let (line, line_role) = if is_series_line(chart.kind()) {
                 (
                     theme.marks.get_data_lines().get_series_line(),
@@ -1162,6 +1176,7 @@ impl PreparedLine {
             identity: None,
             points,
             has_band: false,
+            normal_band_spans: Vec::new(),
             line_alpha: fixed_alpha(AlphaTarget::Line),
             fill_alpha: None,
         }];
@@ -1174,6 +1189,7 @@ impl PreparedLine {
             temporal_divisors: [None, None],
             converters,
             categorical_x: false,
+            has_normal_band: false,
             sample_result: Some(sample),
         };
         line.finish(chart, data, None, Vec::new())
@@ -1555,12 +1571,61 @@ impl PreparedLine {
                 identity: Some(identity),
                 points,
                 has_band: false,
+                normal_band_spans: Vec::new(),
                 line_alpha: None,
                 fill_alpha: None,
             });
         }
         let layers = point_layers(chart, data)?;
         let mut ranges = point_ranges(&groups, &layers);
+        let mut has_normal_band = false;
+        let normal_band = if kind == PlotKind::LinePath {
+            chart.normal_band_spec()
+        } else {
+            None
+        };
+        if let Some(band) = normal_band {
+            if !x_column.is_numeric() || !y_column.is_numeric() {
+                return Err(Error::Data(
+                    format!(
+                        "line path normal_band: requires numeric x and y coordinates under metric {}",
+                        band.metric
+                    )
+                    .into(),
+                ));
+            }
+            let x_side = chart.payload.axis_order.pair([0, 1])[0];
+            let y_side = chart.payload.axis_order.pair([0, 1])[1];
+            let x_unit = match chart.x_data_column() {
+                Some(crate::data::DataColumn::Numeric(col)) => col.get_unit(),
+                _ => None,
+            }
+            .or_else(|| chart.source_unit(x_side));
+            let y_unit = match chart.y_data_column() {
+                Some(crate::data::DataColumn::Numeric(col)) => col.get_unit(),
+                _ => None,
+            }
+            .or_else(|| chart.source_unit(y_side));
+            for group in &mut groups {
+                let (spans, band_range) = normal_band::compute_group_spans(
+                    chart,
+                    band,
+                    group,
+                    &converters,
+                    x_unit,
+                    y_unit,
+                )?;
+                if !spans.is_empty() {
+                    group.has_band = true;
+                    group.normal_band_spans = spans;
+                    has_normal_band = true;
+                }
+                if let Some([rx, ry]) = band_range {
+                    ranges[0] = (ranges[0].0.min(rx.0), ranges[0].1.max(rx.1));
+                    ranges[1] = (ranges[1].0.min(ry.0), ranges[1].1.max(ry.1));
+                }
+            }
+        }
         for group in &mut groups {
             if bounds.is_some() || level_bands.is_some() {
                 let mut has_band = false;
@@ -1586,6 +1651,7 @@ impl PreparedLine {
             temporal_divisors,
             converters,
             categorical_x,
+            has_normal_band,
             sample_result: None,
         };
         line.finish(chart, data, conditions, hues)
@@ -1619,6 +1685,16 @@ impl PreparedLine {
                     std::mem::swap(&mut point.x, &mut point.y);
                     std::mem::swap(&mut point.source_x, &mut point.source_y);
                     std::mem::swap(&mut point.exact_x, &mut point.exact_y);
+                }
+                for span in &mut group.normal_band_spans {
+                    for pt in &mut span.display_face {
+                        pt.swap(0, 1);
+                    }
+                    if let Some(src) = &mut span.source_face {
+                        for pt in src {
+                            pt.swap(0, 1);
+                        }
+                    }
                 }
             }
             for layer in layers.iter_mut() {
@@ -1863,7 +1939,19 @@ fn project(
         let has_breaks =
             !layout.projection.x_breaks().is_empty() || !layout.projection.y_breaks().is_empty();
         if group.has_band {
-            ribbons.project(group, &fill, &mut payload.marks)?;
+            if group.normal_band_spans.is_empty() {
+                ribbons.project(group, &fill, &mut payload.marks)?;
+            } else {
+                normal_band::project_group_spans(
+                    chart,
+                    context,
+                    layout,
+                    group,
+                    &prepared.converters,
+                    &fill,
+                    &mut payload.marks,
+                )?;
+            }
         }
         let stroke_runs = group.stroke_runs(
             prepared
@@ -2799,14 +2887,18 @@ impl LinePayload {
                                 group_key,
                                 member_key,
                                 members,
+                                member_rows,
                             } => {
                                 let mut tag = PrimaryMarkTag::role(ElementRole::Band)
                                     .with_group(group_key.clone());
                                 if let Some(mk) = member_key {
-                                    tag = tag.with_member(mk.clone());
+                                    tag = tag.with_member((**mk).clone());
                                 }
                                 if let Some(m) = members {
                                     tag = tag.with_source_members(std::sync::Arc::clone(m));
+                                }
+                                if let Some(rows) = member_rows {
+                                    tag.member_rows = Some(std::sync::Arc::clone(rows));
                                 }
                                 with_mark_tag(backend, &tag, |b| b.draw_polygon(polygon, style))?;
                             }

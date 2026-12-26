@@ -114,8 +114,9 @@ impl<'a> Projector<'a> {
                 polygon,
                 style: style.clone(),
                 group_key: group.key.clone(),
-                member_key: member_key.clone(),
+                member_key: member_key.clone().map(Box::new),
                 members: members.clone(),
+                member_rows: None,
             }));
         }
         Ok(())

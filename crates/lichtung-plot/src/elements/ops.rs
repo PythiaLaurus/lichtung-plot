@@ -234,10 +234,19 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Area, None, 0));
             }
         }
-        PlotKind::Step | PlotKind::LinePath => {
+        PlotKind::Step => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
                 out.push((R::Point, None, 0));
+            }
+        }
+        PlotKind::LinePath => {
+            out.push((R::Line, None, 0));
+            if p.markers_visible {
+                out.push((R::Point, None, 0));
+            }
+            if p.normal_band.is_some() {
+                out.push((R::Band, None, 0));
             }
         }
         PlotKind::Trajectory => {
@@ -1046,7 +1055,8 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
             vec![M::Path, M::Segment]
         }
         (PlotKind::Line | PlotKind::SummaryLine, R::Band) => vec![M::Level, M::Interval],
-        (PlotKind::LinePath | PlotKind::Regression, R::Band) => vec![M::Interval],
+        (PlotKind::LinePath, R::Band) => vec![M::Segment, M::Interval],
+        (PlotKind::Regression, R::Band) => vec![M::Interval],
         (PlotKind::Heatmap, R::MissingRow) => vec![M::Level, M::Index],
         (PlotKind::Interaction, R::Line) => vec![M::Path, M::Segment],
         (PlotKind::Waterfall, R::DataLabel) | (_, R::ReferenceLine | R::ReferenceBand) => {
@@ -4953,6 +4963,18 @@ fn scope_primary_child_data(
                     | R::FillAlpha
                     | R::FacetRow
                     | R::FacetColumn
+            ),
+            (PlotKind::LinePath, ElementRole::Band) => matches!(
+                r,
+                R::X | R::Y
+                    | R::NormalError
+                    | R::Normals
+                    | R::Hue
+                    | R::Group
+                    | R::FillAlpha
+                    | R::FacetRow
+                    | R::FacetColumn
+                    | R::FacetWrap
             ),
             (PlotKind::SummaryLine, ElementRole::Band) => matches!(
                 r,

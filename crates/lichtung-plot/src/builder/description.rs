@@ -1904,6 +1904,7 @@ pub(crate) struct SharedPayload {
     pub(super) color_by_sign: bool,
     pub(crate) zero_line: bool,
     pub(crate) line_band: Option<crate::input::SuppliedIntervals>,
+    pub(crate) normal_band: Option<crate::input::NormalBandInput>,
     pub(crate) estimate_status: Option<crate::data::EstimateStatusBinding>,
     pub(crate) markers_visible: bool,
     pub(crate) coefficient_reference_line: Option<f64>,
@@ -2147,6 +2148,7 @@ impl PlotDescription {
         dst.color_by_sign = src.color_by_sign;
         dst.zero_line = src.zero_line;
         dst.line_band.clone_from(&src.line_band);
+        dst.normal_band.clone_from(&src.normal_band);
         dst.estimate_status.clone_from(&src.estimate_status);
         dst.markers_visible = src.markers_visible;
         dst.coefficient_reference_line = src.coefficient_reference_line;
@@ -2406,6 +2408,7 @@ impl PlotDescription {
                 color_by_sign: false,
                 zero_line: false,
                 line_band: None,
+                normal_band: None,
                 estimate_status: None,
                 markers_visible: kind != PlotKind::Step,
                 coefficient_reference_line: None,

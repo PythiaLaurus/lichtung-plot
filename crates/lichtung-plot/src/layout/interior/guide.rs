@@ -704,6 +704,11 @@ fn append_series_key(
         {
             source.line_band_configured() && marks.complete_band()
         }
+        F::Line { marks, .. }
+            if source.kind() == PlotKind::LinePath && marks.checked_primary_mark_count()? > 0 =>
+        {
+            source.normal_band_configured() && marks.complete_band()
+        }
         _ => return Ok(()),
     };
     let panel = scope

@@ -578,6 +578,7 @@ impl PlotDescription {
         if encoding.get_keyed().is_some() {
             let component_present = match (self.kind, target) {
                 (K::Line, AlphaTarget::Fill) => self.payload.line_band.is_some(),
+                (K::LinePath, AlphaTarget::Fill) => self.payload.normal_band.is_some(),
                 (K::Bar, AlphaTarget::Line) => matches!(
                     self.payload.input.as_ref(),
                     PlotInput::Bar { input, .. }

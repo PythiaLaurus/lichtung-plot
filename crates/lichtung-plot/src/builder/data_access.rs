@@ -1415,6 +1415,22 @@ impl<'a> RoleInventory<'a> {
         self.push(role, payload, Some(shape), None, vec![domain]);
     }
 
+    fn normal_band_roles(&mut self, plot: &PlotDescription) {
+        let Some(normal_band) = &plot.payload.normal_band else {
+            return;
+        };
+        self.numeric(Role::NormalError, &normal_band.error);
+        if let Some(normals) = &normal_band.normals {
+            let array = crate::data::ArrayValues::F64D2(normals.clone());
+            let shape = array.shape();
+            let payload = crate::data::DataPayload::Array(array);
+            let component = crate::data::DataComponentInfo::captured("values", &payload)
+                .expect("native normals array component");
+            let domain = self.domain(DomainSlot::Observations, self.length, vec![component]);
+            self.push(Role::Normals, payload, Some(shape), None, vec![domain]);
+        }
+    }
+
     fn quantity_control(
         &mut self,
         role: Role,
@@ -2099,6 +2115,7 @@ impl<'a> RoleInventory<'a> {
         if let Some(bounds) = &plot.payload.line_band {
             self.supplied_intervals(bounds);
         }
+        self.normal_band_roles(plot);
         if let Some(binding) = &plot.payload.estimate_status {
             self.simple(
                 Role::EstimateStatus,

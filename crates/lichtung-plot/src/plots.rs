@@ -36,6 +36,7 @@ pub(crate) mod interval_estimate;
 mod kde;
 mod kde_units;
 pub(crate) mod line;
+pub use line::normal_band::NormalMetric;
 pub(crate) mod marginal;
 pub(crate) mod matrix;
 pub(crate) mod summary_line;

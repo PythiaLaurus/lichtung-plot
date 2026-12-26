@@ -558,6 +558,14 @@ pub(crate) struct LineFunctionInput {
     pub(crate) sampling: crate::stats::CurveSampling,
 }
 
+/// Owned declaration for a normal-direction error band on [`crate::kind::LinePath`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NormalBandInput {
+    pub(crate) error: NumericValues,
+    pub(crate) metric: crate::plots::NormalMetric,
+    pub(crate) normals: Option<crate::data::NdArray<f64, 2>>,
+}
+
 /// Owned declaration for a 2D parametric curve (`PlotKind::LinePath`).
 #[derive(Debug, Clone)]
 pub(crate) struct LinePathFunctionInput {

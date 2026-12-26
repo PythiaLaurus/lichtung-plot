@@ -1005,7 +1005,9 @@ fn extract_raw_bounds(
             Some(PreparedFamily::Density(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             Some(PreparedFamily::Ecdf(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             // Use only intervals that form a retained ribbon in this panel.
-            Some(PreparedFamily::Line { marks, .. }) if source.line_band_configured() => {
+            Some(PreparedFamily::Line { marks, .. })
+                if source.line_band_configured() || source.normal_band_configured() =>
+            {
                 Some(marks.mark_ranges[side])
             }
             Some(PreparedFamily::SummaryLine(marks)) => Some(marks.mark_ranges()[side]),
