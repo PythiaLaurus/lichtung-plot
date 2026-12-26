@@ -3044,6 +3044,150 @@ pub(crate) fn bar_matrix(
     Ok(super::InitialPlot::from(finish(config, roots, aliases)))
 }
 
+arguments!(DependenceArgs {
+    grid: &'a Bound<'py, PyAny>,
+    individual: &'a Bound<'py, PyAny>,
+    individual_ids: &'a Bound<'py, PyAny>,
+    average: &'a Bound<'py, PyAny>,
+    weights: &'a Bound<'py, PyAny>,
+    rug_values: &'a Bound<'py, PyAny>,
+    grid_data: &'a Bound<'py, PyAny>,
+    average_data: &'a Bound<'py, PyAny>,
+    rug_data: &'a Bound<'py, PyAny>,
+});
+
+fn individual_responses(
+    source: Option<&Source<'_>>,
+    args: DependenceArgs<'_, '_>,
+    grid: core::data::AxisValues,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::plots::DependenceInput> {
+    let ids = columns::key_axis(
+        source,
+        args.individual_ids,
+        "individual_ids",
+        false,
+        roots,
+        aliases,
+    )?;
+    let polars = columns::polars_route(source, &[args.individual])?;
+    let ice = binding::prepare_series(
+        source,
+        args.individual,
+        false,
+        polars,
+        roots,
+        aliases,
+        "individual",
+    )?;
+    let columns = ice.dependence_columns()?;
+    core::plots::DependenceInput::individual_columns(grid, columns, ids)
+        .map_err(crate::native_error)
+}
+
+pub(crate) fn partial_dependence(
+    data: Option<&Bound<'_, PyAny>>,
+    args: DependenceArgs<'_, '_>,
+) -> PyResult<Prepared<kind::PartialDependence>> {
+    use core::plots::DependenceInput;
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let mut auxiliary_tables = Vec::new();
+    macro_rules! auxiliary {
+        ($table:ident,$field:ident,$role:ident) => {{
+            if args.$table.is_none() || data.is_some_and(|d| d.is(args.$table)) {
+                bind_role!(
+                    source.as_ref(),
+                    args.$field,
+                    &mut roots,
+                    &mut aliases,
+                    $field,
+                    $role
+                )?
+            } else {
+                let table = args.$table;
+                let position = roots.auxiliary.iter().position(|input| {
+                    input
+                        .source
+                        .as_ref()
+                        .is_some_and(|d| d.bind(table.py()).is(table))
+                });
+                let index = if let Some(i) = position {
+                    i
+                } else {
+                    let (other, local) = context(Some(table))?;
+                    auxiliary_tables.push(other);
+                    roots.auxiliary.push(local);
+                    roots.auxiliary.len() - 1
+                };
+                bind_role!(
+                    auxiliary_tables[index].as_ref(),
+                    args.$field,
+                    &mut roots.auxiliary[index],
+                    &mut aliases,
+                    $field,
+                    $role
+                )?
+            }
+        }};
+    }
+    if args.individual.is_none() != args.individual_ids.is_none()
+        || (args.average.is_none() && !args.average_data.is_none())
+        || (args.rug_values.is_none() && !args.rug_data.is_none())
+    {
+        return Err(PyTypeError::new_err("individual and individual_ids must occur together; auxiliary tables require their corresponding values"));
+    }
+    let grid = auxiliary!(grid_data, grid, axis);
+    let mean = if args.average.is_none() {
+        None
+    } else {
+        Some(auxiliary!(average_data, average, numeric))
+    };
+    let mut native = if args.individual.is_none() {
+        let average = mean.ok_or_else(|| {
+            PyTypeError::new_err("partial_dependence requires individual or average")
+        })?;
+        Plot::partial_dependence(
+            DependenceInput::average(grid, average).map_err(crate::native_error)?,
+        )
+    } else {
+        let input = individual_responses(source.as_ref(), args, grid, &mut roots, &mut aliases)?;
+        let mut plot = Plot::partial_dependence(input);
+        if let Some(a) = mean {
+            plot = plot.average(a).map_err(crate::native_error)?;
+        }
+        plot
+    };
+    if !args.weights.is_none() {
+        let w = bind_role!(
+            source.as_ref(),
+            args.weights,
+            &mut roots,
+            &mut aliases,
+            weights,
+            numeric
+        )?;
+        native = native.weights(w).map_err(crate::native_error)?;
+    }
+    if !args.rug_values.is_none() {
+        native = native.rug_values(auxiliary!(rug_data, rug_values, axis));
+    }
+    for table in auxiliary_tables.into_iter().flatten() {
+        table.verify()?;
+    }
+    if let Some(source) = source {
+        source.verify()?;
+    }
+    Ok(finish(
+        Config {
+            native,
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}
 arguments!(StackplotArgs {
     x: &'a Bound<'py, PyAny>,
     value: &'a Bound<'py, PyAny>,

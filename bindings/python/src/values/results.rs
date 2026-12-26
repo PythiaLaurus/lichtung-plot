@@ -16,7 +16,8 @@ use lichtung_plot::{
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
 use super::data::{
-    access::PyAxisValues, key_object, PyBooleanValues, PyBounds, PyIntegerValues, PyNumericValues,
+    access::PyAxisValues, access::PyLabeledMatrix, key_object, PyBooleanValues, PyBounds,
+    PyIntegerValues, PyNumericValues,
 };
 use super::{
     data::{
@@ -993,6 +994,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::QuantileDots(native) => wrap!(PyQuantileDotResult, native),
         ScientificResult::Density(native) => wrap!(PyDensityResult, native),
         ScientificResult::Ecdf(native) => wrap!(PyEcdfResult, native),
+        ScientificResult::PartialDependence(native) => wrap!(PyDependenceResult, native),
         ScientificResult::Stackplot(native) => wrap!(PyStackplotResult, native),
         ScientificResult::ProbabilityPlot(native) => wrap!(PyProbabilityPlotResult, native),
         ScientificResult::Fit(native) => wrap!(PyFitResult, native),
@@ -1987,6 +1989,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyQuantileDotResult>()?;
     module.add_class::<PyDensityResult>()?;
     module.add_class::<PyEcdfResult>()?;
+    module.add_class::<PyDependenceResult>()?;
     module.add_class::<PyStackplotResult>()?;
     module.add_class::<PyStackObservation>()?;
     module.add_class::<PyStackNode>()?;
@@ -2002,6 +2005,96 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyFitDiagnostics>()
 }
 
+record!(
+    PyDependenceResult,
+    "DependenceResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::DependenceResult
+);
+#[pymethods]
+impl PyDependenceResult {
+    #[getter]
+    fn grid(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.grid().clone(),
+        }
+    }
+    #[getter]
+    fn average_from_individual(&self) -> bool {
+        self.native.average_from_individual()
+    }
+    #[getter]
+    fn members<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .members()
+            .map(|groups| {
+                PyTuple::new(
+                    py,
+                    groups
+                        .iter()
+                        .map(|rows| PyTuple::new(py, rows.iter()))
+                        .collect::<PyResult<Vec<_>>>()?,
+                )
+            })
+            .transpose()
+    }
+    #[getter]
+    fn individual(&self) -> Option<PyLabeledMatrix> {
+        self.native
+            .individual()
+            .cloned()
+            .map(|native| PyLabeledMatrix { native })
+    }
+    #[getter]
+    fn average(&self) -> Option<PyNumericValues> {
+        self.native
+            .average()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+    #[getter]
+    fn display_individual(&self) -> Option<PyLabeledMatrix> {
+        self.native
+            .display_individual()
+            .cloned()
+            .map(|native| PyLabeledMatrix { native })
+    }
+    #[getter]
+    fn display_average(&self) -> Option<PyNumericValues> {
+        self.native
+            .display_average()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+    #[getter]
+    fn counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .counts()
+            .cloned()
+            .map(|native| PyIntegerValues { native })
+    }
+    #[getter]
+    fn weight_sums(&self) -> Option<PyNumericValues> {
+        self.native
+            .weight_sums()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+    #[getter]
+    fn rug_values(&self) -> Option<PyAxisValues> {
+        self.native
+            .rug_values()
+            .cloned()
+            .map(|native| PyAxisValues { native })
+    }
+    #[getter]
+    fn rug_positions(&self) -> Option<PyAxisValues> {
+        self.native
+            .rug_positions()
+            .cloned()
+            .map(|native| PyAxisValues { native })
+    }
+}
 record!(
     PyStackplotResult,
     "StackplotResult",

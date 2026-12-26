@@ -120,6 +120,7 @@ from ._native import (
     HistogramResult,
     DensityResult,
     EcdfResult,
+    DependenceResult,
     StackplotResult,
     ProbabilityPlotResult,
     FitResult,
@@ -3807,6 +3808,78 @@ class Ecdf(
         return self._owner.get_ecdf_stat()
 
 
+class PartialDependence(_NumericX, _NumericY, _Guides, _Annotations, _LineAlpha, Plot):
+    """Supplied ICE paths and supplied or column-wise average response."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None,
+    ) -> DependenceResult:
+        """Return original responses, displayed values and actual reduction members."""
+        return cast(DependenceResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def missing(self, policy: Literal["error", "omit_null"]) -> PartialDependence:
+        if policy not in ("error", "omit_null"):
+            raise ValueError("missing requires error or omit_null")
+        self._owner.dependence_omit_null(policy == "omit_null")
+        return self
+
+    def get_missing(self) -> Literal["error", "omit_null"]:
+        return "omit_null" if self._owner.get_dependence_omit_null() else "error"
+
+    def display_mode(self, value: Literal["individual", "average", "both"]) -> PartialDependence:
+        self._owner.dependence_display_mode(value)
+        return self
+
+    def get_display_mode(self) -> Literal["individual", "average", "both"]:
+        return self._owner.get_dependence_display_mode()
+
+    def average_from_individual(self, value: bool) -> PartialDependence:
+        self._owner.dependence_average_from_individual(value)
+        return self
+
+    def get_average_from_individual(self) -> bool | None:
+        return self._owner.get_dependence_average_from_individual()
+
+    def centered(self, value: bool) -> PartialDependence:
+        self._owner.dependence_centered(value)
+        return self
+
+    def get_centered(self) -> bool:
+        return self._owner.get_dependence_centered()
+
+    def reference(self, value: int) -> PartialDependence:
+        if isinstance(value, bool) or value < 0:
+            raise ValueError("reference requires a nonnegative grid index")
+        self._owner.dependence_reference(value)
+        return self
+
+    def get_reference(self) -> int | None:
+        return self._owner.get_dependence_reference()
+
+    def individual_name(self, value: str) -> PartialDependence:
+        self._owner.dependence_individual_name(value)
+        return self
+
+    def get_individual_name(self) -> str:
+        return self._owner.get_dependence_individual_name()
+
+    def average_name(self, value: str) -> PartialDependence:
+        self._owner.dependence_average_name(value)
+        return self
+
+    def get_average_name(self) -> str:
+        return self._owner.get_dependence_average_name()
+
+    def rug_quantiles(self, value: Sequence[float]) -> PartialDependence:
+        self._owner.dependence_rug_quantiles(value)
+        return self
+
+    def get_rug_quantiles(self) -> list[float] | None:
+        return self._owner.get_dependence_rug_quantiles()
+
+
 class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _CategoricalScale, Plot):
     """Stack supplied contributions without extrapolating independent series."""
 
@@ -6510,6 +6583,46 @@ def ecdf(
         plot.complementary(complementary)
     plot.stat(stat).normalization(normalization)
     return plot
+
+
+def partial_dependence(
+    data: _DataSource | None = None, *, grid: _NumericInput,
+    individual: _NumericRectangle | None = None,
+    individual_ids: _DiscreteKeyInput | None = None,
+    average: _NumericColumnInput | None = None,
+    weights: _NumericColumnInput | None = None,
+    rug_values: _NumericInput | None = None,
+    grid_data: _DataSource | None = None,
+    average_data: _DataSource | None = None,
+    rug_data: _DataSource | None = None,
+    display_mode: Literal["individual", "average", "both"] | None = None,
+    average_from_individual: bool | None = None,
+    missing: Literal["error", "omit_null"] = "error",
+    centered: bool = False, reference: int | None = None,
+    rug_quantiles: Sequence[float] | None = None,
+    individual_name: str = "Individual", average_name: str = "Average",
+) -> PartialDependence:
+    """Display supplied model responses on a strictly increasing feature grid.
+
+    Rows of ``individual`` correspond to ``individual_ids``. Each grid point
+    owns a column, and any supplied ``average`` is an independent response.
+    The auxiliary data arguments resolve selectors against separate tables.
+    """
+    owner = _native._PlotOwner.partial_dependence(
+        data, grid=grid, individual=individual, individual_ids=individual_ids,
+        average=average, weights=weights, rug_values=rug_values, grid_data=grid_data,
+        average_data=average_data, rug_data=rug_data,
+    )
+    plot = PartialDependence._from_owner(owner)
+    if display_mode is not None:
+        plot.display_mode(display_mode)
+    if average_from_individual is not None:
+        plot.average_from_individual(average_from_individual)
+    if reference is not None:
+        plot.reference(reference)
+    if rug_quantiles is not None:
+        plot.rug_quantiles(rug_quantiles)
+    return plot.missing(missing).centered(centered).individual_name(individual_name).average_name(average_name)
 
 
 @overload

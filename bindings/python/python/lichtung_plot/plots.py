@@ -29,6 +29,7 @@ from ._native import (
     QuantileDotResult,
     DensityResult,
     EcdfResult,
+    DependenceResult,
     StackplotResult,
     StackObservation,
     StackNode,
@@ -64,6 +65,7 @@ from ._owners import (
     HorizontalBar,
     Interaction,
     Line,
+    PartialDependence,
     Stackplot,
     LinePath,
     Marginal,
@@ -136,6 +138,7 @@ class PlotKind(_Enum):
     STAIRS = "stairs"
     SUMMARY_LINE = "summary_line"
     TRAJECTORY = "trajectory"
+    PARTIAL_DEPENDENCE = "partial_dependence"
     STACKPLOT = "stackplot"
     AREA = "area"
     RIBBON = "ribbon"
@@ -215,10 +218,12 @@ __all__ = [
     "HistogramResult",
     "DensityResult",
     "EcdfResult",
+    "DependenceResult",
     "StackplotResult",
     "StackObservation",
     "StackNode",
     "StackSpan",
+    "PartialDependence",
     "Stackplot",
     "ProbabilityPlotResult",
     "QuantileDotResult",

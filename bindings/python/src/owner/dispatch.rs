@@ -68,13 +68,13 @@ macro_rules! try_map_kinds {
 // Use the same sealed families for primary axis reads and edits.
 macro_rules! numeric_kinds {
     (NumericX, $consumer:ident, $native:expr, $($args:tt)*) => {
-        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs,
+        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, PartialDependence, SummaryLine, Step, Stairs,
             Trajectory, LinePath, Stem, Coefficient, Forest, Dumbbell, HorizontalBar,
             StackedHorizontalBar, Regression, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing,
             Bar, StackedBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud], $($args)*)
     };
     (NumericY, $consumer:ident, $native:expr, $($args:tt)*) => {
-        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
+        $consumer!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Errorbar, Line, PartialDependence, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Bar, StackedBar, Boxplot, Boxenplot, Violin, Raincloud,
             Regression, Marginal, MappedMarginal, Drawing, HorizontalBar, StackedHorizontalBar,
             PointInterval, Dumbbell, Beeswarm, Ridgeline], $($args)*)
@@ -210,7 +210,7 @@ macro_rules! map_capability {
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm, Drawing], $plot => $body)
     };
     (LineAlpha, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Ohlc, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
+        map_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Ohlc, Qq, PointInterval, Errorbar, Line, PartialDependence, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Boxenplot, Violin, Raincloud, Regression, Drawing], $plot => $body)
     };
@@ -248,13 +248,13 @@ macro_rules! try_map_capability {
             Boxplot, Boxenplot, Violin, Raincloud], $plot => $body)
     };
     (Guides, $native:expr, $plot:ident => $body:expr) => {
-        try_map_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs,
+        try_map_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, PartialDependence, SummaryLine, Step, Stairs,
             Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar,
             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
             Regression, Raincloud, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing], $plot => $body)
     };
     (TextAnnotation, $native:expr, $plot:ident => $body:expr) => {
-        try_map_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs,
+        try_map_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, PartialDependence, SummaryLine, Step, Stairs,
             Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing], $plot => $body)

@@ -399,7 +399,7 @@ macro_rules! prepare_capability {
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Ohlc, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Ohlc, Qq, PointInterval, Errorbar, Line, PartialDependence, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
@@ -1513,6 +1513,18 @@ owner_api! {
             samples: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
             group: Option<&Bound<'_, PyAny>>,
         ) => Ecdf, EcdfArgs { samples, hue, group };
+        #[pyo3(signature = (data=None, *, grid, individual, individual_ids, average, weights,
+                            rug_values, grid_data, average_data, rug_data))]
+        fn partial_dependence(
+            grid: &Bound<'_, PyAny>, individual: &Bound<'_, PyAny>,
+            individual_ids: &Bound<'_, PyAny>, average: &Bound<'_, PyAny>,
+            weights: &Bound<'_, PyAny>, rug_values: &Bound<'_, PyAny>,
+            grid_data: &Bound<'_, PyAny>, average_data: &Bound<'_, PyAny>,
+            rug_data: &Bound<'_, PyAny>,
+        ) => PartialDependence, DependenceArgs {
+            grid, individual, individual_ids, average, weights, rug_values,
+            grid_data, average_data, rug_data
+        };
         #[pyo3(signature = (data=None, *, x, value, series, series_keys, thickness))]
         fn stackplot(
             x: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, series: &Bound<'_, PyAny>,
@@ -5714,6 +5726,161 @@ owner_api! {
         })
     }
 
+    fn dependence_display_mode(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
+        use core::plots::DependenceDisplay as D;
+        let value = match value {
+            "individual" => D::Individual,
+            "average" => D::Average,
+            "both" => D::Both,
+            _ => return Err(PyTypeError::new_err("display_mode requires individual, average or both")),
+        };
+        Self::update(slf, |native| {
+            let NativePlot::PartialDependence(mut config) = native else {
+                return Err(PyTypeError::new_err("expected PartialDependence"));
+            };
+            config.native = config.native.display_mode(value);
+            Ok(NativePlot::PartialDependence(config))
+        })
+    }
+
+    fn get_dependence_display_mode(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::PartialDependence(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected PartialDependence"));
+        };
+        Ok(match config.native.get_display_mode() {
+            core::plots::DependenceDisplay::Individual => "individual",
+            core::plots::DependenceDisplay::Average => "average",
+            core::plots::DependenceDisplay::Both => "both",
+        })
+    }
+
+    fn dependence_centered(slf: &Bound<'_, Self>, value: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::PartialDependence(mut config) = native else {
+                return Err(PyTypeError::new_err("expected PartialDependence"));
+            };
+            config.native = config.native.centered(value).map_err(crate::native_error)?;
+            Ok(NativePlot::PartialDependence(config))
+        })
+    }
+
+    fn get_dependence_centered(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::PartialDependence(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected PartialDependence"));
+        };
+        Ok(config.native.get_centered())
+    }
+
+    fn dependence_reference(slf: &Bound<'_, Self>, value: usize) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::PartialDependence(mut config) = native else {
+                return Err(PyTypeError::new_err("expected PartialDependence"));
+            };
+            config.native = config.native.reference(value).map_err(crate::native_error)?;
+            Ok(NativePlot::PartialDependence(config))
+        })
+    }
+
+    fn get_dependence_reference(&self) -> PyResult<Option<usize>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::PartialDependence(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected PartialDependence"));
+        };
+        Ok(config.native.get_reference())
+    }
+
+    fn dependence_average_from_individual(slf: &Bound<'_, Self>, value: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::PartialDependence(mut config) = native else {
+                return Err(PyTypeError::new_err("expected PartialDependence"));
+            };
+            config.native = config.native.average_from_individual(value).map_err(crate::native_error)?;
+            Ok(NativePlot::PartialDependence(config))
+        })
+    }
+
+    fn get_dependence_average_from_individual(&self) -> PyResult<Option<bool>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::PartialDependence(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected PartialDependence"));
+        };
+        Ok(config.native.get_average_from_individual())
+    }
+
+    fn dependence_omit_null(slf: &Bound<'_, Self>, value: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::PartialDependence(mut config) = native else {
+                return Err(PyTypeError::new_err("expected PartialDependence"));
+            };
+            config.native = config.native.omit_null(value);
+            Ok(NativePlot::PartialDependence(config))
+        })
+    }
+
+    fn get_dependence_omit_null(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::PartialDependence(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected PartialDependence"));
+        };
+        Ok(config.native.get_omit_null())
+    }
+
+    fn dependence_rug_quantiles(slf: &Bound<'_, Self>, value: Vec<f64>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::PartialDependence(mut config) = native else {
+                return Err(PyTypeError::new_err("expected PartialDependence"));
+            };
+            config.native = config.native.rug_quantiles(value).map_err(crate::native_error)?;
+            Ok(NativePlot::PartialDependence(config))
+        })
+    }
+
+    fn get_dependence_rug_quantiles(&self) -> PyResult<Option<Vec<f64>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::PartialDependence(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected PartialDependence"));
+        };
+        Ok(config.native.get_rug_quantiles().map(<[f64]>::to_vec))
+    }
+
+    fn dependence_individual_name(slf: &Bound<'_, Self>, value: String) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::PartialDependence(mut config) = native else {
+                return Err(PyTypeError::new_err("expected PartialDependence"));
+            };
+            config.native = config.native.individual_name(value);
+            Ok(NativePlot::PartialDependence(config))
+        })
+    }
+
+    fn get_dependence_individual_name(&self) -> PyResult<String> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::PartialDependence(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected PartialDependence"));
+        };
+        Ok(config.native.get_individual_name().to_owned())
+    }
+
+    fn dependence_average_name(slf: &Bound<'_, Self>, value: String) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::PartialDependence(mut config) = native else {
+                return Err(PyTypeError::new_err("expected PartialDependence"));
+            };
+            config.native = config.native.average_name(value);
+            Ok(NativePlot::PartialDependence(config))
+        })
+    }
+
+    fn get_dependence_average_name(&self) -> PyResult<String> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::PartialDependence(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected PartialDependence"));
+        };
+        Ok(config.native.get_average_name().to_owned())
+    }
+
     fn stack_alignment(slf: &Bound<'_, Self>, value: &str) -> PyResult<()> {
         let mode = policy::stack_alignment(value)?;
         Self::update(slf, |native| {
@@ -8929,6 +9096,7 @@ owner_api! {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Ecdf),
+                NativePlot::PartialDependence(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::PartialDependence),
                 NativePlot::Stackplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stackplot),
                 NativePlot::SummaryLine(config) => match group {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),

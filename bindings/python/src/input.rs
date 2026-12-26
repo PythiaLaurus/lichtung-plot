@@ -64,18 +64,18 @@ pub(crate) use families::{
     dotplot, dumbbell, ecdf, errorbar, eventplot, eventplot_lane, eventplot_line_lengths,
     eventplot_line_offsets, fill_between, fill_between_where, forest, horizontal_bar,
     horizontal_bar_heights, horizontal_bar_spans, interaction, line_path, line_path_columns,
-    marginal, ohlc, point_interval, point_interval_levels, qq, regression, ribbon, ribbon_where,
-    ridgeline, rugplot, sample_sets, scatter_cells, set_weights, stacked_bar,
+    marginal, ohlc, partial_dependence, point_interval, point_interval_levels, qq, regression,
+    ribbon, ribbon_where, ridgeline, rugplot, sample_sets, scatter_cells, set_weights, stacked_bar,
     stacked_horizontal_bar, stackplot, stairs, stem, step, strip, summary_line, timeline,
     timeline_lane, timeline_lane_extent, trajectory, waterfall, AreaArgs, BarArgs, BarHeightsArgs,
     BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs,
     BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs, DensityArgs, DensityCurveArgs,
-    DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs, EventplotArgs, FillBetweenArgs, ForestArgs,
-    HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
-    MarginalArgs, MatrixArgs, OhlcArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs,
-    RibbonArgs, RidgelineArgs, RugplotArgs, StackedBarArgs, StackedHorizontalBarArgs,
-    StackplotArgs, StairsArgs, StemArgs, StepArgs, StripArgs, SummaryLineArgs, TimelineArgs,
-    TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    DependenceArgs, DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs, EventplotArgs,
+    FillBetweenArgs, ForestArgs, HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs,
+    LineArgs, LinePathArgs, MarginalArgs, MatrixArgs, OhlcArgs, PointIntervalArgs, QqArgs,
+    RaincloudArgs, RegressionArgs, RibbonArgs, RidgelineArgs, RugplotArgs, StackedBarArgs,
+    StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs, StripArgs,
+    SummaryLineArgs, TimelineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{
     composite_precomputed_kde, histogram, owned_boxenplot_summary, owned_boxplot_summary,
@@ -198,6 +198,7 @@ impl<K: kind::Marker> Config<K> {
 /// it contains no Labels, cached observations or native configuration.
 #[derive(Default)]
 pub(crate) struct InputRoots {
+    auxiliary: Vec<Self>,
     source: Option<Py<PyAny>>,
     keys: Option<Py<PyDict>>,
     source_ref: Option<DataSourceRef>,
@@ -218,6 +219,7 @@ impl InputRoots {
 
     pub(crate) fn clone_ref(&self, py: Python<'_>) -> Self {
         Self {
+            auxiliary: self.auxiliary.iter().map(|r| r.clone_ref(py)).collect(),
             source: self.source.as_ref().map(|source| source.clone_ref(py)),
             keys: self.keys.as_ref().map(|keys| keys.clone_ref(py)),
             source_ref: self.source_ref.clone(),
@@ -228,6 +230,7 @@ impl InputRoots {
     /// Clone the Python key registry without retaining the source table.
     pub(crate) fn detached(&self, py: Python<'_>) -> Self {
         Self {
+            auxiliary: self.auxiliary.iter().map(|r| r.detached(py)).collect(),
             source: None,
             keys: self.keys.as_ref().map(|keys| keys.clone_ref(py)),
             source_ref: self.source_ref.clone(),
@@ -238,6 +241,9 @@ impl InputRoots {
     /// Canvas panels keep native selectors and display labels for readback,
     /// without the foreign lookup table or its original Python key objects.
     pub(crate) fn into_panel(mut self) -> Self {
+        for root in self.auxiliary.drain(..) {
+            self.field_keys.extend(root.field_keys);
+        }
         self.source = None;
         self.keys = None;
         self
@@ -248,6 +254,7 @@ impl InputRoots {
         source_ref: Option<DataSourceRef>,
     ) -> Self {
         Self {
+            auxiliary: Vec::new(),
             source: data.map(|d| d.clone().unbind()),
             keys: None,
             source_ref,
@@ -381,6 +388,9 @@ impl InputRoots {
     }
 
     pub(crate) fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.auxiliary {
+            root.traverse(visit)?;
+        }
         if let Some(source) = &self.source {
             visit.call(source)?;
         }
@@ -398,6 +408,7 @@ impl InputRoots {
     fn stage_capture(&self, py: Python<'_>, recapture: bool) -> PyResult<Self> {
         // This is deliberately separate from the borrow-safe INCREF-only snapshot.
         Ok(Self {
+            auxiliary: self.auxiliary.iter().map(|r| r.clone_ref(py)).collect(),
             source: self.source.as_ref().map(|source| source.clone_ref(py)),
             keys: self
                 .keys

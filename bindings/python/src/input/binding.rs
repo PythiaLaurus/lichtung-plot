@@ -1216,6 +1216,39 @@ impl Y {
         super::wide::scatter_config(self, x)
     }
 
+    pub(super) fn dependence_columns(&self) -> PyResult<Vec<NumericValues>> {
+        let origin = self.origin();
+        if !self.collection() || origin.selected_shape().len() != 2 {
+            return Err(PyTypeError::new_err(
+                "individual requires a rectangular [individual, grid] matrix",
+            ));
+        }
+        let matrix = self.numeric_matrix()?;
+        let (n, k) = matrix.dim();
+        (0..k)
+            .map(|j| {
+                let (key, label) = origin
+                    .field(j)
+                    .unwrap_or_else(|| (j.into(), format!("ice_{j}")));
+                let mut values =
+                    NumericValues::nullable(label.clone(), matrix.column(j).iter().copied())
+                        .with_source_slots(origin.clone(), (0..n).map(|i| i * k + j).collect())
+                        .map_err(crate::native_error)?
+                        .with_field_key(key, label);
+                if let Self::NdSelected { selected, columns } = self {
+                    if let Some(unit) = columns
+                        .columns
+                        .iter()
+                        .find(|(i, _)| *i == selected.indices[j])
+                        .and_then(|(_, v)| v.unit())
+                    {
+                        values = values.unit(unit.clone()).map_err(crate::native_error)?;
+                    }
+                }
+                Ok(values)
+            })
+            .collect()
+    }
     pub(super) fn numeric_matrix(&self) -> PyResult<Array2<Option<f64>>> {
         match self {
             Self::Native { values, .. } => {
@@ -1633,6 +1666,9 @@ impl InputRoots {
         &self,
         mut labels: lichtung_plot::formatting::Labels,
     ) -> lichtung_plot::formatting::Labels {
+        for root in &self.auxiliary {
+            labels = root.capture_labels(labels);
+        }
         for (raw, original) in &self.field_keys {
             labels = labels.capture_alias(raw, Some(original.0.clone()), &original.1);
         }

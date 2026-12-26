@@ -152,6 +152,48 @@ record!(
     "lichtung_plot.data",
     SourceMember
 );
+record!(
+    PyLabeledMatrix,
+    "LabeledMatrix",
+    "lichtung_plot.data",
+    data::LabeledMatrix
+);
+#[pymethods]
+impl PyLabeledMatrix {
+    #[getter]
+    fn row_ids(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.row_ids().clone(),
+        }
+    }
+    #[getter]
+    fn column_ids(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.column_ids().clone(),
+        }
+    }
+    #[getter]
+    fn shape(&self) -> (usize, usize) {
+        self.native.shape().into()
+    }
+    #[getter]
+    fn columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .columns()
+                .iter()
+                .cloned()
+                .map(|native| PyNumericValues { native }),
+        )
+    }
+    #[getter]
+    fn values(&self) -> PyResult<PyNdArray> {
+        Ok(PyNdArray {
+            native: data::ArrayValues::F64D2(self.native.values().map_err(crate::native_error)?),
+        })
+    }
+}
 record!(PyAxisValues, "AxisValues", "lichtung_plot.data", AxisValues);
 record!(
     PyEvaluationGrid,
@@ -2314,6 +2356,7 @@ pub(in crate::values) fn payload_object(
         DataPayload::Date(native) => wrap!(PyDateValues, native),
         DataPayload::Instant(native) => wrap!(PyTimeValues, native),
         DataPayload::Duration(native) => wrap!(PyDurationValues, native),
+        DataPayload::LabeledMatrix(native) => wrap!(PyLabeledMatrix, native),
         DataPayload::Axis(native) => wrap!(PyAxisValues, native),
         DataPayload::Array(native) => wrap!(PyNdArray, native),
         DataPayload::EstimateStatuses(values) => {
@@ -2570,6 +2613,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PySourceMembers>()?;
     module.add_class::<PySourceMembersEntry>()?;
     module.add_class::<PySourceMember>()?;
+    module.add_class::<PyLabeledMatrix>()?;
     module.add_class::<PyAxisValues>()?;
     module.add_class::<PyEvaluationGrid>()?;
     module.add_class::<PyVariableValues>()?;

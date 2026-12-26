@@ -36,6 +36,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     },
     "errorbar": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
     "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
+    "partial_dependence": {"grid": "axis", "average": "numeric"},
     "stackplot": {"x": "axis", "value": "numeric", "series": "category"},
     "area": {
         "x": "axis", "value": "numeric", "baseline": "numeric",

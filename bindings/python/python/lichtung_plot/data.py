@@ -51,6 +51,7 @@ from ._native import (
     CfTimeReference,
     TimeValues,
     DurationValues,
+    LabeledMatrix,
     NdArray,
     ArrayValueType,
     Bounds,
@@ -303,6 +304,7 @@ class DataRole(_Enum):
 
 
 class DataValueType(_Enum):
+    LABELED_MATRIX = "labeled_matrix"
     TEXT_VALUES = "text_values"
     NUMERIC = "numeric"
     CATEGORY = "category"
@@ -417,7 +419,7 @@ if _TYPE_CHECKING:
 DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus, WaterfallMeasure]
 NativeDataValue: _TypeAlias = _Union[
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
-    DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
+    DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar], LabeledMatrix,
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "BoxSummary", "LetterValues", "DensityProfiles", "Alpha",
     "MarkWidth", "Baseline", "BarSpacing", IntervalBands, ErrorArms,
@@ -554,6 +556,7 @@ __all__ = [
     "TimeValues",
     "DurationValues",
     "DurationUnit",
+    "LabeledMatrix",
     "NdArray",
     "ArrayElementType",
     "ArrayValueType",
