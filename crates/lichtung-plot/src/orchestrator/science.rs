@@ -154,6 +154,7 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
             | PreparedFamily::Bars { .. }
             | PreparedFamily::Interaction(_)
             | PreparedFamily::Waterfall(_)
+            | PreparedFamily::Upset(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
     ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
@@ -199,6 +200,14 @@ pub(crate) fn collect_family_results(
                 let group = crate::stats::results::layer_group(layer, value.domains())?;
                 push_result(results, layer.clone(), group, ScientificResult::Ecdf(value))?;
             }
+        }
+        PreparedFamily::Upset(marks) => {
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Upset(marks.scientific_result()),
+            )?;
         }
         PreparedFamily::Dotplot(marks) => {
             for (group, value) in marks.scientific_results(registered.source, layer)? {
@@ -542,6 +551,9 @@ macro_rules! sample_result_api {
 }
 sample_result_api!(Line);
 sample_result_api!(LinePath);
+stat_result_api!(Upset, crate::plots::UpsetResult, |source, _data, layer| {
+    Ok(crate::plots::upset::prepare(source, layer)?.scientific_result())
+});
 
 impl crate::Plot<crate::kind::Drawing> {
     /// Compute the drawing's single unambiguous statistical result without

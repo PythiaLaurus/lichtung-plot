@@ -67,13 +67,19 @@ pub(crate) mod stem;
 pub(crate) mod table;
 pub(crate) mod ticks;
 pub(crate) mod timeline;
+pub(crate) mod upset;
 pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,
 };
+pub use upset::UpsetResult;
 pub(crate) mod violin;
 pub(crate) mod waterfall;
 
-pub use crate::data::{BooleanBinding, ErrorArms, IntervalBands, IntoBooleanBinding, RangeErrors};
+pub use crate::data::{
+    BooleanBinding, CountMode, ErrorArms, IntersectionMode, IntersectionSort, IntervalBands,
+    IntoBooleanBinding, RangeErrors, SetMembership, SetMembershipKind, SetMissingPolicy,
+    SetThreshold,
+};
 pub use crate::geometry::{
     HistogramBinsData, HistogramGeometry, HistogramRugData, RaincloudGeometry,
 };

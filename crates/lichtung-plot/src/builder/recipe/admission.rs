@@ -360,6 +360,10 @@ const ERRORBAR_FIELDS: &[&str] = &[
     "y_interval_selection",
 ];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive per-family recipe field admission table"
+)]
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     let mut permissions = capability_permissions(kind);
     let filled_region = matches!(
@@ -427,6 +431,19 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::Eventplot, &["event_length"]),
         (kind == PlotKind::Dotplot, DOTPLOT_FIELDS),
         (kind == PlotKind::Timeline, &["overlap"]),
+        (
+            kind == PlotKind::Upset,
+            &[
+                "intersection_mode",
+                "sort_by",
+                "min_intersection",
+                "max_intersections",
+                "include_outside",
+                "include_empty_subsets",
+                "missing",
+                "attribute_panels",
+            ],
+        ),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],

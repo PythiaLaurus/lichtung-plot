@@ -101,6 +101,18 @@ impl OccurrenceIdentity {
         )
     }
 
+    pub(crate) fn upset_attribute(
+        &self,
+        panel: &crate::plots::upset::mount::UpsetAttributePanel,
+    ) -> Result<Self> {
+        self.child(
+            self.declaring_panel
+                .clone()
+                .upset_attribute(panel.binding.index),
+            &panel.identity,
+        )
+    }
+
     pub(crate) fn inset_child(&self, slot: usize, mount: &InstanceId) -> Result<Self> {
         self.child(self.declaring_panel.clone().inset(slot), mount)
     }

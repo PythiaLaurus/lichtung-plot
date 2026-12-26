@@ -243,6 +243,10 @@ pub(crate) enum AlphaRoleOwnership {
 impl PlotDescription {
     /// Classify which declaration owns `payload.alpha[target]` on this exact scientific family.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive per-family alpha target ownership"
+    )]
     pub(crate) const fn alpha_role_ownership(&self, target: AlphaTarget) -> AlphaRoleOwnership {
         use crate::elements::ElementRole as R;
         use crate::spec::{PlotKind as K, RawOverlay};
@@ -290,6 +294,7 @@ impl PlotDescription {
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Waterfall
+                | K::Upset
                 | K::Drawing
                 | K::Stackplot
                 | K::Area
@@ -334,6 +339,7 @@ impl PlotDescription {
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
+                | K::Upset
                 | K::Drawing
                 | K::Stackplot
                 | K::Area
@@ -383,6 +389,7 @@ impl PlotDescription {
             | K::Forest
             | K::Dumbbell
             | K::Beeswarm
+            | K::Upset
             | K::Drawing
             | K::Stackplot
             | K::Table => AlphaRoleOwnership::None,
@@ -473,6 +480,7 @@ impl PlotDescription {
                 | K::Matrix
                 | K::Beeswarm
                 | K::Waterfall
+                | K::Upset
                 | K::Drawing
                 | K::Stackplot
                 | K::Area
@@ -521,6 +529,7 @@ impl PlotDescription {
                 | K::Forest
                 | K::Dumbbell
                 | K::Beeswarm
+                | K::Upset
                 | K::Drawing
                 | K::Stackplot
                 | K::Table => None,

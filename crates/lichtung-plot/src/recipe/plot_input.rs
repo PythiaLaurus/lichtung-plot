@@ -973,6 +973,136 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Upset, "indicators") => {
+            let mut group = group!()?;
+            let set_refs = group.required_list("sets", BindingValueType::Boolean)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let mut columns = Vec::with_capacity(set_refs.len());
+                let mut keys = Vec::with_capacity(set_refs.len());
+                for req in &set_refs {
+                    let col = req.boolean(resolver)?;
+                    let key = col
+                        .field_key()
+                        .cloned()
+                        .unwrap_or_else(|| crate::data::RawKey::String(col.name().to_owned()));
+                    keys.push(key);
+                    columns.push(col);
+                }
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership =
+                    crate::data::SetMembership::from_indicator_columns(set_keys, columns)?;
+                let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
+                Ok(PlotInput::Upset {
+                    membership,
+                    weights,
+                    spec: crate::plots::upset::UpsetSpec::default(),
+                })
+            }))
+        }
+        (PlotKind::Upset, "indicator_matrix") => {
+            let mut group = group!()?;
+            let set_keys_raw: Vec<crate::data::RawKey> = field(group.fields, "set_keys", None)?;
+            let flags_item = group
+                .fields
+                .get("flags")
+                .ok_or_else(|| invalid("upset.input.indicator_matrix.flags is required"))?;
+            let rows: Vec<&Item> = super::codec::array_items(flags_item)?.collect();
+            let k = set_keys_raw.len();
+            let mut flat: Vec<Option<bool>> = Vec::with_capacity(rows.len() * k);
+            for (r_idx, row_item) in rows.iter().enumerate() {
+                let cells: Vec<&Item> = super::codec::array_items(row_item)?.collect();
+                if cells.len() != k {
+                    return Err(invalid(format!(
+                        "upset.input.indicator_matrix.flags[{r_idx}] has {} entries, expected {k}",
+                        cells.len()
+                    )));
+                }
+                for cell in cells {
+                    if let Some(b) = cell.as_bool() {
+                        flat.push(Some(b));
+                    } else if cell
+                        .as_table_like()
+                        .and_then(|t| t.get("null"))
+                        .and_then(Item::as_bool)
+                        == Some(true)
+                    {
+                        flat.push(None);
+                    } else {
+                        return Err(invalid(format!(
+                            "upset.input.indicator_matrix.flags[{r_idx}] expects boolean or {{ null = true }}"
+                        )));
+                    }
+                }
+            }
+            let n = rows.len();
+            let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
+            let flags = crate::data::NdArray::nullable([n, k], flat)?;
+            let membership = crate::data::SetMembership::indicators(set_keys, flags)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let weights = weights.as_ref().map(|w| w.numeric(resolver)).transpose()?;
+                Ok(PlotInput::Upset {
+                    membership: membership.clone(),
+                    weights,
+                    spec: crate::plots::upset::UpsetSpec::default(),
+                })
+            }))
+        }
+        (PlotKind::Upset, "counts") => {
+            let fields = table(item, &["set_keys", "count_mode", "intersections"])?;
+            let set_keys_raw: Vec<crate::data::RawKey> = field(fields, "set_keys", None)?;
+            let count_mode_str: String = field(fields, "count_mode", Some("exclusive".to_owned()))?;
+            let count_mode = crate::data::CountMode::parse(&count_mode_str)?;
+            let inter_item = fields
+                .get("intersections")
+                .ok_or_else(|| invalid("upset.input.counts.intersections is required"))?;
+            let mut entries = Vec::new();
+            for entry in super::codec::array_items(inter_item)? {
+                let entry_fields = table(entry, &["keys", "count"])?;
+                let keys: Vec<crate::data::RawKey> = field(entry_fields, "keys", None)?;
+                let count: crate::data::ExactInteger = field(entry_fields, "count", None)?;
+                entries.push((keys, count));
+            }
+            let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
+            let membership = crate::data::SetMembership::counts(set_keys, entries, count_mode)?;
+            Ok(Box::new(move |_| {
+                Ok(PlotInput::Upset {
+                    membership: membership.clone(),
+                    weights: None,
+                    spec: crate::plots::upset::UpsetSpec::default(),
+                })
+            }))
+        }
+        (PlotKind::Upset, "mass") => {
+            let fields = table(item, &["set_keys", "count_mode", "unit", "intersections"])?;
+            let set_keys_raw: Vec<crate::data::RawKey> = field(fields, "set_keys", None)?;
+            let count_mode_str: String = field(fields, "count_mode", Some("exclusive".to_owned()))?;
+            let count_mode = crate::data::CountMode::parse(&count_mode_str)?;
+            let unit_expr: Option<String> = field(fields, "unit", Some(None))?;
+            let inter_item = fields
+                .get("intersections")
+                .ok_or_else(|| invalid("upset.input.mass.intersections is required"))?;
+            let mut entries = Vec::new();
+            for entry in super::codec::array_items(inter_item)? {
+                let entry_fields = table(entry, &["keys", "mass"])?;
+                let keys: Vec<crate::data::RawKey> = field(entry_fields, "keys", None)?;
+                let mass: f64 = field(entry_fields, "mass", None)?;
+                entries.push((keys, mass));
+            }
+            let set_keys = crate::data::RawKeyValues::new("set_keys", set_keys_raw)?;
+            let mut membership = crate::data::SetMembership::mass(set_keys, entries, count_mode)?;
+            if let Some(u) = unit_expr {
+                membership = membership.unit(u)?;
+            }
+            Ok(Box::new(move |_| {
+                Ok(PlotInput::Upset {
+                    membership: membership.clone(),
+                    weights: None,
+                    spec: crate::plots::upset::UpsetSpec::default(),
+                })
+            }))
+        }
         (
             PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
@@ -2370,6 +2500,111 @@ pub(crate) fn capture(
             }
             Ok(group_record(mode, fields))
         }
+        PlotInput::Upset {
+            membership,
+            weights,
+            ..
+        } => match membership.kind() {
+            crate::data::SetMembershipKind::Indicators => {
+                if let Some(cols) = membership.indicator_columns() {
+                    let mut sets_arr = toml_edit::Array::new();
+                    for (i, col) in cols.iter().enumerate() {
+                        sets_arr.push(context.boolean(
+                            col,
+                            "sets",
+                            &format!("{path}.input.indicators.sets[{i}]"),
+                        )?);
+                    }
+                    fields.insert("sets", sets_arr.into());
+                    if let Some(w) = weights {
+                        put!("indicators", "weights", w, numeric);
+                    }
+                    Ok(group_record("indicators", fields))
+                } else {
+                    let mut keys_arr = toml_edit::Array::new();
+                    for k in membership.set_keys().iter().flatten() {
+                        keys_arr.push(k.encode());
+                    }
+                    fields.insert("set_keys", keys_arr.into());
+                    let flags = membership.get_indicators().expect("indicators");
+                    let [n, k] = flags.shape();
+                    let mut rows_arr = toml_edit::Array::new();
+                    for r in 0..n {
+                        let mut cells_arr = toml_edit::Array::new();
+                        for c in 0..k {
+                            if let Some(b) = flags.get([r, c]).expect("in-bounds") {
+                                cells_arr.push(Value::from(*b));
+                            } else {
+                                let mut null_tbl = InlineTable::new();
+                                null_tbl.insert("null", Value::from(true));
+                                cells_arr.push(Value::from(null_tbl));
+                            }
+                        }
+                        rows_arr.push(cells_arr);
+                    }
+                    fields.insert("flags", rows_arr.into());
+                    if let Some(w) = weights {
+                        put!("indicator_matrix", "weights", w, numeric);
+                    }
+                    Ok(group_record("indicator_matrix", fields))
+                }
+            }
+            crate::data::SetMembershipKind::Counts => {
+                let mut keys_arr = toml_edit::Array::new();
+                for k in membership.set_keys().iter().flatten() {
+                    keys_arr.push(k.encode());
+                }
+                fields.insert("set_keys", keys_arr.into());
+                let mode = membership.count_mode().unwrap_or_default();
+                if mode != crate::data::CountMode::Exclusive {
+                    fields.insert("count_mode", Value::from(mode.as_str()));
+                }
+                let mut entries_arr = toml_edit::Array::new();
+                let inter_keys = membership.intersection_keys().expect("keys");
+                let counts = membership.get_counts().expect("counts");
+                for (ks, cnt) in inter_keys.iter().zip(counts.iter()) {
+                    let mut entry = InlineTable::new();
+                    let mut ks_arr = toml_edit::Array::new();
+                    for k in ks.iter() {
+                        ks_arr.push(k.encode());
+                    }
+                    entry.insert("keys", ks_arr.into());
+                    entry.insert("count", cnt.expect("non-null count").encode());
+                    entries_arr.push(entry);
+                }
+                fields.insert("intersections", entries_arr.into());
+                Ok(group_record("counts", fields))
+            }
+            crate::data::SetMembershipKind::Mass => {
+                let mut keys_arr = toml_edit::Array::new();
+                for k in membership.set_keys().iter().flatten() {
+                    keys_arr.push(k.encode());
+                }
+                fields.insert("set_keys", keys_arr.into());
+                let mode = membership.count_mode().unwrap_or_default();
+                if mode != crate::data::CountMode::Exclusive {
+                    fields.insert("count_mode", Value::from(mode.as_str()));
+                }
+                if let Some(u) = membership.get_unit() {
+                    fields.insert("unit", Value::from(u.expression()));
+                }
+                let mut entries_arr = toml_edit::Array::new();
+                let inter_keys = membership.intersection_keys().expect("keys");
+                let mass = membership.get_mass().expect("mass");
+                for (ks, m) in inter_keys.iter().zip(mass.iter()) {
+                    let mut entry = InlineTable::new();
+                    let mut ks_arr = toml_edit::Array::new();
+                    for k in ks.iter() {
+                        ks_arr.push(k.encode());
+                    }
+                    entry.insert("keys", ks_arr.into());
+                    entry.insert("mass", m.expect("non-null mass").encode());
+                    entries_arr.push(entry);
+                }
+                fields.insert("intersections", entries_arr.into());
+                Ok(group_record("mass", fields))
+            }
+        },
         PlotInput::Timeline {
             start,
             span,

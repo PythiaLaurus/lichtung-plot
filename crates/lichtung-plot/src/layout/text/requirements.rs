@@ -1372,6 +1372,49 @@ fn push_deferred_plot_requirements(
                 )?;
             }
         }
+    } else if kind == PlotKind::Upset {
+        let upset_plots = plots
+            .filter(|_| plot.kind() == PlotKind::Upset)
+            .ok_or_else(|| Error::Render("upset census requires root-prepared semantics".into()))?;
+        for registered in upset_plots {
+            let theme = &registered.appearance;
+            let crate::orchestrator::registration::PreparedFamily::Upset(marks) =
+                &registered.family
+            else {
+                continue;
+            };
+            let (tick_labels, titles) = marks.font_census_labels();
+            for label in tick_labels {
+                push_owned(
+                    requirements,
+                    body_address.clone(),
+                    PreparedTextRole::TickLabel,
+                    body_index,
+                    label,
+                    &[],
+                    theme.typography.get_axes().get_tick_label(),
+                    prepared_stage.as_deref_mut(),
+                )?;
+                body_index = body_index
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Render("upset text census index overflowed".into()))?;
+            }
+            for title in titles {
+                push_owned(
+                    requirements,
+                    body_address.clone(),
+                    PreparedTextRole::AxisTitle,
+                    body_index,
+                    title,
+                    &[],
+                    theme.typography.get_axes().get_axis_title(),
+                    prepared_stage.as_deref_mut(),
+                )?;
+                body_index = body_index
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Render("upset text census index overflowed".into()))?;
+            }
+        }
     } else if kind == PlotKind::Heatmap {
         let heatmap = plots
             .filter(|_| plot.kind() == PlotKind::Heatmap)

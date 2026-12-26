@@ -61,7 +61,7 @@ macro_rules! interior_routes {
 interior_routes! {
     StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
-    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
+    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Upset, Drawing, Table },
 }
 
 impl InteriorRoute {
@@ -148,6 +148,9 @@ pub(crate) fn measure(
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Waterfall) => {
             crate::plots::waterfall::measure(context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Upset) => {
+            crate::plots::upset::measure(source, context, request)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Table) => {
             unreachable!("tables have no scientific registration")
@@ -339,6 +342,10 @@ impl PlotDescription {
         Ok((1.0 / 1024.0, 1.0 / 1024.0))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive per-family intrinsic minimum dispatch"
+    )]
     fn intrinsic_body_minimum(
         &self,
         registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
@@ -435,6 +442,9 @@ impl PlotDescription {
             PlotKind::Waterfall => Some(crate::plots::waterfall::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme, ranges,
             )?),
+            PlotKind::Upset => Some(crate::plots::upset::intrinsic_body_minimum(
+                self, registered, theme,
+            )),
             PlotKind::Drawing => Some(crate::plots::drawing::intrinsic_body_minimum()),
             PlotKind::Marginal => Some(crate::plots::marginal::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme,
@@ -720,6 +730,7 @@ pub(crate) struct SelectedMarkPlan {
 pub(crate) enum MarkPayload {
     Drawing(crate::plots::drawing::DrawingPayload),
     Waterfall(crate::plots::waterfall::WaterfallPayload),
+    Upset(crate::plots::upset::UpsetPayload),
     Beeswarm(crate::plots::beeswarm::BeeswarmPayload),
     Matrix(crate::plots::matrix::MatrixPayload),
     Marginal(crate::plots::marginal::MarginalPayload),
@@ -772,6 +783,7 @@ impl SelectedMarkPlan {
             MarkPayload::Marginal(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Beeswarm(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Heatmap(payload) => return payload.draw(owner, backend),
+            MarkPayload::Upset(payload) => return payload.draw(owner, backend),
             _ => {}
         }
         let combined = matches!(self.payload, MarkPayload::Bars(_))
@@ -794,6 +806,7 @@ impl SelectedMarkPlan {
     ) -> Result<(), Error> {
         match &self.payload {
             MarkPayload::Drawing(payload) => payload.draw(backend),
+            MarkPayload::Upset(_) => unreachable!("UpSet draws directly in SelectedMarkPlan::draw"),
             MarkPayload::Waterfall(payload) => payload.draw(source, backend),
             MarkPayload::Interaction(payload) => payload.draw(backend),
             MarkPayload::Distribution(payload) => payload.draw(backend),

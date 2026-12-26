@@ -1727,6 +1727,7 @@ impl PlotDescription {
             PlotInput::Drawing
             | PlotInput::Table(_)
             | PlotInput::Matrix { .. }
+            | PlotInput::Upset { .. }
             | PlotInput::LineFunction(_)
             | PlotInput::LinePathFunction(_) => None,
         }
@@ -1829,6 +1830,7 @@ impl PlotDescription {
             | PlotInput::Ecdf { .. }
             | PlotInput::Qq { .. }
             | PlotInput::Matrix { .. }
+            | PlotInput::Upset { .. }
             | PlotInput::LineFunction(_)
             | PlotInput::LinePathFunction(_) => None,
         }
@@ -2240,6 +2242,20 @@ impl PlotDescription {
                 ];
                 if let Some(base_col) = input.base_column() {
                     cols.push(DataColumn::Numeric(base_col));
+                }
+                cols
+            }
+            PlotInput::Upset {
+                membership,
+                weights,
+                ..
+            } => {
+                let mut cols: Vec<DataColumn<'_>> = Vec::new();
+                if let Some(ind_cols) = membership.indicator_columns() {
+                    cols.extend(ind_cols.iter().map(DataColumn::Boolean));
+                }
+                if let Some(w) = weights {
+                    cols.push(DataColumn::Numeric(w));
                 }
                 cols
             }

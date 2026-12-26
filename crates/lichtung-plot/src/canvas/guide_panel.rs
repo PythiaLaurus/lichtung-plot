@@ -178,7 +178,10 @@ fn mounted_source<'src>(
         .plot(index)
         .expect("resolved Plot");
     let mut path = floating::panel_path(nodes, level, index);
-    if let Some(step @ (PanelStep::Matrix(..) | PanelStep::Marginal(_))) = prefix.last() {
+    if let Some(
+        step @ (PanelStep::Matrix(..) | PanelStep::Marginal(_) | PanelStep::UpsetAttribute(_)),
+    ) = prefix.last()
+    {
         path = path.prefixed(&PanelPath::from_steps(std::slice::from_ref(step)));
     } else if parent.has_facets() {
         let Some(PanelStep::Facet(key)) = prefix.last() else {
@@ -199,7 +202,7 @@ fn inset_path(
 ) -> Result<(PanelPath, LegendPolicy)> {
     let prefix = match owner.steps().last() {
         Some(PanelStep::Facet(_)) if plot.has_facets() => &owner.steps()[owner.steps().len() - 1..],
-        Some(PanelStep::Matrix(..) | PanelStep::Marginal(_))
+        Some(PanelStep::Matrix(..) | PanelStep::Marginal(_) | PanelStep::UpsetAttribute(_))
             if !plot.is_single_scientific_area() =>
         {
             &owner.steps()[owner.steps().len() - 1..]

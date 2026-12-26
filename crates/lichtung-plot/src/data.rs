@@ -7,6 +7,11 @@ pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};
 #[doc(hidden)]
 pub use arrow_measurement::ArrowMeasurement;
 pub use interval_bands::IntervalBands;
+pub(crate) mod set_membership;
+pub use set_membership::{
+    CountMode, IntersectionMode, IntersectionSort, SetMembership, SetMembershipKind,
+    SetMissingPolicy, SetThreshold,
+};
 #[doc(hidden)]
 /// The actual native collection capture, for source-free adapter restoration.
 #[doc(hidden)]

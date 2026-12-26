@@ -64,6 +64,39 @@ impl PlotDescription {
     ) -> Result<bool> {
         use crate::plots::marginal::MarginalStrip;
         if !self.payload.has_mounted_strips() {
+            if !self.payload.upset_attributes.is_empty() {
+                let Some(ViewTarget::Members(paths)) = target else {
+                    return Ok(false);
+                };
+                let mut selected = Vec::new();
+                let mut other = None;
+                for path in paths {
+                    crate::operation::check()?;
+                    if let [crate::layout::PanelStep::UpsetAttribute(index)] = path.steps() {
+                        if *index < self.payload.upset_attributes.len() {
+                            if !selected.contains(index) {
+                                selected.push(*index);
+                            }
+                            continue;
+                        }
+                    }
+                    other = Some(path);
+                }
+                if selected.is_empty() {
+                    return Ok(false);
+                }
+                if let Some(path) = other {
+                    return Err(Error::Data(
+                        format!("expected a mounted UpSet attribute panel at {path:?}").into(),
+                    ));
+                }
+                let panels = &mut self.payload_mut().upset_attributes;
+                for index in selected {
+                    edit.apply(&mut panels[index])
+                        .map_err(|e| e.with_prefix(&format!("upset.attribute_panel[{index}]")))?;
+                }
+                return Ok(true);
+            }
             return self.edit_matrix_children(target, |cell| edit.apply(cell));
         }
         let Some(ViewTarget::Members(paths)) = target else {

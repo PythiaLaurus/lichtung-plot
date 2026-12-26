@@ -160,6 +160,72 @@ const EVENTPLOT_EVENTS: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const UPSET_COUNT_ENTRY: &[Field] = &[
+    custom("keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    }),
+    grammar::mandatory::<crate::data::ExactInteger>("count"),
+];
+const UPSET_MASS_ENTRY: &[Field] = &[
+    custom("keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    }),
+    grammar::mandatory::<f64>("mass"),
+];
+const UPSET_NULL_FLAG: &[Field] = &[custom("null", true, |_| serde_json::json!({"const": true}))];
+const UPSET_INDICATORS: &[Field] = &[
+    custom("sets", true, |ctx| {
+        grammar::array(crate::recipe::keys::object_reference_schema(ctx))
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    numeric("weights", false),
+];
+const UPSET_INDICATOR_MATRIX: &[Field] = &[
+    custom("set_keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    custom("flags", true, |ctx| {
+        let cell = grammar::any_of([
+            grammar::primitive("boolean"),
+            grammar::record(ctx, UPSET_NULL_FLAG),
+        ]);
+        grammar::array(grammar::array(cell))
+    })
+    .example(Example::Literal(
+        "[[true, false], [false, true], [true, true]]",
+    )),
+    numeric("weights", false),
+];
+const UPSET_COUNTS: &[Field] = &[
+    custom("set_keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    custom("count_mode", false, |_| {
+        grammar::choices(&["exclusive", "inclusive"])
+    })
+    .example(Example::Literal("\"exclusive\"")),
+    custom("intersections", true, |ctx| {
+        grammar::array(grammar::record(ctx, UPSET_COUNT_ENTRY))
+    })
+    .example(Example::Literal("[{ keys = [\"A\"], count = 3 }, { keys = [\"B\"], count = 4 }, { keys = [\"A\", \"B\"], count = 2 }]")),
+];
+const UPSET_MASS: &[Field] = &[
+    custom("set_keys", true, |ctx| {
+        grammar::array(ctx.reference::<crate::data::RawKey>())
+    })
+    .example(Example::Literal("[\"A\", \"B\"]")),
+    custom("count_mode", false, |_| {
+        grammar::choices(&["exclusive", "inclusive"])
+    })
+    .example(Example::Literal("\"exclusive\"")),
+    optional::<String>("unit").example(Example::Literal("\"mg\"")),
+    custom("intersections", true, |ctx| {
+        grammar::array(grammar::record(ctx, UPSET_MASS_ENTRY))
+    })
+    .example(Example::Literal("[{ keys = [\"A\"], mass = 3.0 }, { keys = [\"B\"], mass = 4.0 }, { keys = [\"A\", \"B\"], mass = 2.0 }]")),
+];
 const TIMELINE_ENDPOINTS: &[Field] = &[
     scoped_role("start", true).example(Example::Column("interval start coordinate")),
     custom("start_type", false, |_| {
@@ -1182,6 +1248,24 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Timeline => vec![
             group("endpoints", TIMELINE_ENDPOINTS),
             group("durations", TIMELINE_DURATIONS),
+        ],
+        K::Upset => vec![
+            group("indicators", UPSET_INDICATORS),
+            Mode {
+                name: "indicator_matrix",
+                fields: UPSET_INDICATOR_MATRIX,
+                grouped: false,
+            },
+            Mode {
+                name: "counts",
+                fields: UPSET_COUNTS,
+                grouped: false,
+            },
+            Mode {
+                name: "mass",
+                fields: UPSET_MASS,
+                grouped: false,
+            },
         ],
         K::Strip => vec![group("records", STRIP_RECORDS)],
         K::PointInterval => vec![

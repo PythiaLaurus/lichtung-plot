@@ -42,6 +42,8 @@ pub enum AccessibilityStatistic {
     Dotplot,
     /// Equal-probability quantile dots.
     QuantileDots,
+    /// UpSet set-intersection counts or masses.
+    Upset,
 }
 
 /// Shape of one independent member domain in a requested scientific result.
@@ -124,6 +126,7 @@ impl Tree {
                 R::Sample(v) => (S::Sample, v.domains()),
                 R::Dotplot(v) => (S::Dotplot, v.domains()),
                 R::QuantileDots(v) => (S::QuantileDots, v.domains()),
+                R::Upset(_) => (S::Upset, &[][..]),
             };
             for layer in entry.layers() {
                 let Some(slot) = layer.layer_slot() else {

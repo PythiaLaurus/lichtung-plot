@@ -69,6 +69,8 @@ pub(crate) enum DomainSlot {
     IntervalCells,
     IntervalWide,
     IntervalRecords,
+    SetKeys,
+    SetEntries,
     BoxSummary,
     BoxSummaryOutliers,
     LetterValueCenters,
@@ -722,6 +724,31 @@ impl DataComponentInfo {
         )
     }
 
+    pub(crate) fn observation_matrix(
+        path: Vec<ComponentPathPart>,
+        flags: &super::NdArray<bool, 2>,
+    ) -> Self {
+        let [n, cols] = flags.shape();
+        let has_nulls = (0..n).any(|r| (0..cols).any(|c| flags.get([r, c]) == Some(None)));
+        Self {
+            path: path.into(),
+            name: Some("indicators".to_owned()),
+            value_type: DataValueType::Array,
+            array_type: Some(super::ArrayValues::BoolD2(flags.clone()).array_type()),
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from([n, cols]),
+            nullable: true,
+            has_nulls,
+            unit: None,
+            relation: Some(SourceRelation {
+                source: VectorSource::direct(n),
+                field: None,
+                length: n,
+            }),
+        }
+    }
+
     pub(crate) fn statuses(binding: &EstimateStatusBinding) -> Self {
         if let Some(values) = binding.get_boolean() {
             return Self::boolean(vec!["get_boolean".into()], values);
@@ -776,6 +803,10 @@ impl DataComponentInfo {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "complete native DataPayload component dispatch"
+    )]
     pub(crate) fn captured_at(path: Vec<ComponentPathPart>, value: &DataPayload) -> Result<Self> {
         let mut component = match value {
             DataPayload::Numeric(values) => Self::numeric(path, values),
@@ -850,6 +881,24 @@ impl DataComponentInfo {
                 has_nulls: bands.has_nulls(),
                 relation: None,
                 unit: bands.get_unit().cloned().map(Arc::new),
+            },
+            DataPayload::SetMembership(membership) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::SetMembership,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: membership.get_indicators().map_or_else(
+                    || Arc::from([membership.entry_count().unwrap_or(0)]),
+                    |f| Arc::from(f.shape()),
+                ),
+                nullable: membership.get_indicators().is_some(),
+                has_nulls: membership
+                    .get_indicators()
+                    .is_some_and(super::NdArray::has_nulls),
+                relation: None,
+                unit: membership.get_unit().cloned().map(Arc::new),
             },
             DataPayload::ErrorArms(arms) => Self {
                 path: path.into(),
@@ -2123,6 +2172,21 @@ impl SourceMembers {
             for domain in domains {
                 accumulator.append(domain, slot)?;
             }
+        }
+        accumulator.finish()
+    }
+
+    pub(crate) fn from_addresses(
+        domain: &DataDomainInfo,
+        addresses: impl IntoIterator<Item = MemberAddress>,
+    ) -> Result<Self> {
+        let mut accumulator = MemberAccumulator::default();
+        for (index, address) in addresses.into_iter().enumerate() {
+            if index.is_multiple_of(1024) {
+                crate::operation::checkpoint()?;
+            }
+            accumulator.begin_observation();
+            accumulator.append_address(domain, &address)?;
         }
         accumulator.finish()
     }

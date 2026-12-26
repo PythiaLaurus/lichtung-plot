@@ -421,7 +421,11 @@ impl Canvas {
             (inset_slots.is_root() && facets.has_mapping())
                 || matches!(
                     inset_slots.steps(),
-                    [PanelStep::Matrix(..) | PanelStep::Marginal(_)]
+                    [
+                        PanelStep::Matrix(..)
+                            | PanelStep::Marginal(_)
+                            | PanelStep::UpsetAttribute(_)
+                    ]
                 )
         }) {
             let (plot, owner) = placements.facet_edit(leaf);

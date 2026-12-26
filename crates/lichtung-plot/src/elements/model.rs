@@ -2483,6 +2483,12 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ReferenceLine, None, 0),
             (R::DataLabel, None, 0),
         ],
+        K::Upset => &[
+            (R::Bar, Some(S::Upper), 0),
+            (R::Bar, Some(S::Left), 0),
+            (R::Point, None, 0),
+            (R::Connector, None, 0),
+        ],
         K::Drawing | K::Table => &[],
     }
 }

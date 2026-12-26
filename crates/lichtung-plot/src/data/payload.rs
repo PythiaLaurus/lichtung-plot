@@ -82,4 +82,5 @@ payloads!(
     BarSpacing(BarSpacing) => "bar_spacing",
     ErrorArms(super::ErrorArms) => "error_arms",
     IntervalBands(super::IntervalBands) => "interval_bands",
+    SetMembership(super::SetMembership) => "set_membership",
 );

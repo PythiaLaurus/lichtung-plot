@@ -1416,6 +1416,7 @@ define_plot_kinds! {
     Matrix => "Scatter matrix (small multiples).",
     Beeswarm => "Categorical rows of collision-separated points with continuous x and color values.",
     Waterfall => "Cumulative changes, resets and totals by stage and series.",
+    Upset => "Set-intersection plot with intersection bars, set-size bars, membership matrix, and optional attribute panels.",
     Table => "Native table of independently editable cells.",
     Drawing => "Blank authorable 2D drawing area with opt-in scientific axes.",
 }
@@ -1466,6 +1467,7 @@ impl PlotKind {
             Self::Matrix => "matrix",
             Self::Beeswarm => "beeswarm",
             Self::Waterfall => "waterfall",
+            Self::Upset => "upset",
             Self::Drawing => "drawing",
             Self::Table => "table",
         }
@@ -1736,6 +1738,7 @@ pub(crate) struct PlotRenderResult {
     pub(crate) frozen_primary_scaled: [Option<crate::layout::panel::CapturedAxisScaled>; 2],
     pub(crate) secondary_axes:
         Option<std::sync::Arc<Vec<crate::elements::projection::CapturedSecondaryAxis>>>,
+    pub(crate) upset_attribute_rects: Vec<crate::layout::PixelRect>,
 }
 
 /// Semantic kind of one renderer-resolved axis domain.
@@ -1863,6 +1866,7 @@ impl PlotRenderResult {
             borrowed_axes: None,
             frozen_primary_scaled: [None, None],
             secondary_axes: None,
+            upset_attribute_rects: Vec::new(),
         }
     }
 

@@ -753,6 +753,19 @@ fn validate_host_panel_path(host: &PlotDescription, path: &PanelPath, context: &
                 .into(),
             )),
         },
+        PlotKind::Upset => match rest {
+            [PanelStep::UpsetAttribute(index)]
+                if *index < host.payload.upset_attributes.len() =>
+            {
+                Ok(())
+            }
+            _ => Err(Error::Data(
+                format!(
+                    "{context}: UpSet host expects a valid UpsetAttribute step, got {path:?}"
+                )
+                .into(),
+            )),
+        },
         PlotKind::Matrix => match rest {
             [PanelStep::Matrix(x_key, y_key)] => {
                 let vars = host.matrix_variables().ok_or_else(|| {
@@ -960,7 +973,8 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         | PlotInput::Qq { .. }
         | PlotInput::Regression { .. }
         | PlotInput::Marginal { .. }
-        | PlotInput::Matrix { .. } => [AxisDomainKind::Numeric, AxisDomainKind::Numeric],
+        | PlotInput::Matrix { .. }
+        | PlotInput::Upset { .. } => [AxisDomainKind::Numeric, AxisDomainKind::Numeric],
         PlotInput::Bar { .. }
         | PlotInput::StackedBar { .. }
         | PlotInput::Boxplot { .. }

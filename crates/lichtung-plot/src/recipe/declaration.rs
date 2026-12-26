@@ -634,6 +634,43 @@ impl<'a, 'r> Group<'a, 'r> {
         self.optional_scoped(key, value_type, None, false)
     }
 
+    pub(crate) fn required_list(
+        &mut self,
+        key: &str,
+        value_type: BindingValueType,
+    ) -> Result<Vec<BindingRequirement>> {
+        let item = self
+            .fields
+            .get(key)
+            .ok_or_else(|| invalid(format!("{}.{} is required", self.path, key)))?;
+        let items: Vec<&Item> = super::codec::array_items(item)?.collect();
+        if items.is_empty() {
+            return Err(invalid(format!(
+                "{}.{} requires at least one entry",
+                self.path, key
+            )));
+        }
+        let shape = self.binding_shape(key, value_type, None);
+        let mut out = Vec::with_capacity(items.len());
+        for (index, entry) in items.into_iter().enumerate() {
+            let role = format!("{}.{key}[{index}]", self.path);
+            let reference = DataReference::read(entry, self.binding.as_deref())
+                .map_err(|error| error.with_prefix(&role))?;
+            let req = BindingRequirement {
+                role,
+                reference,
+                value_type,
+                temporal_type: None,
+                cf_reference: None,
+                shape: shape.clone(),
+                upstream: Vec::new(),
+            };
+            self.requirements.push(req.clone());
+            out.push(req);
+        }
+        Ok(out)
+    }
+
     /// A projected panel scalar retains its typed row or cell relation.
     pub(crate) fn panel_field(
         &mut self,

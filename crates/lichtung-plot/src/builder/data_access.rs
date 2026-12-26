@@ -257,7 +257,7 @@ impl PlotDescription {
                     parent = Some(step);
                     plot.facet_birth()
                 }
-                PanelStep::Matrix(..) | PanelStep::Marginal(_) => {
+                PanelStep::Matrix(..) | PanelStep::Marginal(_) | PanelStep::UpsetAttribute(_) => {
                     let path = PanelPath::from_steps(&remaining[..1]);
                     if let Some((child, birth)) = plot.region_mount(&path)? {
                         plot = child;
@@ -371,7 +371,8 @@ impl PlotDescription {
                         PanelStep::Inset(_)
                             | PanelStep::Facet(_)
                             | PanelStep::Matrix(..)
-                            | PanelStep::Marginal(_),
+                            | PanelStep::Marginal(_)
+                            | PanelStep::UpsetAttribute(_),
                         ..
                     ]
                 )
@@ -421,7 +422,7 @@ impl PlotDescription {
         while let Some(step) = steps.next() {
             crate::operation::check()?;
             current = match step {
-                PanelStep::Matrix(..) | PanelStep::Marginal(_)
+                PanelStep::Matrix(..) | PanelStep::Marginal(_) | PanelStep::UpsetAttribute(_)
                     if current
                         .region_drawing(&PanelPath::from_steps(std::slice::from_ref(step)))?
                         .is_none() =>
@@ -448,6 +449,17 @@ impl PlotDescription {
                     let panel = current.payload_mut().strips[strip.slot()]
                         .as_mut()
                         .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?;
+                    panel.record_at(steps.as_slice(), keyed.take(), edit)?;
+                    &mut panel.child
+                }
+                PanelStep::UpsetAttribute(index) => {
+                    let panel = current
+                        .payload_mut()
+                        .upset_attributes
+                        .get_mut(*index)
+                        .ok_or_else(|| {
+                            Error::Data(format!("no mounted UpSet attribute panel {index}").into())
+                        })?;
                     panel.record_at(steps.as_slice(), keyed.take(), edit)?;
                     &mut panel.child
                 }
@@ -513,6 +525,7 @@ impl PlotDescription {
             [PanelStep::Marginal(_)] => {
                 matches!(self.payload.input.as_ref(), PlotInput::Marginal { .. })
             }
+            [PanelStep::UpsetAttribute(index)] => *index < self.payload.upset_attributes.len(),
             _ => false,
         };
         if !valid {
@@ -1405,6 +1418,92 @@ impl<'a> RoleInventory<'a> {
         );
     }
 
+    fn set_membership(&mut self, membership: &data::SetMembership) {
+        let k = membership.set_count();
+        let set_keys_domain = self
+            .domain(
+                DomainSlot::SetKeys,
+                k,
+                vec![DataComponentInfo::raw_keys(
+                    vec!["set_keys".into()],
+                    membership.set_keys(),
+                    None,
+                )],
+            )
+            .with_keys(membership.set_keys());
+
+        let second_domain = match membership.kind() {
+            data::SetMembershipKind::Indicators => {
+                if let Some(columns) = membership.indicator_columns() {
+                    let n = membership.observation_count().unwrap_or(0);
+                    let mut components = Vec::with_capacity(columns.len());
+                    for (set_key, col) in membership.set_keys().iter().zip(columns) {
+                        let key =
+                            ComponentPathPart::Key(set_key.expect("validated set key").clone());
+                        components.push(DataComponentInfo::boolean(
+                            vec!["indicators".into(), key],
+                            col,
+                        ));
+                    }
+                    self.domain(DomainSlot::Observations, n, components)
+                } else {
+                    let flags = membership.get_indicators().expect("indicators");
+                    let [n, _cols] = flags.shape();
+                    let component =
+                        DataComponentInfo::observation_matrix(vec!["indicators".into()], flags);
+                    self.domain(DomainSlot::Observations, n, vec![component])
+                }
+            }
+            data::SetMembershipKind::Counts => {
+                let counts = membership.get_counts().expect("counts");
+                let m = counts.len();
+                let inter_raw = data::RawKeyValues::new(
+                    "intersection_keys",
+                    membership
+                        .intersection_keys()
+                        .expect("keys")
+                        .iter()
+                        .map(|t| data::RawKey::Tuple(t.to_vec())),
+                )
+                .expect("intersection keys");
+                let components = vec![
+                    DataComponentInfo::raw_keys(vec!["intersection_keys".into()], &inter_raw, None),
+                    DataComponentInfo::integer(vec!["counts".into()], counts),
+                ];
+                self.domain(DomainSlot::SetEntries, m, components)
+                    .with_keys(&inter_raw)
+            }
+            data::SetMembershipKind::Mass => {
+                let mass = membership.get_mass().expect("mass");
+                let m = mass.len();
+                let inter_raw = data::RawKeyValues::new(
+                    "intersection_keys",
+                    membership
+                        .intersection_keys()
+                        .expect("keys")
+                        .iter()
+                        .map(|t| data::RawKey::Tuple(t.to_vec())),
+                )
+                .expect("intersection keys");
+                let components = vec![
+                    DataComponentInfo::raw_keys(vec!["intersection_keys".into()], &inter_raw, None),
+                    DataComponentInfo::numeric(vec!["mass".into()], mass),
+                ];
+                self.domain(DomainSlot::SetEntries, m, components)
+                    .with_keys(&inter_raw)
+            }
+        };
+
+        let payload = DataPayload::SetMembership(membership.clone());
+        self.push(
+            Role::SetMembership,
+            payload,
+            None,
+            None,
+            vec![set_keys_domain, second_domain],
+        );
+    }
+
     fn array(&mut self, role: Role, values: crate::data::ArrayValues) {
         let shape = values.shape();
         let length = values.len();
@@ -1804,6 +1903,16 @@ impl<'a> RoleInventory<'a> {
                 if let Some(extent) = lane_extent {
                     self.axis(Role::LaneLower, &extent.lower);
                     self.axis(Role::LaneHeight, &extent.height);
+                }
+            }
+            PlotInput::Upset {
+                membership,
+                weights,
+                ..
+            } => {
+                self.set_membership(membership);
+                if let Some(weights) = weights {
+                    self.numeric(Role::Weights, weights);
                 }
             }
             PlotInput::Qq { values } => self.numeric(Role::Value, values),

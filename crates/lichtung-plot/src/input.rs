@@ -680,6 +680,11 @@ pub(crate) enum PlotInput {
         lane_extent: Option<timeline::TimelineLaneExtent>,
         overlap: crate::plots::TimelineOverlap,
     },
+    Upset {
+        membership: crate::data::SetMembership,
+        weights: Option<NumericValues>,
+        spec: crate::plots::upset::UpsetSpec,
+    },
     Interaction {
         condition: CategoryValues,
         estimate: NumericValues,
@@ -969,6 +974,10 @@ impl PlotInput {
             Self::Eventplot { times, .. } => times.len(),
             Self::Dotplot(input) => input.row_len(),
             Self::Timeline { start, .. } => start.len(),
+            Self::Upset { membership, .. } => membership
+                .observation_count()
+                .or_else(|| membership.entry_count())
+                .unwrap_or(0),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -1119,7 +1128,7 @@ impl PlotInput {
                 .map(NumericValues::raw_name)
                 .or(Some("x")),
             Self::LinePathFunction(_) => Some("x"),
-            Self::Matrix { .. } | Self::Drawing | Self::Table(_) => None,
+            Self::Matrix { .. } | Self::Upset { .. } | Self::Drawing | Self::Table(_) => None,
         }
     }
 
@@ -1205,6 +1214,7 @@ impl PlotInput {
             | Self::Ecdf { .. }
             | Self::Qq { .. }
             | Self::Matrix { .. }
+            | Self::Upset { .. }
             | Self::Drawing
             | Self::Table(_) => None,
         }
