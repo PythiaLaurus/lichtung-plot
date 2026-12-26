@@ -40,7 +40,7 @@ fn assert_complete_source(document: &roxmltree::Document<'_>, source: &str) {
 fn caption() -> String {
     format!(
         "CaptionBegin {}CaptionEnd",
-        "Measurements retain every observation and its scientific identity while complete explanatory prose reflows at the selected width without shrinking fonts omitting words or changing the requested geometry. ".repeat(8)
+        "Measurements retain every observation and its scientific identity while complete explanatory prose reflows at the selected width without shrinking fonts omitting words or changing the requested geometry. ".repeat(2)
     )
 }
 
@@ -141,6 +141,13 @@ fn mixed_canvas_keeps_complete_content_and_ignores_standalone_child_requests() {
         scene.layout_report().unwrap(),
         replaced.layout_report().unwrap()
     );
+    assert!(
+        replaced
+            .text_metrics(lichtung_plot::TextTarget::caption())
+            .unwrap()
+            .line_count()
+            > 1
+    );
     let svg = selectable(&replaced);
     let document = roxmltree::Document::parse(&svg).unwrap();
     for source in [
@@ -148,7 +155,9 @@ fn mixed_canvas_keeps_complete_content_and_ignores_standalone_child_requests() {
         "Second panel title",
         "Shared scientific observations",
         "Control",
-        "0.125% remains literal caller text.",
+        "Exposed",
+        "Interpretation",
+        "A complete prose cell alongside two scientific panels. 0.125% remains literal caller text.",
         &caption,
     ] {
         assert_complete_source(&document, source);
@@ -243,6 +252,9 @@ fn weighted_track_preserves_content_preference_and_shrinks() {
         .unwrap();
     assert_eq!(cell_widths(&narrow), vec![160.0]);
     assert!(narrow.height() > natural.height());
+    let display = selectable(&narrow);
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    assert_complete_source(&doc, "station one station two station three");
 }
 
 #[test]
@@ -261,13 +273,21 @@ fn fixed_track_failures_keep_header_and_nested_owners() {
             "A very long column header that definitely cannot fit eighty pixels",
         )
         .unwrap();
-    let err = header.render().unwrap_err().to_string();
-    assert!(err.contains("CanvasHeader"), "{err}");
+    let err = header.render().unwrap_err();
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
+        panic!("expected header layout conflict: {err}")
+    };
+    assert_eq!(
+        reason.address.segments().last().unwrap().role,
+        AddressRole::CanvasHeader
+    );
 
     let child = Canvas::grid(1, 2)
         .unwrap()
         .theme(theme.clone())
         .reserve(0, 0, ReservedSlot::at_least(20.0, 20.0).unwrap())
+        .unwrap()
+        .reserve(0, 1, (20., 20.))
         .unwrap()
         .column_track(0, TrackSize::fixed(80.0).unwrap())
         .unwrap()
@@ -278,7 +298,28 @@ fn fixed_track_failures_keep_header_and_nested_owners() {
         .theme(theme)
         .subgrid(0, 0, child)
         .unwrap();
-    assert!((parent.render().unwrap().width() - 200.0).abs() < 0.001);
+    let out = parent.clone().render().unwrap();
+    assert!((out.width() - 200.0).abs() < 0.001);
+    for (col, width) in [(0, 80_f64), (1, 120_f64)] {
+        let slot = RectRef::slot(0, col).slot_owner((0, 0)).unwrap();
+        assert_eq!(
+            out.layout_report()
+                .unwrap()
+                .rect(&slot)
+                .unwrap()
+                .width()
+                .to_bits(),
+            width.to_bits()
+        );
+    }
+    let err = parent.size(199, 100).render().unwrap_err();
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
+        panic!("expected parent grid conflict: {err}")
+    };
+    assert_eq!(
+        reason.address.segments().last().unwrap().role,
+        AddressRole::CanvasGrid
+    );
 }
 
 #[test]
@@ -311,7 +352,14 @@ fn aspect_rows_share_one_provider_in_a_natural_span() -> lichtung_plot::Result<(
         .reserve(0, 0, ReservedSlot::at_least(1.0, 100.0)?.span(2, 1)?)?;
     let natural = span.clone().render()?;
     assert_eq!((natural.width(), natural.height()), (100.0, 100.0));
-    span.size(110, 120).render()?;
+    let assigned = span.size(110, 120).render()?;
+    let both = assigned.layout_report()?.rect(&RectRef::slot(0, 0))?;
+    assert_eq!((both.width(), both.height()), (110., 110.));
+    let cells = assigned.layout_report()?.grid_cells();
+    assert_eq!(
+        (cells[0].allocated().height(), cells[1].allocated().height()),
+        (55., 55.)
+    );
     Ok(())
 }
 
@@ -335,10 +383,17 @@ fn aspect_span_preserves_total_height_at_the_rounding_boundary() -> lichtung_plo
         .layout_report()?;
     let middle = report.rect(&RectRef::slot(1, 0))?;
     assert_eq!((middle.width(), middle.height()), (40.0 + quantum, 20.0));
-    assert!(page
+    let err = page
         .reserve(1, 0, (40.0 + 2.0 * quantum, 20.0))?
         .layout_report()
-        .is_err());
+        .unwrap_err();
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
+        panic!("expected track conflict: {err}")
+    };
+    assert_eq!(
+        reason.address.segments().last().unwrap().role,
+        AddressRole::CanvasGrid
+    );
     Ok(())
 }
 
@@ -356,26 +411,43 @@ fn overlapping_aspect_spans_can_share_the_middle_column() -> lichtung_plot::Resu
         .layout_report()?;
     assert!(report.rect(&RectRef::slot(0, 0))?.height() >= 100.0);
     assert!(report.rect(&RectRef::slot(1, 1))?.height() >= 100.0);
+    let cells = report.grid_cells();
+    let mut full = 0.;
+    for index in [0, 4, 8] {
+        let r = cells[index].allocated();
+        assert_eq!(r.height().to_bits(), r.width().to_bits());
+        full += r.width();
+    }
+    assert_eq!(f64::to_bits(full), 130_f64.to_bits());
+    // Both covers need 100 units; 130 total leaves at least 70 shared.
+    assert!(cells[4].allocated().width() >= 70.);
     Ok(())
 }
 
 #[test]
 fn minmax_bound_reports_offending_child() {
-    let too_wide = Canvas::grid(1, 1)
-        .unwrap()
-        .theme(compact_theme())
-        .reserve(0, 0, ReservedSlot::at_least(90.0, 40.0).unwrap())
-        .unwrap()
-        .column_track(0, TrackSize::minmax(20.0, 80.0).unwrap())
-        .unwrap();
-    let err = too_wide.render().unwrap_err();
+    let track = |required| {
+        Canvas::grid(1, 2)
+            .unwrap()
+            .theme(compact_theme())
+            .reserve(0, 0, (20., 40.))
+            .unwrap()
+            .reserve(0, 1, ReservedSlot::at_least(required, 40.0).unwrap())
+            .unwrap()
+            .column_track(1, TrackSize::minmax(20.0, 80.0).unwrap())
+            .unwrap()
+    };
+    assert_eq!(
+        cell_widths(&track(80.).render().unwrap())[1].to_bits(),
+        80_f64.to_bits()
+    );
+    let err = track(90.).render().unwrap_err();
+
     let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
         panic!("expected layout conflict");
     };
-    assert_eq!(
-        reason.address.segments().last().unwrap().role,
-        AddressRole::CanvasCell
-    );
+    let cell = reason.address.segments().last().unwrap();
+    assert_eq!((cell.role, cell.slot_index), (AddressRole::CanvasCell, 1));
 }
 
 #[test]
@@ -417,7 +489,13 @@ fn canvas_axis_titles_reserve_outer_bands_without_replacing_child_titles(
     assert!(nested.top() + nested.height() <= bottom.top());
     let raw = selectable(&out);
     let doc = roxmltree::Document::parse(&raw).unwrap();
-    for label in ["Local dose", "Local response", inner_title, "Root response"] {
+    for label in [
+        "Local dose",
+        "Local response",
+        inner_title,
+        "Root response",
+        "Elapsed time across every station",
+    ] {
         assert_complete_source(&doc, label);
     }
     Ok(())
