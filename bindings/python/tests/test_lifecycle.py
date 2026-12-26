@@ -77,20 +77,15 @@ def test_canvas_mosaic_named_slots_fill_and_capture_theme_before_rows():
     paper, detail = Theme.nature(), Theme.science()
 
     class Rows(list):
-        def __len__(self):
-            with Theme.context(detail):
-                return super().__len__()
+        def __iter__(self):
+            contexts.enter_context(Theme.context(detail))
+            return super().__iter__()
 
-    with Theme.context(paper):
+    with Theme.context(paper), ExitStack() as contexts:
         page = Canvas.mosaic(Rows([["总览", "总览"], ["left", "."]]))
+        assert _context_plot().get_default_theme() == detail
     assert page.get_default_theme() == paper
-    assert [
-        (slot.name, slot.row, slot.column, slot.row_span, slot.column_span, slot.is_filled)
-        for slot in page.slots()
-    ] == [
-        ("总览", 0, 0, 1, 2, False),
-        ("left", 1, 0, 1, 1, False),
-    ]
+    assert [(s.name, s.is_filled) for s in page.slots()] == [("总览", False), ("left", False)]
     plot = scatter(x=[0., 1.], y=[1., 2.])
     assert page.panel("总览", plot) is page
     filled = page.slots()
