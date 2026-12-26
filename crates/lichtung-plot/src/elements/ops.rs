@@ -616,6 +616,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Whisker
         | R::WhiskerCap
         | R::Median
+        | R::MiddleLine
         | R::ErrorBar
         | R::ErrorCap
         | R::LimitMarker
@@ -976,6 +977,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         | R::Whisker
         | R::WhiskerCap
         | R::Median
+        | R::MiddleLine
         | R::ErrorBar
         | R::ErrorCap
         | R::ReferenceLine
@@ -6947,6 +6949,22 @@ fn apply_element_field(
     use ElementEditValue as V;
     if edit_guide_field(el, r, edit) {
         return Ok(());
+    }
+    if let ElementKind::Crossbar { spec } = &mut el.kind {
+        if edit.field == F::BodyWidth {
+            match &edit.value {
+                V::Float(v) => {
+                    spec.body_width = Some(crate::plots::MarkWidth::slot(*v)?);
+                    r.body_width = Some(*v);
+                }
+                V::Clear => {
+                    spec.body_width = None;
+                    r.body_width = None;
+                }
+                _ => unreachable!("validated body_width"),
+            }
+            return Ok(());
+        }
     }
     if let ElementKind::Bracket { spec } = &mut el.kind {
         if matches!((edit.field, &edit.value), (F::Text, V::Clear)) {

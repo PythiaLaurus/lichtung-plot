@@ -590,6 +590,10 @@ pub(crate) fn bar_point_layer_data(
     roles.values
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "authored layer role inventory covers inline markers, crossbars, and auxiliary bindings"
+)]
 pub(crate) fn authored_layer_data(
     layer: &crate::elements::AuthoredLayer,
     owner: &ElementRef,
@@ -616,10 +620,21 @@ pub(crate) fn authored_layer_data(
         .clone()
         .or_else(|| marker_fallback.and_then(|(_, _, sr)| sr.cloned()));
     roles.authored_revisions = Some(&layer.binding_revisions);
+    let inline_crossbar = {
+        let mut crossbars = crate::elements::ops::authored_declarations(&layer.elements)
+            .filter_map(|el| el.get_crossbar());
+        let first = crossbars.next();
+        if crossbars.next().is_none() {
+            first
+        } else {
+            None
+        }
+    };
     if let Some(x) = layer
         .x
         .as_ref()
         .or_else(|| marker_fallback.map(|(x, _, _)| x))
+        .or_else(|| inline_crossbar.and_then(|s| s.x.as_ref()))
     {
         roles.axis(Role::X, x);
     }
@@ -632,6 +647,57 @@ pub(crate) fn authored_layer_data(
     }
     roles.authored_sources = sources;
     visit_auxiliary_columns(layer, |role, column| roles.axis(role, &column));
+    if let Some(spec) = inline_crossbar {
+        if layer.lower.is_none() {
+            if let Some(lo) = &spec.lower {
+                roles.axis(Role::Lower, &AxisValues::Numeric(lo.clone()));
+            }
+        }
+        if layer.middle.is_none() {
+            if let Some(mid) = &spec.middle {
+                roles.axis(Role::Middle, &AxisValues::Numeric(mid.clone()));
+            }
+        }
+        if layer.upper.is_none() {
+            if let Some(hi) = &spec.upper {
+                roles.axis(Role::Upper, &AxisValues::Numeric(hi.clone()));
+            }
+        }
+        if layer.notch_lower.is_none() {
+            if let Some(nlo) = &spec.notch_lower {
+                roles.axis(Role::NotchLower, &AxisValues::Numeric(nlo.clone()));
+            }
+        }
+        if layer.notch_upper.is_none() {
+            if let Some(nhi) = &spec.notch_upper {
+                roles.axis(Role::NotchUpper, &AxisValues::Numeric(nhi.clone()));
+            }
+        }
+    }
+    if let Some(width) = layer
+        .body_width
+        .as_ref()
+        .or_else(|| inline_crossbar.and_then(|s| s.body_width.as_ref()))
+        .cloned()
+    {
+        let quantity = width.get_value().clone();
+        if matches!(quantity, data::QuantityValues::Scalar(_)) {
+            roles.push(
+                Role::BodyWidth,
+                DataPayload::MarkWidth(width),
+                None,
+                None,
+                Vec::new(),
+            );
+        } else {
+            roles.quantity_control(
+                Role::BodyWidth,
+                DataPayload::MarkWidth(width),
+                &quantity,
+                vec!["get_value".into()],
+            );
+        }
+    }
     // These observation roles are available to sample callbacks and
     // summaries, but cannot be passed through by point reductions.
     if let Some(crate::stats::FitWeights::Frequency(values)) = &layer.weights {
@@ -680,8 +746,17 @@ pub(crate) fn visit_auxiliary_columns(
     if let Some(l) = &layer.lower {
         visit(Role::Lower, AxisValues::Numeric(l.clone()));
     }
+    if let Some(m) = &layer.middle {
+        visit(Role::Middle, AxisValues::Numeric(m.clone()));
+    }
     if let Some(u) = &layer.upper {
         visit(Role::Upper, AxisValues::Numeric(u.clone()));
+    }
+    if let Some(nl) = &layer.notch_lower {
+        visit(Role::NotchLower, AxisValues::Numeric(nl.clone()));
+    }
+    if let Some(nu) = &layer.notch_upper {
+        visit(Role::NotchUpper, AxisValues::Numeric(nu.clone()));
     }
     if let Some(t) = &layer.text {
         visit(Role::Text, AxisValues::Category(t.clone()));

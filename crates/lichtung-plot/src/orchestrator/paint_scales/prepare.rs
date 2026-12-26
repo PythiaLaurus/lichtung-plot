@@ -511,7 +511,9 @@ fn guide_material_channel(
             crate::scales::ScaleChannel::FillColor,
         ),
         AestheticProperty::StrokePaint => match element.kind {
-            ElementKind::Line { .. } | ElementKind::Ribbon { .. } => (
+            ElementKind::Line { .. }
+            | ElementKind::Ribbon { .. }
+            | ElementKind::Crossbar { .. } => (
                 PaintGuideMaterial::Line,
                 crate::scales::ScaleChannel::LineColor,
             ),

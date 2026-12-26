@@ -15,6 +15,7 @@ pub use crate::spec::{PanelTagOptions, PlotTextAnnotation, SignificanceMarkStyle
 mod interval;
 pub use interval::{IntervalDomain, IntervalRule, IntervalSelection, IntervalStride};
 mod bracket;
+mod crossbar;
 pub(crate) mod mapping;
 pub use mapping::{
     after_scale, after_stat, stage, AestheticProperty, ElementMapping, IntoElementFill,
@@ -24,6 +25,7 @@ pub use mapping::{
 pub(crate) use mapping::{project_mappings, Computed, MappingTable};
 pub(crate) mod measurements;
 pub use bracket::{BracketShape, BracketSide, BracketSpec};
+pub use crossbar::{CrossbarSpec, DEFAULT_NOTCH_WIDTH_RATIO};
 mod connector;
 pub use connector::ConnectorSpec;
 pub(crate) mod drawn;

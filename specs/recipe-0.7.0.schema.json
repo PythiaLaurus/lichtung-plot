@@ -12042,6 +12042,353 @@
               ],
               "type": "object"
             },
+            "binding": {
+              "type": "string"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "body_width": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "scalar",
+                    "vector",
+                    "matrix",
+                    "keyed"
+                  ]
+                },
+                "unit": {
+                  "enum": [
+                    "slot",
+                    "data",
+                    "duration",
+                    "px"
+                  ]
+                },
+                "value": {},
+                "value_cf_time": {
+                  "type": "object"
+                },
+                "value_duration_unit": {
+                  "enum": [
+                    "ns",
+                    "us",
+                    "ms",
+                    "s",
+                    "min",
+                    "h",
+                    "d",
+                    "w"
+                  ]
+                },
+                "value_type": {
+                  "enum": [
+                    "numeric",
+                    "category",
+                    "date",
+                    "instant",
+                    "duration"
+                  ]
+                }
+              },
+              "required": [
+                "unit",
+                "value"
+              ],
+              "type": "object"
+            },
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
+            "coordinate_units": {
+              "$ref": "#/$defs/ElementCoordinateUnits"
+            },
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
+            "fill_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "crossbar"
+            },
+            "line_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
+            "lower": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "mappings": {
+              "$ref": "#/$defs/StatisticalMappings"
+            },
+            "middle": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "middle_stroke": {
+              "anyOf": [
+                {
+                  "const": "none"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cap": {
+                      "enum": [
+                        "butt",
+                        "round",
+                        "square"
+                      ]
+                    },
+                    "join": {
+                      "enum": [
+                        "miter",
+                        "round",
+                        "bevel"
+                      ]
+                    },
+                    "miter_limit": {
+                      "minimum": 1.0,
+                      "type": "number"
+                    },
+                    "paint": {
+                      "$ref": "#/$defs/Paint"
+                    },
+                    "pattern": {
+                      "$ref": "#/$defs/LinePattern"
+                    },
+                    "space": {
+                      "enum": [
+                        "screen",
+                        "local"
+                      ]
+                    },
+                    "width": {
+                      "minimum": 0.0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "paint",
+                    "width"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "middle_visible": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "notch_lower": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "notch_upper": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "notch_width_ratio": {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            },
+            "notches_enabled": {
+              "type": "boolean"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "orientation": {
+              "enum": [
+                "vertical",
+                "horizontal"
+              ]
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShapeInput"
+            },
+            "position": {
+              "$ref": "#/$defs/Positions"
+            },
+            "range_effect": {
+              "enum": [
+                "include",
+                "exclude"
+              ]
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "upper": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "x": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "x_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
+            },
+            "x_duration_unit": {
+              "enum": [
+                "ns",
+                "us",
+                "ms",
+                "s",
+                "min",
+                "h",
+                "d",
+                "w"
+              ]
+            },
+            "x_type": {
+              "enum": [
+                "numeric",
+                "category",
+                "date",
+                "instant",
+                "duration"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "$ref": "#/$defs/ArrowStyle"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
             "blend": {
               "type": "string"
             },
@@ -25105,6 +25452,365 @@
               ],
               "type": "object"
             },
+            "binding": {
+              "type": "string"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "body_width": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "scalar",
+                    "vector",
+                    "matrix",
+                    "keyed"
+                  ]
+                },
+                "unit": {
+                  "enum": [
+                    "slot",
+                    "data",
+                    "duration",
+                    "px"
+                  ]
+                },
+                "value": {},
+                "value_cf_time": {
+                  "type": "object"
+                },
+                "value_duration_unit": {
+                  "enum": [
+                    "ns",
+                    "us",
+                    "ms",
+                    "s",
+                    "min",
+                    "h",
+                    "d",
+                    "w"
+                  ]
+                },
+                "value_type": {
+                  "enum": [
+                    "numeric",
+                    "category",
+                    "date",
+                    "instant",
+                    "duration"
+                  ]
+                }
+              },
+              "required": [
+                "unit",
+                "value"
+              ],
+              "type": "object"
+            },
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
+            "coordinate_units": {
+              "$ref": "#/$defs/ElementCoordinateUnits"
+            },
+            "edits": {
+              "$ref": "#/$defs/LocalElementEdits"
+            },
+            "fill": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/Paint"
+                }
+              ]
+            },
+            "fill_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "crossbar"
+            },
+            "line_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
+            "lower": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "middle": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "middle_stroke": {
+              "anyOf": [
+                {
+                  "const": "none"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cap": {
+                      "enum": [
+                        "butt",
+                        "round",
+                        "square"
+                      ]
+                    },
+                    "join": {
+                      "enum": [
+                        "miter",
+                        "round",
+                        "bevel"
+                      ]
+                    },
+                    "miter_limit": {
+                      "minimum": 1.0,
+                      "type": "number"
+                    },
+                    "paint": {
+                      "$ref": "#/$defs/Paint"
+                    },
+                    "pattern": {
+                      "$ref": "#/$defs/LinePattern"
+                    },
+                    "space": {
+                      "enum": [
+                        "screen",
+                        "local"
+                      ]
+                    },
+                    "width": {
+                      "minimum": 0.0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "paint",
+                    "width"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "middle_visible": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "notch_lower": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "notch_upper": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "notch_width_ratio": {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            },
+            "notches_enabled": {
+              "type": "boolean"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "orientation": {
+              "enum": [
+                "vertical",
+                "horizontal"
+              ]
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShapeInput"
+            },
+            "position": {
+              "$ref": "#/$defs/Positions"
+            },
+            "range_effect": {
+              "enum": [
+                "include",
+                "exclude"
+              ]
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "upper": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "viewport": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rect"
+                },
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 4,
+                  "minItems": 4,
+                  "type": "array"
+                }
+              ]
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "x": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VectorReference"
+                },
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                }
+              ]
+            },
+            "x_cf_time": {
+              "$ref": "#/$defs/CfTimeReference"
+            },
+            "x_duration_unit": {
+              "enum": [
+                "ns",
+                "us",
+                "ms",
+                "s",
+                "min",
+                "h",
+                "d",
+                "w"
+              ]
+            },
+            "x_type": {
+              "enum": [
+                "numeric",
+                "category",
+                "date",
+                "instant",
+                "duration"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "$ref": "#/$defs/ArrowStyle"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
             "blend": {
               "type": "string"
             },
@@ -29493,6 +30199,57 @@
                   "binding": {
                     "type": "string"
                   },
+                  "body_width": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "scalar",
+                          "vector",
+                          "matrix",
+                          "keyed"
+                        ]
+                      },
+                      "unit": {
+                        "enum": [
+                          "slot",
+                          "data",
+                          "duration",
+                          "px"
+                        ]
+                      },
+                      "value": {},
+                      "value_cf_time": {
+                        "type": "object"
+                      },
+                      "value_duration_unit": {
+                        "enum": [
+                          "ns",
+                          "us",
+                          "ms",
+                          "s",
+                          "min",
+                          "h",
+                          "d",
+                          "w"
+                        ]
+                      },
+                      "value_type": {
+                        "enum": [
+                          "numeric",
+                          "category",
+                          "date",
+                          "instant",
+                          "duration"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "unit",
+                      "value"
+                    ],
+                    "type": "object"
+                  },
                   "categorical_color_scale": {
                     "$ref": "#/$defs/CategoricalColorScale"
                   },
@@ -29659,8 +30416,17 @@
                   "lower": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "middle": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
                   "name": {
                     "type": "string"
+                  },
+                  "notch_lower": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "notch_upper": {
+                    "$ref": "#/$defs/VectorReference"
                   },
                   "point_color": {
                     "$ref": "#/$defs/LayerColorChannel"
@@ -29713,6 +30479,9 @@
                       "values"
                     ],
                     "type": "object"
+                  },
+                  "position": {
+                    "$ref": "#/$defs/Positions"
                   },
                   "sampling_units": {
                     "$ref": "#/$defs/VectorReference"
@@ -95116,6 +95885,57 @@
                   "binding": {
                     "type": "string"
                   },
+                  "body_width": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "scalar",
+                          "vector",
+                          "matrix",
+                          "keyed"
+                        ]
+                      },
+                      "unit": {
+                        "enum": [
+                          "slot",
+                          "data",
+                          "duration",
+                          "px"
+                        ]
+                      },
+                      "value": {},
+                      "value_cf_time": {
+                        "type": "object"
+                      },
+                      "value_duration_unit": {
+                        "enum": [
+                          "ns",
+                          "us",
+                          "ms",
+                          "s",
+                          "min",
+                          "h",
+                          "d",
+                          "w"
+                        ]
+                      },
+                      "value_type": {
+                        "enum": [
+                          "numeric",
+                          "category",
+                          "date",
+                          "instant",
+                          "duration"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "unit",
+                      "value"
+                    ],
+                    "type": "object"
+                  },
                   "categorical_color_scale": {
                     "$ref": "#/$defs/CategoricalColorScale"
                   },
@@ -95282,8 +96102,17 @@
                   "lower": {
                     "$ref": "#/$defs/VectorReference"
                   },
+                  "middle": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
                   "name": {
                     "type": "string"
+                  },
+                  "notch_lower": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "notch_upper": {
+                    "$ref": "#/$defs/VectorReference"
                   },
                   "point_color": {
                     "$ref": "#/$defs/LayerColorChannel"
@@ -95336,6 +96165,9 @@
                       "values"
                     ],
                     "type": "object"
+                  },
+                  "position": {
+                    "$ref": "#/$defs/Positions"
                   },
                   "sampling_units": {
                     "$ref": "#/$defs/VectorReference"
@@ -124481,6 +125313,57 @@
             "binding": {
               "type": "string"
             },
+            "body_width": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "scalar",
+                    "vector",
+                    "matrix",
+                    "keyed"
+                  ]
+                },
+                "unit": {
+                  "enum": [
+                    "slot",
+                    "data",
+                    "duration",
+                    "px"
+                  ]
+                },
+                "value": {},
+                "value_cf_time": {
+                  "type": "object"
+                },
+                "value_duration_unit": {
+                  "enum": [
+                    "ns",
+                    "us",
+                    "ms",
+                    "s",
+                    "min",
+                    "h",
+                    "d",
+                    "w"
+                  ]
+                },
+                "value_type": {
+                  "enum": [
+                    "numeric",
+                    "category",
+                    "date",
+                    "instant",
+                    "duration"
+                  ]
+                }
+              },
+              "required": [
+                "unit",
+                "value"
+              ],
+              "type": "object"
+            },
             "categorical_color_scale": {
               "$ref": "#/$defs/CategoricalColorScale"
             },
@@ -124759,8 +125642,17 @@
             "lower": {
               "$ref": "#/$defs/VectorReference"
             },
+            "middle": {
+              "$ref": "#/$defs/VectorReference"
+            },
             "name": {
               "type": "string"
+            },
+            "notch_lower": {
+              "$ref": "#/$defs/VectorReference"
+            },
+            "notch_upper": {
+              "$ref": "#/$defs/VectorReference"
             },
             "point_color": {
               "$ref": "#/$defs/LayerColorChannel"
@@ -124813,6 +125705,9 @@
                 "values"
               ],
               "type": "object"
+            },
+            "position": {
+              "$ref": "#/$defs/Positions"
             },
             "sampling_units": {
               "$ref": "#/$defs/VectorReference"

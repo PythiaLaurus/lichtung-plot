@@ -67,6 +67,10 @@ fn reject_component_layout(element: &Element) -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive per-element-kind validation for legend symbol eligibility"
+)]
 fn validate_build_element(root: &Element) -> Result<()> {
     let mut stack = Vec::new();
     crate::data::source::reserve_source(&mut stack, 1)?;
@@ -127,6 +131,11 @@ fn validate_build_element(root: &Element) -> Result<()> {
                         "ribbon coordinates must be inline, not layer-bound data references",
                     ));
                 }
+            }
+            ElementKind::Crossbar { .. } => {
+                return Err(unsupported(
+                    "crossbar requires scientific panel axes and cannot be used as a legend symbol",
+                ));
             }
             ElementKind::Text { .. } | ElementKind::PathText { .. } => {
                 return Err(unsupported("does not support text or path text elements"));

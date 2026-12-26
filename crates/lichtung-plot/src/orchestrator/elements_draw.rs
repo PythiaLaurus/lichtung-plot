@@ -19,6 +19,7 @@ pub(crate) use placement::{
     validate_live_placement_axes, PanelCapture, StandaloneInput, StandaloneOutput,
 };
 mod bracket;
+mod crossbar;
 mod polyline;
 mod record;
 mod ribbon;
@@ -2484,6 +2485,7 @@ fn collect_leaf_text_requirements(
         | ElementKind::Arc { .. }
         | ElementKind::Curve { .. }
         | ElementKind::Ribbon { .. }
+        | ElementKind::Crossbar { .. }
         | ElementKind::ImageAsset { .. }
         | ElementKind::PixelImage { .. } => {}
     }
@@ -3765,6 +3767,7 @@ struct PickSpan {
     row_id: Option<usize>,
     group: Option<u32>,
     member: Option<u32>,
+    role: Option<crate::elements::ElementRole>,
 }
 
 fn strip_pick_ops(ops: &[DrawOp], capturing_picks: bool) -> Vec<DrawOp> {
@@ -3841,6 +3844,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
         }
         ElementKind::Rect { .. } => vec![G::Rectangle],
         ElementKind::Polygon { .. } | ElementKind::Ribbon { .. } => vec![G::Polygon],
+        ElementKind::Crossbar { .. } => vec![G::Polygon, G::Segment],
         ElementKind::Text { .. } | ElementKind::PathText { .. } => vec![G::Text],
         ElementKind::ImageAsset { .. } | ElementKind::PixelImage { .. } => vec![G::Image],
         ElementKind::Group { .. } | ElementKind::Custom { .. } | ElementKind::Frozen { .. } => {
@@ -4722,6 +4726,7 @@ fn emit_leaf_captured(
                         row_id: None,
                         group: None,
                         member: None,
+                        role: None,
                     });
                 }
                 cursor = (sp.end as usize).saturating_sub(inner_start);
@@ -4732,6 +4737,7 @@ fn emit_leaf_captured(
                     row_id: sp.row_id,
                     group: sp.group_id,
                     member: sp.member_id,
+                    role: sp.role,
                 });
             }
             if line && cursor < inner_end - inner_start {
@@ -4742,6 +4748,7 @@ fn emit_leaf_captured(
                     row_id: None,
                     group: None,
                     member: None,
+                    role: None,
                 });
             }
             Some(spans)
@@ -4824,6 +4831,7 @@ fn emit_leaf_captured(
                         | ElementKind::Segment { .. }
                         | ElementKind::Arc { .. }
                         | ElementKind::Curve { .. }
+                        | ElementKind::Crossbar { .. }
                         | ElementKind::Markers { .. }
                         | ElementKind::Text { .. }
                         | ElementKind::Custom {
@@ -4845,8 +4853,10 @@ fn emit_leaf_captured(
                 if is_row_pick && !invisible_opacity {
                     if let Some(spans) = &pick_spans {
                         if spans.iter().any(|s| s.slot.is_some()) {
-                            let mut row_owner: std::collections::HashMap<usize, u32> =
-                                std::collections::HashMap::new();
+                            let mut row_owner: std::collections::HashMap<
+                                (usize, Option<crate::elements::ElementRole>),
+                                u32,
+                            > = std::collections::HashMap::new();
                             let mut tagged = Vec::with_capacity(spans.len());
                             if let Ok(mut guard) = pick_arc.lock() {
                                 for &PickSpan {
@@ -4856,12 +4866,15 @@ fn emit_leaf_captured(
                                     row_id: rid,
                                     member,
                                     group,
+                                    role: span_role,
                                 } in spans
                                 {
                                     let Some(row_idx) = rslot else {
                                         continue;
                                     };
-                                    let oid = if let Some(&existing) = row_owner.get(&row_idx) {
+                                    let oid = if let Some(&existing) =
+                                        row_owner.get(&(row_idx, span_role))
+                                    {
                                         existing
                                     } else {
                                         let resolved_id = rid
@@ -4961,13 +4974,23 @@ fn emit_leaf_captured(
                                                 .map(|domain| domain.index_key(row_idx))
                                                 .transpose()?,
                                         };
+                                        let effective_role = span_role.unwrap_or_else(|| el.role());
+                                        let effective_geom = match span_role {
+                                            Some(crate::elements::ElementRole::MiddleLine) => {
+                                                vec![crate::elements::GeometryKind::Segment]
+                                            }
+                                            Some(crate::elements::ElementRole::BoxBody) => {
+                                                vec![crate::elements::GeometryKind::Polygon]
+                                            }
+                                            _ => geometry_kind_for_element(el),
+                                        };
                                         let picked = crate::elements::PickedElement {
                                             placement_index: None,
                                             frame_id: crate::elements::FrameId::new(),
                                             panel: panel_path.clone(),
                                             layer_slot: decl_ref.layer_slot(),
-                                            role: el.role(),
-                                            geometry_kinds: geometry_kind_for_element(el),
+                                            role: effective_role,
+                                            geometry_kinds: effective_geom,
                                             declaration: Some(decl_ref.clone()),
                                             reference: row_ref,
                                             group_key: group
@@ -4989,7 +5012,7 @@ fn emit_leaf_captured(
                                         else {
                                             continue;
                                         };
-                                        row_owner.insert(row_idx, id);
+                                        row_owner.insert((row_idx, span_role), id);
                                         id
                                     };
                                     tagged.push((rs, re, oid));
@@ -5246,6 +5269,7 @@ pub(crate) fn build_scatter_vector_ops(
                         group_key: s.group_id.and_then(|gid| rec_sink.group_key(gid).cloned()),
                         member_key: None,
                         data_pos: slot_opt.and_then(|idx| row_to_pos.get(&idx).copied()),
+                        role: None,
                     },
                 });
             }
@@ -6486,6 +6510,21 @@ fn emit_leaf_element(
                 });
             }
         }
+        ElementKind::Crossbar { .. } => {
+            crossbar::prepare(
+                el,
+                layer,
+                layer_scales,
+                row_mask,
+                &eff_tf,
+                frame,
+                theme,
+                default_fill_color,
+                default_stroke_color,
+                member_recorder.as_deref_mut(),
+                &mut shapes,
+            )?;
+        }
         ElementKind::Ribbon { x, lower, upper } => {
             let triples = resolve_ribbon_rows(
                 x.as_deref(),
@@ -6824,6 +6863,7 @@ fn emit_leaf_element(
                             group_key: unit.group_key.clone(),
                             member_key: None,
                             data_pos: None,
+                            role: None,
                         };
                         rec.push_range(u_start, u_end, &meta)?;
                     }
@@ -9147,6 +9187,26 @@ fn element_has_numeric_axis_value(
             }
             Ok(false)
         }
+        ElementKind::Crossbar { spec } => {
+            let pos_axis =
+                horizontal == (spec.orientation == crate::coordinates::Orientation::Vertical);
+            if pos_axis {
+                if let Some(AxisValues::Numeric(values)) = &spec.x {
+                    return numeric_values_have_finite(values, row_mask);
+                }
+                Ok(false)
+            } else {
+                for column in [&spec.lower, &spec.middle, &spec.upper]
+                    .into_iter()
+                    .flatten()
+                {
+                    if numeric_values_have_finite(column, row_mask)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+        }
         ElementKind::PixelImage { pixels } => {
             let (x0, x1, y0, y1) = pixels.resolved_extent();
             Ok(if horizontal {
@@ -9620,6 +9680,10 @@ fn numeric_value_at(values: &crate::NumericValues, index: usize) -> bool {
     values.get(index).flatten().is_some_and(f64::is_finite)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive per-element-kind check for projected data presence"
+)]
 fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) -> Result<bool> {
     let inline = |columns: &[&[f64]], minimum: usize| -> Result<bool> {
         let count = columns.iter().map(|column| column.len()).min().unwrap_or(0);
@@ -9701,6 +9765,21 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
                 _ => false,
             },
         },
+        ElementKind::Crossbar { spec } => {
+            if spec.has_inline_data() {
+                match (&spec.x, &spec.lower, &spec.middle, &spec.upper) {
+                    (Some(x), Some(lo), Some(mid), Some(hi)) => mixed(&[x], &[lo, mid, hi], 1)?,
+                    _ => false,
+                }
+            } else {
+                match layer.map(|l| (&l.x, &l.lower, &l.middle, &l.upper)) {
+                    Some((Some(x), Some(lo), Some(mid), Some(hi))) => {
+                        mixed(&[x], &[lo, mid, hi], 1)?
+                    }
+                    _ => false,
+                }
+            }
+        }
         ElementKind::Connector { spec } => spec.resolved.is_some(),
         ElementKind::Path { path } => !path.is_empty(),
         ElementKind::Polygon { geometry } => !geometry.to_path2d().is_empty(),

@@ -78,6 +78,8 @@ pub enum ElementRole {
     WhiskerCap,
     /// Boxplot or violin median mark.
     Median,
+    /// Crossbar supplied middle line mark.
+    MiddleLine,
     /// Mean of a group, drawn as a point or line.
     Mean,
     /// Boxplot outlier marker.
@@ -167,6 +169,7 @@ impl ElementRole {
             Self::Whisker => "whisker",
             Self::WhiskerCap => "whisker_cap",
             Self::Median => "median",
+            Self::MiddleLine => "middle_line",
             Self::Mean => "mean",
             Self::Outlier => "outlier",
             Self::ViolinBody => "violin_body",
@@ -230,6 +233,7 @@ impl ElementRole {
             "whisker" => Self::Whisker,
             "whisker_cap" => Self::WhiskerCap,
             "median" => Self::Median,
+            "middle_line" => Self::MiddleLine,
             "mean" => Self::Mean,
             "outlier" => Self::Outlier,
             "violin_body" => Self::ViolinBody,

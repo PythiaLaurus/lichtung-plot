@@ -2081,6 +2081,17 @@ impl PendingAxis {
     }
 }
 
+struct PendingCrossbarElement {
+    template: Element,
+    x: Option<PendingAxis>,
+    lower: Option<BindingRequirement>,
+    middle: Option<BindingRequirement>,
+    upper: Option<BindingRequirement>,
+    notch_lower: Option<BindingRequirement>,
+    notch_upper: Option<BindingRequirement>,
+    body_width: Option<crate::recipe::bar_controls::WidthPlan>,
+}
+
 struct PendingMarkersElement {
     template: Element,
     x: PendingAxis,
@@ -2134,6 +2145,7 @@ enum PendingElement {
         rendering: crate::composition::ImageRendering,
     },
     Markers(Box<PendingMarkersElement>),
+    Crossbar(Box<PendingCrossbarElement>),
     PixelImage(Box<PendingPixelImage>),
     Frozen {
         template: Box<Element>,
@@ -2228,6 +2240,31 @@ impl PendingElement {
                     *source_rows = sr_vals;
                 }
                 template.kind = built.kind;
+                Ok(template)
+            }
+            Self::Crossbar(boxed) => {
+                let PendingCrossbarElement {
+                    mut template,
+                    x,
+                    lower,
+                    middle,
+                    upper,
+                    notch_lower,
+                    notch_upper,
+                    body_width,
+                } = *boxed;
+                if let ElementKind::Crossbar { spec } = &mut template.kind {
+                    spec.x = x.map(|axis| axis.resolve(resolver)).transpose()?;
+                    spec.lower = lower.map(|req| req.numeric(resolver)).transpose()?;
+                    spec.middle = middle.map(|req| req.numeric(resolver)).transpose()?;
+                    spec.upper = upper.map(|req| req.numeric(resolver)).transpose()?;
+                    spec.notch_lower = notch_lower.map(|req| req.numeric(resolver)).transpose()?;
+                    spec.notch_upper = notch_upper.map(|req| req.numeric(resolver)).transpose()?;
+                    if let Some(plan) = body_width {
+                        spec.body_width = Some(plan.resolve(resolver)?);
+                    }
+                    spec.validate_inline_lengths()?;
+                }
                 Ok(template)
             }
             Self::PixelImage(boxed) => {
@@ -2516,6 +2553,91 @@ fn capture_element_body(
             }
             if let Some(v) = upper {
                 t.insert("upper", vec_f64_encode(v));
+            }
+        }
+        ElementKind::Crossbar { spec } => {
+            t.insert("kind", Value::from("crossbar"));
+            if spec.has_inline_data() {
+                let Some(cap) = capture.as_deref_mut() else {
+                    return Err(invalid(
+                        "inline crossbar element cannot be encoded inside a decorative tile paint",
+                    ));
+                };
+                if let Some(x) = &spec.x {
+                    crate::recipe::plot_input::capture_axis_at(
+                        x,
+                        "x",
+                        "x_type",
+                        "x_cf_time",
+                        &mut t,
+                        cap,
+                    )?;
+                }
+                if let Some(v) = &spec.lower {
+                    t.insert("lower", cap.numeric(v, "lower", &format!("{path}.lower"))?);
+                }
+                if let Some(v) = &spec.middle {
+                    t.insert(
+                        "middle",
+                        cap.numeric(v, "middle", &format!("{path}.middle"))?,
+                    );
+                }
+                if let Some(v) = &spec.upper {
+                    t.insert("upper", cap.numeric(v, "upper", &format!("{path}.upper"))?);
+                }
+                if let Some(v) = &spec.notch_lower {
+                    t.insert(
+                        "notch_lower",
+                        cap.numeric(v, "notch_lower", &format!("{path}.notch_lower"))?,
+                    );
+                }
+                if let Some(v) = &spec.notch_upper {
+                    t.insert(
+                        "notch_upper",
+                        cap.numeric(v, "notch_upper", &format!("{path}.notch_upper"))?,
+                    );
+                }
+            }
+            if spec.orientation != crate::coordinates::Orientation::Vertical {
+                t.insert("orientation", Value::from(spec.orientation.name()));
+            }
+            if let Some(width) = &spec.body_width {
+                if let Some(cap) = capture {
+                    t.insert(
+                        "body_width",
+                        crate::recipe::bar_controls::capture_width(
+                            width,
+                            &format!("{path}.body_width"),
+                            "body_width",
+                            cap,
+                        )?,
+                    );
+                } else {
+                    return Err(invalid(
+                        "crossbar body_width cannot be encoded inside a decorative tile paint",
+                    ));
+                }
+            }
+            if (spec.notch_width_ratio - crate::elements::DEFAULT_NOTCH_WIDTH_RATIO).abs() > 1e-12 {
+                t.insert("notch_width_ratio", spec.notch_width_ratio.encode());
+            }
+            if !spec.notches_enabled {
+                t.insert("notches_enabled", Value::from(false));
+            }
+            match &spec.middle_stroke {
+                StyleOverride::Set(st) => {
+                    t.insert("middle_stroke", encode_stroke(st, None)?);
+                }
+                StyleOverride::Disabled => {
+                    t.insert("middle_stroke", Value::from("none"));
+                }
+                StyleOverride::Inherited => {}
+            }
+            if let Some(vis) = spec.middle_visible {
+                t.insert("middle_visible", Value::from(vis));
+            }
+            if let Some(pos) = &spec.position {
+                t.insert("position", pos.try_encode(writer.as_deref_mut())?);
             }
         }
         ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => {
@@ -2905,6 +3027,48 @@ const GUIDE_ELEMENT_FIELDS: &[&str] = &[
     "range_effect",
 ];
 
+const CROSSBAR_ELEMENT_FIELDS: &[&str] = &[
+    "kind",
+    "coordinate_units",
+    "binding",
+    "name",
+    "visible",
+    "x",
+    "x_type",
+    "x_cf_time",
+    "x_duration_unit",
+    "lower",
+    "middle",
+    "upper",
+    "notch_lower",
+    "notch_upper",
+    "orientation",
+    "body_width",
+    "notch_width_ratio",
+    "notches_enabled",
+    "middle_stroke",
+    "middle_visible",
+    "position",
+    "mappings",
+    "fill",
+    "fill_color",
+    "line_color",
+    "point_color",
+    "stroke",
+    "fill_rule",
+    "path_effects",
+    "opacity",
+    "blend",
+    "isolation",
+    "transform",
+    "clip",
+    "at",
+    "anchor",
+    "offset",
+    "viewport",
+    "range_effect",
+];
+
 const MARKERS_ELEMENT_FIELDS: &[&str] = &[
     "kind",
     "coordinate_units",
@@ -3132,6 +3296,9 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
         PendingElement::Markers(_) => Err(invalid(
             "data-bound markers element cannot appear inside a decorative tile paint",
         )),
+        PendingElement::Crossbar(_) => Err(invalid(
+            "data-bound crossbar element cannot appear inside a decorative tile paint",
+        )),
         PendingElement::PixelImage(_) => Err(invalid(
             "data-bound pixel_image element cannot appear inside a decorative tile paint",
         )),
@@ -3292,10 +3459,13 @@ fn read_element_template(
                         producer: Some(_),
                         ..
                     }
-                ) && matches!(kind_str, "point" | "line" | "ribbon" | "segment");
+                ) && matches!(
+                    kind_str,
+                    "point" | "line" | "ribbon" | "segment" | "crossbar"
+                );
             }
             if matches!(k, "line_color" | "fill_color" | "point_color") {
-                return matches!(kind_str, "point" | "line" | "ribbon");
+                return matches!(kind_str, "point" | "line" | "ribbon" | "crossbar");
             }
             if k == "connection" {
                 return kind_str == "line";
@@ -3339,7 +3509,21 @@ fn read_element_template(
                     | "width"
                     | "height"
                     | "lower"
+                    | "middle"
                     | "upper"
+                    | "notch_lower"
+                    | "notch_upper"
+                    | "x_type"
+                    | "x_cf_time"
+                    | "x_duration_unit"
+                    | "binding"
+                    | "orientation"
+                    | "body_width"
+                    | "notch_width_ratio"
+                    | "notches_enabled"
+                    | "middle_stroke"
+                    | "middle_visible"
+                    | "position"
                     | "text"
                     | "children"
                     | "fill"
@@ -3381,6 +3565,15 @@ fn read_element_template(
         }
     }
     let mut pending_group_kids: Option<Vec<PendingElement>> = None;
+    let mut pending_crossbar: Option<(
+        Option<PendingAxis>,
+        Option<BindingRequirement>,
+        Option<BindingRequirement>,
+        Option<BindingRequirement>,
+        Option<BindingRequirement>,
+        Option<BindingRequirement>,
+        Option<crate::recipe::bar_controls::WidthPlan>,
+    )> = None;
     let mut pending_image_asset: Option<(
         PendingAssetSource,
         Option<f64>,
@@ -3635,6 +3828,117 @@ fn read_element_template(
             };
             e
         }
+        "crossbar" => {
+            let mut e = Element::crossbar_template();
+            let orientation = match t.get("orientation") {
+                Some(v) => {
+                    let s = v
+                        .as_str()
+                        .ok_or_else(|| invalid("crossbar orientation must be a string"))?;
+                    crate::coordinates::Orientation::from_name(s).ok_or_else(|| {
+                        invalid(format!(
+                            "unknown crossbar orientation {s:?}; expected \"vertical\" or \"horizontal\""
+                        ))
+                    })?
+                }
+                None => crate::coordinates::Orientation::Vertical,
+            };
+            let notch_width_ratio = match t.get("notch_width_ratio") {
+                Some(v) => f64::decode(v, None)?,
+                None => crate::elements::DEFAULT_NOTCH_WIDTH_RATIO,
+            };
+            let notches_enabled = match t.get("notches_enabled") {
+                Some(v) => bool::decode(v, None)?,
+                None => true,
+            };
+            let middle_stroke = match t.get("middle_stroke") {
+                Some(v) if v.as_str() == Some("none") => StyleOverride::Disabled,
+                Some(v) => StyleOverride::Set(decode_stroke(v)?),
+                None => StyleOverride::Inherited,
+            };
+            let middle_visible = t
+                .get("middle_visible")
+                .map(|v| bool::decode(v, None))
+                .transpose()?;
+            let position = t
+                .get("position")
+                .map(|v| crate::plots::Positions::decode(v, None))
+                .transpose()?;
+            e = e
+                .orientation(orientation)?
+                .notch_width_ratio(notch_width_ratio)?
+                .notches_enabled(notches_enabled)?;
+            if let ElementKind::Crossbar { spec } = &mut e.kind {
+                spec.middle_stroke = middle_stroke;
+                spec.middle_visible = middle_visible;
+                spec.position = position;
+            }
+            let has_inline_x = t.get("x").is_some_and(|v| !statistical::expression_like(v));
+            let has_body_width = t.get("body_width").is_some();
+            if has_inline_x || has_body_width {
+                let domain = format!("{path}.rows");
+                let mut group = Group::new(
+                    item,
+                    CROSSBAR_ELEMENT_FIELDS,
+                    path,
+                    &domain,
+                    fallback,
+                    &mut requirements.bindings,
+                )?;
+                let x = if has_inline_x {
+                    PendingAxis::read_optional(&mut group, "x", "x_type", "x_duration_unit")?
+                } else {
+                    None
+                };
+                let lower = if has_inline_x {
+                    group.optional("lower", BindingValueType::Numeric)?
+                } else {
+                    None
+                };
+                let middle = if has_inline_x {
+                    group.optional("middle", BindingValueType::Numeric)?
+                } else {
+                    None
+                };
+                let upper = if has_inline_x {
+                    group.optional("upper", BindingValueType::Numeric)?
+                } else {
+                    None
+                };
+                let notch_lower = if has_inline_x {
+                    group.optional("notch_lower", BindingValueType::Numeric)?
+                } else {
+                    None
+                };
+                let notch_upper = if has_inline_x {
+                    group.optional("notch_upper", BindingValueType::Numeric)?
+                } else {
+                    None
+                };
+                let body_width = t
+                    .get("body_width")
+                    .map(|item| {
+                        crate::recipe::bar_controls::read_width(
+                            item,
+                            &format!("{path}.body_width"),
+                            &domain,
+                            fallback,
+                            &mut requirements.bindings,
+                        )
+                    })
+                    .transpose()?;
+                pending_crossbar = Some((
+                    x,
+                    lower,
+                    middle,
+                    upper,
+                    notch_lower,
+                    notch_upper,
+                    body_width,
+                ));
+            }
+            e
+        }
         "text" | "panel_tag" | path_text::KIND => {
             let text = field::<Text>(t, "text", None)?.require_recipe_content(path)?;
             if kind_str == "panel_tag" {
@@ -3854,7 +4158,10 @@ fn read_element_template(
         ("x", "x"),
         ("y", "y"),
         ("lower", "lower"),
+        ("middle", "middle"),
         ("upper", "upper"),
+        ("notch_lower", "notch_lower"),
+        ("notch_upper", "notch_upper"),
     ] {
         let Some(item) = t.get(key).filter(|v| statistical::expression_like(v)) else {
             continue;
@@ -3865,7 +4172,10 @@ fn read_element_template(
             "x" => el.x(expression),
             "y" => el.y(expression),
             "lower" => el.lower(expression),
+            "middle" => el.middle(expression),
             "upper" => el.upper(expression),
+            "notch_lower" => el.notch_lower(expression),
+            "notch_upper" => el.notch_upper(expression),
             _ => unreachable!(),
         };
     }
@@ -4018,6 +4328,19 @@ fn read_element_template(
             y,
             source_rows,
             symbol,
+        })));
+    }
+    if let Some((x, lower, middle, upper, notch_lower, notch_upper, body_width)) = pending_crossbar
+    {
+        return Ok(PendingElement::Crossbar(Box::new(PendingCrossbarElement {
+            template: el,
+            x,
+            lower,
+            middle,
+            upper,
+            notch_lower,
+            notch_upper,
+            body_width,
         })));
     }
     if let Some((extent, origin, sampling, source)) = pending_pixel {
@@ -4643,7 +4966,7 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
          -> serde_json::Value {
             let mut props = serde_json::Map::new();
             props.insert("kind".to_owned(), serde_json::json!({ "const": kind }));
-            if matches!(kind, "point" | "line" | "ribbon" | "segment") {
+            if matches!(kind, "point" | "line" | "ribbon" | "segment" | "crossbar") {
                 if let Some(schema) = &mappings {
                     props.insert("mappings".to_owned(), schema.clone());
                 }
@@ -4652,7 +4975,7 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
                 if (kind == path_text::KIND && !path_text::admits(k))
                     || (kind == "guide" && !GUIDE_ELEMENT_FIELDS.contains(k))
                     || (matches!(*k, "line_color" | "fill_color" | "point_color")
-                        && !matches!(kind, "point" | "line" | "ribbon"))
+                        && !matches!(kind, "point" | "line" | "ribbon" | "crossbar"))
                 {
                     continue;
                 }
@@ -4791,7 +5114,54 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
                         "lower",
                         grammar::any_of([num_arr.clone(), expression.clone()]),
                     ),
-                    ("upper", grammar::any_of([num_arr, expression])),
+                    ("upper", grammar::any_of([num_arr, expression.clone()])),
+                ],
+                &[],
+            ),
+            variant(
+                "crossbar",
+                vec![
+                    ("binding", serde_json::json!({ "type": "string" })),
+                    ("x", grammar::any_of([vec_ref.clone(), expression.clone()])),
+                    ("x_type", axis_type_schema()),
+                    ("x_cf_time", ctx.reference::<crate::data::CfTimeReference>()),
+                    ("x_duration_unit", duration_unit_schema()),
+                    (
+                        "lower",
+                        grammar::any_of([vec_ref.clone(), expression.clone()]),
+                    ),
+                    (
+                        "middle",
+                        grammar::any_of([vec_ref.clone(), expression.clone()]),
+                    ),
+                    (
+                        "upper",
+                        grammar::any_of([vec_ref.clone(), expression.clone()]),
+                    ),
+                    (
+                        "notch_lower",
+                        grammar::any_of([vec_ref.clone(), expression.clone()]),
+                    ),
+                    (
+                        "notch_upper",
+                        grammar::any_of([vec_ref.clone(), expression]),
+                    ),
+                    ("orientation", grammar::choices(&["vertical", "horizontal"])),
+                    ("body_width", crate::recipe::bar_controls::width_schema(ctx)),
+                    (
+                        "notch_width_ratio",
+                        serde_json::json!({"type": "number", "exclusiveMinimum": 0, "maximum": 1}),
+                    ),
+                    ("notches_enabled", serde_json::json!({ "type": "boolean" })),
+                    (
+                        "middle_stroke",
+                        grammar::any_of([
+                            serde_json::json!({ "const": "none" }),
+                            stroke_schema(ctx),
+                        ]),
+                    ),
+                    ("middle_visible", serde_json::json!({ "type": "boolean" })),
+                    ("position", ctx.reference::<crate::plots::Positions>()),
                 ],
                 &[],
             ),
@@ -5040,7 +5410,12 @@ fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
             ),
             ("y1_duration_unit", duration_unit_schema()),
             ("lower", vec_ref.clone()),
+            ("middle", vec_ref.clone()),
             ("upper", vec_ref.clone()),
+            ("notch_lower", vec_ref.clone()),
+            ("notch_upper", vec_ref.clone()),
+            ("body_width", crate::recipe::bar_controls::width_schema(ctx)),
+            ("position", ctx.reference::<crate::plots::Positions>()),
             ("text", vec_ref.clone()),
             ("arc_radius", vec_ref.clone()),
             ("arc_start", vec_ref.clone()),
@@ -5212,7 +5587,12 @@ const AUTHORED_LAYER_FIELDS: &[&str] = &[
     "y1_cf_time",
     "y1_duration_unit",
     "lower",
+    "middle",
     "upper",
+    "notch_lower",
+    "notch_upper",
+    "body_width",
+    "position",
     "text",
     "arc_radius",
     "arc_start",
@@ -5278,7 +5658,12 @@ struct PendingAuthoredLayer {
     x1: Option<PendingAxis>,
     y1: Option<PendingAxis>,
     lower: Option<BindingRequirement>,
+    middle: Option<BindingRequirement>,
     upper: Option<BindingRequirement>,
+    notch_lower: Option<BindingRequirement>,
+    notch_upper: Option<BindingRequirement>,
+    body_width: Option<crate::recipe::bar_controls::WidthPlan>,
+    position: Option<crate::plots::Positions>,
     text: Option<BindingRequirement>,
     arc_radius: Option<BindingRequirement>,
     arc_start: Option<BindingRequirement>,
@@ -5335,7 +5720,12 @@ impl PendingAddedLayer {
                     x1,
                     y1,
                     lower,
+                    middle,
                     upper,
+                    notch_lower,
+                    notch_upper,
+                    body_width,
+                    position,
                     text,
                     arc_radius,
                     arc_start,
@@ -5391,7 +5781,12 @@ impl PendingAddedLayer {
                     layer.x1 = x1.map(|axis| axis.resolve(res)).transpose()?;
                     layer.y1 = y1.map(|axis| axis.resolve(res)).transpose()?;
                     layer.lower = lower.map(|req| req.numeric(res)).transpose()?;
+                    layer.middle = middle.map(|req| req.numeric(res)).transpose()?;
                     layer.upper = upper.map(|req| req.numeric(res)).transpose()?;
+                    layer.notch_lower = notch_lower.map(|req| req.numeric(res)).transpose()?;
+                    layer.notch_upper = notch_upper.map(|req| req.numeric(res)).transpose()?;
+                    layer.body_width = body_width.map(|plan| plan.resolve(res)).transpose()?;
+                    layer.position = position;
                     layer.text = text.map(|req| req.category(res)).transpose()?;
                     layer.arc_radius = arc_radius.map(|req| req.numeric(res)).transpose()?;
                     layer.arc_start = arc_start.map(|req| req.numeric(res)).transpose()?;
@@ -5728,8 +6123,40 @@ fn encode_added_layer(
             if let Some(v) = &l.lower {
                 t.insert("lower", cap.numeric(v, "lower", &format!("{path}.lower"))?);
             }
+            if let Some(v) = &l.middle {
+                t.insert(
+                    "middle",
+                    cap.numeric(v, "middle", &format!("{path}.middle"))?,
+                );
+            }
             if let Some(v) = &l.upper {
                 t.insert("upper", cap.numeric(v, "upper", &format!("{path}.upper"))?);
+            }
+            if let Some(v) = &l.notch_lower {
+                t.insert(
+                    "notch_lower",
+                    cap.numeric(v, "notch_lower", &format!("{path}.notch_lower"))?,
+                );
+            }
+            if let Some(v) = &l.notch_upper {
+                t.insert(
+                    "notch_upper",
+                    cap.numeric(v, "notch_upper", &format!("{path}.notch_upper"))?,
+                );
+            }
+            if let Some(w) = &l.body_width {
+                t.insert(
+                    "body_width",
+                    crate::recipe::bar_controls::capture_width(
+                        w,
+                        &format!("{path}.body_width"),
+                        "body_width",
+                        cap,
+                    )?,
+                );
+            }
+            if let Some(pos) = &l.position {
+                t.insert("position", pos.try_encode(writer.as_deref_mut())?);
             }
             if let Some(v) = &l.text {
                 t.insert("text", cap.category(v, "text", &format!("{path}.text"))?);
@@ -6053,13 +6480,33 @@ fn decode_added_layer(
     let x1 = PendingAxis::read_optional(&mut layer_group, "x1", "x1_type", "x1_duration_unit")?;
     let y1 = PendingAxis::read_optional(&mut layer_group, "y1", "y1_type", "y1_duration_unit")?;
     let lower = layer_group.optional("lower", BindingValueType::Numeric)?;
+    let middle = layer_group.optional("middle", BindingValueType::Numeric)?;
     let upper = layer_group.optional("upper", BindingValueType::Numeric)?;
+    let notch_lower = layer_group.optional("notch_lower", BindingValueType::Numeric)?;
+    let notch_upper = layer_group.optional("notch_upper", BindingValueType::Numeric)?;
     let text = layer_group.optional("text", BindingValueType::Category)?;
     let arc_radius = layer_group.optional("arc_radius", BindingValueType::Numeric)?;
     let arc_start = layer_group.optional("arc_start", BindingValueType::Numeric)?;
     let arc_end = layer_group.optional("arc_end", BindingValueType::Numeric)?;
     let split = layer_group.optional("split", BindingValueType::Category)?;
     let split_col = layer_group.optional("split_col", BindingValueType::Category)?;
+    drop(layer_group);
+    let body_width = t
+        .get("body_width")
+        .map(|item| {
+            crate::recipe::bar_controls::read_width(
+                item,
+                &format!("{path}.body_width"),
+                &domain,
+                fallback,
+                &mut requirements.bindings,
+            )
+        })
+        .transpose()?;
+    let position = t
+        .get("position")
+        .map(|v| crate::plots::Positions::decode(v, None))
+        .transpose()?;
     let grid = t
         .get("stat")
         .and_then(|s| s.get("grid"))
@@ -6245,7 +6692,12 @@ fn decode_added_layer(
             x1,
             y1,
             lower,
+            middle,
             upper,
+            notch_lower,
+            notch_upper,
+            body_width,
+            position,
             text,
             arc_radius,
             arc_start,

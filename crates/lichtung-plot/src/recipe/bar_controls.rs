@@ -468,7 +468,7 @@ pub(crate) struct WidthPlan {
 }
 
 impl WidthPlan {
-    fn resolve(self, resolver: &mut Resolver<'_>) -> Result<MarkWidth> {
+    pub(crate) fn resolve(self, resolver: &mut Resolver<'_>) -> Result<MarkWidth> {
         let value = self.quantity.resolve(resolver)?;
         match self.unit {
             WidthUnit::Slot => MarkWidth::slot(value),
@@ -690,6 +690,41 @@ fn decode_align(value: &str) -> Result<BarAlign> {
             "bar_align must be center, start or end; got {value:?}"
         ))),
     }
+}
+
+pub(crate) fn read_width(
+    item: &Item,
+    path: &str,
+    domain: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<WidthPlan> {
+    let table_fields = table(
+        item,
+        &[
+            "unit",
+            "kind",
+            "value",
+            "value_type",
+            "value_cf_time",
+            "value_duration_unit",
+        ],
+    )?;
+    let unit: String = field(table_fields, "unit", None)?;
+    let unit = decode_width_unit(&unit)?;
+    let quantity = parse_quantity(item, path, domain, fallback, requirements)?;
+    Ok(WidthPlan { unit, quantity })
+}
+
+pub(crate) fn capture_width(
+    width: &MarkWidth,
+    path: &str,
+    role: &str,
+    context: &mut Capture,
+) -> Result<Value> {
+    let mut table = capture_quantity(width.get_value(), path, role, context)?;
+    table.insert("unit", Value::from(width.get_unit().name()));
+    Ok(Value::InlineTable(table))
 }
 
 pub(crate) fn read(

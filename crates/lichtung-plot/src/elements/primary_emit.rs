@@ -785,6 +785,7 @@ impl ChildCapture {
             row_id,
             group_id,
             member_id,
+            role: None,
         });
     }
 
@@ -3233,6 +3234,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         group_key: tag.group_key.clone(),
                         member_key: tag.member_key.clone(),
                         data_pos: None,
+                        role: None,
                     };
                     let metas = vec![m; points.len()];
                     CompactScatterBatch::try_from_tagged(

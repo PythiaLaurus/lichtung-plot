@@ -195,7 +195,7 @@ pub(super) fn admits(kind: &str, field: &str) -> bool {
         "kind" | "name" | "transform" | "at" | "clip" | "anchor" | "offset" | "viewport"
         | "range_effect" | "edits" => true,
         "row_edits" => matches!(kind, "point" | "segment" | "arc" | "curve"),
-        "x" => matches!(kind, "point" | "line" | "rect" | "ribbon"),
+        "x" => matches!(kind, "point" | "line" | "rect" | "ribbon" | "crossbar"),
         "y" => matches!(kind, "point" | "line" | "rect"),
         "x0" | "y0" | "x1" | "y1" => matches!(kind, "segment" | "curve"),
         "cx" | "cy" | "radius" | "start" | "end" | "is_sweep" | "unit" => kind == "arc",
@@ -208,7 +208,10 @@ pub(super) fn admits(kind: &str, field: &str) -> bool {
         "width" | "height" => matches!(kind, "rect" | "image_asset"),
         "asset" | "rendering" => kind == "image_asset",
         "connection" => kind == "line",
-        "lower" | "upper" => kind == "ribbon",
+        "lower" | "upper" => matches!(kind, "ribbon" | "crossbar"),
+        "middle" | "notch_lower" | "notch_upper" | "orientation" | "body_width"
+        | "notch_width_ratio" | "notches_enabled" | "middle_stroke" | "middle_visible"
+        | "position" => kind == "crossbar",
         "text" => kind == "text",
         _ => APPEARANCE.iter().any(|f| f.name == field),
     }
@@ -224,6 +227,7 @@ pub(super) fn role(kind: &str) -> Result<ElementRole> {
         "rect" => R::Rectangle,
         "polygon" => R::Polygon,
         "ribbon" => R::Band,
+        "crossbar" => R::BoxBody,
         "text" => R::Text,
         path_text::KIND => R::PathText,
         "group" => R::Group,

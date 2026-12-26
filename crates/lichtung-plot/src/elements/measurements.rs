@@ -441,7 +441,10 @@ impl AuthoredLayer {
                 .any(unit)
             || [
                 &self.lower,
+                &self.middle,
                 &self.upper,
+                &self.notch_lower,
+                &self.notch_upper,
                 &self.arc_radius,
                 &self.arc_start,
                 &self.arc_end,
@@ -457,6 +460,22 @@ impl AuthoredLayer {
                             .into_iter()
                             .filter_map(AxisValues::as_numeric)
                             .any(unit),
+                        Kind::Crossbar { spec } => {
+                            spec.x
+                                .as_ref()
+                                .and_then(AxisValues::as_numeric)
+                                .is_some_and(unit)
+                                || [
+                                    &spec.lower,
+                                    &spec.middle,
+                                    &spec.upper,
+                                    &spec.notch_lower,
+                                    &spec.notch_upper,
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .any(unit)
+                        }
                         _ => false,
                     }
             })

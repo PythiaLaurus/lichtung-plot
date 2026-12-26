@@ -235,7 +235,7 @@ impl LineGrouping for Element {
 }
 
 impl Element {
-    setters!(x=>X, y=>Y, lower=>Lower, upper=>Upper);
+    setters!(x=>X, y=>Y, lower=>Lower, middle=>Middle, upper=>Upper, notch_lower=>NotchLower, notch_upper=>NotchUpper);
 
     /// Inspect owned declarations, including defaults supplied by the enclosing layer.
     /// Resolving a snapshot here never installs a default as a local override.
@@ -625,6 +625,12 @@ impl Element {
                 lower: None,
                 upper: None,
             } => Ok(&[DataRole::X, DataRole::Lower, DataRole::Upper]),
+            ElementKind::Crossbar { spec } if !spec.has_inline_data() => Ok(&[
+                DataRole::X,
+                DataRole::Lower,
+                DataRole::Middle,
+                DataRole::Upper,
+            ]),
             ElementKind::Segment {
                 x0: None,
                 y0: None,
@@ -843,7 +849,10 @@ impl AuthoredLayer {
         mapped.x = None;
         mapped.y = None;
         mapped.lower = None;
+        mapped.middle = None;
         mapped.upper = None;
+        mapped.notch_lower = None;
+        mapped.notch_upper = None;
         mapped.x0 = None;
         mapped.y0 = None;
         mapped.x1 = None;
@@ -890,7 +899,10 @@ impl AuthoredLayer {
                 DataRole::X1 => mapped.x1 = Some(col),
                 DataRole::Y1 => mapped.y1 = Some(col),
                 DataRole::Lower => mapped.lower = col.as_numeric().cloned(),
+                DataRole::Middle => mapped.middle = col.as_numeric().cloned(),
                 DataRole::Upper => mapped.upper = col.as_numeric().cloned(),
+                DataRole::NotchLower => mapped.notch_lower = col.as_numeric().cloned(),
+                DataRole::NotchUpper => mapped.notch_upper = col.as_numeric().cloned(),
                 _ => unreachable!("validated statistical target"),
             }
         }

@@ -1329,6 +1329,11 @@ pub enum ElementKind {
         /// Optional inline `upper`.
         upper: Option<Vec<f64>>,
     },
+    /// Supplied box bounds and middle line (`Element::crossbar`).
+    Crossbar {
+        /// Original declaration (inline columns or layer template, orientation, width, notches).
+        spec: Box<super::CrossbarSpec>,
+    },
     /// Native text element.
     Text {
         /// Complete text value.
@@ -2759,6 +2764,7 @@ impl Element {
             ElementKind::Rect { .. } => R::Rectangle,
             ElementKind::Polygon { .. } => R::Polygon,
             ElementKind::Ribbon { .. } => R::Band,
+            ElementKind::Crossbar { .. } => R::BoxBody,
             ElementKind::Text {
                 panel_tag: true, ..
             } => R::PanelTag,
@@ -3592,6 +3598,7 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
                 upper: u2,
             },
         ) => opt_vec_eq(x1, x2) && opt_vec_eq(l1, l2) && opt_vec_eq(u1, u2),
+        (ElementKind::Crossbar { spec: a }, ElementKind::Crossbar { spec: b }) => a == b,
         (
             ElementKind::PathText { text: a, guide: g },
             ElementKind::PathText { text: b, guide: h },
@@ -3734,7 +3741,12 @@ pub(crate) struct AuthoredLayer {
     pub(crate) x1: Option<AxisValues>,
     pub(crate) y1: Option<AxisValues>,
     pub(crate) lower: Option<NumericValues>,
+    pub(crate) middle: Option<NumericValues>,
     pub(crate) upper: Option<NumericValues>,
+    pub(crate) notch_lower: Option<NumericValues>,
+    pub(crate) notch_upper: Option<NumericValues>,
+    pub(crate) body_width: Option<crate::plots::MarkWidth>,
+    pub(crate) position: Option<crate::plots::Positions>,
     pub(crate) text: Option<CategoryValues>,
     pub(crate) arc_radius: Option<NumericValues>,
     pub(crate) arc_start: Option<NumericValues>,
@@ -3869,7 +3881,12 @@ impl AuthoredLayer {
             x1: None,
             y1: None,
             lower: None,
+            middle: None,
             upper: None,
+            notch_lower: None,
+            notch_upper: None,
+            body_width: None,
+            position: None,
             text: None,
             arc_radius: None,
             arc_start: None,
@@ -3923,7 +3940,12 @@ impl AuthoredLayer {
             x1: self.x1.clone(),
             y1: self.y1.clone(),
             lower: self.lower.clone(),
+            middle: self.middle.clone(),
             upper: self.upper.clone(),
+            notch_lower: self.notch_lower.clone(),
+            notch_upper: self.notch_upper.clone(),
+            body_width: self.body_width.clone(),
+            position: self.position.clone(),
             text: self.text.clone(),
             arc_radius: self.arc_radius.clone(),
             arc_start: self.arc_start.clone(),
@@ -4019,7 +4041,12 @@ impl AuthoredLayer {
             || self.x1.is_some()
             || self.y1.is_some()
             || self.lower.is_some()
+            || self.middle.is_some()
             || self.upper.is_some()
+            || self.notch_lower.is_some()
+            || self.notch_upper.is_some()
+            || self.body_width.is_some()
+            || self.position.is_some()
             || self.hue.is_some()
             || self.group.is_some()
             || self.source_rows.is_some()
@@ -4051,7 +4078,10 @@ impl AuthoredLayer {
             .or_else(|| self.x1.as_ref().map(AxisValues::len))
             .or_else(|| self.y1.as_ref().map(AxisValues::len))
             .or_else(|| self.lower.as_ref().map(NumericValues::len))
+            .or_else(|| self.middle.as_ref().map(NumericValues::len))
             .or_else(|| self.upper.as_ref().map(NumericValues::len))
+            .or_else(|| self.notch_lower.as_ref().map(NumericValues::len))
+            .or_else(|| self.notch_upper.as_ref().map(NumericValues::len))
             .or_else(|| self.hue.as_ref().map(CategoryValues::len))
             .or_else(|| self.group.as_ref().map(CategoryValues::len))
             .or_else(|| self.weights.as_ref().map(crate::stats::FitWeights::len))
@@ -4133,15 +4163,32 @@ impl AuthoredLayer {
         }?;
         let mut guide = false;
         if self.text.is_none() {
+            let mut only_horizontal_crossbar = false;
             for el in super::ops::authored_declarations(&self.elements) {
                 match &el.kind {
                     ElementKind::Point { x: None, .. }
                     | ElementKind::Line { x: None, .. }
                     | ElementKind::Arc { cx: None, .. }
-                    | ElementKind::Custom { .. } => return Some(column),
-                    ElementKind::Ribbon { x: None, .. } if horizontal => return Some(column),
+                    | ElementKind::Custom { .. } => {
+                        return Some(column);
+                    }
+                    ElementKind::Ribbon { x: None, .. } if horizontal => {
+                        return Some(column);
+                    }
+                    ElementKind::Crossbar { spec } if !spec.has_inline_data() => {
+                        if spec.orientation == crate::coordinates::Orientation::Vertical {
+                            if horizontal {
+                                return Some(column);
+                            }
+                        } else if horizontal {
+                            only_horizontal_crossbar = true;
+                        }
+                    }
                     kind => guide |= kind.layer_xy_guide(),
                 }
+            }
+            if horizontal && only_horizontal_crossbar {
+                return None;
             }
         }
         (!guide).then_some(column)
@@ -4193,6 +4240,19 @@ impl AuthoredLayer {
                 match &el.kind {
                     ElementKind::Markers { x, y, .. } => {
                         visit(if horizontal { x } else { y }, include)?;
+                    }
+                    ElementKind::Crossbar { spec } => {
+                        let pos_axis = horizontal
+                            == (spec.orientation == crate::coordinates::Orientation::Vertical);
+                        if pos_axis {
+                            if let Some(x) = &spec.x {
+                                visit(x, include)?;
+                            } else if !horizontal {
+                                if let Some(x) = &self.x {
+                                    visit(x, include)?;
+                                }
+                            }
+                        }
                     }
                     // Check temporal bindings without extending that axis's time window.
                     kind if kind.layer_xy_guide() => {
@@ -4289,6 +4349,19 @@ impl AuthoredLayer {
                 "layer arc bindings require x, y, arc_radius, arc_start, and arc_end".into(),
             ));
         }
+        if self.notch_lower.is_some() != self.notch_upper.is_some() {
+            let missing = if self.notch_lower.is_none() {
+                "notch_lower"
+            } else {
+                "notch_upper"
+            };
+            return Err(Error::Data(
+                format!(
+                    "layer notches require both notch_lower and notch_upper (missing role `{missing}`)"
+                )
+                .into(),
+            ));
+        }
         if self.split_col.is_some() && self.split.is_none() {
             return Err(Error::Data("split_col requires split".into()));
         }
@@ -4338,7 +4411,16 @@ impl AuthoredLayer {
             ("x1", self.x1.as_ref().map(AxisValues::len)),
             ("y1", self.y1.as_ref().map(AxisValues::len)),
             ("lower", self.lower.as_ref().map(NumericValues::len)),
+            ("middle", self.middle.as_ref().map(NumericValues::len)),
             ("upper", self.upper.as_ref().map(NumericValues::len)),
+            (
+                "notch_lower",
+                self.notch_lower.as_ref().map(NumericValues::len),
+            ),
+            (
+                "notch_upper",
+                self.notch_upper.as_ref().map(NumericValues::len),
+            ),
             ("text", self.text.as_ref().map(CategoryValues::len)),
             (
                 "arc_radius",
@@ -4400,6 +4482,10 @@ impl AuthoredLayer {
 
     /// Compute numeric bounds contributed along one axis, optionally filtered to `target_axis`
     /// (honoring both `layer.{x,y}_axis` and per-element `Transform2D::{x,y}_axis`) and `row_mask`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "axis numeric bounds handle vertical and horizontal interval/crossbar layers"
+    )]
     pub(crate) fn axis_numeric_bounds_for_axis(
         &self,
         horizontal: bool,
@@ -4433,9 +4519,57 @@ impl AuthoredLayer {
             {
                 extend_numeric_bounds(values, row_mask, acc);
             }
-            if !horizontal {
-                for values in [&self.lower, &self.upper].into_iter().flatten() {
+            let has_horizontal_crossbar =
+                super::ops::authored_declarations(&self.elements).any(|el| {
+                    matches!(
+                        &el.kind,
+                        ElementKind::Crossbar { spec }
+                            if !spec.has_inline_data()
+                                && spec.orientation == crate::coordinates::Orientation::Horizontal
+                    )
+                });
+            let has_vertical_interval = !has_horizontal_crossbar
+                || super::ops::authored_declarations(&self.elements).any(|el| {
+                    matches!(
+                        &el.kind,
+                        ElementKind::Ribbon { lower: None, .. } | ElementKind::Crossbar { spec: _ }
+                    ) && !matches!(
+                        &el.kind,
+                        ElementKind::Crossbar { spec }
+                            if spec.orientation == crate::coordinates::Orientation::Horizontal
+                    )
+                });
+            if !horizontal && has_vertical_interval {
+                for values in [
+                    &self.lower,
+                    &self.middle,
+                    &self.upper,
+                    &self.notch_lower,
+                    &self.notch_upper,
+                ]
+                .into_iter()
+                .flatten()
+                {
                     extend_numeric_bounds(values, row_mask, acc);
+                }
+            }
+            if horizontal && has_horizontal_crossbar {
+                for values in [
+                    &self.lower,
+                    &self.middle,
+                    &self.upper,
+                    &self.notch_lower,
+                    &self.notch_upper,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    extend_numeric_bounds(values, row_mask, acc);
+                }
+            }
+            if !horizontal && has_horizontal_crossbar {
+                if let Some(x) = self.x.as_ref().and_then(AxisValues::as_numeric) {
+                    extend_numeric_bounds(x, row_mask, acc);
                 }
             }
         }
@@ -4490,6 +4624,10 @@ fn extend_numeric_bounds(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive per-element-kind inline numeric bounds collection"
+)]
 fn extend_element_bounds(
     el: &Element,
     horizontal: bool,
@@ -4562,6 +4700,27 @@ fn extend_element_bounds(
             } else {
                 series(lower);
                 series(upper);
+            }
+        }
+        ElementKind::Crossbar { spec } => {
+            let pos_axis =
+                horizontal == (spec.orientation == crate::coordinates::Orientation::Vertical);
+            if pos_axis {
+                if let Some(num) = spec.x.as_ref().and_then(AxisValues::as_numeric) {
+                    extend_numeric_bounds(num, row_mask, acc);
+                }
+            } else {
+                for values in [&spec.lower, &spec.middle, &spec.upper]
+                    .into_iter()
+                    .flatten()
+                {
+                    extend_numeric_bounds(values, row_mask, acc);
+                }
+                if spec.notches_enabled {
+                    for values in [&spec.notch_lower, &spec.notch_upper].into_iter().flatten() {
+                        extend_numeric_bounds(values, row_mask, acc);
+                    }
+                }
             }
         }
         kind => {

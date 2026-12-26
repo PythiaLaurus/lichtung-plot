@@ -1203,6 +1203,47 @@ impl Layer {
         Ok(self)
     }
 
+    /// Bind crossbar middle values.
+    pub fn middle(mut self, values: crate::NumericValues) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), values.len(), "middle")?;
+        layer.middle = Some(values);
+        layer.bump_role(crate::data::DataRole::Middle);
+        Ok(self)
+    }
+
+    /// Atomically bind crossbar `(notch_lower, notch_upper)` values.
+    pub fn notches(
+        mut self,
+        lower: crate::NumericValues,
+        upper: crate::NumericValues,
+    ) -> Result<Self> {
+        let n = lower.len();
+        check_layer_len(Some(n), upper.len(), "notch_upper")?;
+        let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), n, "notch_lower")?;
+        layer.notch_lower = Some(lower);
+        layer.notch_upper = Some(upper);
+        layer.bump_role(crate::data::DataRole::NotchLower);
+        layer.bump_role(crate::data::DataRole::NotchUpper);
+        Ok(self)
+    }
+
+    /// Set the explicit full body width (`MarkWidth`) for crossbar elements in this layer.
+    pub fn body_width(mut self, width: crate::plots::MarkWidth) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        layer.body_width = Some(width);
+        layer.bump_role(crate::data::DataRole::BodyWidth);
+        Ok(self)
+    }
+
+    /// Attach a position adjustment (such as `Position::dodge()`) to this layer.
+    pub fn position(mut self, position: impl Into<crate::plots::Positions>) -> Result<Self> {
+        let layer = self.authored_mut()?;
+        layer.position = Some(position.into());
+        Ok(self)
+    }
+
     /// Bind per-row text labels.
     pub fn text(mut self, values: crate::CategoryValues) -> Result<Self> {
         let layer = self.authored_mut()?;
