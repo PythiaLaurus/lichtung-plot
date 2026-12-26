@@ -360,12 +360,7 @@ const ERRORBAR_FIELDS: &[&str] = &[
     "y_interval_selection",
 ];
 
-fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
-    let mut permissions = capability_permissions(kind);
-    let filled_region = matches!(
-        kind,
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
-    );
+fn bar_and_distribution_fields(kind: PlotKind) -> [(bool, &'static [&'static str]); 8] {
     let bars = matches!(
         kind,
         PlotKind::Bar
@@ -373,9 +368,9 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             | PlotKind::StackedBar
             | PlotKind::StackedHorizontalBar
     );
-    permissions.extend([
-        (kind != PlotKind::Horizon, &["group"][..]),
-        (bars, &["bar_spacing", "bar_align", "bar_point_layers"][..]),
+    [
+        (kind != PlotKind::Horizon, &["group"]),
+        (bars, &["bar_spacing", "bar_align", "bar_point_layers"]),
         (bars || kind == PlotKind::Ohlc, &["bar_width"]),
         (
             bars || matches!(
@@ -391,7 +386,18 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             kind == PlotKind::Stackplot,
             &["alignment", "normalization", "stack_baseline"],
         ),
-        (kind == PlotKind::Qq, &["qq_line"]),
+    ]
+}
+
+fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
+    let mut permissions = capability_permissions(kind);
+    let filled_region = matches!(
+        kind,
+        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+    );
+    permissions.extend(bar_and_distribution_fields(kind));
+    permissions.extend([
+        (kind == PlotKind::Qq, &["qq_line"][..]),
         (
             kind.admits_pairwise_significance(),
             &["significance_layout"],

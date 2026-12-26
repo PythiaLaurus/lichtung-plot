@@ -10539,6 +10539,7 @@ class AccessibilitySummary:
     @property
     def statistic(self) -> Literal[
         "histogram", "density", "ecdf", "stackplot", "probability_plot", "fit", "stat", "box", "profiles",
+        "horizon",
         "raincloud", "unknown",
     ]: ...
     @property

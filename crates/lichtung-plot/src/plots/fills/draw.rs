@@ -80,17 +80,18 @@ pub(crate) fn intrinsic_body_minimum(
 
 fn band_color(
     accents: &AccentColors,
-    h: &super::HorizonResult,
+    horizon: &super::HorizonResult,
     band: super::horizon::Band,
 ) -> Result<(u8, u8, u8)> {
-    let (r, g, b) = accents.color(usize::from(band.negative))?;
-    let n = u32::try_from(h.spec.bands).expect("validated layer count");
-    let i = u32::try_from(band.index + 1).expect("validated layer");
-    let tint = |c: u8| {
-        let value = u32::from(c);
-        u8::try_from(value + (255 - value) * 2 * (n - i) / (3 * n)).expect("convex tint")
+    let (red, green, blue) = accents.color(usize::from(band.negative))?;
+    let count = u32::try_from(horizon.spec.bands).expect("validated layer count");
+    let level = u32::try_from(band.index + 1).expect("validated layer");
+    let tint = |channel: u8| {
+        let value = u32::from(channel);
+        u8::try_from(value + (255 - value) * 2 * (count - level) / (3 * count))
+            .expect("convex tint")
     };
-    Ok((tint(r), tint(g), tint(b)))
+    Ok((tint(red), tint(green), tint(blue)))
 }
 
 impl PreparedFill {

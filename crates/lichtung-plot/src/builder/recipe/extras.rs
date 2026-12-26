@@ -1916,9 +1916,8 @@ pub(super) fn read(
     }))
 }
 
-pub(super) fn capture(
+fn capture_significance(
     description: &PlotDescription,
-    mut writer: Writer<'_>,
     capture: &mut Capture,
     path: &str,
     fields: &mut InlineTable,
@@ -1934,6 +1933,18 @@ pub(super) fn capture(
             )?,
         );
     }
+    Ok(())
+}
+
+pub(super) fn capture(
+    description: &PlotDescription,
+    mut writer: Writer<'_>,
+    capture: &mut Capture,
+    path: &str,
+    fields: &mut InlineTable,
+) -> Result<()> {
+    let payload = &description.payload;
+    capture_significance(description, capture, path, fields)?;
     for (name, target) in super::opacity::TARGETS {
         let encoding = payload.alpha.get(target);
         if !encoding.is_theme() {

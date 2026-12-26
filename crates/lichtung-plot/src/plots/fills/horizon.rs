@@ -60,6 +60,19 @@ impl HorizonSpec {
         }
         Ok(())
     }
+    fn fixed_width(&self, difference_unit: Option<&Unit>) -> Result<Option<f64>> {
+        Ok(match (self.width, self.unit.as_ref(), difference_unit) {
+            (Some(w), Some(from), Some(to)) => {
+                Some(from.difference()?.converter_to(to)?.convert(w)?)
+            }
+            (Some(_), Some(_), None) => {
+                return Err(Error::Data(
+                    "horizon: a measured band width requires a response unit".into(),
+                ))
+            }
+            (w, _, _) => w,
+        })
+    }
     pub(crate) fn contains(&self, key: &RawKey) -> bool {
         let Some(width) = self.width else {
             return false;
@@ -199,15 +212,7 @@ pub(super) fn train(
         return Err(Error::Render("missing Horizon input".into()));
     };
     let difference_unit = unit.map(Unit::difference).transpose()?;
-    let fixed = match (spec.width, spec.unit.as_ref(), difference_unit.as_ref()) {
-        (Some(w), Some(from), Some(to)) => Some(from.difference()?.converter_to(to)?.convert(w)?),
-        (Some(_), Some(_), None) => {
-            return Err(Error::Data(
-                "horizon: a measured band width requires a response unit".into(),
-            ))
-        }
-        (w, _, _) => w,
-    };
+    let fixed = spec.fixed_width(difference_unit.as_ref())?;
     let converter = super::prepare::convert_to_common_source(
         chart,
         side,
@@ -247,7 +252,12 @@ pub(super) fn train(
                     .into(),
                 ));
             }
-            peak = peak.max(units(value.max(baseline))? - units(value.min(baseline))?);
+            if fixed.is_none() {
+                let magnitude = units(value.max(baseline))? - units(value.min(baseline))?;
+                if magnitude > peak {
+                    peak = magnitude;
+                }
+            }
             observations.push(HorizonObservation {
                 parent_slot: slot,
                 slot: chart.observation_slot(slot),
@@ -426,19 +436,19 @@ impl HorizonResult {
         if self.step == BigInt::ZERO {
             return Ok(());
         }
-        let [a, b] = pair;
-        let d0 = (units(a.y1)? - units(a.y2)?) * self.divisor;
-        let d1 = (units(b.y1)? - units(b.y2)?) * self.divisor;
+        let [first, second] = pair;
+        let first_delta = (units(first.y1)? - units(first.y2)?) * self.divisor;
+        let second_delta = (units(second.y1)? - units(second.y2)?) * self.divisor;
         for negative in [false, true] {
-            let (u, v) = if negative {
-                (-&d0, -&d1)
+            let (start_value, end_value) = if negative {
+                (-&first_delta, -&second_delta)
             } else {
-                (d0.clone(), d1.clone())
+                (first_delta.clone(), second_delta.clone())
             };
             for index in 0..self.spec.bands {
                 crate::operation::check()?;
                 let low = &self.step * index;
-                if u <= low && v <= low {
+                if start_value <= low && end_value <= low {
                     break;
                 }
                 let high = &low + &self.step;
@@ -453,8 +463,8 @@ impl HorizonResult {
                     };
                     Ok(band.direction(self) * amount)
                 };
-                let left = height(&u)?;
-                let right = height(&v)?;
+                let left = height(&start_value)?;
+                let right = height(&end_value)?;
                 let mut emit = |x0, x1, h0, h1| -> Result<()> {
                     let size = out.len();
                     push_quad(out, [x0, x1], [h0, h1], [0., 0.], pair)?;
@@ -463,12 +473,12 @@ impl HorizonResult {
                     }
                     Ok(())
                 };
-                let (x0, x1) = (a.x.value(), b.x.value());
+                let (x0, x1) = (first.x.value(), second.x.value());
                 match mode {
                     FillInterpolate::StepPre => emit(x0, x1, right, right)?,
                     FillInterpolate::StepPost => emit(x0, x1, left, left)?,
                     FillInterpolate::StepMid => {
-                        let mid = a.x.midpoint(b.x)?;
+                        let mid = first.x.midpoint(second.x)?;
                         emit(x0, mid, left, left)?;
                         emit(mid, x1, right, right)?;
                     }
@@ -476,13 +486,23 @@ impl HorizonResult {
                         // Each layer is affine only between its own lower and upper edges.
                         // Order the two potential crossings by traversal, never by rounded x.
                         let mut start = (x0, left);
-                        let edges = if u < v { [&low, &high] } else { [&high, &low] };
+                        let edges = if start_value < end_value {
+                            [&low, &high]
+                        } else {
+                            [&high, &low]
+                        };
                         for edge in edges {
-                            if edge == &u || edge == &v || (edge < &u) == (edge < &v) {
+                            if edge == &start_value
+                                || edge == &end_value
+                                || (edge < &start_value) == (edge < &end_value)
+                            {
                                 continue;
                             }
-                            let t = SegmentParameter::new(edge - &u, &v - &u);
-                            let x = a.x.interpolate(b.x, &t)?;
+                            let t = SegmentParameter::new(
+                                edge - &start_value,
+                                &end_value - &start_value,
+                            );
+                            let x = first.x.interpolate(second.x, &t)?;
                             let y = height(edge)?;
                             emit(start.0, x, start.1, y)?;
                             start = (x, y);

@@ -207,6 +207,7 @@ impl AccessibilitySummary {
             Statistic::Histogram(_) => "histogram",
             Statistic::Density => "density",
             Statistic::Ecdf(_, _) => "ecdf",
+            Statistic::Horizon => "horizon",
             Statistic::Stackplot => "stackplot",
             Statistic::ProbabilityPlot => "probability_plot",
             Statistic::Fit => "fit",

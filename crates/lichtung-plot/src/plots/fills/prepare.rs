@@ -1085,11 +1085,11 @@ pub(super) fn prepare_fills(
         Orientation::Vertical => [category_source, None],
         Orientation::Horizontal => [None, category_source],
     };
-    let cats = order.pair(logical_cats);
+    let categories = order.pair(logical_cats);
 
     let prepared = PreparedFill {
-        horizon,
         caps,
+        horizon,
         kind,
         orientation,
         order,
@@ -1099,5 +1099,5 @@ pub(super) fn prepare_fills(
         resp_curve,
     };
 
-    Ok((prepared, ranges, cats, hues))
+    Ok((prepared, ranges, categories, hues))
 }
