@@ -1144,6 +1144,10 @@ fn bind_continuous_source(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive dispatch over the native plot families"
+)]
 pub(crate) fn alpha_sources(
     chart: &crate::builder::PlotDescription,
     scope: &Scope,

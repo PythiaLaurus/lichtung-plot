@@ -1610,95 +1610,97 @@ impl<'source> PlotAdapter<'source, kind::Errorbar> {
 
 macro_rules! set_constructors {
     ($family:ident,$constructor:ident) => {
-impl<'source> PlotAdapter<'source, kind::$family> {
-    /// Construct a set diagram from an already-validated [`crate::data::SetMembership`].
-    pub fn new(membership: crate::data::SetMembership) -> BindingResult<Self> {
-        let len = membership
-            .observation_count()
-            .or_else(|| membership.entry_count());
-        Ok(Self::bound(Plot::$constructor(membership), None, len, None))
-    }
+        impl<'source> PlotAdapter<'source, kind::$family> {
+            /// Construct a set diagram from an already-validated [`crate::data::SetMembership`].
+            pub fn new(membership: crate::data::SetMembership) -> BindingResult<Self> {
+                let len = membership
+                    .observation_count()
+                    .or_else(|| membership.entry_count());
+                Ok(Self::bound(Plot::$constructor(membership), None, len, None))
+            }
 
-    /// Construct an indicator-mode set diagram from ordered set keys and a `[n, k]` boolean array.
-    pub fn indicators<K>(
-        set_keys: impl IntoIterator<Item = K>,
-        flags: crate::data::NdArray<bool, 2>,
-    ) -> BindingResult<Self>
-    where
-        K: Into<RawKey>,
-    {
-        let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
-        let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
-        let membership = crate::data::SetMembership::indicators(set_keys, flags)?;
-        Self::new(membership)
-    }
+            /// Construct an indicator-mode set diagram from ordered set keys and a `[n, k]` boolean array.
+            pub fn indicators<K>(
+                set_keys: impl IntoIterator<Item = K>,
+                flags: crate::data::NdArray<bool, 2>,
+            ) -> BindingResult<Self>
+            where
+                K: Into<RawKey>,
+            {
+                let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership = crate::data::SetMembership::indicators(set_keys, flags)?;
+                Self::new(membership)
+            }
 
-    /// Construct an indicator-mode set diagram by selecting named boolean columns from a Polars `DataFrame`.
-    pub fn indicators_from_data<S>(
-        source: &'source DataFrame,
-        sets: impl IntoIterator<Item = S>,
-    ) -> BindingResult<Self>
-    where
-        S: Into<String>,
-    {
-        use crate::binding::BooleanInput;
-        let capture = Capture::new(Some(source));
-        let names: Vec<String> = sets.into_iter().map(Into::into).collect();
-        let mut keys = Vec::with_capacity(names.len());
-        let mut columns = Vec::with_capacity(names.len());
-        for name in names {
-            let col = capture.bind(name.as_str(), 1, |input, s| input.bind_boolean(s, "sets"))?;
-            let key = col.field_key().cloned().unwrap_or(RawKey::String(name));
-            keys.push(key);
-            columns.push(col);
+            /// Construct an indicator-mode set diagram by selecting named boolean columns from a Polars `DataFrame`.
+            pub fn indicators_from_data<S>(
+                source: &'source DataFrame,
+                sets: impl IntoIterator<Item = S>,
+            ) -> BindingResult<Self>
+            where
+                S: Into<String>,
+            {
+                use crate::binding::BooleanInput;
+                let capture = Capture::new(Some(source));
+                let names: Vec<String> = sets.into_iter().map(Into::into).collect();
+                let mut keys = Vec::with_capacity(names.len());
+                let mut columns = Vec::with_capacity(names.len());
+                for name in names {
+                    let col =
+                        capture.bind(name.as_str(), 1, |input, s| input.bind_boolean(s, "sets"))?;
+                    let key = col.field_key().cloned().unwrap_or(RawKey::String(name));
+                    keys.push(key);
+                    columns.push(col);
+                }
+                let len = columns.first().map(crate::BooleanValues::len);
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership =
+                    crate::data::SetMembership::from_indicator_columns(set_keys, columns)?;
+                Ok(Self::bound(
+                    Plot::$constructor(membership),
+                    Some(source),
+                    len,
+                    capture.reference(),
+                ))
+            }
+
+            /// Construct a set diagram from supplied exact integer intersection counts.
+            pub fn counts<K, I, S, V>(
+                set_keys: impl IntoIterator<Item = K>,
+                entries: I,
+                count_mode: crate::data::CountMode,
+            ) -> BindingResult<Self>
+            where
+                K: Into<RawKey>,
+                I: IntoIterator<Item = (S, V)>,
+                S: IntoIterator<Item = RawKey>,
+                V: Into<crate::data::ExactInteger>,
+            {
+                let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership = crate::data::SetMembership::counts(set_keys, entries, count_mode)?;
+                Self::new(membership)
+            }
+
+            /// Construct a set diagram from supplied nonnegative intersection masses.
+            pub fn mass<K, I, S>(
+                set_keys: impl IntoIterator<Item = K>,
+                entries: I,
+                count_mode: crate::data::CountMode,
+            ) -> BindingResult<Self>
+            where
+                K: Into<RawKey>,
+                I: IntoIterator<Item = (S, f64)>,
+                S: IntoIterator<Item = RawKey>,
+            {
+                let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
+                let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
+                let membership = crate::data::SetMembership::mass(set_keys, entries, count_mode)?;
+                Self::new(membership)
+            }
         }
-        let len = columns.first().map(crate::BooleanValues::len);
-        let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
-        let membership = crate::data::SetMembership::from_indicator_columns(set_keys, columns)?;
-        Ok(Self::bound(
-            Plot::$constructor(membership),
-            Some(source),
-            len,
-            capture.reference(),
-        ))
-    }
-
-    /// Construct a set diagram from supplied exact integer intersection counts.
-    pub fn counts<K, I, S, V>(
-        set_keys: impl IntoIterator<Item = K>,
-        entries: I,
-        count_mode: crate::data::CountMode,
-    ) -> BindingResult<Self>
-    where
-        K: Into<RawKey>,
-        I: IntoIterator<Item = (S, V)>,
-        S: IntoIterator<Item = RawKey>,
-        V: Into<crate::data::ExactInteger>,
-    {
-        let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
-        let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
-        let membership = crate::data::SetMembership::counts(set_keys, entries, count_mode)?;
-        Self::new(membership)
-    }
-
-    /// Construct a set diagram from supplied nonnegative intersection masses.
-    pub fn mass<K, I, S>(
-        set_keys: impl IntoIterator<Item = K>,
-        entries: I,
-        count_mode: crate::data::CountMode,
-    ) -> BindingResult<Self>
-    where
-        K: Into<RawKey>,
-        I: IntoIterator<Item = (S, f64)>,
-        S: IntoIterator<Item = RawKey>,
-    {
-        let keys: Vec<RawKey> = set_keys.into_iter().map(Into::into).collect();
-        let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
-        let membership = crate::data::SetMembership::mass(set_keys, entries, count_mode)?;
-        Self::new(membership)
-    }
-}
     };
 }
-set_constructors!(Upset,upset);
-set_constructors!(Euler,euler);
+set_constructors!(Upset, upset);
+set_constructors!(Euler, euler);

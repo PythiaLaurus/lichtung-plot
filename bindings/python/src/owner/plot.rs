@@ -4172,10 +4172,14 @@ owner_api! {
                 weights,
                 source_rows,
             },
-            |m,w,rows|{
-                let mut plot=core::Plot::upset(m);
-                if let Some(w)=w{plot=plot.weights(w)?;}
-                if let Some(rows)=rows{plot=plot.source_rows(rows);}
+            |membership, weights, rows| {
+                let mut plot = core::Plot::upset(membership);
+                if let Some(values) = weights {
+                    plot = plot.weights(values)?;
+                }
+                if let Some(rows) = rows {
+                    plot = plot.source_rows(rows);
+                }
                 Ok(plot)
             },
         )?;
@@ -4220,10 +4224,14 @@ owner_api! {
                 weights,
                 source_rows,
             },
-            |m,w,rows|{
-                let mut plot=core::Plot::euler(m);
-                if let Some(w)=w{plot=plot.weights(w)?;}
-                if let Some(rows)=rows{plot=plot.source_rows(rows);}
+            |membership, weights, rows| {
+                let mut plot = core::Plot::euler(membership);
+                if let Some(values) = weights {
+                    plot = plot.weights(values)?;
+                }
+                if let Some(rows) = rows {
+                    plot = plot.source_rows(rows);
+                }
                 Ok(plot)
             },
         )?;
@@ -10133,88 +10141,147 @@ owner_api! {
         )
     }
 
+    fn euler_mode(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        let name = if let Ok(s) = value.extract::<String>() {
+            s
+        } else {
+            values::data::enum_value(value, "lichtung_plot.plots", "EulerMode")?
+        };
+        let v = match name.as_str() {
+            "euler" => core::plots::EulerMode::Euler,
+            "venn" => core::plots::EulerMode::Venn,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "invalid Euler mode",
+                ))
+            }
+        };
+        regions::edit_euler(slf, move |p| Ok(p.mode(v)))
+    }
+    fn get_euler_mode(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Euler"));
+        };
+        values::data::enum_member(
+            py,
+            "lichtung_plot.plots",
+            "EulerMode",
+            if c.native.get_mode() == core::plots::EulerMode::Euler {
+                "euler"
+            } else {
+                "venn"
+            },
+        )
+    }
 
-    fn euler_mode(slf:&Bound<'_,Self>,value:&Bound<'_,PyAny>)->PyResult<()>{
-        let name=if let Ok(s)=value.extract::<String>(){s}else{values::data::enum_value(value,"lichtung_plot.plots","EulerMode")?};
-        let v=match name.as_str(){"euler"=>core::plots::EulerMode::Euler,"venn"=>core::plots::EulerMode::Venn,_=>return Err(pyo3::exceptions::PyValueError::new_err("invalid Euler mode"))};
-        regions::edit_euler(slf,move |p|Ok(p.mode(v)))
+    fn euler_shape(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        let name = if let Ok(s) = value.extract::<String>() {
+            s
+        } else {
+            values::data::enum_value(value, "lichtung_plot.plots", "EulerShape")?
+        };
+        let v = match name.as_str() {
+            "circle" => core::plots::EulerShape::Circle,
+            "ellipse" => core::plots::EulerShape::Ellipse,
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "invalid Euler shape",
+                ))
+            }
+        };
+        regions::edit_euler(slf, move |p| Ok(p.shape(v)))
     }
-    fn get_euler_mode(&self,py:Python<'_>)->PyResult<Py<PyAny>>{
-        let native=native_snapshot(self.native.as_ref())?;
-        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
-        values::data::enum_member(py,"lichtung_plot.plots","EulerMode",if c.native.get_mode()==core::plots::EulerMode::Euler{"euler"}else{"venn"})
+    fn get_euler_shape(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Euler"));
+        };
+        values::data::enum_member(
+            py,
+            "lichtung_plot.plots",
+            "EulerShape",
+            if c.native.get_shape() == core::plots::EulerShape::Circle {
+                "circle"
+            } else {
+                "ellipse"
+            },
+        )
     }
 
-    fn euler_shape(slf:&Bound<'_,Self>,value:&Bound<'_,PyAny>)->PyResult<()>{
-        let name=if let Ok(s)=value.extract::<String>(){s}else{values::data::enum_value(value,"lichtung_plot.plots","EulerShape")?};
-        let v=match name.as_str(){"circle"=>core::plots::EulerShape::Circle,"ellipse"=>core::plots::EulerShape::Ellipse,_=>return Err(pyo3::exceptions::PyValueError::new_err("invalid Euler shape"))};
-        regions::edit_euler(slf,move |p|Ok(p.shape(v)))
+    fn euler_max_iterations(slf: &Bound<'_, Self>, value: usize) -> PyResult<()> {
+        regions::edit_euler(slf, move |p| p.max_iterations(value))
     }
-    fn get_euler_shape(&self,py:Python<'_>)->PyResult<Py<PyAny>>{
-        let native=native_snapshot(self.native.as_ref())?;
-        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
-        values::data::enum_member(py,"lichtung_plot.plots","EulerShape",if c.native.get_shape()==core::plots::EulerShape::Circle{"circle"}else{"ellipse"})
-    }
-
-    fn euler_max_iterations(slf:&Bound<'_,Self>,value:usize)->PyResult<()>{
-
-        regions::edit_euler(slf,move|p|p.max_iterations(value))
-    }
-    fn get_euler_max_iterations(&self)->PyResult<usize>{
-        let native=native_snapshot(self.native.as_ref())?;
-        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+    fn get_euler_max_iterations(&self) -> PyResult<usize> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Euler"));
+        };
         Ok(c.native.get_max_iterations())
     }
 
-    fn euler_seed(slf:&Bound<'_,Self>,value:u64)->PyResult<()>{
-
-        regions::edit_euler(slf,move|p|Ok(p.seed(value)))
+    fn euler_seed(slf: &Bound<'_, Self>, value: u64) -> PyResult<()> {
+        regions::edit_euler(slf, move |p| Ok(p.seed(value)))
     }
-    fn get_euler_seed(&self)->PyResult<u64>{
-        let native=native_snapshot(self.native.as_ref())?;
-        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+    fn get_euler_seed(&self) -> PyResult<u64> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Euler"));
+        };
         Ok(c.native.get_seed())
     }
 
-    fn euler_region_labels(slf:&Bound<'_,Self>,value:bool)->PyResult<()>{
-
-        regions::edit_euler(slf,move|p|Ok(p.region_labels(value)))
+    fn euler_region_labels(slf: &Bound<'_, Self>, value: bool) -> PyResult<()> {
+        regions::edit_euler(slf, move |p| Ok(p.region_labels(value)))
     }
-    fn get_euler_region_labels(&self)->PyResult<bool>{
-        let native=native_snapshot(self.native.as_ref())?;
-        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+    fn get_euler_region_labels(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Euler"));
+        };
         Ok(c.native.get_region_labels())
     }
 
-    fn euler_allow_approximate(slf:&Bound<'_,Self>,value:bool)->PyResult<()>{
-
-        regions::edit_euler(slf,move|p|Ok(p.allow_approximate(value)))
+    fn euler_allow_approximate(slf: &Bound<'_, Self>, value: bool) -> PyResult<()> {
+        regions::edit_euler(slf, move |p| Ok(p.allow_approximate(value)))
     }
-    fn get_euler_allow_approximate(&self)->PyResult<bool>{
-        let native=native_snapshot(self.native.as_ref())?;
-        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+    fn get_euler_allow_approximate(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Euler"));
+        };
         Ok(c.native.get_allow_approximate())
     }
 
-    fn euler_area_tolerance(slf:&Bound<'_,Self>,value:f64)->PyResult<()>{
-
-        regions::edit_euler(slf,move|p|p.area_tolerance(value))
+    fn euler_area_tolerance(slf: &Bound<'_, Self>, value: f64) -> PyResult<()> {
+        regions::edit_euler(slf, move |p| p.area_tolerance(value))
     }
-    fn get_euler_area_tolerance(&self)->PyResult<f64>{
-        let native=native_snapshot(self.native.as_ref())?;
-        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+    fn get_euler_area_tolerance(&self) -> PyResult<f64> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Euler"));
+        };
         Ok(c.native.get_area_tolerance())
     }
 
-    fn euler_boundaries(slf:&Bound<'_,Self>,value:&values::elements::PyGeometry2D)->PyResult<()>{
-        let value=value.native.clone();
-        regions::edit_euler(slf,move|p|p.boundaries(value))
+    fn euler_boundaries(
+        slf: &Bound<'_, Self>,
+        value: &values::elements::PyGeometry2D,
+    ) -> PyResult<()> {
+        let value = value.native.clone();
+        regions::edit_euler(slf, move |p| p.boundaries(value))
     }
-    fn get_euler_boundaries(&self)->PyResult<Option<values::elements::PyGeometry2D>>{
-        let native=native_snapshot(self.native.as_ref())?;
-        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
-        Ok(c.native.get_boundaries().cloned().map(|native|values::elements::PyGeometry2D{native}))
+    fn get_euler_boundaries(&self) -> PyResult<Option<values::elements::PyGeometry2D>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Euler"));
+        };
+        Ok(c.native
+            .get_boundaries()
+            .cloned()
+            .map(|native| values::elements::PyGeometry2D { native }))
     }
+
     fn upset_weights(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
         let py = slf.py();
         let mut staged = PyPlotOwner::copy(slf)?;

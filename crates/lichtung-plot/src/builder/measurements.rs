@@ -167,6 +167,10 @@ impl crate::plots::LetterValues {
 impl PlotInput {
     /// Primary measured column in producer order. Derived axes (e.g. density)
     /// have no observed column and obtain their units from the producer.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive dispatch over the native plot families"
+    )]
     fn measurements(&self) -> [Option<&NumericValues>; 2] {
         use crate::coordinates::Orientation::{Horizontal, Vertical};
         use PlotInput as P;

@@ -49,28 +49,28 @@ struct Disk {
 }
 
 impl Disk {
-    fn new(e: Ellipse) -> Self {
+    fn new(ellipse: Ellipse) -> Self {
         // Normalize only the working frame. Coincident boundaries with
         // exchanged semi-axes or half-turns must generate identical cuts.
-        let (a, b, angle) = if e.a < e.b {
-            (e.b, e.a, e.degrees % 180. + 90.)
+        let (a, b, angle) = if ellipse.a < ellipse.b {
+            (ellipse.b, ellipse.a, ellipse.degrees % 180. + 90.)
         } else {
-            (e.a, e.b, e.degrees % 180.)
+            (ellipse.a, ellipse.b, ellipse.degrees % 180.)
         };
         let angle = angle.rem_euclid(180.);
-        let (s, c) = if a.to_bits() == b.to_bits() || angle == 0. {
+        let (sin, cos) = if a.to_bits() == b.to_bits() || angle == 0. {
             (0., 1.)
         } else if angle.to_bits() == 90_f64.to_bits() {
             (1., 0.)
         } else {
             angle.to_radians().sin_cos()
         };
-        let w = (a * c).hypot(b * s);
+        let w = (a * cos).hypot(b * sin);
         Self {
-            cx: e.x,
-            cy: e.y,
+            cx: ellipse.x,
+            cy: ellipse.y,
             w,
-            skew: (a - b) * (a + b) * s * c / w,
+            skew: (a - b) * (a + b) * sin * cos / w,
             h: a * b / w,
         }
     }
@@ -110,28 +110,29 @@ fn arc_minus_sin(t: f64) -> f64 {
 }
 
 impl Branch {
-    fn pair(d: Disk, bit: usize, x: f64, y: f64) -> [Self; 2] {
-        let (l, lh, a) = d.at(x);
-        let (r, rh, b) = d.at(y);
-        let (m, mh, _) = d.at(x.midpoint(y));
+    fn pair(disk: Disk, bit: usize, x: f64, y: f64) -> [Self; 2] {
+        let (left_y, lh, start_angle) = disk.at(x);
+        let (right_y, rh, end_angle) = disk.at(y);
+        let (mid_y, mh, _) = disk.at(x.midpoint(y));
         // Unit-circle segment between chord and arc. The greatest
         // vertical chord deviation is at the parallel tangent.
-        let t = a - b;
-        let mean_gap = d.h * d.w * 0.5 * arc_minus_sin(t) / (y - x);
-        let sag = 2. * d.h * (0.25 * t).sin().powi(2) / a.midpoint(b).sin().max(f64::MIN_POSITIVE);
+        let span = start_angle - end_angle;
+        let mean_gap = disk.h * disk.w * 0.5 * arc_minus_sin(span) / (y - x);
+        let sag = 2. * disk.h * (0.25 * span).sin().powi(2)
+            / start_angle.midpoint(end_angle).sin().max(f64::MIN_POSITIVE);
         [-1., 1.].map(|sign| {
-            let left = l + sign * lh;
-            let right = r + sign * rh;
+            let left = left_y + sign * lh;
+            let right = right_y + sign * rh;
             Self {
-                disk: d,
+                disk,
                 bit,
                 sign,
                 left,
                 right,
-                mid: m + sign * mh,
+                mid: mid_y + sign * mh,
                 mean: left.midpoint(right) + sign * mean_gap,
                 sag,
-                angles: [a, b],
+                angles: [start_angle, end_angle],
             }
         })
     }
@@ -152,10 +153,13 @@ impl Branch {
             .find(|&n| a - b <= f64::from(n) * 0.025)
             .unwrap_or(128);
         let (start, end) = if reverse { (b, a) } else { (a, b) };
-        for j in 1..steps {
-            let (s, c) = (start + (end - start) * f64::from(j) / f64::from(steps)).sin_cos();
-            let d = self.disk;
-            path.line_to((d.cx + d.w * c, d.cy + d.skew * c + self.sign * d.h * s));
+        for step in 1..steps {
+            let (sin, cos) = (start + (end - start) * f64::from(step) / f64::from(steps)).sin_cos();
+            let disk = self.disk;
+            path.line_to((
+                disk.cx + disk.w * cos,
+                disk.cy + disk.skew * cos + self.sign * disk.h * sin,
+            ));
         }
     }
 }

@@ -270,9 +270,13 @@ pub(crate) fn measure(
     );
     let (ox, oy) = (x0.midpoint(x1), y0.midpoint(y1));
     let map = |(x, y): (f64, f64)| (cx + scale * (x - ox), cy + scale * (y - oy));
-    let (l, b) = map((x0, y0));
-    let (r, t) = map((x1, y1));
-    let projection = Projection::new((x0, x1), (y0, y1), PixelRect::new(l, r, b, t).as_tuple());
+    let (left, bottom) = map((x0, y0));
+    let (right, top) = map((x1, y1));
+    let projection = Projection::new(
+        (x0, x1),
+        (y0, y1),
+        PixelRect::new(left, right, bottom, top).as_tuple(),
+    );
     let frame =
         crate::coordinates::space::FrameContext::from_projection(&projection, width, height);
     let palette = AccentColors::resolve(request.marks.get_accents(), prep.result.set_keys().len())?;

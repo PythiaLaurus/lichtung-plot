@@ -6245,6 +6245,7 @@ impl Plot<crate::kind::Euler> {
         self.euler_spec().boundaries.as_ref()
     }
     /// Set the family of generated boundaries.
+    #[must_use]
     pub fn shape(mut self, value: crate::plots::EulerShape) -> Self {
         self.euler_spec_mut().shape = value;
         self
@@ -6255,6 +6256,7 @@ impl Plot<crate::kind::Euler> {
         self.euler_spec().shape
     }
     /// Set the area-fitting or schematic interpretation.
+    #[must_use]
     pub fn mode(mut self, value: crate::plots::EulerMode) -> Self {
         self.euler_spec_mut().mode = value;
         self
@@ -6265,6 +6267,7 @@ impl Plot<crate::kind::Euler> {
         self.euler_spec().mode
     }
     /// Set the deterministic solver seed.
+    #[must_use]
     pub fn seed(mut self, value: u64) -> Self {
         self.euler_spec_mut().seed = value;
         self
@@ -6275,6 +6278,7 @@ impl Plot<crate::kind::Euler> {
         self.euler_spec().seed
     }
     /// Set the region quantity label visibility.
+    #[must_use]
     pub fn region_labels(mut self, value: bool) -> Self {
         self.euler_spec_mut().region_labels = value;
         self
@@ -6285,6 +6289,7 @@ impl Plot<crate::kind::Euler> {
         self.euler_spec().region_labels
     }
     /// Set the permission to display a solution outside tolerance.
+    #[must_use]
     pub fn allow_approximate(mut self, value: bool) -> Self {
         self.euler_spec_mut().allow_approximate = value;
         self

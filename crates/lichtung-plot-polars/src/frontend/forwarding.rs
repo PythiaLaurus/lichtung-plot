@@ -4209,8 +4209,8 @@ impl PlotAdapter<'_, kind::Upset> {
     }
 }
 
-stat_result!(Euler,crate::plots::EulerResult);
-impl PlotAdapter<'_,kind::Euler>{
+stat_result!(Euler, crate::plots::EulerResult);
+impl PlotAdapter<'_, kind::Euler> {
     /// Configure how null boolean indicators and weights are handled.
     pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> BindingResult<Self> {
         self.plot = self.plot.missing(policy)?;
@@ -4231,43 +4231,88 @@ impl PlotAdapter<'_,kind::Euler>{
         self.plot.get_missing()
     }
     /// Configure `mode` on the native diagram.
-    pub fn mode(mut self,value:crate::plots::EulerMode)->Self{self.plot=self.plot.mode(value);self}
+    #[must_use]
+    pub fn mode(mut self, value: crate::plots::EulerMode) -> Self {
+        self.plot = self.plot.mode(value);
+        self
+    }
     /// Original `mode` setting.
     #[must_use]
-    pub fn get_mode(&self)->crate::plots::EulerMode{self.plot.get_mode()}
+    pub fn get_mode(&self) -> crate::plots::EulerMode {
+        self.plot.get_mode()
+    }
     /// Configure `shape` on the native diagram.
-    pub fn shape(mut self,value:crate::plots::EulerShape)->Self{self.plot=self.plot.shape(value);self}
+    #[must_use]
+    pub fn shape(mut self, value: crate::plots::EulerShape) -> Self {
+        self.plot = self.plot.shape(value);
+        self
+    }
     /// Original `shape` setting.
     #[must_use]
-    pub fn get_shape(&self)->crate::plots::EulerShape{self.plot.get_shape()}
+    pub fn get_shape(&self) -> crate::plots::EulerShape {
+        self.plot.get_shape()
+    }
     /// Configure `seed` on the native diagram.
-    pub fn seed(mut self,value:u64)->Self{self.plot=self.plot.seed(value);self}
+    #[must_use]
+    pub fn seed(mut self, value: u64) -> Self {
+        self.plot = self.plot.seed(value);
+        self
+    }
     /// Original `seed` setting.
     #[must_use]
-    pub fn get_seed(&self)->u64{self.plot.get_seed()}
+    pub fn get_seed(&self) -> u64 {
+        self.plot.get_seed()
+    }
     /// Configure `region_labels` on the native diagram.
-    pub fn region_labels(mut self,value:bool)->Self{self.plot=self.plot.region_labels(value);self}
+    #[must_use]
+    pub fn region_labels(mut self, value: bool) -> Self {
+        self.plot = self.plot.region_labels(value);
+        self
+    }
     /// Original `region_labels` setting.
     #[must_use]
-    pub fn get_region_labels(&self)->bool{self.plot.get_region_labels()}
+    pub fn get_region_labels(&self) -> bool {
+        self.plot.get_region_labels()
+    }
     /// Configure `allow_approximate` on the native diagram.
-    pub fn allow_approximate(mut self,value:bool)->Self{self.plot=self.plot.allow_approximate(value);self}
+    #[must_use]
+    pub fn allow_approximate(mut self, value: bool) -> Self {
+        self.plot = self.plot.allow_approximate(value);
+        self
+    }
     /// Original `allow_approximate` setting.
     #[must_use]
-    pub fn get_allow_approximate(&self)->bool{self.plot.get_allow_approximate()}
+    pub fn get_allow_approximate(&self) -> bool {
+        self.plot.get_allow_approximate()
+    }
     /// Configure `area_tolerance` on the native diagram.
-    pub fn area_tolerance(mut self,value:f64)->BindingResult<Self>{self.plot=self.plot.area_tolerance(value)?;Ok(self)}
+    pub fn area_tolerance(mut self, value: f64) -> BindingResult<Self> {
+        self.plot = self.plot.area_tolerance(value)?;
+        Ok(self)
+    }
     /// Original `area_tolerance` setting.
     #[must_use]
-    pub fn get_area_tolerance(&self)->f64{self.plot.get_area_tolerance()}
+    pub fn get_area_tolerance(&self) -> f64 {
+        self.plot.get_area_tolerance()
+    }
     /// Configure `max_iterations` on the native diagram.
-    pub fn max_iterations(mut self,value:usize)->BindingResult<Self>{self.plot=self.plot.max_iterations(value)?;Ok(self)}
+    pub fn max_iterations(mut self, value: usize) -> BindingResult<Self> {
+        self.plot = self.plot.max_iterations(value)?;
+        Ok(self)
+    }
     /// Original `max_iterations` setting.
     #[must_use]
-    pub fn get_max_iterations(&self)->usize{self.plot.get_max_iterations()}
+    pub fn get_max_iterations(&self) -> usize {
+        self.plot.get_max_iterations()
+    }
     /// Configure `boundaries` on the native diagram.
-    pub fn boundaries(mut self,value:lichtung_plot::elements::Geometry2D)->BindingResult<Self>{self.plot=self.plot.boundaries(value)?;Ok(self)}
+    pub fn boundaries(mut self, value: lichtung_plot::elements::Geometry2D) -> BindingResult<Self> {
+        self.plot = self.plot.boundaries(value)?;
+        Ok(self)
+    }
     /// Original `boundaries` setting.
     #[must_use]
-    pub fn get_boundaries(&self)->Option<&lichtung_plot::elements::Geometry2D>{self.plot.get_boundaries()}
+    pub fn get_boundaries(&self) -> Option<&lichtung_plot::elements::Geometry2D> {
+        self.plot.get_boundaries()
+    }
 }

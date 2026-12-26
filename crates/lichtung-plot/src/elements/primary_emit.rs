@@ -3549,12 +3549,19 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 placement.position.x += dx;
                 placement.position.y -= dy;
             }
-            let needs_color_or_font = r.text_style.is_some()
-                || r.text_color.is_some()
-                || r.text_alpha.is_some()
-                || r.font_size.is_some()
-                || r.family.is_some()
-                || r.weight.is_some();
+            // Euler measures the edited label in its final equal-scale frame.
+            // Keep that shaped plan when capturing the selected scene.
+            let measured_label = self.source.kind == crate::spec::PlotKind::Euler
+                && self
+                    .current_tag()
+                    .is_some_and(|tag| tag.role == ElementRole::DataLabel);
+            let needs_color_or_font = !measured_label
+                && (r.text_style.is_some()
+                    || r.text_color.is_some()
+                    || r.text_alpha.is_some()
+                    || r.font_size.is_some()
+                    || r.family.is_some()
+                    || r.weight.is_some());
             let needs_group = r.opacity.is_some()
                 || r.blend.is_some_and(|b| b != BlendMode::Normal)
                 || r.isolation == Some(Isolation::Isolate);

@@ -94425,16 +94425,6 @@
                         "anyOf": [
                           {
                             "required": [
-                              "x_tick"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "y_tick"
-                            ]
-                          },
-                          {
-                            "required": [
                               "facet_row"
                             ]
                           },
@@ -112433,16 +112423,6 @@
                         "anyOf": [
                           {
                             "required": [
-                              "x_tick"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "y_tick"
-                            ]
-                          },
-                          {
-                            "required": [
                               "facet_row"
                             ]
                           },
@@ -121110,16 +121090,6 @@
                     {
                       "not": {
                         "anyOf": [
-                          {
-                            "required": [
-                              "x_tick"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "y_tick"
-                            ]
-                          },
                           {
                             "required": [
                               "facet_row"

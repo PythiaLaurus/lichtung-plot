@@ -994,7 +994,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Density(native) => wrap!(PyDensityResult, native),
         ScientificResult::Ecdf(native) => wrap!(PyEcdfResult, native),
         ScientificResult::Stackplot(native) => wrap!(PyStackplotResult, native),
-        ScientificResult::Euler(native)=>wrap!(PyEulerResult,native),
+        ScientificResult::Euler(native) => wrap!(PyEulerResult, native),
         ScientificResult::Upset(native) => wrap!(PyUpsetResult, native),
         ScientificResult::ProbabilityPlot(native) => wrap!(PyProbabilityPlotResult, native),
         ScientificResult::Fit(native) => wrap!(PyFitResult, native),
@@ -2101,36 +2101,77 @@ impl PyEulerResult {
         self.native.omitted_count()
     }
 
-
     #[getter]
-    fn mass_unit(&self)->Option<PyUnit>{self.native.mass_unit().cloned().map(PyUnit)}
-    #[getter]
-    fn boundaries(&self)->super::elements::PyGeometry2D{super::elements::PyGeometry2D{native:self.native.boundaries().clone()}}
-    #[getter]
-    fn areas<'py>(&self,py:Python<'py>)->PyResult<Bound<'py,PyTuple>>{PyTuple::new(py,self.native.areas())}
-    #[getter]
-    fn region_error<'py>(&self,py:Python<'py>)->PyResult<Option<Bound<'py,PyTuple>>>{self.native.region_error().map(|v|PyTuple::new(py,v)).transpose()}
-    #[getter]
-    fn mode(&self,py:Python<'_>)->PyResult<Py<PyAny>>{
-        enum_member(py,"lichtung_plot.plots","EulerMode",if self.native.mode()==lichtung_plot::plots::EulerMode::Euler{"euler"}else{"venn"})
+    fn mass_unit(&self) -> Option<PyUnit> {
+        self.native.mass_unit().cloned().map(PyUnit)
     }
     #[getter]
-    fn status(&self,py:Python<'_>)->PyResult<Py<PyAny>>{
+    fn boundaries(&self) -> super::elements::PyGeometry2D {
+        super::elements::PyGeometry2D {
+            native: self.native.boundaries().clone(),
+        }
+    }
+    #[getter]
+    fn areas<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.areas())
+    }
+    #[getter]
+    fn region_error<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .region_error()
+            .map(|v| PyTuple::new(py, v))
+            .transpose()
+    }
+    #[getter]
+    fn mode(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "EulerMode",
+            if self.native.mode() == lichtung_plot::plots::EulerMode::Euler {
+                "euler"
+            } else {
+                "venn"
+            },
+        )
+    }
+    #[getter]
+    fn status(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         use lichtung_plot::plots::EulerStatus as S;
-        enum_member(py,"lichtung_plot.plots","EulerStatus",match self.native.status(){
-            S::Supplied=>"supplied",S::Schematic=>"schematic",S::Tolerance=>"tolerance",S::IterationLimit=>"iteration_limit",S::Stalled=>"stalled",S::Infeasible=>"infeasible",
-        })
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "EulerStatus",
+            match self.native.status() {
+                S::Supplied => "supplied",
+                S::Schematic => "schematic",
+                S::Tolerance => "tolerance",
+                S::IterationLimit => "iteration_limit",
+                S::Stalled => "stalled",
+                S::Infeasible => "infeasible",
+            },
+        )
     }
     #[getter]
-    fn iterations(&self)->usize{self.native.iterations()}
+    fn iterations(&self) -> usize {
+        self.native.iterations()
+    }
     #[getter]
-    fn approximate(&self)->bool{self.native.approximate()}
+    fn approximate(&self) -> bool {
+        self.native.approximate()
+    }
     #[getter]
-    fn geometry_error(&self)->f64{self.native.geometry_error()}
+    fn geometry_error(&self) -> f64 {
+        self.native.geometry_error()
+    }
     #[getter]
-    fn stress(&self)->Option<f64>{self.native.stress()}
+    fn stress(&self) -> Option<f64> {
+        self.native.stress()
+    }
     #[getter]
-    fn diag_error(&self)->Option<f64>{self.native.diag_error()}
+    fn diag_error(&self) -> Option<f64> {
+        self.native.diag_error()
+    }
 }
 
 record!(

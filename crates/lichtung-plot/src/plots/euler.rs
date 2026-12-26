@@ -254,7 +254,11 @@ fn geometry(m: &SetMembership, shapes: &[(usize, Ellipse)]) -> Result<Geometry2D
 
 fn polygons(g: &crate::elements::KeyedPolygons, indices: &[usize]) -> Result<Integral> {
     let mut budget = 1024usize;
-    for p in g.polygons().iter().flat_map(|mp| mp.polygons()) {
+    for p in g
+        .polygons()
+        .iter()
+        .flat_map(crate::elements::MultiPolygon::polygons)
+    {
         for ring in std::iter::once(p.exterior()).chain(p.hole_rings().iter().map(Vec::as_slice)) {
             budget = budget
                 .checked_sub(ring.len())
@@ -292,16 +296,20 @@ fn polygons(g: &crate::elements::KeyedPolygons, indices: &[usize]) -> Result<Int
     })
 }
 
-fn supplied(g: &Geometry2D, m: &SetMembership, spec: &EulerSpec) -> Result<Integral> {
-    let indices = validate_keys(m, g)?;
-    if let Some(e) = g.get_keyed_ellipses() {
+fn supplied(
+    geometry: &Geometry2D,
+    membership: &SetMembership,
+    spec: &EulerSpec,
+) -> Result<Integral> {
+    let indices = validate_keys(membership, geometry)?;
+    if let Some(ellipses) = geometry.get_keyed_ellipses() {
         let shapes: Vec<_> = indices
             .iter()
             .enumerate()
-            .map(|(i, &j)| {
-                let (x, y, a, b, degrees) = e.get_params(i).expect("validated ellipse");
+            .map(|(slot, &index)| {
+                let (x, y, a, b, degrees) = ellipses.get_params(slot).expect("validated ellipse");
                 (
-                    j,
+                    index,
                     Ellipse {
                         x,
                         y,
@@ -315,7 +323,7 @@ fn supplied(g: &Geometry2D, m: &SetMembership, spec: &EulerSpec) -> Result<Integ
         fit::evaluate(&shapes, spec, true)
     } else {
         polygons(
-            g.get_keyed_polygons().expect("validated polygons"),
+            geometry.get_keyed_polygons().expect("validated polygons"),
             &indices,
         )
     }
@@ -399,23 +407,26 @@ fn diagnostics(o: &mut Outcome, w: &[f64]) -> Result<()> {
     Ok(())
 }
 
-fn outlines(g: &Geometry2D, m: &SetMembership) -> Result<Vec<(usize, BezPath, String)>> {
+fn outlines(
+    geometry: &Geometry2D,
+    membership: &SetMembership,
+) -> Result<Vec<(usize, BezPath, String)>> {
     let mut paths = Vec::new();
-    for (i, j) in validate_keys(m, g)?.into_iter().enumerate() {
-        let p = if let Some(e) = g.get_keyed_ellipses() {
-            let (x, y, a, b, degrees) = e.get_params(i).expect("ellipse");
+    for (slot, index) in validate_keys(membership, geometry)?.into_iter().enumerate() {
+        let path = if let Some(ellipses) = geometry.get_keyed_ellipses() {
+            let (x, y, a, b, degrees) = ellipses.get_params(slot).expect("ellipse");
             let ellipse = kurbo::Ellipse::new((x, y), (a, b), (degrees % 360.).to_radians());
             ellipse.to_path(a.max(b) * 1e-7)
         } else {
-            g.get_keyed_polygons().expect("polygons").polygons()[i]
+            geometry.get_keyed_polygons().expect("polygons").polygons()[slot]
                 .to_path2d()
                 .to_kurbo()
         };
-        if !p.elements().is_empty() {
+        if !path.elements().is_empty() {
             paths.push((
-                j,
-                p,
-                format_raw_key(m.set_keys().get(j).flatten().expect("key")),
+                index,
+                path,
+                format_raw_key(membership.set_keys().get(index).flatten().expect("key")),
             ));
         }
     }
@@ -492,15 +503,15 @@ fn annotation(o: &mut Outcome, spec: &EulerSpec) -> Result<String> {
 
 pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<PreparedEuler> {
     let PlotInput::Euler {
-        membership: m,
+        membership: input,
         weights,
         spec,
     } = chart.payload.input.as_ref()
     else {
         return Err(Error::Render("expected Euler input".into()));
     };
-    let n = m.set_count();
-    if !(1..=10).contains(&n) {
+    let set_count = input.set_count();
+    if !(1..=10).contains(&set_count) {
         return Err(Error::Data(
             "Euler supports 1 to 10 sets within the exclusive region budget".into(),
         ));
@@ -515,7 +526,7 @@ pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<Pre
             "Euler source rows must match observations or supplied entries".into(),
         ));
     }
-    let e = m.evaluate(
+    let evaluated = input.evaluate(
         weights.as_ref(),
         spec.missing,
         IntersectionMode::Exclusive,
@@ -525,15 +536,16 @@ pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<Pre
         false,
         true,
     )?;
-    let w = targets(&e)?;
-    if spec.mode == EulerMode::Euler && !e.algebra.union.is_positive() {
+    let weights_by_mask = targets(&evaluated)?;
+    if spec.mode == EulerMode::Euler && !evaluated.algebra.union.is_positive() {
         return Err(Error::Data(
             "Euler proportions require positive union mass".into(),
         ));
     }
-    let (boundaries, mut integral, status, iterations) = measure_boundaries(m, spec, &e, &w)?;
-    let mut o = Outcome {
-        membership: super::UpsetResult::build(chart, owner, m, &e)?,
+    let (boundaries, mut integral, status, iterations) =
+        measure_boundaries(input, spec, &evaluated, &weights_by_mask)?;
+    let mut outcome = Outcome {
+        membership: super::UpsetResult::build(chart, owner, input, &evaluated)?,
         mode: spec.mode,
         boundaries,
         status,
@@ -547,11 +559,11 @@ pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<Pre
     };
     let mut paths = Vec::new();
     let mut ordered = Vec::new();
-    for (i, item) in e.intersections.iter().enumerate() {
+    for (i, item) in evaluated.intersections.iter().enumerate() {
         let key = mask(&item.subset);
-        ordered.push(w[key]);
+        ordered.push(weights_by_mask[key]);
         if let Some(face) = integral.faces.remove(&key) {
-            o.areas.push(face.area);
+            outcome.areas.push(face.area);
             let label = if spec.region_labels {
                 match &item.quantity {
                     SetQuantity::Count(c) => c.to_string(),
@@ -562,12 +574,12 @@ pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<Pre
             };
             paths.push((i, face.path, label));
         } else {
-            o.areas.push(0.);
+            outcome.areas.push(0.);
         }
     }
-    diagnostics(&mut o, &ordered)?;
-    let note = annotation(&mut o, spec)?;
-    assemble(chart, owner, m, spec, &e, o, paths, note)
+    diagnostics(&mut outcome, &ordered)?;
+    let note = annotation(&mut outcome, spec)?;
+    assemble(chart, owner, input, spec, &evaluated, outcome, paths, note)
 }
 
 #[expect(
@@ -577,15 +589,15 @@ pub(crate) fn prepare(chart: &PlotDescription, owner: &ElementRef) -> Result<Pre
 fn assemble(
     chart: &PlotDescription,
     owner: &ElementRef,
-    m: &SetMembership,
+    input: &SetMembership,
     spec: &EulerSpec,
-    e: &EvaluatedSetMembership,
-    o: Outcome,
+    evaluated: &EvaluatedSetMembership,
+    outcome: Outcome,
     paths: Vec<(usize, BezPath, String)>,
     note: String,
 ) -> Result<PreparedEuler> {
-    let n = m.set_count();
-    let outlines = outlines(&o.boundaries, m)?;
+    let set_count = input.set_count();
+    let outlines = outlines(&outcome.boundaries, input)?;
     let bounds = outlines
         .iter()
         .map(|(_, p, _)| p.bounding_box())
@@ -602,26 +614,27 @@ fn assemble(
             .map(|(r, ids)| ids.select(r).map(Arc::new))
             .transpose()
     };
-    let region_rows = e
+    let region_rows = evaluated
         .intersections
         .iter()
         .map(|item| select(item.member_rows.as_deref()))
         .collect::<Result<Vec<_>>>()?;
-    let set_rows = (0..n)
+    let set_rows = (0..set_count)
         .map(|i| {
             select(
-                e.algebra
+                evaluated
+                    .algebra
                     .set_member_rows
                     .as_ref()
                     .map(|sets| sets[i].as_slice()),
             )
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut boundary_members = o.membership.set_members().to_vec();
+    let mut boundary_members = outcome.membership.set_members().to_vec();
     if let Some(g) = &spec.boundaries {
         let originals = chart.primary_layer_data(&owner.declaration());
         let value = crate::data::select_value(&originals, crate::data::DataRole::Geometry.into())?;
-        for (slot, j) in validate_keys(m, g)?.into_iter().enumerate() {
+        for (slot, j) in validate_keys(input, g)?.into_iter().enumerate() {
             let supplied = value.members(crate::data::MemberAddress::Slot(slot))?;
             boundary_members[j] = match (boundary_members[j].take(), supplied) {
                 (Some(a), Some(b)) => crate::data::SourceMembers::concatenate(&[Some(a), Some(b)])?,
@@ -630,7 +643,7 @@ fn assemble(
         }
     }
     Ok(PreparedEuler {
-        result: EulerResult(Arc::new(o)),
+        result: EulerResult(Arc::new(outcome)),
         paths,
         outlines,
         note,

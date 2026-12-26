@@ -2458,6 +2458,19 @@ impl DataComponentInfo {
             field_key,
             field_position,
         } = relation.original_address(member)?;
+        // One original boundary record owns both coordinates of each pair.
+        // Its source address remains positional; expose the authored key too.
+        let key = if matches!(
+            &bound.reference.0,
+            DomainIdentity::Bound {
+                slot: DomainSlot::BoundaryKeys,
+                ..
+            }
+        ) {
+            bound.keys()?.get(member).flatten().cloned()
+        } else {
+            key
+        };
         let info = relation.source.info();
         let mut row_id = None;
         let mut rows = None;

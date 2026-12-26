@@ -1599,12 +1599,22 @@ impl From<Polygon> for MultiPolygon {
 }
 
 /// Keyed collection of 2D multi-polygons preserving per-key holes and multi-face identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct KeyedPolygons {
     keys: RawKeyValues,
     polygons: Vec<MultiPolygon>,
     unit: Option<Unit>,
 }
+
+// The name of a source column is independent of its geometric keys.
+impl PartialEq for KeyedPolygons {
+    fn eq(&self, other: &Self) -> bool {
+        self.keys.iter().eq(other.keys.iter())
+            && self.polygons == other.polygons
+            && self.unit == other.unit
+    }
+}
+impl Eq for KeyedPolygons {}
 
 fn validate_unique_geometry_keys(keys: &RawKeyValues, label: &str) -> Result<()> {
     if keys.has_nulls() {
@@ -1724,7 +1734,7 @@ pub struct KeyedEllipses {
 
 impl PartialEq for KeyedEllipses {
     fn eq(&self, other: &Self) -> bool {
-        if self.keys != other.keys || self.unit != other.unit {
+        if !self.keys.iter().eq(other.keys.iter()) || self.unit != other.unit {
             return false;
         }
         if self.centers.shape() != other.centers.shape()

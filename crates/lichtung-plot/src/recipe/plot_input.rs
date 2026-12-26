@@ -4177,13 +4177,13 @@ fn set_input(
         PlotInput::Euler {
             membership,
             weights,
-            spec: Default::default(),
+            spec: crate::plots::euler::EulerSpec::default(),
         }
     } else {
         PlotInput::Upset {
             membership,
             weights,
-            spec: Default::default(),
+            spec: crate::plots::upset::UpsetSpec::default(),
         }
     }
 }

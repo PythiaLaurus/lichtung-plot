@@ -1153,7 +1153,14 @@ pub(crate) struct PyMultiPolygon {
 #[pymethods]
 impl PyMultiPolygon {
     #[getter]
-    fn polygons(&self)->Vec<PyPolygon>{self.native.polygons().iter().cloned().map(|native|PyPolygon{native}).collect()}
+    fn polygons(&self) -> Vec<PyPolygon> {
+        self.native
+            .polygons()
+            .iter()
+            .cloned()
+            .map(|native| PyPolygon { native })
+            .collect()
+    }
     #[new]
     #[pyo3(signature = (polygons, *, fill_rule="evenodd"))]
     fn new(polygons: &Bound<'_, PyAny>, fill_rule: &str) -> PyResult<Self> {
@@ -1196,65 +1203,149 @@ pub(crate) struct PyGeometry2D {
     pub(crate) native: Geometry2D,
 }
 
-
-#[pyclass(name="KeyedEllipses",module="lichtung_plot.elements",frozen,skip_from_py_object)]
+#[pyclass(
+    name = "KeyedEllipses",
+    module = "lichtung_plot.elements",
+    frozen,
+    skip_from_py_object
+)]
 #[derive(Clone)]
-pub(crate) struct PyKeyedEllipses{native:lichtung_plot::elements::KeyedEllipses}
-#[pymethods]
-impl PyKeyedEllipses{
-    #[getter]
-    fn keys(&self)->super::data::PyRawKeyValues{super::data::PyRawKeyValues{native:self.native.keys().clone()}}
-    #[getter]
-    fn centers(&self)->super::data::PyNdArray{super::data::PyNdArray{native:lichtung_plot::data::ArrayValues::F64D2(self.native.centers().clone())}}
-    #[getter]
-    fn semi_axes(&self)->super::data::PyNdArray{super::data::PyNdArray{native:lichtung_plot::data::ArrayValues::F64D2(self.native.semi_axes().clone())}}
-    #[getter]
-    fn rotation_deg(&self)->PyNumericValues{PyNumericValues{native:self.native.rotation_deg().clone()}}
-    #[getter]
-    fn unit(&self)->Option<super::units::PyUnit>{self.native.get_unit().cloned().map(super::units::PyUnit)}
+pub(crate) struct PyKeyedEllipses {
+    native: lichtung_plot::elements::KeyedEllipses,
 }
-#[pyclass(name="KeyedPolygons",module="lichtung_plot.elements",frozen,skip_from_py_object)]
-#[derive(Clone)]
-pub(crate) struct PyKeyedPolygons{native:lichtung_plot::elements::KeyedPolygons}
 #[pymethods]
-impl PyKeyedPolygons{
+impl PyKeyedEllipses {
     #[getter]
-    fn keys(&self)->super::data::PyRawKeyValues{super::data::PyRawKeyValues{native:self.native.keys().clone()}}
+    fn keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.keys().clone(),
+        }
+    }
     #[getter]
-    fn polygons(&self)->Vec<PyMultiPolygon>{self.native.polygons().iter().cloned().map(|native|PyMultiPolygon{native}).collect()}
+    fn centers(&self) -> super::data::PyNdArray {
+        super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::F64D2(self.native.centers().clone()),
+        }
+    }
     #[getter]
-    fn unit(&self)->Option<super::units::PyUnit>{self.native.get_unit().cloned().map(super::units::PyUnit)}
+    fn semi_axes(&self) -> super::data::PyNdArray {
+        super::data::PyNdArray {
+            native: lichtung_plot::data::ArrayValues::F64D2(self.native.semi_axes().clone()),
+        }
+    }
+    #[getter]
+    fn rotation_deg(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.rotation_deg().clone(),
+        }
+    }
+    #[getter]
+    fn unit(&self) -> Option<super::units::PyUnit> {
+        self.native.get_unit().cloned().map(super::units::PyUnit)
+    }
+}
+#[pyclass(
+    name = "KeyedPolygons",
+    module = "lichtung_plot.elements",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyKeyedPolygons {
+    native: lichtung_plot::elements::KeyedPolygons,
+}
+#[pymethods]
+impl PyKeyedPolygons {
+    #[getter]
+    fn keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.keys().clone(),
+        }
+    }
+    #[getter]
+    fn polygons(&self) -> Vec<PyMultiPolygon> {
+        self.native
+            .polygons()
+            .iter()
+            .cloned()
+            .map(|native| PyMultiPolygon { native })
+            .collect()
+    }
+    #[getter]
+    fn unit(&self) -> Option<super::units::PyUnit> {
+        self.native.get_unit().cloned().map(super::units::PyUnit)
+    }
 }
 
-fn keyed_geometry(mut native:Geometry2D,unit:Option<&Bound<'_,PyAny>>)->PyResult<PyGeometry2D>{
-    if let Some(u)=unit {native=native.unit(super::units::extract_unit(u)?).map_err(native_error)?;}
-    Ok(PyGeometry2D{native})
+fn keyed_geometry(
+    mut native: Geometry2D,
+    unit: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyGeometry2D> {
+    if let Some(u) = unit {
+        native = native
+            .unit(super::units::extract_unit(u)?)
+            .map_err(native_error)?;
+    }
+    Ok(PyGeometry2D { native })
 }
 
 #[pymethods]
 impl PyGeometry2D {
     #[staticmethod]
     #[pyo3(signature=(keys,centers,semi_axes,rotation_deg,unit=None))]
-    fn keyed_ellipses(keys:&Bound<'_,PyAny>,centers:&Bound<'_,PyAny>,semi_axes:&Bound<'_,PyAny>,rotation_deg:&Bound<'_,PyAny>,unit:Option<&Bound<'_,PyAny>>)->PyResult<Self>{
-        let g=Geometry2D::keyed_ellipses(super::data::access::parse_set_keys(keys)?,
-            crate::input::interval_matrix(centers,"centers")?,
-            crate::input::interval_matrix(semi_axes,"semi_axes")?,
-            crate::input::direct_numeric(rotation_deg,"rotation_deg","rotation_deg")?).map_err(native_error)?;
-        keyed_geometry(g,unit)
+    fn keyed_ellipses(
+        keys: &Bound<'_, PyAny>,
+        centers: &Bound<'_, PyAny>,
+        semi_axes: &Bound<'_, PyAny>,
+        rotation_deg: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let g = Geometry2D::keyed_ellipses(
+            super::data::access::parse_set_keys(keys)?,
+            crate::input::interval_matrix(centers, "centers")?,
+            crate::input::interval_matrix(semi_axes, "semi_axes")?,
+            crate::input::direct_numeric(rotation_deg, "rotation_deg", "rotation_deg")?,
+        )
+        .map_err(native_error)?;
+        keyed_geometry(g, unit)
     }
     #[staticmethod]
     #[pyo3(signature=(keys,polygons,unit=None))]
-    fn keyed_polygons(keys:&Bound<'_,PyAny>,polygons:&Bound<'_,PyAny>,unit:Option<&Bound<'_,PyAny>>)->PyResult<Self>{
-        let keys=super::data::access::parse_set_keys(keys)?;
-        let polys=polygons.try_iter()?.take(keys.len().saturating_add(1)).map(|entry|{
-            let item=entry?;
-            if let Ok(p)=item.extract::<PyRef<'_,PyPolygon>>(){return Ok(MultiPolygon::from(p.native.clone()));}
-            item.extract::<PyRef<'_,PyMultiPolygon>>().map(|p|p.native.clone())
-        }).collect::<PyResult<Vec<_>>>()?;
-        keyed_geometry(Geometry2D::keyed_polygons(keys,polys).map_err(native_error)?,unit)
+    fn keyed_polygons(
+        keys: &Bound<'_, PyAny>,
+        polygons: &Bound<'_, PyAny>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let keys = super::data::access::parse_set_keys(keys)?;
+        let polys = polygons
+            .try_iter()?
+            .take(keys.len().saturating_add(1))
+            .map(|entry| {
+                let item = entry?;
+                if let Ok(p) = item.extract::<PyRef<'_, PyPolygon>>() {
+                    return Ok(MultiPolygon::from(p.native.clone()));
+                }
+                let multi = item.extract::<PyRef<'_, PyMultiPolygon>>()?;
+                Ok(multi.native.clone())
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        keyed_geometry(
+            Geometry2D::keyed_polygons(keys, polys).map_err(native_error)?,
+            unit,
+        )
     }
-    fn get_keyed_ellipses(&self)->Option<PyKeyedEllipses>{self.native.get_keyed_ellipses().cloned().map(|native|PyKeyedEllipses{native})}
-    fn get_keyed_polygons(&self)->Option<PyKeyedPolygons>{self.native.get_keyed_polygons().cloned().map(|native|PyKeyedPolygons{native})}
+    fn get_keyed_ellipses(&self) -> Option<PyKeyedEllipses> {
+        self.native
+            .get_keyed_ellipses()
+            .cloned()
+            .map(|native| PyKeyedEllipses { native })
+    }
+    fn get_keyed_polygons(&self) -> Option<PyKeyedPolygons> {
+        self.native
+            .get_keyed_polygons()
+            .cloned()
+            .map(|native| PyKeyedPolygons { native })
+    }
 
     #[staticmethod]
     fn path(path: &PyPath2D) -> Self {

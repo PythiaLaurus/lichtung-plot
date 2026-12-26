@@ -101,65 +101,65 @@ fn distance(a: f64, b: f64, overlap: f64) -> f64 {
     left.midpoint(right)
 }
 
-fn initial(weights: &[f64], n: usize, seed: u64) -> Result<Shapes> {
+fn initial(weights: &[f64], set_count: usize, seed: u64) -> Result<Shapes> {
     let sum = |bits: usize| {
         weights
             .iter()
             .enumerate()
-            .filter_map(|(i, w)| (i & bits == bits).then_some(*w))
+            .filter_map(|(index, weight)| (index & bits == bits).then_some(*weight))
             .sum::<f64>()
     };
-    let mut v = Vec::new();
-    for i in 0..n {
+    let mut shapes = Vec::new();
+    for index in 0..set_count {
         operation::check()?;
-        let r = (sum(1 << i) / PI).sqrt();
+        let r = (sum(1 << index) / PI).sqrt();
         if r > 0. {
-            v.push((i, circle(0., 0., r)));
+            shapes.push((index, circle(0., 0., r)));
         }
     }
-    if v.is_empty() {
+    if shapes.is_empty() {
         return Err(Error::Data(
             "Euler proportions require positive union mass".into(),
         ));
     }
-    let dist = |i: usize, j: usize| {
-        let (u, a) = v[i];
-        let (w, b) = v[j];
-        distance(a.a, b.a, sum((1 << u) | (1 << w)))
+    let dist = |index: usize, slot: usize| {
+        let (first_key, a) = shapes[index];
+        let (second_key, b) = shapes[slot];
+        distance(a.a, b.a, sum((1 << first_key) | (1 << second_key)))
     };
-    let mut xy = vec![(0., 0.); v.len()];
-    let mut right = v[0].1.a;
-    for j in 1..v.len() {
-        let (i, b) = v[j];
-        let other = v[..j]
+    let mut xy = vec![(0., 0.); shapes.len()];
+    let mut right = shapes[0].1.a;
+    for slot in 1..shapes.len() {
+        let (index, b) = shapes[slot];
+        let other = shapes[..slot]
             .iter()
-            .position(|(k, _)| sum((1 << i) | (1 << k)) > 0.);
-        let angle = TAU * f64::from(u32::try_from(j).unwrap()) * 0.381_966_011_25;
+            .position(|(k, _)| sum((1 << index) | (1 << k)) > 0.);
+        let angle = TAU * f64::from(u32::try_from(slot).unwrap()) * 0.381_966_011_25;
         let pos = match other {
             None => (right + 0.09 + b.a, 0.),
-            Some(_) if j == 1 => (dist(0, 1), 0.),
-            Some(_) if j == 2 && xy[1].0 > 1e-12 => {
+            Some(_) if slot == 1 => (dist(0, 1), 0.),
+            Some(_) if slot == 2 && xy[1].0 > 1e-12 => {
                 let (a, b, d) = (dist(0, 2), dist(1, 2), xy[1].0);
                 let x = ((d * d + a * a - b * b) / (2. * d)).clamp(-a, a);
                 (x, (a * a - x * x).max(0.).sqrt())
             }
             Some(k) => (
-                xy[k].0 + dist(k, j) * angle.cos(),
-                xy[k].1 + dist(k, j) * angle.sin(),
+                xy[k].0 + dist(k, slot) * angle.cos(),
+                xy[k].1 + dist(k, slot) * angle.sin(),
             ),
         };
         right = right.max(pos.0 + b.a);
-        xy[j] = pos;
+        xy[slot] = pos;
     }
     let turn = f64::from(u32::try_from(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32).unwrap())
         / f64::from(u32::MAX)
         * TAU;
     let (s, c) = turn.sin_cos();
-    for ((_, e), (x, y)) in v.iter_mut().zip(xy) {
-        e.x = x * c - y * s;
-        e.y = x * s + y * c;
+    for ((_, ellipse), (x, y)) in shapes.iter_mut().zip(xy) {
+        ellipse.x = x * c - y * s;
+        ellipse.y = x * s + y * c;
     }
-    Ok(v)
+    Ok(shapes)
 }
 
 fn score(i: &Integral, w: &[f64]) -> (f64, f64) {
@@ -190,9 +190,9 @@ fn perturb(e: &mut Ellipse, d: usize, h: f64) {
     }
 }
 
-pub(super) fn solve(w: &[f64], n: usize, spec: &EulerSpec) -> Result<Solution> {
+pub(super) fn solve(weights: &[f64], set_count: usize, spec: &EulerSpec) -> Result<Solution> {
     if spec.mode == EulerMode::Venn {
-        let shapes = schematic(n, spec.shape)?;
+        let shapes = schematic(set_count, spec.shape)?;
         return Ok(Solution {
             integral: evaluate(&shapes, spec, true)?,
             shapes,
@@ -200,19 +200,19 @@ pub(super) fn solve(w: &[f64], n: usize, spec: &EulerSpec) -> Result<Solution> {
             iterations: 0,
         });
     }
-    let mut shapes = initial(w, n, spec.seed)?;
+    let mut shapes = initial(weights, set_count, spec.seed)?;
     let count = shapes.len();
     let max_regions = if spec.shape == EulerShape::Circle {
         count * (count - 1) + 1
     } else {
         2 * count * (count - 1) + 1
     };
-    let infeasible = w.iter().filter(|&&v| v > spec.area_tolerance).count() > max_regions;
+    let infeasible = weights.iter().filter(|&&v| v > spec.area_tolerance).count() > max_regions;
     if infeasible && !spec.allow_approximate {
         return Err(Error::Data("Euler fit infeasible: required positive regions exceed the planar arrangement bound for the selected shape".into()));
     }
     let mut integral = evaluate(&shapes, spec, true)?;
-    let (mut diag, mut loss) = score(&integral, w);
+    let (mut diag, mut loss) = score(&integral, weights);
     let dims = if spec.shape == EulerShape::Circle {
         3
     } else {
@@ -237,29 +237,33 @@ pub(super) fn solve(w: &[f64], n: usize, spec: &EulerSpec) -> Result<Solution> {
                 break EulerStatus::Stalled;
             }
         }
-        let k = (iterations - 1) % cycle;
+        let direction = (iterations - 1) % cycle;
         let mut trial = shapes.clone();
-        let e = &mut trial[k / 2 / dims].1;
+        let ellipse = &mut trial[direction / 2 / dims].1;
         perturb(
-            e,
-            k / 2 % dims,
-            if k.is_multiple_of(2) { step } else { -step },
+            ellipse,
+            direction / 2 % dims,
+            if direction.is_multiple_of(2) {
+                step
+            } else {
+                -step
+            },
         );
         iterations += 1;
         stalled += 1;
-        if e.a.min(e.b) < 1e-12 || e.a.max(e.b) > 10. {
+        if ellipse.a.min(ellipse.b) < 1e-12 || ellipse.a.max(ellipse.b) > 10. {
             continue;
         }
         let candidate = evaluate(&trial, spec, false)?;
-        let (_, new_loss) = score(&candidate, w);
+        let (_, new_loss) = score(&candidate, weights);
         if new_loss < loss {
             let actual = evaluate(&trial, spec, true)?;
-            let (d, l) = score(&actual, w);
-            if l < loss {
+            let (trial_diag, trial_loss) = score(&actual, weights);
+            if trial_loss < loss {
                 shapes = trial;
                 integral = actual;
-                loss = l;
-                diag = d;
+                loss = trial_loss;
+                diag = trial_diag;
                 stalled = 0;
             }
         }

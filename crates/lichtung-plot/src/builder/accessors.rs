@@ -1734,6 +1734,10 @@ impl PlotDescription {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive dispatch over the native plot families"
+    )]
     pub(crate) fn y_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Stackplot(input) => Some(DataColumn::Numeric(&input.value)),

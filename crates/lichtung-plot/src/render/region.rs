@@ -311,9 +311,9 @@ pub(crate) fn decompose_disjoint_regions(
                 return Err(Error::Data("expected linear polygon boundaries".into()));
             };
             let curve = exact::ExactCurve::from_path_seg(edge.curve)?;
-            let (x, y) = curve.eval_point(t);
-            let (a, b) = curve.eval_point(u);
-            twice = &twice + &(&(&x * &b) - &(&y * &a));
+            let (x0, y0) = curve.eval_point(t);
+            let (x1, y1) = curve.eval_point(u);
+            twice = &twice + &(&(&x0 * &y1) - &(&y0 * &x1));
             if twice.den().bits() > 65_536 {
                 return Err(Error::Data(
                     "polygon intersection exceeds rational area budget".into(),
@@ -380,7 +380,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    use kurbo::{BezPath, PathEl, Point};
+    use kurbo::{BezPath, PathEl, Point, Shape};
 
     use super::{union_clipped_regions, RegionComponent, RegionTarget};
     use crate::operation::{self, CancelToken, OperationOptions};

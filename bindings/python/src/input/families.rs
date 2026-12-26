@@ -3101,10 +3101,14 @@ pub(crate) fn stackplot(
     clippy::too_many_lines,
     reason = "upset constructor dispatches mutually exclusive membership, table indicator, direct indicator, count, and mass inputs in one atomic pass"
 )]
-pub(crate) fn membership_plot<K:kind::Marker>(
+pub(crate) fn membership_plot<K: kind::Marker>(
     data: Option<&Bound<'_, PyAny>>,
     args: MembershipArgs<'_, '_>,
-    build: impl FnOnce(core::data::SetMembership,Option<core::NumericValues>,Option<core::data::SourceRows>)->core::Result<Plot<K>>,
+    build: impl FnOnce(
+        core::data::SetMembership,
+        Option<core::NumericValues>,
+        Option<core::data::SourceRows>,
+    ) -> core::Result<Plot<K>>,
 ) -> PyResult<Prepared<K>> {
     use crate::values::data::access::{
         parse_counts_membership, parse_indicators_membership, parse_mass_membership,
@@ -3181,7 +3185,9 @@ pub(crate) fn membership_plot<K:kind::Marker>(
             ));
         }
         let sk = set_keys.ok_or_else(|| {
-            PyTypeError::new_err("membership plot counts mode requires set_keys alongside intersections")
+            PyTypeError::new_err(
+                "membership plot counts mode requires set_keys alongside intersections",
+            )
         })?;
         let py = sk.py();
         let default_mode = pyo3::types::PyString::new(py, "exclusive");
@@ -3194,7 +3200,9 @@ pub(crate) fn membership_plot<K:kind::Marker>(
             ));
         }
         let sk = set_keys.ok_or_else(|| {
-            PyTypeError::new_err("membership plot mass mode requires set_keys alongside intersection_mass")
+            PyTypeError::new_err(
+                "membership plot mass mode requires set_keys alongside intersection_mass",
+            )
         })?;
         let py = sk.py();
         let default_mode = pyo3::types::PyString::new(py, "exclusive");
@@ -3216,9 +3224,9 @@ pub(crate) fn membership_plot<K:kind::Marker>(
                 "count_mode and unit apply only to supplied counts/mass modes",
             ));
         }
-        let table = source
-            .as_ref()
-            .ok_or_else(|| PyTypeError::new_err("membership plot table mode requires a data source"))?;
+        let table = source.as_ref().ok_or_else(|| {
+            PyTypeError::new_err("membership plot table mode requires a data source")
+        })?;
         let selected = table.table_selection(sets)?;
         let mut columns = Vec::with_capacity(selected.indices.len());
         let mut inferred_keys = Vec::with_capacity(selected.indices.len());
@@ -3267,9 +3275,23 @@ pub(crate) fn membership_plot<K:kind::Marker>(
             .map_err(crate::native_error)?
     };
 
-    let weights=weights.map(|w|Scalar::prepare(source.as_ref(),w,super::array::Role::Numeric,"weights",&mut roots,&mut aliases)?.numeric("weights")).transpose()?;
-    let ids=source_rows.map(|sr|binding::capture_rows(&mut roots,sr,&mut aliases,|_|Ok(()))).transpose()?;
-    let native=build(resolved_membership,weights,ids).map_err(crate::native_error)?;
+    let weights = weights
+        .map(|w| {
+            Scalar::prepare(
+                source.as_ref(),
+                w,
+                super::array::Role::Numeric,
+                "weights",
+                &mut roots,
+                &mut aliases,
+            )?
+            .numeric("weights")
+        })
+        .transpose()?;
+    let ids = source_rows
+        .map(|sr| binding::capture_rows(&mut roots, sr, &mut aliases, |_| Ok(())))
+        .transpose()?;
+    let native = build(resolved_membership, weights, ids).map_err(crate::native_error)?;
     if let Some(source) = source {
         source.verify()?;
     }
