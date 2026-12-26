@@ -4114,6 +4114,8 @@ impl Plot<crate::kind::LinePath> {
             metric,
             normals: None,
         });
+        self.description.renew_role(DataRole::NormalError);
+        self.description.renew_role(DataRole::Normals);
         self
     }
 
@@ -4144,6 +4146,7 @@ impl Plot<crate::kind::LinePath> {
             ));
         };
         band.normals = Some(normals);
+        self.description.renew_role(DataRole::Normals);
         Ok(self)
     }
 
@@ -4151,6 +4154,8 @@ impl Plot<crate::kind::LinePath> {
     #[must_use]
     pub fn clear_normal_band(mut self) -> Self {
         self.description.payload_mut().normal_band = None;
+        self.description.renew_role(DataRole::NormalError);
+        self.description.renew_role(DataRole::Normals);
         self
     }
 
@@ -4160,6 +4165,7 @@ impl Plot<crate::kind::LinePath> {
         if let Some(band) = self.description.payload_mut().normal_band.as_mut() {
             band.normals = None;
         }
+        self.description.renew_role(DataRole::Normals);
         self
     }
 

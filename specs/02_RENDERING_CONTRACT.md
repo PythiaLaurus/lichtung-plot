@@ -357,6 +357,25 @@ frequency) preserve original-data order, `Pre`/`vh` vs `Post`/`hv` semantics,
 exact source midpoints, and extrapolated automatic domains; undeclared-template
 Line and LinePath continue to connect projected display vertices directly.
 
+Data-backed `LinePath` accepts `.normal_band(error, metric)` and optional
+`.normals(N)?` (`[n, 2]`), with `DataRole::NormalError` and `DataRole::Normals`
+exposing the authored inputs and `ElementRole::Band` exposing the resulting band
+segments. Tangents (one-sided at run endpoints, central at interior points) and
+unit normals are evaluated in the declared `NormalMetric` (`Isotropic` or
+positive finite `Scaled { x, y }`) in original source coordinates before any
+display-unit conversion, axis reversal, or nonlinear scale projection. Under
+`NormalMetric::Isotropic`, measured axes must have commensurable linear
+difference units (rejecting absolute temperature points as error units and
+requiring explicit error units when X and Y use different units). Supplied
+normals are normalized in the declared metric without computing tangents,
+permitting coincident vertices. Missing coordinates or error values under
+`GapPolicy::Break` split runs without generating connectors or bands across the
+gap, while non-finite or negative errors, zero/non-finite tangents or normals,
+incommensurable units, shape mismatches, and precision loss (underflow,
+overflow, or ULP collapse) are rejected with the offending slot and metric.
+Band polygons expand both axes' automatic domains and are clipped against
+viewport limits and dual-axis breaks without emitting spurious boundary edges.
+
 Stairs (`Plot::stairs(edges, values)`
 and `Plot::stairs_indexed(values)`) renders `n` supplied constant-height intervals
 over `n + 1` strictly monotonic numeric or exact temporal edges (preserving odd

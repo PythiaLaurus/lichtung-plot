@@ -32,7 +32,7 @@
 | `summary_line` | 重复观测的分组汇总折线，支持单级与多级样本区间 | [Python](#python) |
 | `trajectory` | 按显式分组保持分离的重复轨迹 | [有序过程](#ordered-processes) |
 | `stackplot` | 共同或独立采样的 x 轴上各系列的贡献量 | [叠面积](#stackplot) |
-| `line_path` | 按输入顺序连接的数值路径 | [有序过程](#ordered-processes) |
+| `line_path` | 按输入顺序连接的数值路径，可选沿路径法向的度量空间误差带 | [有序过程](#ordered-processes) |
 | `stem` | 从真实基线指向各观测值的二维针状／棒棒糖图，可选圆头与竖／横方向 | [有序过程](#ordered-processes) |
 | `strip` | 分类轴或原尺度轴上的单个原观测点带，默认 identity，支持稳定 jitter、组内 dodge 与竖／横方向 | [分布诊断](#distribution-diagnostics) |
 | `interaction` | 分类条件上的剖面，以及分组估计和边界 | [有序过程](#ordered-processes) |
@@ -58,6 +58,16 @@
 每个图族都规定了必需的数据通道；可选的 hue、group 或 color 设置不能替代它们。
 例如，堆叠柱形图需要类别和组成／系列标签，蜂群图则需要分类行和数值位置。给定箱高
 或雨云摘要等几何时，绘图器直接展示这些值，不会重新分析来生成它们。
+
+#### 沿路径的法向误差带
+
+数据驱动的 `line_path` 支持 `.normal_band(error, metric)` 与可选显式法向
+`.normals(N)`（`[n, 2]`），在显示目标单位换算、反轴与非线性轴投影之前，于原始坐标的
+声明度量中沿路径法向生成对称误差带。默认 `NormalMetric::isotropic()` 在无量纲坐标或
+可通约物理差量单位中计算（例如 `m` 与 `cm`，或 `°C`/`°F` 配 `Δ°C`/`Δ°F` 误差）；
+`NormalMetric::scaled(x, y)` 显式声明每单位法向距离对应的双正有限坐标尺度。切向在各连续
+段首末取单侧差分、内点取中心差分，并在缺口与分组边界干净断开，不跨缺口连接。显式法向
+直接在声明度量中归一化，可跨过重合顶点。
 
 #### 点堆图中每个点的含义
 

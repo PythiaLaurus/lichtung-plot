@@ -404,7 +404,7 @@ macro_rules! prepare_capability {
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
+        prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, LinePath, Stairs, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline], $config => $body)
     };

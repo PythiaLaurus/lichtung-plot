@@ -33,7 +33,7 @@ The table lists all 42 families with links to examples and usage notes:
 | `summary_line` | Repeated-observation summary series with optional single- or multi-level intervals | [Python](#python) |
 | `trajectory` | Repeated trajectories kept separate by an explicit group | [Ordered processes](#ordered-processes) |
 | `stackplot` | Contributions on a shared or independently sampled x axis | [Stacked areas](#stackplot) |
-| `line_path` | Numeric paths connected in input order | [Ordered processes](#ordered-processes) |
+| `line_path` | Numeric paths connected in input order, with optional metric-space normal error bands | [Ordered processes](#ordered-processes) |
 | `stem` | Two-dimensional stems from a true baseline to each value, with optional circle heads and vertical or horizontal orientation | [Ordered processes](#ordered-processes) |
 | `strip` | Individual observations on a categorical or native-scale axis with default identity, stable jitter, within-group dodge, and vertical or horizontal orientation | [Distribution diagnostics](#distribution-diagnostics) |
 | `interaction` | Profiles across categorical conditions, with grouped estimates and bounds | [Ordered processes](#ordered-processes) |
@@ -62,6 +62,20 @@ a category and a component/series label, whereas a beeswarm needs a categorical
 row and a numeric position. When you supply geometry such as bin heights or
 raincloud summaries, the renderer draws those values directly; it does not
 rerun an analysis to compute them.
+
+#### Normal error bands along paths
+
+A data-backed `line_path` accepts `.normal_band(error, metric)` and optional
+explicit `.normals(N)` (`[n, 2]`) to offset a symmetric error band along the
+path normal in source coordinates before display-unit conversion, axis reversal,
+or nonlinear projection. The default `NormalMetric::isotropic()` operates in
+bare coordinates or commensurable physical difference units (such as `m` and
+`cm`, or `°C` and `°F` with `Δ°C`/`Δ°F` error); `NormalMetric::scaled(x, y)`
+declares explicit positive finite coordinate scales per unit normal distance.
+Tangents use one-sided differences at run endpoints and central differences at
+interior points, splitting cleanly at gaps and groups without inventing
+connectors. Supplied normals are normalized in the declared metric directly,
+allowing coincident path vertices.
 
 #### What each dot represents
 
