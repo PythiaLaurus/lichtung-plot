@@ -166,7 +166,9 @@ impl<'source> PlotAdapter<'source, kind::Indicator> {
         reduction: lichtung_plot::plots::IndicatorReduction,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source.as_deref());
-        let values = capture.bind(value, 1, super::weights::WeightInput::frequency)?;
+        let values = capture.bind(value, 1, |input, source| {
+            input.bind_integer(source, "value")
+        })?;
         let len = values.len();
         let reference = capture.reference();
         Ok(Self::bound(

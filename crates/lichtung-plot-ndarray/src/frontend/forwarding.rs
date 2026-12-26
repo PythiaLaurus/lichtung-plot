@@ -2299,9 +2299,9 @@ impl PlotAdapter<'_, kind::Indicator> {
         reduction: lichtung_plot::plots::IndicatorReduction,
         kind: lichtung_plot::plots::Delta,
     ) -> std::result::Result<Self, crate::AdapterError> {
-        let values = self
-            .capture()
-            .bind(reference, 1, crate::binding::WeightInput::frequency)?;
+        let values = self.capture().bind(reference, 1, |input, source| {
+            input.bind_integer(source, "reference")
+        })?;
         self.plot = self.plot.delta_integers(values, reduction, kind);
         Ok(self)
     }

@@ -15,23 +15,27 @@ pub trait WeightInput: crate::input::sealed::Sealed + Sized {
     #[doc(hidden)]
     fn case(self, source: Source<'_>) -> BindingResult<NumericValues>;
     #[doc(hidden)]
-    fn frequency(self, source: Source<'_>) -> BindingResult<IntegerValues>;
+    fn frequency(self, source: Source<'_>) -> BindingResult<IntegerValues> {
+        self.bind_integer(source, "weights")
+    }
+    #[doc(hidden)]
+    fn bind_integer(self, source: Source<'_>, role: &'static str) -> BindingResult<IntegerValues>;
 }
 
 impl<T: NumericInput + PanelIdInput> WeightInput for T {
     fn case(self, source: Source<'_>) -> BindingResult<NumericValues> {
         self.bind_numeric(source, "weights")
     }
-    fn frequency(self, source: Source<'_>) -> BindingResult<IntegerValues> {
+    fn bind_integer(self, source: Source<'_>, role: &'static str) -> BindingResult<IntegerValues> {
         if let Some(i) = self.source_index() {
-            let source = crate::source::lookup(source, i, "weights")?;
-            let name = crate::source::identity(Some(source), i, "weights")?;
+            let source = crate::source::lookup(source, i, role)?;
+            let name = crate::source::identity(Some(source), i, role)?;
             return Ok(IntegerValues::nullable(
                 name,
-                source.integer_column(i, "weights")?,
+                source.integer_column(i, role)?,
             )?);
         }
-        self.direct_id("weights")
+        self.direct_id(role)
     }
 }
 
@@ -44,7 +48,7 @@ impl WeightInput for IntegerValues {
     fn case(self, _: Source<'_>) -> BindingResult<NumericValues> {
         Err(binding("weights", "case weights require NumericValues"))
     }
-    fn frequency(self, _: Source<'_>) -> BindingResult<IntegerValues> {
+    fn bind_integer(self, _: Source<'_>, _: &'static str) -> BindingResult<IntegerValues> {
         Ok(self)
     }
 }
@@ -52,11 +56,13 @@ impl WeightInput for NumericValues {
     fn case(self, _: Source<'_>) -> BindingResult<NumericValues> {
         Ok(self)
     }
-    fn frequency(self, _: Source<'_>) -> BindingResult<IntegerValues> {
-        Err(binding(
-            "weights",
-            "frequency weights require IntegerValues",
-        ))
+    fn bind_integer(self, _: Source<'_>, role: &'static str) -> BindingResult<IntegerValues> {
+        let message = if role == "weights" {
+            "frequency weights require IntegerValues"
+        } else {
+            "exact integer input requires IntegerValues"
+        };
+        Err(binding(role, message))
     }
 }
 
