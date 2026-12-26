@@ -2013,6 +2013,7 @@
                     "marginal",
                     "matrix",
                     "beeswarm",
+                    "waffle",
                     "waterfall",
                     "drawing",
                     "table"
@@ -2095,6 +2096,7 @@
                     "regression",
                     "marginal",
                     "matrix",
+                    "waffle",
                     "waterfall",
                     "table"
                   ]
@@ -2158,6 +2160,7 @@
                     "marginal",
                     "matrix",
                     "beeswarm",
+                    "waffle",
                     "waterfall",
                     "drawing",
                     "table"
@@ -2221,6 +2224,7 @@
                     "marginal",
                     "matrix",
                     "beeswarm",
+                    "waffle",
                     "waterfall",
                     "drawing",
                     "table"
@@ -2285,6 +2289,7 @@
                     "marginal",
                     "matrix",
                     "beeswarm",
+                    "waffle",
                     "waterfall",
                     "drawing",
                     "table"
@@ -2348,6 +2353,7 @@
                     "marginal",
                     "matrix",
                     "beeswarm",
+                    "waffle",
                     "waterfall",
                     "drawing",
                     "table"
@@ -2412,6 +2418,7 @@
                     "marginal",
                     "matrix",
                     "beeswarm",
+                    "waffle",
                     "waterfall",
                     "drawing",
                     "table"
@@ -2476,6 +2483,7 @@
                     "marginal",
                     "matrix",
                     "beeswarm",
+                    "waffle",
                     "waterfall",
                     "drawing",
                     "table"
@@ -2744,6 +2752,7 @@
               "marginal",
               "matrix",
               "beeswarm",
+              "waffle",
               "waterfall",
               "drawing",
               "table"
@@ -35319,6 +35328,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -36761,6 +36778,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -38122,6 +38147,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -39402,6 +39435,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -40642,6 +40683,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -41910,6 +41959,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -43335,6 +43392,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -44676,6 +44741,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -46136,6 +46209,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -47414,6 +47495,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -48651,6 +48740,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -50096,6 +50193,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -51387,6 +51492,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -52694,6 +52807,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -53992,6 +54113,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -55552,6 +55681,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -57924,6 +58061,14 @@
                         "coefficient_reference_line",
                         "drawing_axes",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -59451,6 +59596,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -60732,6 +60885,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -62036,6 +62197,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -63336,6 +63505,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -64664,6 +64841,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -66224,6 +66409,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -67489,6 +67682,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -68794,6 +68995,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -69574,6 +69783,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -70369,6 +70586,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -71143,6 +71368,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -72460,6 +72693,14 @@
                         "coefficient_reference_line",
                         "drawing_axes",
                         "band",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -72849,6 +73090,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -74919,6 +75168,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -76993,6 +77250,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -78293,6 +78558,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -79596,6 +79869,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -81323,6 +81604,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -83325,6 +83614,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -85732,6 +86029,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -87997,6 +88302,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -89782,6 +90095,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -91020,6 +91341,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -92271,6 +92600,14 @@
                         "band",
                         "panel_text_annotations",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -92567,6 +92904,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -93792,6 +94137,332 @@
                         "table",
                         "marginal",
                         "matrix",
+                        "panel_themes",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "hue",
+                        "series",
+                        "series_key",
+                        "labels_at",
+                        "group",
+                        "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
+                        "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "histogram_bin_space",
+                        "histogram_bin_measure",
+                        "histogram_bin_closure",
+                        "histogram_cumulative",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
+                        "density_support",
+                        "density_boundary",
+                        "density_support_norm",
+                        "density_grid_scope",
+                        "histogram_bin_scope",
+                        "histogram_normalization",
+                        "density_normalization",
+                        "ecdf_normalization",
+                        "ecdf_complementary",
+                        "ecdf_tail",
+                        "ecdf_stat",
+                        "summary_statistic",
+                        "summary_interval",
+                        "summary_omit_null",
+                        "summary_output_unit",
+                        "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "alignment",
+                        "normalization",
+                        "stack_baseline",
+                        "line_path_style",
+                        "stem_head",
+                        "orientation",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "overlap",
+                        "style",
+                        "connection",
+                        "gaps",
+                        "step_where",
+                        "interpolate",
+                        "condition",
+                        "position",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interaction_connectors",
+                        "point_outline_visible",
+                        "heatmap_layout",
+                        "native_scale",
+                        "category_order",
+                        "x_order",
+                        "y_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "drawing_axes",
+                        "band",
+                        "panel_text_annotations",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "matrix_units",
+                        "continuous_color_scale",
+                        "significance_layout",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "guides",
+                        "facet",
+                        "histogram_composite",
+                        "histogram_kde_overlay",
+                        "histogram_element",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "interval_selection",
+                        "x_interval_selection",
+                        "y_interval_selection",
+                        "errorbar_center",
+                        "errorbar_caps",
+                        "errorbar_arm_order",
+                        "errorbar_arm_color",
+                        "errorbar_arm_width",
+                        "errorbar_arm_pattern",
+                        "errorbar_cap_width",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "significance",
+                        "point_size_label",
+                        "line_width_label"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "counts": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "count": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "count"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "counts"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "mass": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "category": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "mass": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "mass"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "mass"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "waffle"
+                },
+                "labels": {
+                  "$ref": "#/$defs/NonGridLabels"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "marginal",
+                        "matrix",
                         "color_label",
                         "raincloud_hue_label",
                         "hue",
@@ -93895,6 +94566,14 @@
                         "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
@@ -94683,6 +95362,14 @@
                         "coefficient_reference_line",
                         "band",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -95943,6 +96630,14 @@
                         "axes",
                         "panel_text_annotations",
                         "heatmap_null_row_annotations",
+                        "rows",
+                        "columns",
+                        "unit_value",
+                        "unit_value_unit",
+                        "rounding",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_labels",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
@@ -98802,6 +99497,9 @@
         "color_label_format": {
           "$ref": "#/$defs/NumericFormat"
         },
+        "columns": {
+          "$ref": "#/$defs/usize"
+        },
         "components": {
           "items": {
             "additionalProperties": false,
@@ -101083,6 +101781,9 @@
           },
           "type": "array"
         },
+        "gap": {
+          "$ref": "#/$defs/f64"
+        },
         "gaps": {
           "$ref": "#/$defs/GapPolicy"
         },
@@ -101629,6 +102330,7 @@
             "marginal",
             "matrix",
             "beeswarm",
+            "waffle",
             "waterfall",
             "drawing",
             "table"
@@ -102854,6 +103556,9 @@
         "normalization": {
           "$ref": "#/$defs/StackNorm"
         },
+        "order": {
+          "$ref": "#/$defs/WaffleOrder"
+        },
         "orientation": {
           "$ref": "#/$defs/Orientation"
         },
@@ -103045,6 +103750,9 @@
         "ridgeline_series_order": {
           "$ref": "#/$defs/Vec_String"
         },
+        "rounding": {
+          "$ref": "#/$defs/WaffleRounding"
+        },
         "row_slots": {
           "items": {
             "minimum": 0,
@@ -103052,6 +103760,9 @@
           },
           "type": "array",
           "uniqueItems": true
+        },
+        "rows": {
+          "$ref": "#/$defs/usize"
         },
         "rug_baseline": {
           "$ref": "#/$defs/RugBaseline"
@@ -104256,6 +104967,9 @@
         "stairs_orientation": {
           "$ref": "#/$defs/Orientation"
         },
+        "start": {
+          "$ref": "#/$defs/WaffleStart"
+        },
         "stem_head": {
           "$ref": "#/$defs/StemHead"
         },
@@ -104717,6 +105431,12 @@
         "total_format": {
           "$ref": "#/$defs/NumericFormat"
         },
+        "unit_value": {
+          "$ref": "#/$defs/f64"
+        },
+        "unit_value_unit": {
+          "$ref": "#/$defs/ScientificUnit"
+        },
         "violin_gap": {
           "$ref": "#/$defs/f64"
         },
@@ -105171,6 +105891,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -105342,6 +106065,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -105491,6 +106217,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -105640,6 +106369,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -105789,6 +106521,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -105940,6 +106675,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -106088,6 +106826,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -106238,6 +106979,9 @@
                         "layout",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -106387,6 +107131,9 @@
                         "layout",
                         "overlap",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -106537,6 +107284,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -106687,6 +107437,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -106864,6 +107617,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -107039,6 +107795,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -107214,6 +107973,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -107390,6 +108152,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -107557,6 +108322,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -107703,6 +108471,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -107869,6 +108640,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -108040,6 +108814,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -108208,6 +108985,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -108369,6 +109149,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -108540,6 +109323,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -108711,6 +109497,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -108855,6 +109644,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -109025,6 +109817,9 @@
                         "layout",
                         "overlap",
                         "style",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -109162,6 +109957,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -109289,6 +110087,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -109424,6 +110225,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -109596,6 +110400,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -109714,6 +110521,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -109877,6 +110687,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -110038,6 +110851,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -110203,6 +111019,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -110366,6 +111185,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -110530,6 +111352,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -110693,6 +111518,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -110857,6 +111685,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -111032,6 +111863,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -111196,6 +112030,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -111345,6 +112182,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -111505,6 +112345,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -111634,6 +112477,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -111781,6 +112627,7 @@
                       "enum": [
                         "cells",
                         "table",
+                        "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -111806,6 +112653,165 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "panel_text_annotations",
+                        "panel_tags",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "waffle"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "style",
+                        "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -111937,6 +112943,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -112111,6 +113120,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -112850,6 +113862,9 @@
         "fixed_color": {
           "$ref": "#/$defs/Option_Color"
         },
+        "gap": {
+          "$ref": "#/$defs/f64"
+        },
         "guides": {
           "items": {
             "additionalProperties": false,
@@ -113089,6 +114104,7 @@
             "marginal",
             "matrix",
             "beeswarm",
+            "waffle",
             "waterfall",
             "drawing",
             "table"
@@ -113198,6 +114214,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "order": {
+          "$ref": "#/$defs/WaffleOrder"
         },
         "overlap": {
           "$ref": "#/$defs/TimelineOverlap"
@@ -113417,6 +114436,9 @@
         },
         "stairs_orientation": {
           "$ref": "#/$defs/Orientation"
+        },
+        "start": {
+          "$ref": "#/$defs/WaffleStart"
         },
         "step_where": {
           "$ref": "#/$defs/StepWhere"
@@ -113744,6 +114766,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -113915,6 +114940,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -114064,6 +115092,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -114213,6 +115244,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -114362,6 +115396,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -114513,6 +115550,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -114661,6 +115701,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -114811,6 +115854,9 @@
                         "layout",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -114960,6 +116006,9 @@
                         "layout",
                         "overlap",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -115110,6 +116159,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -115260,6 +116312,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -115437,6 +116492,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -115612,6 +116670,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -115787,6 +116848,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -115963,6 +117027,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -116130,6 +117197,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -116276,6 +117346,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -116442,6 +117515,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -116613,6 +117689,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -116781,6 +117860,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -116942,6 +118024,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -117113,6 +118198,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -117284,6 +118372,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -117428,6 +118519,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -117598,6 +118692,9 @@
                         "layout",
                         "overlap",
                         "style",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -117735,6 +118832,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -117862,6 +118962,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -117997,6 +119100,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -118169,6 +119275,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -118287,6 +119396,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -118450,6 +119562,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -118611,6 +119726,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -118776,6 +119894,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -118939,6 +120060,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -119103,6 +120227,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -119266,6 +120393,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -119430,6 +120560,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -119605,6 +120738,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -119769,6 +120905,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -119918,6 +121057,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -120078,6 +121220,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -120207,6 +121352,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -120354,6 +121502,7 @@
                       "enum": [
                         "cells",
                         "table",
+                        "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -120379,6 +121528,165 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "color_label_format",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
+                        "matrix_tick_formats",
+                        "continuous_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "panel_text_annotations",
+                        "panel_tags",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "waffle"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "x_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "y_tick"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "color_label",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "style",
+                        "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "bar_spacing",
                         "histogram_element",
                         "bar_width",
@@ -120510,6 +121818,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -120684,6 +121995,9 @@
                         "overlap",
                         "style",
                         "interaction_connectors",
+                        "order",
+                        "start",
+                        "gap",
                         "waterfall_connectors",
                         "waterfall_terminal_total",
                         "waterfall_direction_cues",
@@ -121423,6 +122737,9 @@
         "fixed_color": {
           "$ref": "#/$defs/Option_Color"
         },
+        "gap": {
+          "$ref": "#/$defs/f64"
+        },
         "guides": {
           "items": {
             "additionalProperties": false,
@@ -121662,6 +122979,7 @@
             "marginal",
             "matrix",
             "beeswarm",
+            "waffle",
             "waterfall",
             "drawing",
             "table"
@@ -121771,6 +123089,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "order": {
+          "$ref": "#/$defs/WaffleOrder"
         },
         "overlap": {
           "$ref": "#/$defs/TimelineOverlap"
@@ -121990,6 +123311,9 @@
         },
         "stairs_orientation": {
           "$ref": "#/$defs/Orientation"
+        },
+        "start": {
+          "$ref": "#/$defs/WaffleStart"
         },
         "step_where": {
           "$ref": "#/$defs/StepWhere"
@@ -131325,6 +132649,28 @@
       },
       "required": [],
       "type": "object"
+    },
+    "WaffleOrder": {
+      "enum": [
+        "row_major",
+        "column_major"
+      ]
+    },
+    "WaffleRounding": {
+      "enum": [
+        "largest_remainder",
+        "nearest",
+        "floor",
+        "ceil"
+      ]
+    },
+    "WaffleStart": {
+      "enum": [
+        "top_left",
+        "top_right",
+        "bottom_left",
+        "bottom_right"
+      ]
     },
     "WaterfallLabels": {
       "additionalProperties": false,

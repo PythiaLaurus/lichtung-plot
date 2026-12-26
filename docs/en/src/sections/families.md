@@ -65,7 +65,8 @@ row and a numeric position. When you supply geometry such as bin heights or
 raincloud summaries, the renderer draws those values directly; it does not
 rerun an analysis to compute them.
 
-#### Waffle: reading a rounded composition {#waffle}
+<a id="waffle"></a>
+#### Waffle: reading a rounded composition
 
 Three samples have equal mass. After each receives three cells, one of
 the ten remains. The first sample wins the tie by input order.
