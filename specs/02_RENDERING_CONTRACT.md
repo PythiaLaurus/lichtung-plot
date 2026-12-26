@@ -4130,6 +4130,57 @@ vertical instantaneous strokes.
   scientific overlays, Canvas/freezing, all output devices, and recipe
   capture/rebind (`endpoints` and `durations` input modes, `overlap`).
 
+### Euler and Venn (`Plot::euler`, `data::SetMembership`)
+
+Euler uses the same observation, weight, missing-value and supplied-entry
+algebra as UpSet. `EulerResult` aligns `region_keys`, `region_counts` or
+`region_mass`, `areas`, `region_error` and `members` over every nonempty
+subset in canonical set order, including zero targets. A region includes
+only points inside **exactly** those sets. All-false observations and the
+optional population total never contribute area. `members_for` selects by
+original keys; supplied entries do not create observation rows.
+
+- `EulerMode::Euler` (default) requires a positive union. For exclusive
+  areas `A` and quantities `w`, each error is `abs(Aᵢ/ΣA − wᵢ/Σw)`;
+  `diag_error` is their maximum. With `β = Σ(Aᵢwᵢ)/Σ(wᵢ²)`,
+  `stress = Σ(Aᵢ − βwᵢ)²/Σ(Aᵢ²)`. Diagnostics describe the returned
+  geometry, including unintended intersections.
+- Generated circles (default) or ellipses use a deterministic search
+  (`seed = 0`, `max_iterations = 2000`, including initialization).
+  The positive finite `area_tolerance` defaults to 0.01. The fit passes
+  when `diag_error + geometry_error` meets tolerance. Iteration exhaustion,
+  stalling and a proven region-count obstruction have distinct statuses.
+  A failed fit requires explicit `allow_approximate(true)` and shows the
+  maximum error in the figure. Numerical uncertainty must always be
+  smaller than tolerance.
+- `EulerMode::Venn` is explicitly schematic. Each subset must have a
+  distinguishable positive area even for zero targets. With no positive
+  target the fit diagnostics are undefined. Generated layouts support
+  one to three sets and four with `EulerShape::Ellipse`. Other layouts
+  require complete supplied boundaries. Both modes admit 1–10 sets.
+- `boundaries` associates each set with one unique typed key; only an
+  empty set may lack a record. Supplied geometry bypasses search
+  (`Supplied`, zero iterations). Polygon rings in a set must be simple
+  and separate; holes must lie within their exterior, and filled faces
+  cannot overlap. The polygon input budget is 1024 ring vertices.
+  Exact winding identifies exclusive faces and rational segment
+  parameters determine their areas before rounding.
+- Ellipse area uses analytic vertical sections. On each slab the chord
+  and parallel tangent enclose a branch. The sum of possible backward
+  vertical steps in midpoint order, doubled and multiplied by slab width,
+  bounds area affected by ordering. Subdivision reduces this bound.
+  The accumulated absolute allowance `δ` includes numerical rounding;
+  for measured union `U > δ`, `2δ/(U − δ)` bounds the share error.
+  Unresolvable scales and exhausted integration budgets fail. Display
+  paths do not enter this calculation.
+- Layout applies one common scale. A `Path` represents a set key; a
+  `Polygon` and optional `DataLabel` represent a tuple of region keys.
+  Islands and holes share their original identity. `region_labels(false)`
+  hides quantities while retaining schematic and approximation notices.
+  Recipe capture stores the input and controls, including authored
+  `keyed_ellipses` or `keyed_polygons`. Generated boundaries are captured
+  only when explicitly supplied to another declaration.
+
 ### UpSet (`Plot::upset`, `data::SetMembership`)
 
 `Plot::upset(membership)` consumes a `data::SetMembership` (`DataRole::SetMembership`,

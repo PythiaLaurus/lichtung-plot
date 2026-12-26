@@ -613,6 +613,17 @@ references are preserved across target edits, target clears, orientation
 changes, and recipe round trips without rewriting the authored scalar value,
 and recipes reject contradictory scalar-unit baseline declarations.
 
+## Euler boundary coordinates and area shares
+
+`Geometry2D::keyed_ellipses` uses `[n,2]` centers and positive semi-axes
+in one optional planar unit. `rotation_deg` measures degrees from positive
+x toward positive y. Equal semi-axes define a circle. The same planar unit
+applies to all vertices and holes of `keyed_polygons`. Returned `areas`
+use its square; omitting the unit gives dimensionless coordinates.
+`get_keyed_ellipses()` and `get_keyed_polygons()` preserve the authored
+order and unit. The independent target mass follows the UpSet rules below.
+Share errors, numerical uncertainty and stress are dimensionless.
+
 ## UpSet counts, weighted mass, and unit preservation
 
 `Plot::upset` separates dimensionless exact integer counts from measured

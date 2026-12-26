@@ -369,6 +369,30 @@ output = profiles.render()
 按实际纵域 `[lo, lo + ht]` 绘制横道，与分类 `lane` 及 `pack` 互斥，其纵轴单位来自
 纵向定位而非时间轴。
 
+`euler` 和 `upset` 采用相同的指标列、布尔阵、计数或质量输入。默认按互斥区域拟合面积。
+例如 B 的 20 个成员全在 A 内，只有 A 的区域计数为 10：
+
+```python
+from lichtung_plot import euler
+
+p = euler(set_keys=["A", "B"], count_mode="inclusive",
+          intersections={("A",): 30, ("B",): 20, ("A", "B"): 20})
+r = p.stat_result()
+print(dict(zip(r.region_keys, r.region_counts)), r.diag_error)
+p.boundaries(r.boundaries)
+```
+
+用 `shape="ellipse"` 允许两条半轴不等。已知边界可传入
+`Geometry2D.keyed_ellipses(keys, centers, semi_axes, rotation_deg, unit="mm")`
+或 `Geometry2D.keyed_polygons(keys, polygons)`。边界键顺序可以和集合顺序不同。
+`r.areas` 以平面单位的平方计，`r.boundaries.get_keyed_ellipses()` 可读回原参数。
+若未达到 `area_tolerance=0.01`，显式设置 `allow_approximate=True`
+可绘制标有实际最大份额误差的图。另可查 `r.status`、`r.iterations` 和数值误差
+`r.geometry_error`。
+
+`mode="venn"` 表示面积仅作示意，零量也有独立区域和标签。可选至多三个圆、
+四个椭圆，或给定覆盖全部组合的边界。用 `region_labels=False` 隐藏数值。
+
 `upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
 基于 `SetMembership`、表选布尔指标列（`sets=cols[...]`）、直接二维布尔矩阵、精确
 任意精度整数计数或非负带单位质量，绘制包含交集柱、左侧边际集合柱、成员点阵与竖向

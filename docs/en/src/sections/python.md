@@ -448,6 +448,33 @@ vertical extent to `[lower, lower + height]` (`DataRole.LANE_LOWER`,
 `DataRole.LANE_HEIGHT`). These columns determine the Y-axis units and
 exclude `lane` and `overlap="pack"`.
 
+`euler` accepts the same indicator columns, flags, counts and mass as
+`upset`. The default fits exclusive areas. For example, when all 20
+members of B also belong to A, the A-only count is 10:
+
+```python
+from lichtung_plot import euler
+
+p = euler(set_keys=["A", "B"], count_mode="inclusive",
+          intersections={("A",): 30, ("B",): 20, ("A", "B"): 20})
+r = p.stat_result()
+print(dict(zip(r.region_keys, r.region_counts)), r.diag_error)
+p.boundaries(r.boundaries)
+```
+
+Use `shape="ellipse"` to allow unequal semi-axes. To measure known
+boundaries, pass `Geometry2D.keyed_ellipses(keys, centers, semi_axes,
+rotation_deg, unit="mm")` or `Geometry2D.keyed_polygons(keys, polygons)`.
+The keys can be in a different order. Read `r.areas` in squared planar
+units and `r.boundaries.get_keyed_ellipses()` for reusable parameters.
+If a fit misses `area_tolerance=0.01`, `allow_approximate=True` permits
+a figure marked with the actual maximum share error. Inspect `r.status`,
+`r.iterations` and `r.geometry_error` separately.
+
+Choose `mode="venn"` for schematic areas and a label even for zero
+quantities. Use up to three circles or four ellipses, or supply complete
+boundaries. `region_labels=False` hides the quantities.
+
 `upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
 renders coordinated UpSet intersection bars, leftward marginal set bars, a
 membership dot-and-connector matrix, and optional stacked attribute sub-panels
