@@ -2904,6 +2904,19 @@ impl PlotDescription {
         self.payload.point_size_legend
     }
 
+    pub(crate) fn point_size_legend_values_spec(&self) -> Option<&[f64]> {
+        self.payload
+            .point_size_legend_values
+            .as_ref()
+            .map(|entry| entry.values.as_slice())
+    }
+
+    pub(crate) fn point_size_legend_values_entry(
+        &self,
+    ) -> Option<&super::description::PointSizeLegendValues> {
+        self.payload.point_size_legend_values.as_ref()
+    }
+
     pub(crate) fn point_size_label_spec(&self) -> &crate::Text {
         &self.payload.point_size_label
     }
@@ -4248,6 +4261,18 @@ impl<K: crate::kind::Facet> Plot<K> {
 }
 
 impl<K: crate::kind::ObservationPoints> Plot<K> {
+    /// Whether the proportional point-size legend guide is enabled.
+    #[must_use]
+    pub fn get_show_point_size_legend(&self) -> bool {
+        self.description.payload.point_size_legend
+    }
+
+    /// Borrow explicit representative values configured for the point-size legend guide.
+    #[must_use]
+    pub fn get_point_size_legend_values(&self) -> Option<&[f64]> {
+        self.description.point_size_legend_values_spec()
+    }
+
     /// Borrow the authored `point_size_label` declaration, excluding automatic defaults.
     #[must_use]
     pub fn get_point_size_label(&self) -> Option<&crate::Text> {

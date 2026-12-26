@@ -46,6 +46,44 @@ pub use layout::{
 pub use position::{TextCoordinate, TextPosition};
 pub(crate) use service::{TextRequestContext, TextService};
 
+/// Optional display-text argument that accepts [`crate::Text`], string slices,
+/// `String`, or `Option<crate::Text>` (allowing bare `None` to preserve an
+/// existing title).
+pub trait OptionalText {
+    /// Convert into an optional [`crate::Text`] value.
+    fn into_optional_text(self) -> Option<crate::Text>;
+}
+
+impl OptionalText for crate::Text {
+    fn into_optional_text(self) -> Option<crate::Text> {
+        Some(self)
+    }
+}
+
+impl OptionalText for &str {
+    fn into_optional_text(self) -> Option<crate::Text> {
+        Some(crate::Text::from(self))
+    }
+}
+
+impl OptionalText for String {
+    fn into_optional_text(self) -> Option<crate::Text> {
+        Some(crate::Text::from(self))
+    }
+}
+
+impl OptionalText for &String {
+    fn into_optional_text(self) -> Option<crate::Text> {
+        Some(crate::Text::from(self.as_str()))
+    }
+}
+
+impl OptionalText for Option<crate::Text> {
+    fn into_optional_text(self) -> Option<crate::Text> {
+        self
+    }
+}
+
 /// Optional text layout instructions. Omitted fields retain owner defaults.
 ///
 /// A supplied default request is an explicit reset, distinct from no request.

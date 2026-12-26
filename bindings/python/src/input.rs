@@ -137,6 +137,16 @@ impl<K: kind::Marker> Config<K> {
         }
     }
 
+    pub(crate) fn try_map_native(
+        self,
+        edit: impl FnOnce(Plot<K>) -> lichtung_plot::Result<Plot<K>>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: edit(self.native).map_err(crate::native_error)?,
+            origin: self.origin,
+        })
+    }
+
     pub(crate) fn labels(self, labels: Labels) -> Self {
         match self.origin {
             Origin::Core => Self {
