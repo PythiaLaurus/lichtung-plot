@@ -1199,7 +1199,11 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Strip(marks));
         }
-        PlotKind::Table | PlotKind::Marginal | PlotKind::Matrix | PlotKind::Drawing => {
+        PlotKind::Table
+        | PlotKind::Marginal
+        | PlotKind::Matrix
+        | PlotKind::Drawing
+        | PlotKind::Indicator => {
             return Err(Error::Data(
                 format!(
                     "scientific overlay layer expected a single-panel scientific family, got {}",
@@ -1328,7 +1332,7 @@ pub(crate) fn prepare_panel_scientific_overlays(
             && !sci.from_read_element
             && !matches!(
                 panel.source.kind(),
-                PlotKind::Drawing | PlotKind::Table | PlotKind::Heatmap
+                PlotKind::Drawing | PlotKind::Indicator | PlotKind::Table | PlotKind::Heatmap
             ))
         .then(|| panel.appearance.categorical_backgrounds())
         .flatten();

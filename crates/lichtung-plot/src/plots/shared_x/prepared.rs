@@ -504,6 +504,10 @@ pub(crate) fn prepare_plot_registration(
                 .set_local_hues(hues)?;
             Ok(PreparedFamily::Matrix(marks))
         }
+        PlotKind::Indicator => {
+            let marks = crate::plots::indicator::prepare(source, data, numeric)?;
+            Ok(PreparedFamily::Indicator(marks))
+        }
         PlotKind::Drawing => {
             let marks = crate::plots::drawing::prepare(
                 source,
@@ -1065,6 +1069,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Ridgeline
             | PlotKind::Raincloud
             | PlotKind::Interaction
+            | PlotKind::Indicator
             | PlotKind::Drawing
     ) {
         prepare_plot_registration(panel, resources)?;
@@ -1421,6 +1426,15 @@ pub(crate) fn prepare_registered(
             let family = match source.kind() {
                 PlotKind::Table => {
                     return Err(crate::Error::Data("Table is not a scientific layer".into()))
+                }
+                PlotKind::Indicator => {
+                    let numeric =
+                        panel
+                            .scope
+                            .numeric_binding(panel.source, &panel.row_source, resources)?;
+                    PreparedFamily::Indicator(crate::plots::indicator::prepare(
+                        source, data, numeric,
+                    )?)
                 }
                 PlotKind::Drawing => PreparedFamily::Drawing(crate::plots::drawing::prepare(
                     source,
@@ -2086,6 +2100,7 @@ fn prepare(
     let mut unmeasured = [false; 2];
     let mut ranges = match chart.kind() {
         PlotKind::Table => return Err(crate::Error::Data("Table has no scientific ranges".into())),
+        PlotKind::Indicator => [(0.0, 1.0), (0.0, 1.0)],
         PlotKind::Drawing => {
             let owned;
             let marks = if let Some(PreparedFamily::Drawing(marks)) = family {
@@ -2812,6 +2827,7 @@ fn prepare(
         // A local display interval must never train a linked measurement.
         let untrained = linked[side]
             && (unmeasured[side]
+                || matches!(family, Some(PreparedFamily::Indicator(_)))
                 || matches!(family, Some(PreparedFamily::Drawing(m)) if [m.x_range, m.y_range][side].is_none()));
         source.base_seed = (!untrained).then_some(DisplayExtent {
             lower: ranges[side].0,

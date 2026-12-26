@@ -1213,6 +1213,168 @@ impl<'a> RoleInventory<'a> {
         }
     }
 
+    fn indicator_scalar(
+        &mut self,
+        role: Role,
+        slot: DomainSlot,
+        scalar: &crate::input::indicator::IndicatorScalar,
+        fallback_unit: Option<&crate::units::Unit>,
+    ) {
+        let unit = scalar.get_unit().or(fallback_unit);
+        let (payload, component) = match scalar.value() {
+            crate::input::indicator::IndicatorNumberValue::Float(v) => (
+                DataPayload::NumericScalar(*v),
+                DataComponentInfo::numeric_scalar(vec![], unit),
+            ),
+            crate::input::indicator::IndicatorNumberValue::Integer(int) => (
+                DataPayload::IntegerScalar(int.clone()),
+                DataComponentInfo::integer_scalar(vec![], unit),
+            ),
+        };
+        let rev_default = self.revision(role);
+        let revision = self
+            .description
+            .and_then(|d| d.payload.domain_revisions.get(&slot))
+            .unwrap_or(&rev_default);
+        let reference = DataDomainRef::bound(self.owner, slot, revision);
+        let domain = DataDomainInfo::scalar(reference, vec![component]);
+        self.push(role, payload, Some(vec![]), None, vec![domain]);
+    }
+
+    fn indicator_source(
+        &mut self,
+        role: Role,
+        scalar_slot: DomainSlot,
+        column_slot: DomainSlot,
+        source: &crate::input::indicator::IndicatorSource,
+        fallback_unit: Option<&crate::units::Unit>,
+    ) {
+        match source {
+            crate::input::indicator::IndicatorSource::Scalar(scalar) => {
+                self.indicator_scalar(role, scalar_slot, scalar, fallback_unit);
+            }
+            crate::input::indicator::IndicatorSource::NumericColumn { values, .. } => {
+                let original = if values.get_unit().is_some() && !values.unspecified_temperature() {
+                    values.clone()
+                } else if let Some(unit) = fallback_unit {
+                    values.with_default_unit(unit)
+                } else {
+                    values.clone()
+                };
+                let component = DataComponentInfo::numeric(vec![], &original);
+                if column_slot == DomainSlot::Observations {
+                    self.simple(
+                        role,
+                        DataPayload::Numeric(original),
+                        component,
+                        values.len(),
+                    );
+                } else {
+                    let name = component.name().map(str::to_owned);
+                    let rev_default = self.revision(role);
+                    let revision = self
+                        .description
+                        .and_then(|d| d.payload.domain_revisions.get(&column_slot))
+                        .unwrap_or(&rev_default);
+                    let reference = DataDomainRef::bound(self.owner, column_slot, revision);
+                    let rows = self
+                        .description
+                        .and_then(PlotDescription::source_row_map)
+                        .filter(|r| r.len() == values.len());
+                    let domain =
+                        DataDomainInfo::bound(reference, values.len(), rows, vec![component]);
+                    self.push(
+                        role,
+                        DataPayload::Numeric(original),
+                        Some(vec![values.len()]),
+                        name.as_deref(),
+                        vec![domain],
+                    );
+                }
+            }
+            crate::input::indicator::IndicatorSource::IntegerColumn { values, .. } => {
+                let component = DataComponentInfo::integer(vec![], values);
+                if column_slot == DomainSlot::Observations {
+                    self.simple(
+                        role,
+                        DataPayload::Integer(values.clone()),
+                        component,
+                        values.len(),
+                    );
+                } else {
+                    let name = component.name().map(str::to_owned);
+                    let rev_default = self.revision(role);
+                    let revision = self
+                        .description
+                        .and_then(|d| d.payload.domain_revisions.get(&column_slot))
+                        .unwrap_or(&rev_default);
+                    let reference = DataDomainRef::bound(self.owner, column_slot, revision);
+                    let rows = self
+                        .description
+                        .and_then(PlotDescription::source_row_map)
+                        .filter(|r| r.len() == values.len());
+                    let domain =
+                        DataDomainInfo::bound(reference, values.len(), rows, vec![component]);
+                    self.push(
+                        role,
+                        DataPayload::Integer(values.clone()),
+                        Some(vec![values.len()]),
+                        name.as_deref(),
+                        vec![domain],
+                    );
+                }
+            }
+        }
+    }
+
+    fn indicator_inputs(
+        &mut self,
+        plot: &PlotDescription,
+        input: &crate::input::indicator::IndicatorInput,
+    ) {
+        let spec = plot.indicator_spec();
+        match input {
+            crate::input::indicator::IndicatorInput::Value {
+                value, reference, ..
+            } => {
+                let val_col_slot = if value.is_column() {
+                    DomainSlot::Observations
+                } else {
+                    DomainSlot::IndicatorValue
+                };
+                self.indicator_source(
+                    Role::Value,
+                    DomainSlot::IndicatorValue,
+                    val_col_slot,
+                    value,
+                    spec.unit.as_ref(),
+                );
+                if let Some(ref_src) = reference {
+                    let ref_fallback = spec.reference_unit.as_ref().or_else(|| {
+                        (value.unit().is_none())
+                            .then_some(spec.unit.as_ref())
+                            .flatten()
+                    });
+                    self.indicator_source(
+                        Role::Reference,
+                        DomainSlot::IndicatorReference,
+                        DomainSlot::IndicatorReference,
+                        ref_src,
+                        ref_fallback,
+                    );
+                }
+            }
+            crate::input::indicator::IndicatorInput::DeltaValue { delta, .. } => {
+                self.indicator_scalar(
+                    Role::DeltaValue,
+                    DomainSlot::IndicatorDelta,
+                    delta,
+                    spec.unit.as_ref(),
+                );
+            }
+        }
+    }
+
     fn bounds(&mut self, bounds: &data::Bounds) {
         self.numeric(Role::Lower, bounds.lower());
         self.numeric(Role::Upper, bounds.upper());
@@ -2051,6 +2213,7 @@ impl<'a> RoleInventory<'a> {
                     self.density_grid(&crate::data::EvaluationGrid::points(nodes.clone()));
                 }
             }
+            PlotInput::Indicator(input) => self.indicator_inputs(plot, input),
             PlotInput::Drawing | PlotInput::Table(_) => {}
         }
     }

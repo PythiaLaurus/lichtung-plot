@@ -107,6 +107,8 @@ const FIELDS: &[&str] = &[
     "estimate_labels",
     "estimate_label_format",
     "total_format",
+    "number_format",
+    "delta_format",
     "heatmap_annotations",
     "cell_value_format",
     "point_alpha_label_format",
@@ -1054,7 +1056,9 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     | "point_alpha_label_format"
                     | "line_alpha_label_format"
                     | "fill_alpha_label_format"
-                    | "total_format" => NumericFormat::style_schema(ctx),
+                    | "total_format"
+                    | "number_format"
+                    | "delta_format" => NumericFormat::style_schema(ctx),
                     super::matrix_numbers::FIELD => super::matrix_numbers::style_schema(ctx),
                     "point_alpha" | "line_alpha" | "fill_alpha" => {
                         super::opacity::style_schema(ctx)

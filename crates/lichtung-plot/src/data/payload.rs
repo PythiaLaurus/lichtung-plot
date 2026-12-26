@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use super::{
-    ArrayValues, AxisValues, DateValues, DurationValues, EstimateStatus, IntegerValues, KeyColumns,
-    RawKeyValues, TimeValues, VariableValues, WaterfallMeasure,
+    ArrayValues, AxisValues, DateValues, DurationValues, EstimateStatus, ExactInteger,
+    IntegerValues, KeyColumns, RawKeyValues, TimeValues, VariableValues, WaterfallMeasure,
 };
 use crate::{
     plots::{
@@ -54,6 +54,8 @@ macro_rules! payloads {
 }
 
 payloads!(
+    NumericScalar(f64) => "numeric_scalar",
+    IntegerScalar(ExactInteger) => "integer_scalar",
     Numeric(NumericValues) => "numeric",
     Category(CategoryValues) => "category",
     TextValues(super::TextValues) => "text_values",

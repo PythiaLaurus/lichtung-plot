@@ -1523,6 +1523,78 @@ impl Plot<crate::kind::Any> {
     pub fn drawing() -> Plot<crate::kind::Drawing> {
         Self::new(PlotInput::Drawing)
     }
+
+    /// Construct a single-metric `Indicator` plot displaying a scalar primary value.
+    ///
+    /// Accepts `f64`, signed/unsigned integers, [`crate::data::ExactInteger`],
+    /// [`crate::units::Quantity`], or [`crate::plots::IndicatorScalar`].
+    #[must_use]
+    pub fn indicator(
+        value: impl Into<crate::plots::IndicatorScalar>,
+    ) -> Plot<crate::kind::Indicator> {
+        Self::new(PlotInput::Indicator(
+            crate::input::indicator::IndicatorInput::Value {
+                value: crate::input::indicator::IndicatorSource::Scalar(value.into()),
+                reference: None,
+                delta: None,
+            },
+        ))
+    }
+
+    /// Construct a single-metric `Indicator` plot from a precomputed supplied delta.
+    ///
+    /// Renders only `ElementRole::IndicatorDelta` without inventing or inverting a primary value.
+    #[must_use]
+    pub fn indicator_delta(
+        delta: impl Into<crate::plots::IndicatorScalar>,
+        kind: crate::plots::Delta,
+    ) -> Plot<crate::kind::Indicator> {
+        Self::new(PlotInput::Indicator(
+            crate::input::indicator::IndicatorInput::DeltaValue {
+                delta: delta.into(),
+                kind,
+                invalid_delta_edit: false,
+            },
+        ))
+    }
+
+    /// Construct a single-metric `Indicator` plot from a numeric observation column
+    /// using an explicit [`crate::plots::IndicatorReduction`].
+    #[must_use]
+    pub fn indicator_values(
+        values: NumericValues,
+        reduction: crate::plots::IndicatorReduction,
+    ) -> Plot<crate::kind::Indicator> {
+        Self::new(PlotInput::Indicator(
+            crate::input::indicator::IndicatorInput::Value {
+                value: crate::input::indicator::IndicatorSource::NumericColumn {
+                    values,
+                    reduction,
+                },
+                reference: None,
+                delta: None,
+            },
+        ))
+    }
+
+    /// Construct a single-metric `Indicator` plot from an exact integer observation column
+    /// using an explicit [`crate::plots::IndicatorReduction`].
+    #[must_use]
+    pub fn indicator_integers(
+        values: crate::data::IntegerValues,
+        reduction: crate::plots::IndicatorReduction,
+    ) -> Plot<crate::kind::Indicator> {
+        Self::new(PlotInput::Indicator(
+            crate::input::indicator::IndicatorInput::Value {
+                value: crate::input::indicator::IndicatorSource::IntegerColumn {
+                    values,
+                    reduction,
+                },
+                reference: None,
+                delta: None,
+            },
+        ))
+    }
 }
 
 impl Plot<crate::kind::Drawing> {

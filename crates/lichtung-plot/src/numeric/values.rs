@@ -16,6 +16,7 @@ fn role<'a>(
     match plot.kind() {
         PlotKind::Heatmap => Ok(theme.text_contrast()?.select(Color::TRANSPARENT)),
         PlotKind::Waterfall => Ok(&theme.typography.annotations.waterfall_total),
+        PlotKind::Indicator => Ok(&theme.typography.root.subtitle),
         _ => Ok(&theme.typography.annotations.estimate_detail),
     }
 }
@@ -52,6 +53,16 @@ fn sources(
                 _ => None,
             })? {
                 for text in marks.total_explanations() {
+                    visit(text)?;
+                }
+            }
+        }
+        PlotKind::Indicator => {
+            if let Some(marks) = family(registered, "Indicator", |family| match family {
+                PreparedFamily::Indicator(marks) => Some(marks),
+                _ => None,
+            })? {
+                for text in marks.numeric_explanations() {
                     visit(text)?;
                 }
             }
@@ -115,6 +126,17 @@ fn source<'a>(context: &PlotMeasureContext<'a, '_>) -> Result<Option<&'a Text>> 
                 y,
                 context.assignment.local.body.as_tuple(),
             ))
+        }
+        PlotKind::Indicator => {
+            Ok(family(
+                Some(context.registered),
+                "Indicator",
+                |family| match family {
+                    PreparedFamily::Indicator(marks) => Some(marks),
+                    _ => None,
+                },
+            )?
+            .and_then(crate::plots::indicator::PreparedIndicator::primary_explanation))
         }
         _ => Ok(None),
     }

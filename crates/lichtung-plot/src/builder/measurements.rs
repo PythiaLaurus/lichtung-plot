@@ -284,6 +284,7 @@ impl PlotInput {
             P::RidgelineCurves { profiles, .. } => [Some(profiles.coordinate()), None],
             P::Raincloud { input } => [None, Some(input.measurement())],
             P::Drawing
+            | P::Indicator(_)
             | P::Matrix { .. }
             | P::Table(_)
             | P::Heatmap { .. }

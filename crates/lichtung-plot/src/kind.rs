@@ -142,6 +142,7 @@ markers! {
     Matrix => "Scatter-matrix family marker.",
     Beeswarm => "Beeswarm-plot family marker.",
     Waterfall => "Waterfall-plot family marker.",
+    Indicator => "Single-metric indicator family marker.",
     Drawing => "Blank authorable 2D drawing area marker (`01`).",
 }
 
@@ -179,7 +180,7 @@ capabilities! {
     SourceRows, "Plots that accept aligned source-row identities." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
         Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
-        Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing, Table,
+        Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Indicator, Drawing, Table,
     ];
     Positioned, "Plots that support position adjustments on prepared marks." => [Scatter, Strip, Errorbar, Histogram, Density, Dotplot, Bar, HorizontalBar, Violin];
     ObservationPoints, "Observation-point plots with per-point size, color, and label channels." => [Scatter, Strip];

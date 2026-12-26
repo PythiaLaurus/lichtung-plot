@@ -327,6 +327,15 @@ impl PrimaryMarkTag {
         }
     }
 
+    pub(crate) fn draw_hidden_label(
+        mut self,
+        backend: &mut dyn Backend,
+        font_size: f64,
+    ) -> Result<()> {
+        self.label = true;
+        backend.hidden_label(&self, font_size)
+    }
+
     #[must_use]
     pub(crate) fn with_connector(
         mut self,
@@ -1253,7 +1262,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
             tag.member_key.as_ref(),
             facet_panel,
         );
-        if tag.role == ElementRole::DataLabel && self.source.payload.point_labels.is_some() {
+        if (tag.role == ElementRole::DataLabel && self.source.payload.point_labels.is_some())
+            || matches!(
+                tag.role,
+                ElementRole::IndicatorNumber | ElementRole::IndicatorDelta
+            )
+        {
             // The complete text, including local edits and position, was
             // selected before capture. Only the compositing scope remains.
             return Some(LocalEditRecord {

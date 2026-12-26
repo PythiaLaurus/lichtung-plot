@@ -305,6 +305,8 @@ impl<K: crate::kind::Marker> Plot<K> {
             Target::CellValue => &mut payload.cell_value_format,
             Target::EstimateLabel => &mut payload.estimate_label_format,
             Target::Total => &mut payload.total_format,
+            Target::IndicatorNumber => &mut payload.indicator.number_format,
+            Target::IndicatorDelta => &mut payload.indicator.delta_format,
             Target::AlphaLabel(target) => &mut payload.alpha_label_formats[target.index()],
             Target::TableValue(key) => {
                 let crate::input::PlotInput::Table(data) =
@@ -5048,6 +5050,270 @@ impl Plot<crate::kind::Ohlc> {
     pub fn clear_bar_width(mut self) -> Self {
         self.description.payload_mut().bar_width = None;
         self
+    }
+}
+
+impl Plot<crate::kind::Indicator> {
+    /// Attach an explicit scalar reference and delta calculation mode (`Absolute` or `Relative`).
+    #[must_use]
+    pub fn delta(
+        mut self,
+        reference: impl Into<crate::plots::IndicatorScalar>,
+        kind: crate::plots::Delta,
+    ) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+                reference: ref_slot,
+                delta: delta_slot,
+                ..
+            }) => {
+                *ref_slot = Some(crate::input::indicator::IndicatorSource::Scalar(
+                    reference.into(),
+                ));
+                *delta_slot = Some(kind);
+            }
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::DeltaValue {
+                invalid_delta_edit,
+                ..
+            }) => {
+                *invalid_delta_edit = true;
+            }
+            _ => {}
+        }
+        self
+    }
+
+    /// Select a delta calculation mode (`Absolute` or `Relative`) without changing the reference.
+    ///
+    /// When no explicit reference is attached, this preparation uses the current
+    /// preparation's resolved primary value as its reference (never any previous render or frame).
+    #[must_use]
+    pub fn delta_kind(mut self, kind: crate::plots::Delta) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+                delta: delta_slot,
+                ..
+            }) => {
+                *delta_slot = Some(kind);
+            }
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::DeltaValue {
+                invalid_delta_edit,
+                ..
+            }) => {
+                *invalid_delta_edit = true;
+            }
+            _ => {}
+        }
+        self
+    }
+
+    /// Attach a numeric reference column with an explicit [`crate::plots::IndicatorReduction`]
+    /// and delta calculation mode.
+    #[must_use]
+    pub fn delta_values(
+        mut self,
+        reference: NumericValues,
+        reduction: crate::plots::IndicatorReduction,
+        kind: crate::plots::Delta,
+    ) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+                reference: ref_slot,
+                delta: delta_slot,
+                ..
+            }) => {
+                *ref_slot = Some(crate::input::indicator::IndicatorSource::NumericColumn {
+                    values: reference,
+                    reduction,
+                });
+                *delta_slot = Some(kind);
+            }
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::DeltaValue {
+                invalid_delta_edit,
+                ..
+            }) => {
+                *invalid_delta_edit = true;
+            }
+            _ => {}
+        }
+        self
+    }
+
+    /// Attach an exact integer reference column with an explicit
+    /// [`crate::plots::IndicatorReduction`] and delta calculation mode.
+    #[must_use]
+    pub fn delta_integers(
+        mut self,
+        reference: crate::data::IntegerValues,
+        reduction: crate::plots::IndicatorReduction,
+        kind: crate::plots::Delta,
+    ) -> Self {
+        match std::sync::Arc::make_mut(&mut self.description.payload_mut().input) {
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+                reference: ref_slot,
+                delta: delta_slot,
+                ..
+            }) => {
+                *ref_slot = Some(crate::input::indicator::IndicatorSource::IntegerColumn {
+                    values: reference,
+                    reduction,
+                });
+                *delta_slot = Some(kind);
+            }
+            PlotInput::Indicator(crate::input::indicator::IndicatorInput::DeltaValue {
+                invalid_delta_edit,
+                ..
+            }) => {
+                *invalid_delta_edit = true;
+            }
+            _ => {}
+        }
+        self
+    }
+
+    /// Remove any explicit reference while retaining the selected delta mode.
+    #[must_use]
+    pub fn clear_reference(mut self) -> Self {
+        if let PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+            reference,
+            ..
+        }) = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *reference = None;
+        }
+        self
+    }
+
+    /// Remove the delta mode and any explicit reference from a primary-value indicator.
+    #[must_use]
+    pub fn clear_delta(mut self) -> Self {
+        if let PlotInput::Indicator(crate::input::indicator::IndicatorInput::Value {
+            reference,
+            delta,
+            ..
+        }) = std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *reference = None;
+            *delta = None;
+        }
+        self
+    }
+
+    /// Declare or verify the physical unit of the indicator value (or supplied delta).
+    pub fn unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        let unit = unit.into_unit()?;
+        self.description.payload_mut().indicator.unit = Some(unit);
+        Ok(self)
+    }
+
+    /// Clear the plot-level source unit declaration.
+    #[must_use]
+    pub fn clear_unit(mut self) -> Self {
+        self.description.payload_mut().indicator.unit = None;
+        self
+    }
+
+    /// Declare or verify the physical unit of an explicit reference.
+    pub fn reference_unit(mut self, unit: impl crate::units::IntoUnit) -> crate::Result<Self> {
+        let unit = unit.into_unit()?;
+        self.description.payload_mut().indicator.reference_unit = Some(unit);
+        Ok(self)
+    }
+
+    /// Clear the plot-level reference unit declaration.
+    #[must_use]
+    pub fn clear_reference_unit(mut self) -> Self {
+        self.description.payload_mut().indicator.reference_unit = None;
+        self
+    }
+
+    /// Select a fixed or automatic display target unit for this indicator.
+    pub fn target_unit(mut self, target: impl crate::units::IntoUnitTarget) -> crate::Result<Self> {
+        let target = target.into_unit_target()?;
+        self.description.payload_mut().indicator.target_unit = Some(target);
+        Ok(self)
+    }
+
+    /// Clear any display target unit, keeping the source unit.
+    #[must_use]
+    pub fn clear_target_unit(mut self) -> Self {
+        self.description.payload_mut().indicator.target_unit = None;
+        self
+    }
+
+    /// Set or clear the numeric formatter for `ElementRole::IndicatorNumber`.
+    #[must_use]
+    pub fn number_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::INDICATOR_NUMBER, format.into())
+    }
+
+    /// Set or clear the numeric formatter for `ElementRole::IndicatorDelta`.
+    #[must_use]
+    pub fn delta_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::INDICATOR_DELTA, format.into())
+    }
+
+    /// Inspect the active delta calculation mode, if any.
+    #[must_use]
+    pub fn get_delta_kind(&self) -> Option<crate::plots::Delta> {
+        self.description
+            .indicator_input()
+            .and_then(crate::input::indicator::IndicatorInput::delta_kind)
+    }
+
+    /// Inspect the plot-level source unit declaration, if set.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&crate::units::Unit> {
+        self.description.indicator_spec().unit.as_ref()
+    }
+
+    /// Inspect the plot-level reference unit declaration, if set.
+    #[must_use]
+    pub fn get_reference_unit(&self) -> Option<&crate::units::Unit> {
+        self.description.indicator_spec().reference_unit.as_ref()
+    }
+
+    /// Inspect the configured display target unit, if set.
+    #[must_use]
+    pub fn get_target_unit(&self) -> Option<&crate::units::UnitTarget> {
+        self.description.indicator_spec().target_unit.as_ref()
+    }
+
+    /// Inspect the explicit primary-value numeric formatter, if set.
+    #[must_use]
+    pub fn get_number_format(&self) -> Option<&NumericFormat> {
+        self.description
+            .indicator_number_format_spec()
+            .map(std::sync::Arc::as_ref)
+    }
+
+    /// Inspect the explicit delta numeric formatter, if set.
+    #[must_use]
+    pub fn get_delta_format(&self) -> Option<&NumericFormat> {
+        self.description
+            .indicator_delta_format_spec()
+            .map(std::sync::Arc::as_ref)
+    }
+
+    /// Inspect the explicit column reduction on the primary value, if sourced from a column.
+    #[must_use]
+    pub fn get_value_reduction(&self) -> Option<&crate::plots::IndicatorReduction> {
+        match self.description.indicator_input()? {
+            crate::input::indicator::IndicatorInput::Value { value, .. } => value.reduction(),
+            crate::input::indicator::IndicatorInput::DeltaValue { .. } => None,
+        }
+    }
+
+    /// Inspect the explicit column reduction on the reference, if sourced from a column.
+    #[must_use]
+    pub fn get_reference_reduction(&self) -> Option<&crate::plots::IndicatorReduction> {
+        match self.description.indicator_input()? {
+            crate::input::indicator::IndicatorInput::Value {
+                reference: Some(reference),
+                ..
+            } => reference.reduction(),
+            _ => None,
+        }
     }
 }
 

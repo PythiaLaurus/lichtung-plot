@@ -247,6 +247,9 @@ pub(crate) fn body_preference(
         InteriorRoute::SpecializedGrid(SpecializedGrid::Heatmap) => {
             crate::plots::heatmap::natural_body_preference(registered, intrinsic, operation, theme)
         }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Indicator) => {
+            crate::plots::indicator::natural_body_preference(registered, theme, hard)
+        }
         InteriorRoute::SpecializedGrid(
             SpecializedGrid::Beeswarm | SpecializedGrid::Waterfall | SpecializedGrid::Drawing,
         ) => {
@@ -1098,6 +1101,7 @@ impl PlotDescription {
             PlotKind::Marginal => crate::plots::marginal::natural_body_height(
                 self, registered, intrinsic, operation, theme, width,
             ),
+            PlotKind::Indicator => Ok(hard.1.max(preference)),
             _ => {
                 let density = match super::InteriorRoute::classify(self.kind()) {
                     super::InteriorRoute::StandardCoordinate(_) => {

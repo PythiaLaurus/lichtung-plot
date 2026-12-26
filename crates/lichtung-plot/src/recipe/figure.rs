@@ -392,5 +392,5 @@ families! {
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",
     StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Boxenplot=>"boxenplot", Violin=>"violin", Ridgeline=>"ridgeline", Raincloud=>"raincloud",
     Regression=>"regression", Marginal=>"marginal" [MappedMarginal], Matrix=>"matrix" [MappedMatrix], Beeswarm=>"beeswarm", Waterfall=>"waterfall",
-    Drawing=>"drawing",Table=>"table",
+    Indicator=>"indicator", Drawing=>"drawing",Table=>"table",
 }

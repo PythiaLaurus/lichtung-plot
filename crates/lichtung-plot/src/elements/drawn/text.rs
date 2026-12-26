@@ -18,6 +18,8 @@ fn text_role(role: ElementRole) -> bool {
             | ElementRole::DataLabel
             | ElementRole::MissingRow
             | ElementRole::StatusLabel
+            | ElementRole::IndicatorNumber
+            | ElementRole::IndicatorDelta
             | ElementRole::Significance
     )
 }

@@ -61,7 +61,7 @@ macro_rules! interior_routes {
 interior_routes! {
     StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
-    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
+    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Indicator, Drawing, Table },
 }
 
 impl InteriorRoute {
@@ -148,6 +148,9 @@ pub(crate) fn measure(
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Waterfall) => {
             crate::plots::waterfall::measure(context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Indicator) => {
+            crate::plots::indicator::measure(context, request)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Table) => {
             unreachable!("tables have no scientific registration")
@@ -443,6 +446,9 @@ impl PlotDescription {
             PlotKind::Waterfall => Some(crate::plots::waterfall::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme, ranges,
             )?),
+            PlotKind::Indicator => Some(crate::plots::indicator::intrinsic_body_minimum(
+                registered, theme,
+            )?),
             PlotKind::Drawing => Some(crate::plots::drawing::intrinsic_body_minimum()),
             PlotKind::Marginal => Some(crate::plots::marginal::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme,
@@ -727,6 +733,7 @@ pub(crate) struct SelectedMarkPlan {
 #[derive(Debug)]
 pub(crate) enum MarkPayload {
     Drawing(crate::plots::drawing::DrawingPayload),
+    Indicator(crate::plots::indicator::IndicatorPayload),
     Waterfall(crate::plots::waterfall::WaterfallPayload),
     Beeswarm(crate::plots::beeswarm::BeeswarmPayload),
     Matrix(crate::plots::matrix::MatrixPayload),
@@ -803,6 +810,7 @@ impl SelectedMarkPlan {
     ) -> Result<(), Error> {
         match &self.payload {
             MarkPayload::Drawing(payload) => payload.draw(backend),
+            MarkPayload::Indicator(payload) => payload.draw(backend),
             MarkPayload::Waterfall(payload) => payload.draw(source, backend),
             MarkPayload::Interaction(payload) => payload.draw(backend),
             MarkPayload::Distribution(payload) => payload.draw(backend),

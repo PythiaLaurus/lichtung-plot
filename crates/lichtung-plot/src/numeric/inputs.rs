@@ -24,6 +24,7 @@ pub(crate) struct NumericInputs {
     cells: (bool, Option<Arc<NumericFormat>>),
     estimates: (bool, Option<Arc<NumericFormat>>),
     totals: Option<Arc<NumericFormat>>,
+    indicator: [Option<Arc<NumericFormat>>; 2],
     alpha: [Option<Arc<NumericFormat>>; 3],
     matrix: std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
     owner: Option<CanvasOwnerTopology>,
@@ -88,6 +89,10 @@ impl NumericInputs {
                 source.estimate_label_format_spec().cloned(),
             ),
             totals: source.total_format_spec().cloned(),
+            indicator: [
+                source.indicator_number_format_spec().cloned(),
+                source.indicator_delta_format_spec().cloned(),
+            ],
             alpha: source.alpha_label_formats().clone(),
             matrix: source.matrix_tick_formats().clone(),
             owner: Self::owner(registered, canvas),
@@ -121,6 +126,8 @@ impl NumericInputs {
             && self.estimates.0 == source.estimate_labels_spec()
             && self.estimates.1.as_ref() == source.estimate_label_format_spec()
             && self.totals.as_ref() == source.total_format_spec()
+            && self.indicator[0].as_ref() == source.indicator_number_format_spec()
+            && self.indicator[1].as_ref() == source.indicator_delta_format_spec()
             && &self.alpha == source.alpha_label_formats()
             && &self.matrix == source.matrix_tick_formats()
     }

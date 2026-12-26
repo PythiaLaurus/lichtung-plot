@@ -1016,6 +1016,8 @@ pub enum ScientificResult {
     Dotplot(crate::plots::DotplotResult),
     /// Actual equal-probability quantile dots and member relations.
     QuantileDots(crate::plots::QuantileDotResult),
+    /// Actual single-metric indicator value, delta, units, and source members.
+    Indicator(crate::plots::IndicatorResult),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.

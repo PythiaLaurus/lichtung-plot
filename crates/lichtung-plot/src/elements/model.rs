@@ -140,6 +140,10 @@ pub enum ElementRole {
     Significance,
     /// Heatmap cell rectangle.
     Cell,
+    /// Single-metric indicator primary numeric value display.
+    IndicatorNumber,
+    /// Single-metric indicator absolute or relative delta display.
+    IndicatorDelta,
     /// Immutable frozen native vector fragment extracted from an [`crate::Output`] (`01a`).
     Frozen,
 }
@@ -206,6 +210,8 @@ impl ElementRole {
             Self::MissingRow => "missing_row",
             Self::Significance => "significance",
             Self::Cell => "cell",
+            Self::IndicatorNumber => "indicator_number",
+            Self::IndicatorDelta => "indicator_delta",
             Self::Frozen => "frozen",
         }
     }
@@ -273,6 +279,8 @@ impl ElementRole {
             "missing_row" => Self::MissingRow,
             "significance" => Self::Significance,
             "cell" => Self::Cell,
+            "indicator_number" => Self::IndicatorNumber,
+            "indicator_delta" => Self::IndicatorDelta,
             "frozen" => Self::Frozen,
             _ => return None,
         })
@@ -2505,6 +2513,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ReferenceLine, None, 0),
             (R::DataLabel, None, 0),
         ],
+        K::Indicator => &[(R::IndicatorNumber, None, 0), (R::IndicatorDelta, None, 0)],
         K::Drawing | K::Table => &[],
     }
 }

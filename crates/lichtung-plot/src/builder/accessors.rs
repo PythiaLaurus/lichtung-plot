@@ -1729,6 +1729,7 @@ impl PlotDescription {
                 .map(DataColumn::Category),
             PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Drawing
+            | PlotInput::Indicator(_)
             | PlotInput::Table(_)
             | PlotInput::Matrix { .. }
             | PlotInput::LineFunction(_)
@@ -1828,6 +1829,7 @@ impl PlotDescription {
             PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
             PlotInput::DensityCurve { density, .. } => Some(DataColumn::Numeric(density)),
             PlotInput::Drawing
+            | PlotInput::Indicator(_)
             | PlotInput::Table(_)
             | PlotInput::Histogram { .. }
             | PlotInput::Density { .. }
@@ -2265,6 +2267,26 @@ impl PlotDescription {
                 }
                 cols
             }
+            PlotInput::Indicator(input) => match input {
+                crate::input::indicator::IndicatorInput::Value {
+                    value: crate::input::indicator::IndicatorSource::NumericColumn { values, .. },
+                    reference,
+                    ..
+                } => {
+                    let mut cols = vec![DataColumn::Numeric(values)];
+                    if let Some(crate::input::indicator::IndicatorSource::NumericColumn {
+                        values: ref_values,
+                        ..
+                    }) = reference
+                    {
+                        if ref_values.len() == values.len() {
+                            cols.push(DataColumn::Numeric(ref_values));
+                        }
+                    }
+                    cols
+                }
+                _ => Vec::new(),
+            },
             PlotInput::BoxplotSummary { .. }
             | PlotInput::BoxenplotSummary { .. }
             | PlotInput::ViolinCurves { .. }
@@ -2497,6 +2519,8 @@ impl PlotDescription {
             Target::CellValue => &payload.cell_value_format,
             Target::EstimateLabel => &payload.estimate_label_format,
             Target::Total => &payload.total_format,
+            Target::IndicatorNumber => &payload.indicator.number_format,
+            Target::IndicatorDelta => &payload.indicator.delta_format,
             Target::AlphaLabel(target) => &payload.alpha_label_formats[target.index()],
             Target::MatrixTick(variable) => {
                 return payload.matrix_tick_formats.get(variable).map(Arc::as_ref);
@@ -2581,6 +2605,7 @@ impl PlotDescription {
             Target::CellValue => Capability::HeatmapOptions.admits(kind),
             Target::EstimateLabel => Capability::CoefficientOptions.admits(kind),
             Target::Total => kind == PlotKind::Waterfall,
+            Target::IndicatorNumber | Target::IndicatorDelta => kind == PlotKind::Indicator,
             Target::AlphaLabel(target) => [
                 Capability::PointAlpha,
                 Capability::LineAlpha,
@@ -3989,6 +4014,25 @@ impl PlotDescription {
             PlotInput::Ohlc { style, .. } => *style,
             _ => crate::plots::OhlcStyle::Candle,
         }
+    }
+
+    pub(crate) fn indicator_input(&self) -> Option<&crate::input::indicator::IndicatorInput> {
+        match self.payload.input.as_ref() {
+            PlotInput::Indicator(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn indicator_spec(&self) -> &crate::plots::indicator::IndicatorSpec {
+        &self.payload.indicator
+    }
+
+    pub(crate) fn indicator_number_format_spec(&self) -> Option<&Arc<NumericFormat>> {
+        self.payload.indicator.number_format.as_ref()
+    }
+
+    pub(crate) fn indicator_delta_format_spec(&self) -> Option<&Arc<NumericFormat>> {
+        self.payload.indicator.delta_format.as_ref()
     }
 
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {

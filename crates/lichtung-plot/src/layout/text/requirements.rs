@@ -1335,6 +1335,27 @@ fn push_deferred_plot_requirements(
             &theme.typography.axes.tick_label,
             prepared_stage,
         )?;
+    } else if kind == PlotKind::Indicator {
+        let indicators = plots
+            .filter(|_| plot.kind() == PlotKind::Indicator)
+            .ok_or_else(|| {
+                Error::Render("indicator census requires root-prepared semantics".into())
+            })?;
+        for registered in indicators {
+            let crate::orchestrator::registration::PreparedFamily::Indicator(marks) =
+                &registered.family
+            else {
+                continue;
+            };
+            crate::plots::indicator::append_text_requirements(
+                registered,
+                marks,
+                requirements,
+                &body_address,
+                &mut body_index,
+                prepared_stage.as_deref_mut(),
+            )?;
+        }
     } else if kind == PlotKind::Waterfall {
         let waterfall = plots
             .filter(|_| plot.kind() == PlotKind::Waterfall)

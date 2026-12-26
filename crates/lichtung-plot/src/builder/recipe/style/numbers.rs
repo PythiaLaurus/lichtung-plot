@@ -140,6 +140,16 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             false,
         ),
         ("total_format", payload.total_format.as_deref(), false),
+        (
+            "number_format",
+            payload.indicator.number_format.as_deref(),
+            false,
+        ),
+        (
+            "delta_format",
+            payload.indicator.delta_format.as_deref(),
+            false,
+        ),
     ] {
         capture_format(fields, key, format, reference)?;
     }
@@ -369,6 +379,8 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
     let estimate_labels = field(fields, "estimate_labels", Some(false))?;
     let estimates = read_format(fields, "estimate_label_format")?;
     let totals = read_format(fields, "total_format")?;
+    let indicator_number = read_format(fields, "number_format")?;
+    let indicator_delta = read_format(fields, "delta_format")?;
     let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
     let cells = read_format(fields, "cell_value_format")?;
     let alpha = [
@@ -399,6 +411,18 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
         .map(Arc::new);
         payload.total_format =
             apply_format(totals, payload.total_format.as_deref(), "total_format")?.map(Arc::new);
+        payload.indicator.number_format = apply_format(
+            indicator_number,
+            payload.indicator.number_format.as_deref(),
+            "number_format",
+        )?
+        .map(Arc::new);
+        payload.indicator.delta_format = apply_format(
+            indicator_delta,
+            payload.indicator.delta_format.as_deref(),
+            "delta_format",
+        )?
+        .map(Arc::new);
         payload.cell_value_format = apply_format(
             cells,
             payload.cell_value_format.as_deref(),
@@ -630,6 +654,8 @@ pub(super) fn project(
         ("color_label_format", true),
         ("estimate_label_format", false),
         ("total_format", false),
+        ("number_format", false),
+        ("delta_format", false),
         ("cell_value_format", false),
         ("point_alpha_label_format", false),
         ("line_alpha_label_format", false),

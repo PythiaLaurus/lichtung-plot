@@ -31,6 +31,8 @@ pub(crate) mod heatmap;
 pub(crate) mod histogram;
 pub use histogram::HistogramResult;
 pub(crate) mod horizontal_bar;
+pub(crate) mod indicator;
+pub use indicator::{IndicatorDeltaStatus, IndicatorResult};
 pub(crate) mod interaction;
 pub(crate) mod interval_estimate;
 mod kde;
@@ -79,6 +81,9 @@ pub use crate::geometry::{
     HistogramBinsData, HistogramGeometry, HistogramRugData, RaincloudGeometry,
 };
 pub use crate::input::dotplot::{DotplotBinning, QuantileDotLayout, StackDirection};
+pub use crate::input::indicator::{
+    Delta, IndicatorNumberValue, IndicatorReduction, IndicatorScalar,
+};
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, BoxFliers, BoxMeanStyle, BoxNotch,

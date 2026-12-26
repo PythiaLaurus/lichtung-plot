@@ -1449,6 +1449,7 @@ define_plot_kinds! {
     Matrix => "Scatter matrix (small multiples).",
     Beeswarm => "Categorical rows of collision-separated points with continuous x and color values.",
     Waterfall => "Cumulative changes, resets and totals by stage and series.",
+    Indicator => "Single-metric indicator displaying a scalar or explicitly reduced value and optional absolute or relative delta.",
     Table => "Native table of independently editable cells.",
     Drawing => "Blank authorable 2D drawing area with opt-in scientific axes.",
 }
@@ -1500,6 +1501,7 @@ impl PlotKind {
             Self::Matrix => "matrix",
             Self::Beeswarm => "beeswarm",
             Self::Waterfall => "waterfall",
+            Self::Indicator => "indicator",
             Self::Drawing => "drawing",
             Self::Table => "table",
         }

@@ -1087,6 +1087,46 @@ pub(super) const DENSITY_CURVE: &[Field] = &[numeric("x", true), numeric("densit
     clippy::too_many_lines,
     reason = "exhaustive PlotKind recipe input mode table"
 )]
+const INDICATOR_VALUE: &[Field] = &[
+    mandatory::<crate::plots::IndicatorScalar>("value").example(Example::Literal("120.0")),
+    optional::<crate::plots::IndicatorScalar>("reference").example(Example::Literal("100.0")),
+    optional::<crate::plots::Delta>("delta").example(Example::Literal("\"relative\"")),
+];
+
+const INDICATOR_RECORDS: &[Field] = &[
+    numeric("value", true),
+    custom("value_type", false, |_| {
+        grammar::choices(&["numeric", "integer"])
+    }),
+    mandatory::<crate::plots::IndicatorReduction>("reduction")
+        .example(Example::Literal("\"last_valid\"")),
+    numeric("reference", false),
+    custom("reference_type", false, |_| {
+        grammar::choices(&["numeric", "integer"])
+    }),
+    optional::<crate::plots::IndicatorReduction>("reference_reduction")
+        .example(Example::Literal("\"mean\"")),
+    optional::<crate::plots::IndicatorScalar>("reference_scalar")
+        .example(Example::Literal("100.0")),
+    optional::<crate::plots::Delta>("delta").example(Example::Literal("\"relative\"")),
+];
+
+const INDICATOR_REFERENCE_RECORDS: &[Field] = &[
+    mandatory::<crate::plots::IndicatorScalar>("value").example(Example::Literal("120.0")),
+    numeric("reference", true),
+    custom("reference_type", false, |_| {
+        grammar::choices(&["numeric", "integer"])
+    }),
+    mandatory::<crate::plots::IndicatorReduction>("reference_reduction")
+        .example(Example::Literal("\"mean\"")),
+    mandatory::<crate::plots::Delta>("delta").example(Example::Literal("\"relative\"")),
+];
+
+const INDICATOR_DELTA: &[Field] = &[
+    mandatory::<crate::plots::IndicatorScalar>("delta_value").example(Example::Literal("-3.0")),
+    mandatory::<crate::plots::Delta>("delta_kind").example(Example::Literal("\"absolute\"")),
+];
+
 pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     use PlotKind as K;
     match kind {
@@ -1230,6 +1270,20 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Waterfall => vec![
             group("deltas", WATERFALL),
             group("stages", WATERFALL_STAGES),
+        ],
+        K::Indicator => vec![
+            Mode {
+                name: "value",
+                fields: INDICATOR_VALUE,
+                grouped: false,
+            },
+            group("records", INDICATOR_RECORDS),
+            group("reference_records", INDICATOR_REFERENCE_RECORDS),
+            Mode {
+                name: "delta",
+                fields: INDICATOR_DELTA,
+                grouped: false,
+            },
         ],
         K::Drawing => vec![empty("blank")],
         K::Table => vec![group("columns", &[]), group("rows", &[]), empty("empty")],

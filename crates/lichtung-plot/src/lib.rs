@@ -161,6 +161,10 @@ pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;
 pub use output::value::Output;
+pub use plots::{
+    Delta, IndicatorDeltaStatus, IndicatorNumberValue, IndicatorReduction, IndicatorResult,
+    IndicatorScalar,
+};
 pub use text::{
     value::Text, FormulaBox, MathBreaks, MathDirection, MathStyle, TextLineMetrics, TextMetrics,
     TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, TextTarget,

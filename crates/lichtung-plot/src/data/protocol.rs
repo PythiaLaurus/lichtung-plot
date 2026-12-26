@@ -85,6 +85,9 @@ pub(crate) enum DomainSlot {
     Cells(DataRole),
     Alpha(DataRole),
     Variable(DataRole, usize),
+    IndicatorValue,
+    IndicatorReference,
+    IndicatorDelta,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -500,6 +503,44 @@ impl DataComponentInfo {
         }
     }
 
+    pub(crate) fn numeric_scalar(
+        path: Vec<ComponentPathPart>,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            name: None,
+            value_type: DataValueType::NumericScalar,
+            array_type: None,
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from([]),
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: unit.cloned().map(Arc::new),
+        }
+    }
+
+    pub(crate) fn integer_scalar(
+        path: Vec<ComponentPathPart>,
+        unit: Option<&crate::units::Unit>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            name: None,
+            value_type: DataValueType::IntegerScalar,
+            array_type: None,
+            axis_type: None,
+            cf_reference: None,
+            shape: Arc::from([]),
+            nullable: false,
+            has_nulls: false,
+            relation: None,
+            unit: unit.cloned().map(Arc::new),
+        }
+    }
+
     pub(crate) fn boolean_scalar(path: Vec<ComponentPathPart>) -> Self {
         Self {
             path: path.into(),
@@ -778,6 +819,8 @@ impl DataComponentInfo {
 
     pub(crate) fn captured_at(path: Vec<ComponentPathPart>, value: &DataPayload) -> Result<Self> {
         let mut component = match value {
+            DataPayload::NumericScalar(_) => Self::numeric_scalar(path, None),
+            DataPayload::IntegerScalar(_) => Self::integer_scalar(path, None),
             DataPayload::Numeric(values) => Self::numeric(path, values),
             DataPayload::Date(values) => Self::date(path, values),
             DataPayload::Instant(values) => Self::instant(path, values),
@@ -960,6 +1003,16 @@ pub struct DataDomainInfo {
 }
 
 impl DataDomainInfo {
+    pub(crate) fn scalar(reference: DataDomainRef, component: DataComponentInfo) -> Self {
+        Self {
+            reference,
+            shape: Arc::from([]),
+            keys: None,
+            source_rows: None,
+            components: Arc::from([component]),
+        }
+    }
+
     pub(crate) fn bound(
         reference: DataDomainRef,
         length: usize,
@@ -1358,6 +1411,22 @@ impl DataValue {
     /// The actual immutable native payload.
     pub fn value(&self) -> &DataPayload {
         &self.value
+    }
+
+    /// Read a true rank-0 numeric scalar payload.
+    pub fn numeric_scalar(&self) -> Result<f64> {
+        match self.value() {
+            DataPayload::NumericScalar(value) => Ok(*value),
+            _ => Err(self.incompatible(DataValueType::NumericScalar)),
+        }
+    }
+
+    /// Read a true rank-0 exact integer scalar payload.
+    pub fn integer_scalar(&self) -> Result<super::ExactInteger> {
+        match self.value() {
+            DataPayload::IntegerScalar(value) => Ok(value.clone()),
+            _ => Err(self.incompatible(DataValueType::IntegerScalar)),
+        }
     }
 
     /// Read an actual unique numeric vector.

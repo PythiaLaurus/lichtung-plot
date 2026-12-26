@@ -30,6 +30,8 @@ pub(crate) enum Target {
     TableValue(RawKey),
     EstimateLabel,
     Total,
+    IndicatorNumber,
+    IndicatorDelta,
     AlphaLabel(AlphaTarget),
     MatrixTick(RawKey),
 }
@@ -55,6 +57,10 @@ impl NumericTarget {
     pub const ESTIMATE_LABEL: Self = Self(Target::EstimateLabel);
     /// Waterfall base and terminal totals.
     pub const TOTAL: Self = Self(Target::Total);
+    /// Single-metric indicator primary numeric value display.
+    pub const INDICATOR_NUMBER: Self = Self(Target::IndicatorNumber);
+    /// Single-metric indicator absolute or relative delta display.
+    pub const INDICATOR_DELTA: Self = Self(Target::IndicatorDelta);
     /// Original numeric values of the point-opacity guide.
     pub const POINT_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Point));
     /// Original numeric values of the line-opacity guide.

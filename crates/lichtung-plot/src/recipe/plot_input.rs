@@ -47,6 +47,150 @@ choice!(Cumulative {Off=>"off", Forward=>"forward", Reverse=>"reverse"});
 choice!(HistogramStat {Count=>"count",Frequency=>"frequency",Probability=>"probability",Percent=>"percent",Density=>"density"});
 choice!(crate::spec::EcdfStat {Proportion=>"proportion",Count=>"count",Percent=>"percent"});
 choice!(crate::spec::EcdfTail {AtOrBelow=>"at_or_below",Above=>"above",AtOrAbove=>"at_or_above"});
+choice!(crate::plots::Delta {Absolute=>"absolute", Relative=>"relative"});
+
+impl TryEncode for crate::plots::IndicatorReduction {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        match self {
+            Self::LastValid => Ok(Value::from("last_valid")),
+            Self::Summary(summary) => summary.try_encode(writer),
+        }
+    }
+}
+
+impl Codec for crate::plots::IndicatorReduction {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let quantile = grammar::record(
+            ctx,
+            &[grammar::custom(
+                "quantile",
+                true,
+                |_| serde_json::json!({"type":"number","minimum":0.0,"maximum":1.0}),
+            )],
+        );
+        grammar::one_of([
+            grammar::choices(&["last_valid", "mean", "median", "sum"]),
+            quantile,
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if item.as_str() == Some("last_valid") {
+            return Ok(Self::LastValid);
+        }
+        Summary::decode(item, None).map(Self::Summary)
+    }
+}
+
+fn decode_exact_int_item(item: &Item) -> Result<crate::data::ExactInteger> {
+    if let Some(s) = item.as_str() {
+        let parsed: num_bigint::BigInt = s
+            .parse()
+            .map_err(|_| invalid(format!("invalid exact integer {s:?}")))?;
+        let (sign, bytes) = parsed.to_bytes_be();
+        return crate::data::ExactInteger::from_parts(sign == num_bigint::Sign::Minus, &bytes);
+    }
+    crate::data::ExactInteger::decode(item, None)
+}
+
+impl TryEncode for crate::plots::IndicatorScalar {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        self.validate()?;
+        match (self.value(), self.get_unit()) {
+            (crate::plots::IndicatorNumberValue::Float(v), None) => Ok(v.encode()),
+            (crate::plots::IndicatorNumberValue::Integer(int), None) => int.try_encode(writer),
+            (crate::plots::IndicatorNumberValue::Float(v), Some(unit)) => {
+                let mut tbl = InlineTable::new();
+                tbl.insert("value", v.encode());
+                tbl.insert("unit", super::units::encode_unit(unit)?);
+                Ok(tbl.into())
+            }
+            (crate::plots::IndicatorNumberValue::Integer(int), Some(unit)) => {
+                let mut tbl = InlineTable::new();
+                if let Some(i) = int.to_i128().and_then(|v| i64::try_from(v).ok()) {
+                    tbl.insert("integer", Value::from(i));
+                } else {
+                    tbl.insert("integer", Value::from(int.to_bigint().to_string()));
+                }
+                tbl.insert("unit", super::units::encode_unit(unit)?);
+                Ok(tbl.into())
+            }
+        }
+    }
+}
+
+impl Codec for crate::plots::IndicatorScalar {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let measured_float = grammar::record(
+            ctx,
+            &[
+                grammar::mandatory::<f64>("value"),
+                grammar::custom("unit", true, super::units::unit_schema),
+            ],
+        );
+        let measured_int = grammar::record(
+            ctx,
+            &[
+                grammar::custom("integer", true, |_| {
+                    grammar::any_of([
+                        serde_json::json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX}),
+                        serde_json::json!({"type":"string","pattern":"^-?[0-9]+$"}),
+                    ])
+                }),
+                grammar::custom("unit", true, super::units::unit_schema),
+            ],
+        );
+        grammar::any_of([
+            serde_json::json!({"type":"number"}),
+            crate::data::ExactInteger::schema(ctx),
+            measured_float,
+            measured_int,
+        ])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(v) = item.as_integer() {
+            return Ok(Self::integer(v));
+        }
+        if let Some(v) = item.as_float() {
+            return Self::new(v);
+        }
+        let tbl = item
+            .as_table_like()
+            .ok_or_else(|| invalid("expected numeric scalar or measured scalar table"))?;
+        if tbl.contains_key("value") {
+            let fields = table(item, &["value", "unit"])?;
+            let val: f64 = field(fields, "value", None)?;
+            let unit = super::units::decode_unit(required(fields, "unit")?)?;
+            return Self::new(val)?.with_unit(unit);
+        }
+        if tbl.contains_key("integer") {
+            let fields = table(item, &["integer", "unit"])?;
+            let int = decode_exact_int_item(required(fields, "integer")?)?;
+            let scalar = Self::integer(int);
+            if let Some(unit_item) = fields.get("unit") {
+                return scalar.with_unit(super::units::decode_unit(unit_item)?);
+            }
+            return Ok(scalar);
+        }
+        Err(invalid(
+            "expected indicator scalar number, integer, {value, unit}, or {integer, unit?}",
+        ))
+    }
+}
+
+fn read_indicator_column_kind(fields: &dyn toml_edit::TableLike, name: &str) -> Result<bool> {
+    match fields.get(name) {
+        None => Ok(false),
+        Some(item) => match item.as_str() {
+            Some("numeric") => Ok(false),
+            Some("integer") => Ok(true),
+            _ => Err(invalid(format!(
+                "{name} must be \"numeric\" or \"integer\""
+            ))),
+        },
+    }
+}
 
 fn required<'a>(item: &'a dyn toml_edit::TableLike, name: &str) -> Result<&'a Item> {
     item.get(name)
@@ -1513,6 +1657,149 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Indicator, "value") => {
+            let fields = table(item, &allowed)?;
+            let value: crate::plots::IndicatorScalar = field(fields, "value", None)?;
+            let reference: Option<crate::plots::IndicatorScalar> =
+                field(fields, "reference", Some(None))?;
+            let delta: Option<crate::plots::Delta> = field(fields, "delta", Some(None))?;
+            if reference.is_some() && delta.is_none() {
+                return Err(invalid(
+                    "indicator value mode with reference also requires delta (\"absolute\" or \"relative\")",
+                ));
+            }
+            Ok(Box::new(move |_| {
+                Ok(PlotInput::Indicator(
+                    crate::input::indicator::IndicatorInput::Value {
+                        value: crate::input::indicator::IndicatorSource::Scalar(value),
+                        reference: reference.map(crate::input::indicator::IndicatorSource::Scalar),
+                        delta,
+                    },
+                ))
+            }))
+        }
+        (PlotKind::Indicator, "records") => {
+            let mut rows = group!()?;
+            let value_col = rows.required("value", Numeric)?;
+            let value_is_int = read_indicator_column_kind(rows.fields, "value_type")?;
+            let reduction: crate::plots::IndicatorReduction =
+                field(rows.fields, "reduction", None)?;
+            let ref_col = rows.optional("reference", Numeric)?;
+            let ref_is_int = read_indicator_column_kind(rows.fields, "reference_type")?;
+            let ref_reduction: Option<crate::plots::IndicatorReduction> =
+                field(rows.fields, "reference_reduction", Some(None))?;
+            let ref_scalar: Option<crate::plots::IndicatorScalar> =
+                field(rows.fields, "reference_scalar", Some(None))?;
+            let delta: Option<crate::plots::Delta> = field(rows.fields, "delta", Some(None))?;
+            if ref_col.is_some() && ref_scalar.is_some() {
+                return Err(invalid(
+                    "indicator records input accepts either reference column or reference_scalar, not both",
+                ));
+            }
+            if ref_col.is_some() && ref_reduction.is_none() {
+                return Err(invalid(
+                    "indicator reference column requires an explicit reference_reduction",
+                ));
+            }
+            if ref_col.is_none() && ref_reduction.is_some() {
+                return Err(invalid(
+                    "indicator reference_reduction requires a reference column",
+                ));
+            }
+            if (ref_col.is_some() || ref_scalar.is_some()) && delta.is_none() {
+                return Err(invalid(
+                    "indicator reference requires an explicit delta (\"absolute\" or \"relative\")",
+                ));
+            }
+            Ok(Box::new(move |resolver| {
+                let value = if value_is_int {
+                    let ints = resolver
+                        .integer(&value_col.reference)
+                        .map_err(|error| value_col.context(error))?;
+                    crate::input::indicator::IndicatorSource::IntegerColumn {
+                        values: ints,
+                        reduction,
+                    }
+                } else {
+                    crate::input::indicator::IndicatorSource::NumericColumn {
+                        values: value_col.numeric(resolver)?,
+                        reduction,
+                    }
+                };
+                let reference = if let Some(col) = ref_col {
+                    let r_red = ref_reduction.expect("validated reference_reduction");
+                    if ref_is_int {
+                        let ints = resolver
+                            .integer(&col.reference)
+                            .map_err(|error| col.context(error))?;
+                        Some(crate::input::indicator::IndicatorSource::IntegerColumn {
+                            values: ints,
+                            reduction: r_red,
+                        })
+                    } else {
+                        Some(crate::input::indicator::IndicatorSource::NumericColumn {
+                            values: col.numeric(resolver)?,
+                            reduction: r_red,
+                        })
+                    }
+                } else {
+                    ref_scalar.map(crate::input::indicator::IndicatorSource::Scalar)
+                };
+                Ok(PlotInput::Indicator(
+                    crate::input::indicator::IndicatorInput::Value {
+                        value,
+                        reference,
+                        delta,
+                    },
+                ))
+            }))
+        }
+        (PlotKind::Indicator, "reference_records") => {
+            let mut rows = group!()?;
+            let value: crate::plots::IndicatorScalar = field(rows.fields, "value", None)?;
+            let ref_col = rows.required("reference", Numeric)?;
+            let ref_is_int = read_indicator_column_kind(rows.fields, "reference_type")?;
+            let ref_reduction: crate::plots::IndicatorReduction =
+                field(rows.fields, "reference_reduction", None)?;
+            let delta: crate::plots::Delta = field(rows.fields, "delta", None)?;
+            Ok(Box::new(move |resolver| {
+                let reference = if ref_is_int {
+                    let ints = resolver
+                        .integer(&ref_col.reference)
+                        .map_err(|error| ref_col.context(error))?;
+                    crate::input::indicator::IndicatorSource::IntegerColumn {
+                        values: ints,
+                        reduction: ref_reduction,
+                    }
+                } else {
+                    crate::input::indicator::IndicatorSource::NumericColumn {
+                        values: ref_col.numeric(resolver)?,
+                        reduction: ref_reduction,
+                    }
+                };
+                Ok(PlotInput::Indicator(
+                    crate::input::indicator::IndicatorInput::Value {
+                        value: crate::input::indicator::IndicatorSource::Scalar(value),
+                        reference: Some(reference),
+                        delta: Some(delta),
+                    },
+                ))
+            }))
+        }
+        (PlotKind::Indicator, "delta") => {
+            let fields = table(item, &allowed)?;
+            let delta_value: crate::plots::IndicatorScalar = field(fields, "delta_value", None)?;
+            let delta_kind: crate::plots::Delta = field(fields, "delta_kind", None)?;
+            Ok(Box::new(move |_| {
+                Ok(PlotInput::Indicator(
+                    crate::input::indicator::IndicatorInput::DeltaValue {
+                        delta: delta_value,
+                        kind: delta_kind,
+                        invalid_delta_edit: false,
+                    },
+                ))
+            }))
+        }
         (PlotKind::Drawing, "blank") => Ok(Box::new(|_| Ok(PlotInput::Drawing))),
         _ => Err(invalid(format!(
             "{} has no input mode {mode:?}",
@@ -2777,6 +3064,123 @@ pub(crate) fn capture(
         PlotInput::Table(data) => super::table::capture_input(data, context, path),
         PlotInput::LineFunction(input) => function::capture_line(input, context, path),
         PlotInput::LinePathFunction(input) => function::capture_line_path(input, context, path),
+        PlotInput::Indicator(ind) => match ind {
+            crate::input::indicator::IndicatorInput::DeltaValue {
+                delta,
+                kind,
+                invalid_delta_edit,
+            } => {
+                if *invalid_delta_edit {
+                    return Err(invalid(
+                        "cannot export a supplied-delta indicator with an invalid reference/delta edit",
+                    ));
+                }
+                fields.insert("delta_value", delta.try_encode(None)?);
+                fields.insert("delta_kind", kind.encode());
+                Ok(group_record("delta", fields))
+            }
+            crate::input::indicator::IndicatorInput::Value {
+                value,
+                reference,
+                delta,
+            } => match (value, reference) {
+                (
+                    crate::input::indicator::IndicatorSource::Scalar(v),
+                    None | Some(crate::input::indicator::IndicatorSource::Scalar(_)),
+                ) => {
+                    fields.insert("value", v.try_encode(None)?);
+                    if let Some(crate::input::indicator::IndicatorSource::Scalar(r)) = reference {
+                        fields.insert("reference", r.try_encode(None)?);
+                    }
+                    if let Some(d) = delta {
+                        fields.insert("delta", d.encode());
+                    }
+                    Ok(group_record("value", fields))
+                }
+                (
+                    crate::input::indicator::IndicatorSource::Scalar(v),
+                    Some(
+                        ref_col @ (crate::input::indicator::IndicatorSource::NumericColumn {
+                            ..
+                        }
+                        | crate::input::indicator::IndicatorSource::IntegerColumn {
+                            ..
+                        }),
+                    ),
+                ) => {
+                    fields.insert("value", v.try_encode(None)?);
+                    match ref_col {
+                        crate::input::indicator::IndicatorSource::NumericColumn {
+                            values,
+                            reduction,
+                        } => {
+                            put!("reference_records", "reference", values, numeric);
+                            fields.insert("reference_reduction", reduction.try_encode(None)?);
+                        }
+                        crate::input::indicator::IndicatorSource::IntegerColumn {
+                            values,
+                            reduction,
+                        } => {
+                            put!("reference_records", "reference", values, integer);
+                            fields.insert("reference_type", Value::from("integer"));
+                            fields.insert("reference_reduction", reduction.try_encode(None)?);
+                        }
+                        crate::input::indicator::IndicatorSource::Scalar(_) => unreachable!(),
+                    }
+                    let d = delta.ok_or_else(|| {
+                        invalid("indicator reference column requires a delta mode")
+                    })?;
+                    fields.insert("delta", d.encode());
+                    Ok(group_record("reference_records", fields))
+                }
+                (val_col, reference) => {
+                    match val_col {
+                        crate::input::indicator::IndicatorSource::NumericColumn {
+                            values,
+                            reduction,
+                        } => {
+                            put!("records", "value", values, numeric);
+                            fields.insert("reduction", reduction.try_encode(None)?);
+                        }
+                        crate::input::indicator::IndicatorSource::IntegerColumn {
+                            values,
+                            reduction,
+                        } => {
+                            put!("records", "value", values, integer);
+                            fields.insert("value_type", Value::from("integer"));
+                            fields.insert("reduction", reduction.try_encode(None)?);
+                        }
+                        crate::input::indicator::IndicatorSource::Scalar(_) => unreachable!(),
+                    }
+                    if let Some(reference) = reference {
+                        match reference {
+                            crate::input::indicator::IndicatorSource::Scalar(r) => {
+                                fields.insert("reference_scalar", r.try_encode(None)?);
+                            }
+                            crate::input::indicator::IndicatorSource::NumericColumn {
+                                values,
+                                reduction,
+                            } => {
+                                put!("records", "reference", values, numeric);
+                                fields.insert("reference_reduction", reduction.try_encode(None)?);
+                            }
+                            crate::input::indicator::IndicatorSource::IntegerColumn {
+                                values,
+                                reduction,
+                            } => {
+                                put!("records", "reference", values, integer);
+                                fields.insert("reference_type", Value::from("integer"));
+                                fields.insert("reference_reduction", reduction.try_encode(None)?);
+                            }
+                        }
+                    }
+                    if let Some(d) = delta {
+                        fields.insert("delta", d.encode());
+                    }
+                    Ok(group_record("records", fields))
+                }
+            },
+        },
         PlotInput::Drawing => Ok(group_record("blank", fields)),
     }
 }

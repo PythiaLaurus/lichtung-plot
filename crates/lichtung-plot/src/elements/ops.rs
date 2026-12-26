@@ -526,6 +526,18 @@ pub(crate) fn active_primary_children_in(
             out.push((R::ReferenceLine, None, 0));
             out.push((R::DataLabel, None, 0));
         }
+        PlotKind::Indicator => {
+            if let Some(input) = desc.indicator_input() {
+                if input.has_number() {
+                    out.push((R::IndicatorNumber, None, 0));
+                }
+                if input.has_delta() {
+                    out.push((R::IndicatorDelta, None, 0));
+                }
+            } else {
+                out.push((R::IndicatorNumber, None, 0));
+            }
+        }
         PlotKind::Drawing | PlotKind::Table => {}
     }
     out
@@ -864,7 +876,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::PlacementOffset,
             F::Clip,
         ],
-        R::DataLabel | R::StatusLabel => vec![
+        R::DataLabel | R::StatusLabel | R::IndicatorNumber | R::IndicatorDelta => vec![
             F::TextColor,
             F::TextAlpha,
             F::FontSize,
@@ -1047,7 +1059,13 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         }
         R::TimelineSpan | R::CandleBody => vec![G::Rectangle, G::Segment],
         R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill => vec![G::Polygon],
-        R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
+        R::Text
+        | R::PanelTag
+        | R::PathText
+        | R::DataLabel
+        | R::StatusLabel
+        | R::IndicatorNumber
+        | R::IndicatorDelta => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
         R::ScaleBar => vec![G::Segment, G::Text],
         R::Bracket | R::Significance => vec![G::Path, G::Text],

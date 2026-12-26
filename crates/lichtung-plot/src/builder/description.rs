@@ -1958,6 +1958,7 @@ pub(crate) struct SharedPayload {
     pub(crate) waterfall_invalid_base_column: bool,
     pub(crate) invalid_function_option: Option<&'static str>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
+    pub(crate) indicator: crate::plots::indicator::IndicatorSpec,
     pub(crate) series_key: crate::elements::LayerKey,
     pub(crate) position: crate::plots::Positions,
     /// Original coordinate columns before operation-local measurement filtering.
@@ -2460,6 +2461,7 @@ impl PlotDescription {
                 waterfall_invalid_base_column: false,
                 invalid_function_option: None,
                 total_format: None,
+                indicator: crate::plots::indicator::IndicatorSpec::default(),
                 series_key: crate::elements::LayerKey::Auto,
                 position: crate::plots::Positions::default(),
                 position_input: None,
@@ -3701,6 +3703,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Waterfall
         | PlotKind::Ridgeline
         | PlotKind::Drawing
+        | PlotKind::Indicator
         | PlotKind::Table => None,
     }
 }

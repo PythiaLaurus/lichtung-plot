@@ -278,6 +278,14 @@ const WATERFALL_FIELDS: &[&str] = &[
     "total_format",
 ];
 
+const INDICATOR_FIELDS: &[&str] = &[
+    "unit",
+    "reference_unit",
+    "target_unit",
+    "number_format",
+    "delta_format",
+];
+
 const RIDGELINE_FIELDS: &[&str] = &[
     "ridgeline_overlap",
     "ridgeline_normalization",
@@ -450,6 +458,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["interaction_connectors", "interaction_styles"],
         ),
         (kind == PlotKind::Waterfall, WATERFALL_FIELDS),
+        (kind == PlotKind::Indicator, INDICATOR_FIELDS),
     ]);
     permissions
 }

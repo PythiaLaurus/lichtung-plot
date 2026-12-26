@@ -869,6 +869,11 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("estimate_labels"),
     grammar::custom("estimate_label_format", false, NumericFormat::schema),
     grammar::custom("total_format", false, NumericFormat::schema),
+    grammar::custom("unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("reference_unit", false, crate::recipe::units::unit_schema),
+    grammar::custom("target_unit", false, crate::recipe::units::target_schema),
+    grammar::custom("number_format", false, NumericFormat::schema),
+    grammar::custom("delta_format", false, NumericFormat::schema),
     grammar::optional::<bool>("heatmap_annotations"),
     grammar::custom("cell_value_format", false, NumericFormat::schema),
     grammar::custom("point_alpha_label_format", false, NumericFormat::schema),
@@ -1689,6 +1694,20 @@ impl Blueprint {
         let estimate_label_format =
             read_format(fields, "estimate_label_format")?.map(std::sync::Arc::new);
         let total_format = read_format(fields, "total_format")?.map(std::sync::Arc::new);
+        let indicator_unit = fields
+            .get("unit")
+            .map(crate::recipe::units::decode_unit)
+            .transpose()?;
+        let indicator_reference_unit = fields
+            .get("reference_unit")
+            .map(crate::recipe::units::decode_unit)
+            .transpose()?;
+        let indicator_target_unit = fields
+            .get("target_unit")
+            .map(crate::recipe::units::decode_target)
+            .transpose()?;
+        let number_format = read_format(fields, "number_format")?.map(std::sync::Arc::new);
+        let delta_format = read_format(fields, "delta_format")?.map(std::sync::Arc::new);
         let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
         let cell_value_format = read_format(fields, "cell_value_format")?.map(std::sync::Arc::new);
         let alpha_label_formats = [
@@ -1985,6 +2004,13 @@ impl Blueprint {
                 payload.estimate_labels = estimate_labels;
                 payload.estimate_label_format = estimate_label_format;
                 payload.total_format = total_format;
+                payload.indicator = crate::plots::indicator::IndicatorSpec {
+                    unit: indicator_unit,
+                    reference_unit: indicator_reference_unit,
+                    target_unit: indicator_target_unit,
+                    number_format,
+                    delta_format,
+                };
                 payload.heatmap_annotations = heatmap_annotations;
                 payload.cell_value_format = cell_value_format;
                 payload.alpha_label_formats = alpha_label_formats;
@@ -3743,6 +3769,15 @@ impl PlotDescription {
             );
         }
         payload.waterfall_display.capture(&mut fields);
+        if let Some(unit) = &payload.indicator.unit {
+            fields.insert("unit", crate::recipe::units::encode_unit(unit)?);
+        }
+        if let Some(unit) = &payload.indicator.reference_unit {
+            fields.insert("reference_unit", crate::recipe::units::encode_unit(unit)?);
+        }
+        if let Some(target) = &payload.indicator.target_unit {
+            fields.insert("target_unit", crate::recipe::units::encode_target(target)?);
+        }
         for (name, value) in [
             ("color_label_format", payload.color_label_format.as_deref()),
             (
@@ -3751,6 +3786,8 @@ impl PlotDescription {
             ),
             ("cell_value_format", payload.cell_value_format.as_deref()),
             ("total_format", payload.total_format.as_deref()),
+            ("number_format", payload.indicator.number_format.as_deref()),
+            ("delta_format", payload.indicator.delta_format.as_deref()),
             (
                 "point_alpha_label_format",
                 payload.alpha_label_formats[0].as_deref(),

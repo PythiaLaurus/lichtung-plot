@@ -29,6 +29,10 @@ pub enum NumericRole {
     CoefficientLabels,
     /// Eligible base/terminal totals.
     WaterfallTotals,
+    /// Single-metric indicator primary value.
+    IndicatorNumber,
+    /// Single-metric indicator absolute or relative delta.
+    IndicatorDelta,
     /// Original representative values or thresholds of a point-alpha guide.
     PointAlphaLabels,
     /// Original representative values or thresholds of a line-alpha guide.
@@ -143,6 +147,10 @@ pub enum NumericIdentity<'a> {
     WaterfallBase,
     /// Terminal total.
     WaterfallTerminal,
+    /// Single-metric indicator primary value.
+    IndicatorNumber,
+    /// Single-metric indicator absolute or relative delta.
+    IndicatorDelta,
     /// An intrinsic low/mid/high preference.
     Probe {
         /// Probe occurrence.
@@ -235,6 +243,8 @@ pub(crate) enum Identity {
     Estimate(String),
     Base,
     Terminal,
+    IndicatorNumber,
+    IndicatorDelta,
     Probe(usize),
 }
 impl Identity {
@@ -256,6 +266,8 @@ impl Identity {
             Self::Estimate(category) => NumericIdentity::EstimateRow { category },
             Self::Base => NumericIdentity::WaterfallBase,
             Self::Terminal => NumericIdentity::WaterfallTerminal,
+            Self::IndicatorNumber => NumericIdentity::IndicatorNumber,
+            Self::IndicatorDelta => NumericIdentity::IndicatorDelta,
             Self::Probe(index) => NumericIdentity::Probe { index: *index },
         }
     }

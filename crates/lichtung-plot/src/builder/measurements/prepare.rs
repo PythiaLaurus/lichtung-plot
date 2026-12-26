@@ -1607,6 +1607,7 @@ impl PlotInput {
             | Self::Ribbon { .. }
             | Self::FillBetween { .. }
             | Self::Drawing
+            | Self::Indicator(_)
             | Self::LineFunction(_)
             | Self::LinePathFunction(_)
             | Self::Stairs { .. }

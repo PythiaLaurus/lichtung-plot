@@ -633,6 +633,12 @@ fn panel_axis_kinds(
             axis_kinds[side] = PanelAxisKind::Categorical;
         }
     }
+    if matches!(
+        registered.family.as_ref(),
+        super::registration::FamilyRef::Indicator(_)
+    ) {
+        axis_kinds = [PanelAxisKind::Unprojected; 2];
+    }
     if let super::registration::FamilyRef::Drawing(prepared) = registered.family.as_ref() {
         for (side, kind) in axis_kinds.iter_mut().enumerate() {
             if !registered.primary_has_domain(side) {

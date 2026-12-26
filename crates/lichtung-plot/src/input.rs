@@ -2,6 +2,7 @@
 
 pub(crate) mod dotplot;
 pub(crate) mod events;
+pub(crate) mod indicator;
 pub(crate) mod ohlc;
 pub(crate) mod paired;
 mod position;
@@ -794,6 +795,7 @@ pub(crate) enum PlotInput {
     Waterfall {
         input: WaterfallInput,
     },
+    Indicator(indicator::IndicatorInput),
     Drawing,
     Table(crate::plots::table::TableData),
 }
@@ -997,6 +999,7 @@ impl PlotInput {
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
             Self::Waterfall { input } => input.category().len(),
+            Self::Indicator(input) => input.row_len(),
             Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
                 profiles.groups().len()
             }
@@ -1130,7 +1133,7 @@ impl PlotInput {
                 .map(NumericValues::raw_name)
                 .or(Some("x")),
             Self::LinePathFunction(_) => Some("x"),
-            Self::Matrix { .. } | Self::Drawing | Self::Table(_) => None,
+            Self::Matrix { .. } | Self::Indicator(_) | Self::Drawing | Self::Table(_) => None,
         }
     }
 
@@ -1217,6 +1220,7 @@ impl PlotInput {
             | Self::Ecdf { .. }
             | Self::Qq { .. }
             | Self::Matrix { .. }
+            | Self::Indicator(_)
             | Self::Drawing
             | Self::Table(_) => None,
         }
