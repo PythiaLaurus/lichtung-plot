@@ -834,7 +834,13 @@ Waterfall consumes finite base/deltas and derives every span and terminal by one
 ordered cumulative pass. Every intermediate endpoint must be finite. The final
 cumulative endpoint is the only terminal used by ranges/guides/labels; never
 substitute a differently associated detached delta sum. Preserve scientific zero
-spans, source order and adjacent connector cardinality.
+spans, source order and adjacent connector cardinality. Project the span
+endpoints with the measurement axis's scale and direction. An open axis
+break splits a crossing span into visible pieces with one stage identity
+and one contribution to the running balance. The gap has no bar ink or
+pick target. Suppress the connector at a hidden balance. Exclude a hidden
+total from reference lines, label layout, font selection and numeric
+explanations.
 
 Heatmap and Beeswarm share complete continuous-color scale selection and one
 final-domain mapping for marks/guides when the color source is numeric.
@@ -851,7 +857,11 @@ and point appearance, or select a complete fixed Color. Neither mode trains a
 continuous scale or contributes to a shared color domain. A continuous color
 label or scale requires actual numeric color values.
 Beeswarm packing retains the complete glyph placement independently of point
-fill opacity, including a wholly transparent fixed Color.
+fill opacity, including a wholly transparent fixed Color. Pack points at
+their projected measurement coordinates. Observations inside an open
+break contribute no point, collision or minimum track height. Both endpoints
+of the break remain eligible. Retain original slots and source rows for
+the visible points.
 Point/cell alpha is independent of the scale's own RGBA gradient. Required
 labels are endpoints and an interior diverging center, or one constant,
 not every gradient stop. Heatmap missing blocks and fully-null-row annotations
@@ -4597,6 +4607,11 @@ sole input mode `[plot.input.stages]` with `stage`, `value`, and optional
 funnels; recipes reject `"funnel"` as ambiguous and reject `"effect"`, `"se"`,
 and `"variance"` fields in `input.stages`.
 
+- **Proportional geometry.** Standalone and overlaid funnels require
+  continuous linear axes. Reject nonlinear scales and open breaks; either
+  would change the encoded proportions. A stage with zero area keeps its
+  position and label. Its tick may occupy a larger cell than the band:
+  label clearance must leave the computed area unchanged.
 - **Exact Keys, Order, Nonnegative Quantities & Validation.** Stages and
   optional `.series(...)` bind discrete raw keys (`DataRole::Stage`,
   `DataRole::Series`) and never merge distinct raw keys that happen to share
