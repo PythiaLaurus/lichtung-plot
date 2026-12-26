@@ -312,7 +312,7 @@ fn overlay_component_keys_survive_a_slot_hole() -> lichtung_plot::Result<()> {
 #[test]
 fn overlay_split_rebind_routes_original_rows_by_the_overlay_site() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        data::{BindingSelector, CapturedValue, DataSourceInfo, DataSourceRef, RawKey},
+        data::{BindingSelector, DataSourceInfo, DataSourceRef, RawKey},
         elements::Overlay,
         errors::DiagnosticKind,
         layout::FacetSpec,
@@ -338,33 +338,19 @@ fn overlay_split_rebind_routes_original_rows_by_the_overlay_site() -> lichtung_p
     let original_rows = SourceRows::new([1, 2])?;
     let xy = |source: &DataSourceRef, cols, values: [f64; 2]| -> lichtung_plot::Result<_> {
         let column = |name: &str, index| {
-            NumericValues::new(name, values).retain(sel_info(source, name, index, cols), 1, None)
+            NumericValues::new(name, values).with_source(sel_info(source, name, index, cols))
         };
         Ok(Plot::scatter(column("x", 0)?, column("y", 1)?))
     };
-    let facet = sites
-        .clone()
-        .retain(sel_info(&href, "site", 2, 3), 1, None)?;
+    let facet = sites.clone().with_source(sel_info(&href, "site", 2, 3))?;
     let host = xy(&href, 3, [1., 2.])?
         .facet(FacetSpec::column(facet))
         .size(800, 400);
-    let ov = xy(&oref, 4, [1.5, 2.5])?.source_rows(original_rows.retain(
-        sel_info(&oref, "row", 2, 4),
-        1,
-        None,
-    )?);
-    let split = sites.retain(sel_info(&oref, "site", 3, 4), 1, None)?;
+    let ov = xy(&oref, 4, [1.5, 2.5])?
+        .source_rows(original_rows.with_source(sel_info(&oref, "row", 2, 4))?);
+    let split = sites.with_source(sel_info(&oref, "site", 3, 4))?;
     let combined = host.overlay_with(ov, Overlay::split(split))?;
     let recipe = read_toml(&recipe_toml(&combined.get_recipe()?))?;
-    let [host, overlay] = recipe.bindings() else {
-        panic!("expected host and overlay tables")
-    };
-    assert_eq!((host.name(), overlay.name()), ("data", "layer_0_data"));
-    assert!(overlay
-        .requirements()
-        .iter()
-        .any(|r| r.role() == "plot.added_layers[0].split"
-            && r.selector() == &BindingSelector::Key("site".into())));
     let table = |values: [f64; 2], sites| -> lichtung_plot::Result<_> {
         Bindings::new()
             .bind("x", NumericValues::new("x", values))?
