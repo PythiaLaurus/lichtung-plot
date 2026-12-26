@@ -5,10 +5,15 @@ use lichtung_plot::{
     output::Format,
     recipe::{Bindings, CanvasRecipeScope, Recipe, RecipeFigure},
     scales::AlphaMapping,
-    Canvas, Color, FormulaBox, NumericValues, Plot, Result, Text, TextRun, TextTarget,
+    Canvas, CategoryValues, Color, FormulaBox, NumericValues, Plot, Result, Text, TextRun,
+    TextTarget,
 };
 
 const SVG:&[u8]=br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><circle cx="5" cy="5" r="3"/></svg>"#;
+
+fn number(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {
+    node.attribute(name)?.parse().ok()
+}
 
 #[test]
 fn nested_image_and_formula_rebind_and_recapture_independently() -> Result<()> {
@@ -46,14 +51,27 @@ fn nested_image_and_formula_rebind_and_recapture_independently() -> Result<()> {
     let path = dir.path().join("key.toml");
     full.write(&path)?;
     let read = Recipe::read(path)?;
-    let formula = FormulaBox::from_asset(asset.clone(), 7.)?;
+    let replacement = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="7"><rect width="14" height="7"/></svg>"#)?;
+    let formula = FormulaBox::from_asset(replacement, 7.)?;
+    let icon=ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="23" height="9"><circle cx="4" cy="4" r="2"/></svg>"#)?;
     let inputs = Bindings::new()
-        .bind("key_image", &asset)?
+        .bind("key_image", &icon)?
         .bind("formula_box", &formula)?;
     let rebuilt = read.build_with(&inputs)?;
     let second = rebuilt.get_recipe()?;
     assert_eq!(second.bindings().len(), 2);
-    second.build_with(&inputs)?.render()?;
+    let svg = second
+        .build_with(&inputs)?
+        .render()?
+        .encode(Format::svg().preserve_text(true))?;
+    let document = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let mut widths = document
+        .descendants()
+        .filter(|n| n.has_tag_name("image"))
+        .map(|n| number(n, "width").unwrap())
+        .collect::<Vec<_>>();
+    widths.sort_by(f64::total_cmp);
+    assert_eq!(widths, [14., 23.]);
     assert!(read.style()?.bindings().is_empty());
     assert!(source
         .get_recipe_with_scope(CanvasRecipeScope::Layout)?
@@ -83,23 +101,26 @@ guide.symbol=[{kind="line",width=3}]
     std::fs::write(dir.path().join("key.svg"), SVG)?;
     let plan = Recipe::read(output)?.composition()?;
     let rebuilt = plan.get_recipe()?.composition()?;
-    let entry = LegendEntry::new(
-        "plate",
-        LegendSymbol::image(ImageAsset::from_svg_bytes(SVG)?)
-            .key_size(lichtung_plot::guides::KeySize::Intrinsic)?,
-    );
-    let direct = CompositionPlan::new(
-        entry,
-        [Placement::at(
-            LegendSymbol::line(None).width(3.)?,
-            (3., 4.),
-        )?],
-    )?;
-    let format = Format::svg().preserve_text(true);
+    let svg = rebuilt
+        .compose()?
+        .encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let image = doc.descendants().find(|n| n.has_tag_name("image")).unwrap();
     assert_eq!(
-        rebuilt.compose()?.encode(format.clone())?,
-        direct.compose()?.encode(format)?
+        (number(image, "width"), number(image, "height")),
+        (Some(20.), Some(12.))
     );
+    assert!(doc
+        .descendants()
+        .any(|n| n.has_tag_name("text") && n.text() == Some("plate")));
+    let line = doc
+        .descendants()
+        .find(|n| n.has_tag_name("polyline"))
+        .unwrap();
+    assert_eq!(number(line, "stroke-width"), Some(3.));
+    assert!(line
+        .ancestors()
+        .any(|n| number(n, "x") == Some(3.) && number(n, "y") == Some(4.)));
     Ok(())
 }
 
@@ -107,10 +128,8 @@ guide.symbol=[{kind="line",width=3}]
 fn grid_and_composition_routes_resolve_against_rebound_contributors() -> Result<()> {
     let x = NumericValues::new("x", [0., 1.]);
     let y = NumericValues::new("y", [1., 0.]);
-    let plot = Plot::line(x.clone(), NumericValues::new("y", [2., 4.]))
-        .series_key(lichtung_plot::elements::LayerKey::Label("series".into()));
-    let receiver = Plot::line(x.clone(), y.clone())
-        .series_key(lichtung_plot::elements::LayerKey::Label("series".into()));
+    let plot = Plot::line(x.clone(), y.clone()).hue(CategoryValues::new("group", ["Old", "Old"])?);
+    let hue = CategoryValues::new("group", ["North", "South"])?;
     for (policy, legend) in [
         (CanvasLegendPolicy::PerPlot, Legend::from_panel("trace")),
         (CanvasLegendPolicy::Shared, Legend::shared()),
@@ -120,13 +139,16 @@ fn grid_and_composition_routes_resolve_against_rebound_contributors() -> Result<
             .panel(0, 0, &legend)?
             .panel(0, 1, &plot)?
             .name_panel(0, 1, "trace")?;
-        let bindings = Bindings::new().bind("trace_x", &x)?.bind("trace_y", &y)?;
+        let bindings = Bindings::new()
+            .bind("trace_x", &x)?
+            .bind("trace_y", &y)?
+            .bind("trace_hue", &hue)?;
         let RecipeFigure::Canvas(rebuilt) = source.get_recipe()?.build_with(&bindings)? else {
             panic!("canvas")
         };
         let output = rebuilt.get_recipe()?.build_with(&bindings)?.render()?;
         assert!(output
-            .text_metrics_in(&PanelPath::from((0, 0)), TextTarget::guide_entry(0, 0))?
+            .text_metrics_in(&PanelPath::from((0, 0)), TextTarget::guide_entry(0, 1))?
             .visible_bounds()
             .is_some());
         let plan_for = |plot| {
@@ -142,16 +164,30 @@ fn grid_and_composition_routes_resolve_against_rebound_contributors() -> Result<
         let plan = plan_for(&plot)?;
         let inputs = Bindings::new()
             .bind("base_trace_x", &x)?
-            .bind("base_trace_y", &y)?;
+            .bind("base_trace_y", &y)?
+            .bind("base_trace_hue", &hue)?;
         let rebuilt = plan
             .get_recipe()?
             .composition_with(&inputs)?
             .get_recipe()?
             .composition_with(&inputs)?;
-        let format = Format::svg().preserve_text(true);
-        let svg = rebuilt.compose()?.encode(format.clone())?;
-        assert!(String::from_utf8_lossy(&svg).contains(">series</text>"));
-        assert_eq!(svg, plan_for(&receiver)?.compose()?.encode(format)?);
+        let svg = rebuilt
+            .compose()?
+            .encode(Format::svg().preserve_text(true))?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+        let placed = doc
+            .descendants()
+            .find(|&n| number(n, "x") == Some(50.) && number(n, "y") == Some(60.))
+            .unwrap();
+        let labels = placed
+            .descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .filter_map(|n| n.text())
+            .collect::<Vec<_>>();
+        assert!(
+            labels.contains(&"North") && labels.contains(&"South") && !labels.contains(&"Old"),
+            "{labels:?}"
+        );
     }
     Ok(())
 }
@@ -164,21 +200,33 @@ fn borrowed_slot_style_matches_glyph_roles_and_preserves_labels() -> Result<()> 
             .panel_placement(Placement::in_slot(LegendEntry::new(text, symbol), 0, 0)?)
     };
     let line = LegendSymbol::line(Color::rgb(1, 2, 3)).width(2.)?;
-    let source = plate("source", line.clone())?;
+    let source = plate("source", line)?;
     let target = plate("receiver", LegendSymbol::line(None))?;
     let format = Format::svg().preserve_text(true);
-    let expected = plate("receiver", line)?.render()?.encode(format.clone())?;
     for style in [
         source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
         source.get_recipe()?.style()?,
     ] {
+        let svg = target
+            .clone()
+            .apply_style(&style)?
+            .render()?
+            .encode(format.clone())?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+        let line = doc
+            .descendants()
+            .find(|n| n.has_tag_name("polyline"))
+            .unwrap();
         assert_eq!(
-            target
-                .clone()
-                .apply_style(&style)?
-                .render()?
-                .encode(format.clone())?,
-            expected
+            (line.attribute("stroke"), number(line, "stroke-width")),
+            (Some("#010203"), Some(2.))
+        );
+        assert_eq!(
+            doc.descendants()
+                .find(|n| n.has_tag_name("text"))
+                .unwrap()
+                .text(),
+            Some("receiver")
         );
         let error = plate("receiver", LegendSymbol::point(None))?
             .apply_style(&style)
@@ -209,7 +257,7 @@ fn callbacks_fail_at_the_exact_part_without_running_and_invalid_groups_fail_at_r
     let error = plan.get_recipe().unwrap_err().to_string();
     assert!(
         error.contains("placements[0].guide")
-            && error.contains("[1]")
+            && error.contains("symbol: [1]")
             && error.contains("callback"),
         "{error}"
     );
@@ -218,8 +266,7 @@ fn callbacks_fail_at_the_exact_part_without_running_and_invalid_groups_fail_at_r
         let error = source.get_recipe_with_scope(scope).unwrap_err().to_string();
         assert!(
             error.contains("panels[0]")
-                && error.contains("symbol")
-                && error.contains("[1]")
+                && error.contains("symbol: [1]")
                 && error.contains("callback"),
             "{error}"
         );
@@ -274,6 +321,9 @@ panels=[{row=0,column=0,native={binding="key"}}]
     );
     let symbol = LegendSymbol::line(None);
     let out = rebound.build_with([("key", &symbol)])?.render()?;
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    assert!(doc.descendants().any(|n| n.has_tag_name("polyline")));
     assert!(out
         .text_metrics_in(&PanelPath::from((0, 0)), TextTarget::guide_entry(0, 0))
         .is_err());
@@ -298,19 +348,27 @@ fn alpha_style_matches_original_keys_without_reordering_the_receiver() -> Result
             )?,
         )
     };
-    let source = panel(vec![("low".into(), 0.1), ("high".into(), 0.9)])?;
-    let target = panel(vec![("high".into(), 0.2), ("low".into(), 0.8)])?;
-    let expected = panel(vec![("high".into(), 0.9), ("low".into(), 0.1)])?;
+    let source = panel(vec![("Low".into(), 0.1), ("High".into(), 0.9)])?;
+    let target = panel(vec![("High".into(), 0.2), ("Low".into(), 0.8)])?;
     let style = source.get_recipe()?.style()?;
-    let format = Format::svg().preserve_text(true);
-    assert_eq!(
-        target
-            .apply_style(&style)?
-            .render()?
-            .encode(format.clone())?,
-        expected.render()?.encode(format)?
-    );
-    let other = panel(vec![("wrong".into(), 0.1), ("high".into(), 0.9)])?;
+    let svg = target
+        .apply_style(&style)?
+        .render()?
+        .encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let points = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("circle"))
+        .map(|n| number(n, "fill-opacity").unwrap())
+        .collect::<Vec<_>>();
+    let labels = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .filter_map(|n| n.text())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["High", "Low"]);
+    assert_eq!(points, [0.9, 0.1]);
+    let other = panel(vec![("wrong".into(), 0.1), ("High".into(), 0.9)])?;
     let error = other.apply_style(&style).err().unwrap().to_string();
     assert!(
         error.contains("groups[0]") && error.contains("category key"),
