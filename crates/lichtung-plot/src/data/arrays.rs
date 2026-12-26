@@ -56,7 +56,9 @@ impl<T, const D: usize> NdArray<T, D> {
     }
 
     /// Attach a captured source description matching this array's logical shape.
-    pub(crate) fn with_source(mut self, source: DataSourceInfo) -> Self {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_source(mut self, source: DataSourceInfo) -> Self {
         self.source = source;
         self
     }

@@ -1411,6 +1411,92 @@ impl PlotAdapter<'_, kind::LinePath> {
     pub fn get_connection(&self) -> Option<&ConnectionTemplate> {
         self.plot.get_connection()
     }
+
+    /// Attach a normal-direction error band evaluated along the source-order path
+    /// in the declared metric.
+    pub fn normal_band(
+        mut self,
+        error: impl crate::binding::NumericInput,
+        metric: impl Into<Option<lichtung_plot::plots::NormalMetric>>,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let error = capture.bind(error, 1, |input, src| {
+            input.bind_numeric(src, "normal_error")
+        })?;
+        self.aligned("normal_error", error.name(), error.len())?;
+        self.plot = self.plot.normal_band(error, metric);
+        Ok(self)
+    }
+
+    /// Supply explicit 2D normal vectors (`[n, 2]`) from two aligned columns
+    /// (such as `["nx", "ny"]`) for an existing [`Self::normal_band`].
+    pub fn normals(
+        mut self,
+        normals: impl crate::binding::ColumnsInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let (columns, info, _units) = capture.columns(normals)?;
+        if columns.len() != 2 {
+            return Err(crate::error::binding(
+                "normals",
+                format!(
+                    "expected 2 columns for normal vectors [n, 2], got {}",
+                    columns.len()
+                ),
+            ));
+        }
+        let col_x = crate::numeric::values(&columns[0])?;
+        let col_y = crate::numeric::values(&columns[1])?;
+        if col_x.len() != col_y.len() {
+            return Err(crate::error::binding(
+                "normals",
+                format!(
+                    "normal vector columns have mismatched lengths {} and {}",
+                    col_x.len(),
+                    col_y.len()
+                ),
+            ));
+        }
+        let rows = col_x.len();
+        let mut flat = Vec::with_capacity(rows.saturating_mul(2));
+        for row in 0..rows {
+            flat.push(col_x[row]);
+            flat.push(col_y[row]);
+        }
+        let array = lichtung_plot::data::NdArray::nullable([rows, 2], flat)?.with_source(info);
+        self.plot = self.plot.normals(array)?;
+        Ok(self)
+    }
+
+    /// Supply explicit 2D normal vectors (`[n, 2]`) from a native [`lichtung_plot::data::NdArray`]
+    /// for an existing [`Self::normal_band`].
+    pub fn normals_array(
+        mut self,
+        normals: lichtung_plot::data::NdArray<f64, 2>,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.normals(normals)?;
+        Ok(self)
+    }
+
+    /// Clear any declared normal-direction error band and supplied normals.
+    #[must_use]
+    pub fn clear_normal_band(mut self) -> Self {
+        self.plot = self.plot.clear_normal_band();
+        self
+    }
+
+    /// Clear supplied explicit normals while retaining the normal-band error and metric.
+    #[must_use]
+    pub fn clear_normals(mut self) -> Self {
+        self.plot = self.plot.clear_normals();
+        self
+    }
+
+    /// Read the declared normal-band metric, or `None` when no normal band is configured.
+    #[must_use]
+    pub fn get_normal_metric(&self) -> Option<lichtung_plot::plots::NormalMetric> {
+        self.plot.get_normal_metric()
+    }
 }
 family_forward!(LinePath, style(style: LinePathStyle));
 family_forward!(Step, step_where(where_: lichtung_plot::plots::StepWhere));
