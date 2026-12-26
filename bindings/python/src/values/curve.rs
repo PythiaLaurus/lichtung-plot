@@ -601,9 +601,7 @@ impl PySampleResult {
 
     #[getter]
     fn geometry(&self) -> PyGeometry2D {
-        PyGeometry2D {
-            native: self.native.geometry().clone(),
-        }
+        PyGeometry2D::owned(self.native.geometry().clone())
     }
 
     #[getter]

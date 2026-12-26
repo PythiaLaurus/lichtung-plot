@@ -859,6 +859,48 @@ pub(crate) struct PyPath2D {
 
 #[pymethods]
 impl PyPath2D {
+    fn get_fill_rule(&self) -> &'static str {
+        self.native.get_fill_rule().as_str()
+    }
+
+    #[getter]
+    fn commands(&self, py: Python<'_>) -> PyResult<Vec<Py<PyTuple>>> {
+        use core::elements::PathCommand as Cmd;
+        self.native
+            .commands()
+            .iter()
+            .map(|cmd| {
+                Ok(match *cmd {
+                    Cmd::MoveTo(x, y) => ("M", x, y).into_pyobject(py)?.unbind(),
+                    Cmd::LineTo(x, y) => ("L", x, y).into_pyobject(py)?.unbind(),
+                    Cmd::QuadTo(a, b, x, y) => ("Q", a, b, x, y).into_pyobject(py)?.unbind(),
+                    Cmd::CubicTo(a, b, c, d, x, y) => {
+                        ("C", a, b, c, d, x, y).into_pyobject(py)?.unbind()
+                    }
+                    Cmd::Close => ("Z",).into_pyobject(py)?.unbind(),
+                    Cmd::Arc(seg) => {
+                        let (kind, end) = match seg.end() {
+                            ArcEnd::Sweep(s) => ("sweep", s),
+                            ArcEnd::Stop(s) => ("stop", s),
+                        };
+                        (
+                            "A",
+                            seg.center().0,
+                            seg.center().1,
+                            seg.radius(),
+                            seg.start(),
+                            kind,
+                            end,
+                            seg.unit().as_str(),
+                        )
+                            .into_pyobject(py)?
+                            .unbind()
+                    }
+                    _ => return Err(PyValueError::new_err("unknown path command")),
+                })
+            })
+            .collect()
+    }
     #[new]
     #[pyo3(signature = (points=None, *, closed=false))]
     fn new(points: Option<&Bound<'_, PyAny>>, closed: bool) -> PyResult<Self> {
@@ -1098,6 +1140,10 @@ pub(crate) struct PyPolygon {
 
 #[pymethods]
 impl PyPolygon {
+    fn get_fill_rule(&self) -> &'static str {
+        self.native.get_fill_rule().as_str()
+    }
+
     #[new]
     #[pyo3(signature = (exterior, *, holes=None, fill_rule="evenodd"))]
     fn new(
@@ -1165,6 +1211,19 @@ pub(crate) struct PyMultiPolygon {
 
 #[pymethods]
 impl PyMultiPolygon {
+    fn get_fill_rule(&self) -> &'static str {
+        self.native.get_fill_rule().as_str()
+    }
+
+    #[getter]
+    fn polygons(&self) -> Vec<PyPolygon> {
+        self.native
+            .polygons()
+            .iter()
+            .cloned()
+            .map(|native| PyPolygon { native })
+            .collect()
+    }
     #[new]
     #[pyo3(signature = (polygons, *, fill_rule="evenodd"))]
     fn new(polygons: &Bound<'_, PyAny>, fill_rule: &str) -> PyResult<Self> {
@@ -1198,36 +1257,189 @@ impl PyMultiPolygon {
 #[pyclass(
     name = "Geometry2D",
     module = "lichtung_plot.elements",
-    frozen,
     eq,
     skip_from_py_object
 )]
-#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyGeometry2D {
     pub(crate) native: Geometry2D,
+    pub(crate) inputs: crate::input::InputRoots,
+}
+
+impl PartialEq for PyGeometry2D {
+    fn eq(&self, other: &Self) -> bool {
+        self.native == other.native
+    }
+}
+
+impl PyGeometry2D {
+    pub(crate) fn owned(native: Geometry2D) -> Self {
+        Self {
+            native,
+            inputs: crate::input::InputRoots::default(),
+        }
+    }
+
+    fn bind<'py>(
+        data: Option<&Bound<'py, PyAny>>,
+        build: impl FnOnce(
+            &mut dyn FnMut(&Bound<'py, PyAny>, &'static str) -> PyResult<AxisValues>,
+        ) -> PyResult<Geometry2D>,
+    ) -> PyResult<Self> {
+        let mut table = data
+            .map(crate::input::LayerBinder::try_new)
+            .transpose()?
+            .flatten();
+        let mapping = if table.is_none() {
+            data.map(crate::input::mapping_source_ref)
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
+        let native = build(&mut |value, role| match &mut table {
+            Some(binder) => binder.axis(value, role),
+            None if data.is_none() => crate::input::direct_axis(value),
+            None => bind_layer_axis(data, mapping.as_ref(), value, role),
+        })?;
+        let inputs = match table {
+            Some(binder) => binder.finish()?,
+            None => crate::input::InputRoots::from_source_with_ref(data, mapping),
+        };
+        Ok(Self { native, inputs })
+    }
 }
 
 #[pymethods]
 impl PyGeometry2D {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.inputs.traverse(&visit)
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let roots = slf
+            .try_borrow_mut()
+            .ok()
+            .map(|mut obj| std::mem::take(&mut obj.inputs));
+        drop(roots);
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(x,y,*,data=None))]
+    fn points<'py>(
+        x: &Bound<'py, PyAny>,
+        y: &Bound<'py, PyAny>,
+        data: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::bind(data, |axis| {
+            Geometry2D::points(axis(x, "x")?, axis(y, "y")?).map_err(native_error)
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(x0,y0,x1,y1,*,data=None))]
+    fn segments<'py>(
+        x0: &Bound<'py, PyAny>,
+        y0: &Bound<'py, PyAny>,
+        x1: &Bound<'py, PyAny>,
+        y1: &Bound<'py, PyAny>,
+        data: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::bind(data, |axis| {
+            Geometry2D::segments(
+                axis(x0, "x0")?,
+                axis(y0, "y0")?,
+                axis(x1, "x1")?,
+                axis(y1, "y1")?,
+            )
+            .map_err(native_error)
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(x0,x1,y0,y1,*,data=None))]
+    fn rects<'py>(
+        x0: &Bound<'py, PyAny>,
+        x1: &Bound<'py, PyAny>,
+        y0: &Bound<'py, PyAny>,
+        y1: &Bound<'py, PyAny>,
+        data: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::bind(data, |axis| {
+            Geometry2D::rects(
+                axis(x0, "x0")?,
+                axis(x1, "x1")?,
+                axis(y0, "y0")?,
+                axis(y1, "y1")?,
+            )
+            .map_err(native_error)
+        })
+    }
+
+    #[staticmethod]
+    fn paths(paths: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let mut records = Vec::new();
+        for path in paths.try_iter()? {
+            records.push(path?.extract::<PyRef<'_, PyPath2D>>()?.native.clone());
+        }
+        Ok(Self::owned(Geometry2D::paths(records)))
+    }
+
+    #[staticmethod]
+    fn polygons(polygons: &PyMultiPolygon) -> Self {
+        Self::owned(Geometry2D::polygons(polygons.native.clone()))
+    }
+
+    fn __len__(&self) -> usize {
+        self.native.len()
+    }
+
+    #[getter]
+    fn columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let columns = pyo3::types::PyDict::new(py);
+        for (name, v) in self.native.columns() {
+            columns.set_item(name, PyAxisValues { native: v.clone() })?;
+        }
+        Ok(columns)
+    }
+
+    fn get_paths(&self) -> Option<Vec<PyPath2D>> {
+        let Geometry2D::Paths(paths) = &self.native else {
+            return None;
+        };
+        Some(
+            paths
+                .iter()
+                .cloned()
+                .map(|native| PyPath2D { native })
+                .collect(),
+        )
+    }
+
+    fn get_polygons(&self) -> Option<PyMultiPolygon> {
+        let native = match &self.native {
+            Geometry2D::Polygons(mp) => mp.as_ref().clone(),
+            Geometry2D::MultiPolygon(mp) => mp.clone(),
+            Geometry2D::Polygon(p) => {
+                MultiPolygon::new(vec![p.clone()]).fill_rule(p.get_fill_rule())
+            }
+            _ => return None,
+        };
+        Some(PyMultiPolygon { native })
+    }
+
     #[staticmethod]
     fn path(path: &PyPath2D) -> Self {
-        Self {
-            native: Geometry2D::Path(path.native.clone()),
-        }
+        Self::owned(Geometry2D::Path(path.native.clone()))
     }
 
     #[staticmethod]
     fn polygon(polygon: &PyPolygon) -> Self {
-        Self {
-            native: Geometry2D::Polygon(polygon.native.clone()),
-        }
+        Self::owned(Geometry2D::Polygon(polygon.native.clone()))
     }
 
     #[staticmethod]
     fn multi_polygon(multi_polygon: &PyMultiPolygon) -> Self {
-        Self {
-            native: Geometry2D::MultiPolygon(multi_polygon.native.clone()),
-        }
+        Self::owned(Geometry2D::MultiPolygon(multi_polygon.native.clone()))
     }
 
     #[getter]

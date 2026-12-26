@@ -40,6 +40,7 @@ from ._native import (
 from ._owners import (
     Canvas,
     Drawing,
+    geometry,
     Faceted,
     Plot,
     area,
@@ -97,6 +98,7 @@ __all__ = [
     "Color",
     "DataError",
     "Drawing",
+    "geometry",
     "Element",
     "ErrorArms",
     "Faceted",

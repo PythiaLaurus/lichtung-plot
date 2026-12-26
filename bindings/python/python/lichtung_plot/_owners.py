@@ -6016,6 +6016,11 @@ class Waterfall(
         return self
 
 
+def geometry(shapes: Geometry2D) -> Drawing:
+    """Draw supplied shapes on two axes, with the geometry in added layer 0."""
+    return Drawing._from_owner(_native._PlotOwner.geometry(shapes))
+
+
 class Drawing(
     _StatResult, _NumericX, _NumericY, _CategoricalX, _CategoricalY, _ContinuousColor,
     _CategoricalScale, _Hue, _Group, _Facet, _Guides, _Annotations, _Outline,

@@ -2719,6 +2719,16 @@ owner_api! {
     }
 
     #[staticmethod]
+    fn geometry(py:Python<'_>,shapes:&values::elements::PyGeometry2D)->PyResult<Self>{
+        let native=core::Plot::geometry(shapes.native.clone()).map_err(crate::native_error)?.default_theme(PyTheme::capture_default(py)?);
+        Ok(Self{
+            native:Some(Arc::new(NativePlot::Drawing(input::Config::restored(native)?))),
+            roots:PlotRoots::default(),
+            inputs:shapes.inputs.clone_ref(py),
+        })
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (*, axes=None))]
     fn drawing(py: Python<'_>, axes: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
         let default_theme = PyTheme::capture_default(py)?;
@@ -2948,6 +2958,9 @@ owner_api! {
         } else if let Ok(el) = content.extract::<PyRef<'_, values::elements::PyElement>>() {
             let (native, r) = el.snapshot(py)?;
             (native.into(), r)
+        } else if let Ok(shapes)=content.extract::<PyRef<'_,values::elements::PyGeometry2D>>() {
+            layer_inputs=Some(shapes.inputs.clone_ref(py));
+            (core::Layer::geometry(shapes.native.clone()).map_err(crate::native_error)?.into(),Vec::new())
         } else if let Ok(geom) = values::elements::extract_geometry(content) {
             (geom.into(), Vec::new())
         } else {

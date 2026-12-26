@@ -988,6 +988,26 @@ fn collect_elements(
 
 #[pymethods]
 impl PyLayer {
+    #[staticmethod]
+    #[pyo3(signature=(shapes,*,source_rows=None))]
+    fn geometry(
+        py: Python<'_>,
+        shapes: &crate::values::elements::PyGeometry2D,
+        source_rows: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mut layer = Layer::geometry(shapes.native.clone()).map_err(crate::native_error)?;
+        if let Some(rows) = source_rows {
+            let ids =
+                crate::values::elements::bind_layer_source_rows(None, None, rows, "source_rows")?;
+            layer = layer.source_rows(ids).map_err(crate::native_error)?;
+        }
+        Ok(Self {
+            native: Some(layer),
+            roots: Vec::new(),
+            inputs: shapes.inputs.clone_ref(py),
+        })
+    }
+
     #[new]
     #[allow(
         clippy::too_many_arguments,
@@ -2334,7 +2354,9 @@ pub(in crate::values) fn payload_object(
         DataPayload::HistogramGeometry(native) => wrap!(PyHistogramGeometry, native),
         DataPayload::EvaluationGrid(native) => wrap!(PyEvaluationGrid, native),
         DataPayload::HistogramKde(native) => wrap!(PyHistogramKde, native),
-        DataPayload::Geometry2D(native) => wrap!(PyGeometry2D, native),
+        DataPayload::Geometry2D(native) => {
+            Ok(Py::new(py, PyGeometry2D::owned(native.clone()))?.into_any())
+        }
         DataPayload::Path2D(native) => wrap!(PyPath2D, native),
         DataPayload::MultiPolygon(native) => wrap!(PyMultiPolygon, native),
         DataPayload::RaincloudGeometry(native) => wrap!(PyRaincloudGeometry, native),
