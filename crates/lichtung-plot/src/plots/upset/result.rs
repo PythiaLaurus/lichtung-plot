@@ -7,9 +7,10 @@ use crate::{
     data::{
         set_membership::{
             bigint_to_exact, format_key_tuple, format_raw_key, EvaluatedSetMembership,
-            IntersectionMode, IntersectionSort, SetMembership, SetMembershipKind, SetQuantity,
+            IntersectionMode, IntersectionSort, SetMembership, SetQuantity,
         },
-        DataRole, ExactInteger, IntegerValues, RawKey, RawKeyValues, SourceMembers,
+        source::collect_source,
+        DataRole, DomainSlot, ExactInteger, IntegerValues, RawKey, RawKeyValues, SourceMembers,
     },
     elements::ElementRef,
     units::Unit,
@@ -61,18 +62,21 @@ impl UpsetResult {
         evaluated: &EvaluatedSetMembership,
     ) -> Result<Self> {
         let originals = chart.primary_layer_data(&owner.declaration());
-        let membership_value = originals
-            .iter()
-            .find(|value| value.info().role() == Some(DataRole::SetMembership));
-        let weights_value = originals
-            .iter()
-            .find(|value| value.info().role() == Some(DataRole::Weights));
-
-        let obs_sources: Vec<&crate::data::DataValue> = match (membership_value, weights_value) {
-            (Some(m), Some(w)) => vec![m, w],
-            (Some(m), None) => vec![m],
-            _ => Vec::new(),
+        let membership_value =
+            crate::data::select_value(&originals, DataRole::SetMembership.into())?;
+        let slot = if evaluated.algebra.has_individuals {
+            DomainSlot::Observations
+        } else {
+            DomainSlot::SetEntries
         };
+        let mut sources = vec![membership_value.info().bound_domain(slot)?];
+        if let Some(weights) = originals
+            .iter()
+            .find(|value| value.info().role() == Some(DataRole::Weights))
+        {
+            sources.push(weights.info().bound_domain(DomainSlot::Observations)?);
+        }
+        let members = |rows: &[usize]| SourceMembers::from_domains(&sources, rows.iter().copied());
 
         let set_keys = membership.set_keys().clone();
         let algebra = &evaluated.algebra;
@@ -210,75 +214,27 @@ impl UpsetResult {
             None
         };
 
-        // Build exact SourceMembers per intersection and per set.
-        let mut members_vec: Vec<Option<SourceMembers>> = Vec::with_capacity(m);
-        for item in &evaluated.intersections {
-            crate::operation::check()?;
-            if let Some(rows) = &item.member_rows {
-                if obs_sources.is_empty() {
-                    members_vec.push(None);
-                } else {
-                    let sm = build_indicator_members(
-                        membership,
-                        &obs_sources,
-                        chart.payload.source_rows.as_ref(),
-                        rows,
-                    )?;
-                    members_vec.push(Some(sm));
-                }
-            } else if let Some(entry_idx) = item.supplied_entry {
-                if let Some(mv) = membership_value {
-                    let sm = build_supplied_entry_members(
-                        mv,
-                        chart.payload.source_rows.as_ref(),
-                        entry_idx,
-                    );
-                    members_vec.push(sm);
-                } else {
-                    members_vec.push(None);
-                }
+        let members_vec = collect_source(
+            evaluated
+                .intersections
+                .iter()
+                .map(|item| item.member_rows.as_deref().map(members).transpose()),
+        )?;
+        let sets = algebra
+            .set_member_rows
+            .as_ref()
+            .expect("evaluated set inputs");
+        let set_members_vec = collect_source(sets.iter().map(|rows| {
+            if !algebra.has_individuals && rows.is_empty() {
+                Ok(None)
             } else {
-                members_vec.push(None);
+                members(rows).map(Some)
             }
-        }
-
-        let mut set_members_vec: Vec<Option<SourceMembers>> = Vec::with_capacity(algebra.set_count);
-        if let Some(rows_per_set) = &algebra.set_member_rows {
-            for rows in rows_per_set {
-                crate::operation::check()?;
-                if obs_sources.is_empty() {
-                    set_members_vec.push(None);
-                } else {
-                    let sm = build_indicator_members(
-                        membership,
-                        &obs_sources,
-                        chart.payload.source_rows.as_ref(),
-                        rows,
-                    )?;
-                    set_members_vec.push(Some(sm));
-                }
-            }
-        } else {
-            for _ in 0..algebra.set_count {
-                set_members_vec.push(None);
-            }
-        }
-
+        }))?;
         let omitted_count = algebra.omitted_rows.len();
-        let omitted_members = if algebra.has_individuals && !algebra.omitted_rows.is_empty() {
-            if obs_sources.is_empty() {
-                None
-            } else {
-                Some(build_indicator_members(
-                    membership,
-                    &obs_sources,
-                    chart.payload.source_rows.as_ref(),
-                    &algebra.omitted_rows,
-                )?)
-            }
-        } else {
-            None
-        };
+        let omitted_members = (omitted_count != 0)
+            .then(|| members(&algebra.omitted_rows))
+            .transpose()?;
 
         Ok(Self(Arc::new(UpsetResultInner {
             set_keys,
@@ -447,7 +403,7 @@ impl UpsetResult {
         Ok(self.0.members[pos].as_ref())
     }
 
-    /// Per-set source-member relations (`[k]`, only present for indicator observations).
+    /// Per-set source slots (`[k]`) in the observation or supplied entry domain.
     #[must_use]
     pub fn set_members(&self) -> &[Option<SourceMembers>] {
         &self.0.set_members
@@ -482,64 +438,4 @@ impl UpsetResult {
     pub fn mass_unit(&self) -> Option<&Unit> {
         self.0.mass_unit.as_ref()
     }
-}
-
-fn build_indicator_members(
-    membership: &SetMembership,
-    obs_sources: &[&crate::data::DataValue],
-    _source_rows: Option<&crate::data::SourceRows>,
-    rows: &[usize],
-) -> Result<SourceMembers> {
-    if let Some(mval) = obs_sources.first() {
-        let domains = mval.info().domains();
-        if let Some(ind_domain) = domains.get(1) {
-            if ind_domain.shape().len() == 1 {
-                let mut domain_refs: Vec<&crate::data::DataDomainInfo> = vec![ind_domain];
-                if let Some(wval) = obs_sources.get(1) {
-                    if let Some(wdom) = wval.info().domains().first() {
-                        domain_refs.push(wdom);
-                    }
-                }
-                return SourceMembers::from_domains(&domain_refs, rows.iter().copied());
-            }
-            // Rectangular [n, k] indicator array: address row `r`, col 0 in the indicator domain.
-            let mut result = SourceMembers::from_addresses(
-                ind_domain,
-                rows.iter()
-                    .map(|&r| crate::data::MemberAddress::Index(vec![r, 0])),
-            )?;
-            if let Some(wval) = obs_sources.get(1) {
-                if let Some(wdom) = wval.info().domains().first() {
-                    let w_members = SourceMembers::from_domains(&[wdom], rows.iter().copied())?;
-                    if let Some(merged) =
-                        SourceMembers::concatenate(&[Some(result.clone()), Some(w_members)])?
-                    {
-                        result = merged;
-                    }
-                }
-            }
-            return Ok(result);
-        }
-    }
-    if membership.kind() == SetMembershipKind::Indicators {
-        return Ok(SourceMembers::empty());
-    }
-    Ok(SourceMembers::empty())
-}
-
-fn build_supplied_entry_members(
-    membership_value: &crate::data::DataValue,
-    _source_rows: Option<&crate::data::SourceRows>,
-    entry_idx: usize,
-) -> Option<SourceMembers> {
-    let domains = membership_value.info().domains();
-    if let Some(entries_domain) = domains.get(1) {
-        if let Ok(found) = membership_value.members_in(
-            entries_domain.reference(),
-            crate::data::MemberAddress::Slot(entry_idx),
-        ) {
-            return found;
-        }
-    }
-    None
 }

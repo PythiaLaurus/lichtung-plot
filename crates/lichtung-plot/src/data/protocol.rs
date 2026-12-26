@@ -2176,21 +2176,6 @@ impl SourceMembers {
         accumulator.finish()
     }
 
-    pub(crate) fn from_addresses(
-        domain: &DataDomainInfo,
-        addresses: impl IntoIterator<Item = MemberAddress>,
-    ) -> Result<Self> {
-        let mut accumulator = MemberAccumulator::default();
-        for (index, address) in addresses.into_iter().enumerate() {
-            if index.is_multiple_of(1024) {
-                crate::operation::checkpoint()?;
-            }
-            accumulator.begin_observation();
-            accumulator.append_address(domain, &address)?;
-        }
-        accumulator.finish()
-    }
-
     pub(crate) fn from_component_slots(
         domain: &DataDomainInfo,
         component: &DataComponentInfo,

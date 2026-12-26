@@ -4182,6 +4182,23 @@ or supplied nonnegative finite mass (`SetMembership::mass` / `mass_from_values`)
   copying inclusive members, charge each contributing source field for each
   row/intersection association, up to 1,048,576. Display filters cannot bypass
   this limit. Ordinary exclusive evaluation does not expand a powerset.
+  Capture the combination key column once when binding supplied entries.
+  `SetMembership::intersection_keys()` returns the non-null `RawKeyValues`
+  tuples in entry order; each tuple follows the declared set axis.
+  Repeated data access, statistics and picking preserve the same source
+  references for both the key and quantity columns.
+  Supplied results reference entry slots, never invented observations.
+  For a direct combination retain its own slot; when changing conventions,
+  include all supplied supersets in source order, even for zero contributions.
+  Inclusive `()` supplies the population, so the displayed complement uses
+  all entries. A marginal uses the inclusive singleton or every exclusive
+  entry containing that set. The same association limit applies to supplied
+  results, counting both key and value fields. Explicit row IDs on this
+  domain address the original entries. `member_counts` is observation-only.
+  Input order follows matching supplied keys, then the first contributing
+  slot; ties use increasing degree and the ordered set indices. Enabling
+  zero combinations leaves the relative order of existing results intact.
+  Set keys must pass the recursive discrete key checks.
 - **Display Filtering Separated from Domain Totals.** `intersection_mode`
   (`Exclusive` or `Inclusive`), `sort_by` (`Input`, `Cardinality`, `Degree`),
   `min_intersection`, `max_intersections`, `include_outside`, and

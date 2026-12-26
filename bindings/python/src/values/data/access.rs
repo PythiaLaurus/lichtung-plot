@@ -2944,14 +2944,10 @@ impl PySetMembership {
         let Some(keys) = self.native.intersection_keys() else {
             return Ok(None);
         };
-        let mut tuples = Vec::with_capacity(keys.len());
-        for subset in keys {
-            let items: Vec<Py<PyAny>> = subset
-                .iter()
-                .map(|k| key_object(py, k))
-                .collect::<PyResult<_>>()?;
-            tuples.push(PyTuple::new(py, items)?);
-        }
+        let tuples = keys
+            .iter()
+            .map(|key| key_object(py, key.expect("complete combination")))
+            .collect::<PyResult<Vec<_>>>()?;
         Ok(Some(PyTuple::new(py, tuples)?))
     }
 

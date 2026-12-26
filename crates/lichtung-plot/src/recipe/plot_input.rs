@@ -2573,60 +2573,51 @@ pub(crate) fn capture(
                     Ok(group_record("indicator_matrix", fields))
                 }
             }
-            crate::data::SetMembershipKind::Counts => {
-                let mut keys_arr = toml_edit::Array::new();
-                for k in membership.set_keys().iter().flatten() {
-                    keys_arr.push(k.encode());
-                }
-                fields.insert("set_keys", keys_arr.into());
-                let mode = membership.count_mode().unwrap_or_default();
-                if mode != crate::data::CountMode::Exclusive {
-                    fields.insert("count_mode", Value::from(mode.as_str()));
-                }
-                let mut entries_arr = toml_edit::Array::new();
-                let inter_keys = membership.intersection_keys().expect("keys");
-                let counts = membership.get_counts().expect("counts");
-                for (ks, cnt) in inter_keys.iter().zip(counts.iter()) {
-                    let mut entry = InlineTable::new();
-                    let mut ks_arr = toml_edit::Array::new();
-                    for k in ks.iter() {
-                        ks_arr.push(k.encode());
-                    }
-                    entry.insert("keys", ks_arr.into());
-                    entry.insert("count", cnt.expect("non-null count").encode());
-                    entries_arr.push(entry);
-                }
-                fields.insert("intersections", entries_arr.into());
-                Ok(group_record("counts", fields))
-            }
-            crate::data::SetMembershipKind::Mass => {
-                let mut keys_arr = toml_edit::Array::new();
-                for k in membership.set_keys().iter().flatten() {
-                    keys_arr.push(k.encode());
-                }
-                fields.insert("set_keys", keys_arr.into());
-                let mode = membership.count_mode().unwrap_or_default();
+            crate::data::SetMembershipKind::Counts | crate::data::SetMembershipKind::Mass => {
+                let keys = membership
+                    .set_keys()
+                    .iter()
+                    .flatten()
+                    .map(Encode::encode)
+                    .collect::<toml_edit::Array>();
+                fields.insert("set_keys", keys.into());
+                let mode = membership.count_mode().expect("supplied intersections");
                 if mode != crate::data::CountMode::Exclusive {
                     fields.insert("count_mode", Value::from(mode.as_str()));
                 }
                 if let Some(u) = membership.get_unit() {
                     fields.insert("unit", Value::from(u.expression()));
                 }
-                let mut entries_arr = toml_edit::Array::new();
-                let inter_keys = membership.intersection_keys().expect("keys");
-                let mass = membership.get_mass().expect("mass");
-                for (ks, m) in inter_keys.iter().zip(mass.iter()) {
+                let counts = membership.get_counts();
+                let mut entries = toml_edit::Array::new();
+                for (slot, key) in membership
+                    .intersection_keys()
+                    .expect("supplied combinations")
+                    .iter()
+                    .enumerate()
+                {
+                    crate::operation::check()?;
                     let mut entry = InlineTable::new();
-                    let mut ks_arr = toml_edit::Array::new();
-                    for k in ks.iter() {
-                        ks_arr.push(k.encode());
+                    entry.insert("keys", key.expect("complete combination").encode());
+                    if let Some(values) = counts {
+                        entry.insert(
+                            "count",
+                            values.get(slot).flatten().expect("non-null count").encode(),
+                        );
+                    } else {
+                        let values = membership.get_mass().expect("supplied mass");
+                        entry.insert(
+                            "mass",
+                            values.get(slot).flatten().expect("non-null mass").encode(),
+                        );
                     }
-                    entry.insert("keys", ks_arr.into());
-                    entry.insert("mass", m.expect("non-null mass").encode());
-                    entries_arr.push(entry);
+                    entries.push(entry);
                 }
-                fields.insert("intersections", entries_arr.into());
-                Ok(group_record("mass", fields))
+                fields.insert("intersections", entries.into());
+                Ok(group_record(
+                    if counts.is_some() { "counts" } else { "mass" },
+                    fields,
+                ))
             }
         },
         PlotInput::Timeline {

@@ -834,7 +834,7 @@ impl<'a> RoleInventory<'a> {
             if let Some(actual) = description.payload.domain_revisions.get(&slot) {
                 revision = actual;
             }
-            if slot == DomainSlot::Observations {
+            if matches!(slot, DomainSlot::Observations | DomainSlot::SetEntries) {
                 rows = description.source_row_map();
             }
         } else if slot == DomainSlot::Observations {
@@ -1454,43 +1454,24 @@ impl<'a> RoleInventory<'a> {
                     self.domain(DomainSlot::Observations, n, vec![component])
                 }
             }
-            data::SetMembershipKind::Counts => {
-                let counts = membership.get_counts().expect("counts");
-                let m = counts.len();
-                let inter_raw = data::RawKeyValues::new(
-                    "intersection_keys",
-                    membership
-                        .intersection_keys()
-                        .expect("keys")
-                        .iter()
-                        .map(|t| data::RawKey::Tuple(t.to_vec())),
-                )
-                .expect("intersection keys");
+            data::SetMembershipKind::Counts | data::SetMembershipKind::Mass => {
+                let keys = membership
+                    .intersection_keys()
+                    .expect("supplied combinations");
+                let amount = if let Some(counts) = membership.get_counts() {
+                    DataComponentInfo::integer(vec!["counts".into()], counts)
+                } else {
+                    DataComponentInfo::numeric(
+                        vec!["mass".into()],
+                        membership.get_mass().expect("supplied mass"),
+                    )
+                };
                 let components = vec![
-                    DataComponentInfo::raw_keys(vec!["intersection_keys".into()], &inter_raw, None),
-                    DataComponentInfo::integer(vec!["counts".into()], counts),
+                    DataComponentInfo::raw_keys(vec!["intersection_keys".into()], keys, None),
+                    amount,
                 ];
-                self.domain(DomainSlot::SetEntries, m, components)
-                    .with_keys(&inter_raw)
-            }
-            data::SetMembershipKind::Mass => {
-                let mass = membership.get_mass().expect("mass");
-                let m = mass.len();
-                let inter_raw = data::RawKeyValues::new(
-                    "intersection_keys",
-                    membership
-                        .intersection_keys()
-                        .expect("keys")
-                        .iter()
-                        .map(|t| data::RawKey::Tuple(t.to_vec())),
-                )
-                .expect("intersection keys");
-                let components = vec![
-                    DataComponentInfo::raw_keys(vec!["intersection_keys".into()], &inter_raw, None),
-                    DataComponentInfo::numeric(vec!["mass".into()], mass),
-                ];
-                self.domain(DomainSlot::SetEntries, m, components)
-                    .with_keys(&inter_raw)
+                self.domain(DomainSlot::SetEntries, keys.len(), components)
+                    .with_keys(keys)
             }
         };
 

@@ -329,14 +329,14 @@ pub(crate) enum SetMembershipPayload {
         columns: Option<Arc<[BooleanValues]>>,
     },
     Counts {
-        intersection_keys: Arc<[Arc<[RawKey]>]>,
+        intersection_keys: RawKeyValues,
         /// Canonical set-index tuples for each supplied entry.
         canonical_subsets: Arc<[Arc<[usize]>]>,
         counts: IntegerValues,
         count_mode: CountMode,
     },
     Mass {
-        intersection_keys: Arc<[Arc<[RawKey]>]>,
+        intersection_keys: RawKeyValues,
         /// Canonical set-index tuples for each supplied entry.
         canonical_subsets: Arc<[Arc<[usize]>]>,
         mass: NumericValues,
@@ -411,6 +411,7 @@ impl PartialEq for SetMembership {
 }
 
 fn validate_set_keys(set_keys: &RawKeyValues) -> Result<HashMap<RawKey, usize>> {
+    set_keys.validate_discrete_keys("set_membership")?;
     let k = set_keys.len();
     if k == 0 {
         return Err(Error::Data(
@@ -437,7 +438,7 @@ fn validate_set_keys(set_keys: &RawKeyValues) -> Result<HashMap<RawKey, usize>> 
     Ok(index)
 }
 
-type CanonicalEntries = (Arc<[Arc<[RawKey]>]>, Arc<[Arc<[usize]>]>);
+type CanonicalEntries = (RawKeyValues, Arc<[Arc<[usize]>]>);
 
 fn canonicalize_entries(
     set_keys: &RawKeyValues,
@@ -448,7 +449,7 @@ fn canonicalize_entries(
     seen_subsets
         .try_reserve(raw_entries.len())
         .map_err(|e| Error::Data(format!("set_membership entry set: {e}").into()))?;
-    let mut intersection_keys: Vec<Arc<[RawKey]>> = Vec::new();
+    let mut intersection_keys = Vec::new();
     let mut canonical_subsets: Vec<Arc<[usize]>> = Vec::new();
     reserve_source(&mut intersection_keys, raw_entries.len())?;
     reserve_source(&mut canonical_subsets, raw_entries.len())?;
@@ -458,6 +459,7 @@ fn canonicalize_entries(
         let mut set_positions = Vec::new();
         reserve_source(&mut set_positions, subset_raw.len())?;
         for key in &subset_raw {
+            crate::operation::check()?;
             let Some(&set_idx) = key_index.get(key) else {
                 return Err(Error::Data(
                     format!(
@@ -469,7 +471,7 @@ fn canonicalize_entries(
             };
             set_positions.push(set_idx);
         }
-        set_positions.sort_unstable();
+        super::source::sort_source_by(&mut set_positions, Ord::cmp)?;
         if set_positions.windows(2).any(|w| w[0] == w[1]) {
             return Err(Error::Data(
                 format!(
@@ -479,17 +481,13 @@ fn canonicalize_entries(
                 .into(),
             ));
         }
-        let canonical_keys: Arc<[RawKey]> = set_positions
-            .iter()
-            .map(|&idx| {
-                set_keys
-                    .get(idx)
-                    .flatten()
-                    .expect("validated set key")
-                    .clone()
-            })
-            .collect::<Vec<_>>()
-            .into();
+        let canonical_keys = super::source::collect_source(set_positions.iter().map(|&idx| {
+            Ok(set_keys
+                .get(idx)
+                .flatten()
+                .expect("validated set key")
+                .clone())
+        }))?;
         if !seen_subsets.insert(set_positions.clone()) {
             return Err(Error::Data(
                 format!(
@@ -499,11 +497,14 @@ fn canonicalize_entries(
                 .into(),
             ));
         }
-        intersection_keys.push(canonical_keys);
+        intersection_keys.push(RawKey::Tuple(canonical_keys));
         canonical_subsets.push(set_positions.into());
     }
 
-    Ok((intersection_keys.into(), canonical_subsets.into()))
+    // A bound key field has one source identity across data access,
+    // statistical results and picking, just like its count or mass field.
+    let keys = RawKeyValues::new("intersection_keys", intersection_keys)?;
+    Ok((keys, canonical_subsets.into()))
 }
 
 fn validate_supplied_counts_algebra(
@@ -654,7 +655,6 @@ struct InvertedBigInt {
     population: Option<BigInt>,
     union: BigInt,
     set_totals: Vec<BigInt>,
-    entry_by_mask: Vec<Option<usize>>,
 }
 
 /// Shared exact `BigInt` superset Möbius inversion for both exact counts and exact
@@ -670,15 +670,11 @@ fn invert_inclusive_bigint(
     let mut inclusive: Vec<Option<BigInt>> = Vec::new();
     reserve_source(&mut inclusive, total_masks)?;
     inclusive.resize(total_masks, None);
-    let mut entry_by_mask: Vec<Option<usize>> = Vec::new();
-    reserve_source(&mut entry_by_mask, total_masks)?;
-    entry_by_mask.resize(total_masks, None);
 
     for (entry_idx, subset) in canonical_subsets.iter().enumerate() {
         crate::operation::check()?;
         let mask = subset_to_mask(subset);
         inclusive[mask] = Some(values[entry_idx].clone());
-        entry_by_mask[mask] = Some(entry_idx);
     }
 
     let kind_label = if is_mass { "mass" } else { "counts" };
@@ -759,7 +755,6 @@ fn invert_inclusive_bigint(
         population,
         union,
         set_totals,
-        entry_by_mask,
     })
 }
 
@@ -1049,9 +1044,10 @@ impl SetMembership {
         }
     }
 
-    /// Canonicalized intersection key tuples when `kind` is `Counts` or `Mass`.
+    /// Non-null intersection key tuples in supplied entry order, with each
+    /// tuple ordered by the set axis. Absent for indicator observations.
     #[must_use]
-    pub fn intersection_keys(&self) -> Option<&[Arc<[RawKey]>]> {
+    pub fn intersection_keys(&self) -> Option<&RawKeyValues> {
         match &self.payload {
             SetMembershipPayload::Counts {
                 intersection_keys, ..
@@ -1227,8 +1223,6 @@ pub(crate) struct ExclusiveBucket {
     exact_mass: Option<BigInt>,
     /// Original observation row indices (present ONLY for `Indicators`).
     pub(crate) member_rows: Option<Vec<usize>>,
-    /// Original supplied entry index (present for `Counts`/`Mass` when directly supplied).
-    pub(crate) supplied_entry: Option<usize>,
 }
 
 /// Complete exclusive set-algebra decomposition (reusable by UpSet and Euler).
@@ -1246,11 +1240,9 @@ pub(crate) struct ExclusiveSetAlgebra {
     outside_exact_mass: Option<BigInt>,
     /// Original observation rows in the outside (`()`) bucket (only for `Indicators`).
     pub(crate) outside_rows: Option<Vec<usize>>,
-    /// Supplied entry index for `()`, if directly supplied.
-    pub(crate) outside_entry: Option<usize>,
     /// Total marginal count/mass per set `0..k` (full dataset, independent of display filter).
     pub(crate) set_totals: Vec<SetQuantity>,
-    /// Per-set original observation rows (only for `Indicators`).
+    /// Input slots per marginal. Supplied entries are attached after inversion.
     pub(crate) set_member_rows: Option<Vec<Vec<usize>>>,
     /// Union count/mass (sum of all non-empty exclusive buckets).
     pub(crate) union: SetQuantity,
@@ -1266,8 +1258,8 @@ pub(crate) struct EvaluatedIntersection {
     pub(crate) subset: Vec<usize>,
     pub(crate) keys: Arc<[RawKey]>,
     pub(crate) quantity: SetQuantity,
+    /// Observation or supplied entry slots, according to the input domain.
     pub(crate) member_rows: Option<Vec<usize>>,
-    pub(crate) supplied_entry: Option<usize>,
     pub(crate) displayed: bool,
 }
 
@@ -1289,10 +1281,9 @@ struct InclusiveBudget {
 }
 
 impl InclusiveBudget {
-    fn new(input: &SetMembership, weighted: bool) -> Self {
+    fn new(fields: usize) -> Self {
         Self {
-            fields: input.indicator_columns().map_or(1, <[BooleanValues]>::len)
-                + usize::from(weighted),
+            fields,
             remaining_members: 1 << 20,
             remaining_visits: 1 << 24,
         }
@@ -1311,7 +1302,7 @@ impl InclusiveBudget {
             .and_then(|n| n.checked_mul(self.fields))
             .and_then(|n| self.remaining_members.checked_sub(n))
             .ok_or_else(|| {
-                Error::Data("upset: inclusive member associations exceed source budget".into())
+                Error::Data("set membership: member associations exceed source budget".into())
             })?;
         Ok(())
     }
@@ -1358,40 +1349,132 @@ fn attach_zero_mass_rows(
         let Some(rows) = &bucket.member_rows else {
             continue;
         };
-        let keys = &bucket.subset;
-        let attach =
-            |members: &mut Option<Vec<usize>>, remaining: &mut InclusiveBudget| -> Result<()> {
-                remaining.members(rows.len(), 1)?;
-                let members = members.get_or_insert_default();
-                members.try_reserve(rows.len()).map_err(|err| {
-                    Error::Render(format!("upset: inclusive member storage: {err}").into())
-                })?;
-                members.extend_from_slice(rows);
-                Ok(())
-            };
-        // For a very wide zero-weight row, visit known positives without
-        // attempting to enumerate or encode its powerset in a machine word.
-        if keys.len() <= MAX_POWERSET_SETS && (1usize << keys.len()) <= entries.len() {
-            let masks = 1usize << keys.len();
-            budget.visit(masks - 1)?;
-            for mask in 1..masks {
-                crate::operation::check()?;
-                let sub = subset_of(keys, mask);
-                if let Some(&i) = index.get(&sub) {
-                    attach(&mut entries[i].2, budget)?;
-                }
+        visit_retained_subsets(&bucket.subset, index, budget, |i, remaining| {
+            remaining.members(rows.len(), 1)?;
+            let members = entries[i].2.get_or_insert_default();
+            members.try_reserve(rows.len()).map_err(|err| {
+                Error::Render(format!("upset: inclusive member storage: {err}").into())
+            })?;
+            members.extend_from_slice(rows);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+// Only visit nonempty combinations that actually have a result. For a wide
+// source with small output, intersect with the retained keys without trying
+// to represent the source powerset in a machine word.
+fn visit_retained_subsets(
+    keys: &[usize],
+    index: &HashMap<Vec<usize>, usize>,
+    budget: &mut InclusiveBudget,
+    mut visit: impl FnMut(usize, &mut InclusiveBudget) -> Result<()>,
+) -> Result<()> {
+    if keys.len() <= MAX_POWERSET_SETS && (1usize << keys.len()) <= index.len() {
+        let masks = 1usize << keys.len();
+        budget.visit(masks - 1)?;
+        for mask in 1..masks {
+            crate::operation::check()?;
+            if let Some(&i) = index.get(&subset_of(keys, mask)) {
+                visit(i, budget)?;
             }
-        } else {
-            budget.visit(entries.len())?;
-            for (subset, _, members) in entries.iter_mut() {
-                crate::operation::check()?;
-                if subset.iter().all(|key| keys.binary_search(key).is_ok()) {
-                    attach(members, budget)?;
-                }
+        }
+    } else {
+        budget.visit(index.len())?;
+        for (subset, &i) in index {
+            crate::operation::check()?;
+            if !subset.is_empty() && subset.iter().all(|key| keys.binary_search(key).is_ok()) {
+                visit(i, budget)?;
             }
         }
     }
     Ok(())
+}
+
+type Candidate = (EvaluatedIntersection, Option<BigInt>);
+
+// Record the support of the exact linear combination, including supplied
+// zeros. Each source slot is visited once in input order. These addresses
+// reference authored entries and never count as individual observations.
+fn attach_supplied_entries(
+    source: &[Arc<[usize]>],
+    input: CountMode,
+    output: IntersectionMode,
+    sets: &mut [Vec<usize>],
+    candidates: &mut [Candidate],
+) -> Result<()> {
+    let mut index = HashMap::new();
+    index
+        .try_reserve(candidates.len())
+        .map_err(|err| Error::Render(format!("set entry index: {err}").into()))?;
+    for (i, (item, _)) in candidates.iter().enumerate() {
+        crate::operation::check()?;
+        index.insert(item.subset.clone(), i);
+    }
+    let inclusive = input == CountMode::Inclusive;
+    let transform = inclusive != (output == IntersectionMode::Inclusive);
+    // Both the intersection key and its count/mass field identify a slot.
+    let mut budget = InclusiveBudget::new(2);
+    for (slot, keys) in source.iter().enumerate() {
+        crate::operation::check()?;
+        if !inclusive || keys.len() == 1 {
+            budget.members(keys.len(), 1)?;
+            for &key in keys.iter() {
+                crate::operation::check()?;
+                super::source::push_source(&mut sets[key], slot)?;
+            }
+        }
+        let mut record = |i: usize, remaining: &mut InclusiveBudget| {
+            remaining.members(1, 1)?;
+            super::source::push_source(candidates[i].0.member_rows.get_or_insert_default(), slot)
+        };
+        // The inclusive empty input is the population. Its displayed
+        // counterpart is always the exclusive complement of the union.
+        if let Some(&i) = index.get(&[][..]).filter(|_| inclusive || keys.is_empty()) {
+            record(i, &mut budget)?;
+        }
+        if keys.is_empty() {
+            continue;
+        }
+        if transform {
+            visit_retained_subsets(keys, &index, &mut budget, record)?;
+        } else if let Some(&i) = index.get(keys.as_ref()) {
+            record(i, &mut budget)?;
+        }
+    }
+    Ok(())
+}
+
+fn order_by_input(input: &SetMembership, candidates: &mut [Candidate]) -> Result<()> {
+    let mut order = HashMap::new();
+    if let Some(entries) = input.canonical_subsets() {
+        order
+            .try_reserve(entries.len())
+            .map_err(|err| Error::Render(format!("set input order: {err}").into()))?;
+        for (i, subset) in entries.iter().enumerate() {
+            crate::operation::check()?;
+            if !subset.is_empty() || input.count_mode() == Some(CountMode::Exclusive) {
+                order.insert(subset.as_ref(), i);
+            }
+        }
+    }
+    let rank = |item: &EvaluatedIntersection| {
+        let supplied = order.get(item.subset.as_slice()).copied();
+        let first = item
+            .member_rows
+            .as_ref()
+            .and_then(|rows| rows.first())
+            .copied();
+        (
+            supplied.is_none(),
+            supplied.or(first).unwrap_or(usize::MAX),
+            item.subset.len(),
+        )
+    };
+    super::source::sort_source_by(candidates, |(a, _), (b, _)| {
+        rank(a).cmp(&rank(b)).then_with(|| a.subset.cmp(&b.subset))
+    })
 }
 
 // Each input slot belongs to exactly one exclusive bucket, and reaches a
@@ -1569,7 +1652,6 @@ impl SetMembership {
                                 quantity,
                                 exact_mass: None,
                                 member_rows: Some(vec![row]),
-                                supplied_entry: None,
                             });
                         }
                     }
@@ -1631,7 +1713,6 @@ impl SetMembership {
                     outside,
                     outside_exact_mass,
                     outside_rows: Some(outside_rows),
-                    outside_entry: None,
                     set_totals,
                     set_member_rows: Some(set_member_rows),
                     union,
@@ -1654,7 +1735,6 @@ impl SetMembership {
                     CountMode::Exclusive => {
                         let mut buckets = Vec::new();
                         let mut outside = BigInt::zero();
-                        let mut outside_entry = None;
                         let mut union = BigInt::zero();
                         let mut set_counts = vec![BigInt::zero(); k];
 
@@ -1667,7 +1747,6 @@ impl SetMembership {
                                 .to_bigint();
                             if subset.is_empty() {
                                 outside = val;
-                                outside_entry = Some(entry_idx);
                             } else {
                                 union += &val;
                                 for &s in subset.iter() {
@@ -1678,7 +1757,6 @@ impl SetMembership {
                                     quantity: SetQuantity::Count(val),
                                     exact_mass: None,
                                     member_rows: None,
-                                    supplied_entry: Some(entry_idx),
                                 });
                             }
                         }
@@ -1692,7 +1770,6 @@ impl SetMembership {
                             outside: Some(SetQuantity::Count(outside)),
                             outside_exact_mass: None,
                             outside_rows: None,
-                            outside_entry,
                             set_totals: set_counts.into_iter().map(SetQuantity::Count).collect(),
                             set_member_rows: None,
                             union: SetQuantity::Count(union),
@@ -1711,7 +1788,6 @@ impl SetMembership {
                                     quantity: SetQuantity::Count(val),
                                     exact_mass: None,
                                     member_rows: None,
-                                    supplied_entry: inv.entry_by_mask[mask],
                                 });
                             }
                         }
@@ -1728,7 +1804,6 @@ impl SetMembership {
                             outside,
                             outside_exact_mass: None,
                             outside_rows: None,
-                            outside_entry: inv.entry_by_mask[0],
                             set_totals: inv
                                 .set_totals
                                 .into_iter()
@@ -1758,7 +1833,6 @@ impl SetMembership {
                     CountMode::Exclusive => {
                         let mut buckets = Vec::new();
                         let mut outside_exact = BigInt::zero();
-                        let mut outside_entry = None;
                         let mut union_exact = BigInt::zero();
                         let mut set_masses = vec![BigInt::zero(); k];
 
@@ -1768,7 +1842,6 @@ impl SetMembership {
                             let exact = f64_to_binary_units(val)?;
                             if subset.is_empty() {
                                 outside_exact = exact;
-                                outside_entry = Some(entry_idx);
                             } else {
                                 union_exact += &exact;
                                 for &s in subset.iter() {
@@ -1779,7 +1852,6 @@ impl SetMembership {
                                     quantity: SetQuantity::Mass(if val == 0.0 { 0.0 } else { val }),
                                     exact_mass: Some(exact),
                                     member_rows: None,
-                                    supplied_entry: Some(entry_idx),
                                 });
                             }
                         }
@@ -1812,7 +1884,6 @@ impl SetMembership {
                             outside: Some(SetQuantity::Mass(outside_f)),
                             outside_exact_mass: Some(outside_exact),
                             outside_rows: None,
-                            outside_entry,
                             set_totals,
                             set_member_rows: None,
                             union: SetQuantity::Mass(union_f),
@@ -1834,7 +1905,6 @@ impl SetMembership {
                                     quantity: SetQuantity::Mass(rounded),
                                     exact_mass: Some(exact),
                                     member_rows: None,
-                                    supplied_entry: inv.entry_by_mask[mask],
                                 });
                             }
                         }
@@ -1880,7 +1950,6 @@ impl SetMembership {
                             outside,
                             outside_exact_mass,
                             outside_rows: None,
-                            outside_entry: inv.entry_by_mask[0],
                             set_totals,
                             set_member_rows: None,
                             union: SetQuantity::Mass(union_f),
@@ -1921,7 +1990,7 @@ impl SetMembership {
             ));
         }
 
-        let algebra = self.evaluate_exclusive(weights, missing)?;
+        let mut algebra = self.evaluate_exclusive(weights, missing)?;
         let k = self.set_keys.len();
 
         if include_outside && algebra.population.is_none() {
@@ -1944,7 +2013,7 @@ impl SetMembership {
                 .into()
         };
 
-        let mut candidates: Vec<(EvaluatedIntersection, Option<BigInt>)> = Vec::new();
+        let mut candidates: Vec<Candidate> = Vec::new();
 
         match intersection_mode {
             IntersectionMode::Exclusive => {
@@ -1964,7 +2033,6 @@ impl SetMembership {
                                 subset: bucket.subset.clone(),
                                 quantity: bucket.quantity.clone(),
                                 member_rows: bucket.member_rows.clone(),
-                                supplied_entry: bucket.supplied_entry,
                                 displayed: false,
                             },
                             bucket.exact_mass.clone(),
@@ -1988,7 +2056,6 @@ impl SetMembership {
                                     subset,
                                     quantity: zero,
                                     member_rows: algebra.has_individuals.then(Vec::new),
-                                    supplied_entry: None,
                                     displayed: false,
                                 },
                                 exact,
@@ -2007,7 +2074,6 @@ impl SetMembership {
                             keys: Arc::from([]),
                             quantity: outside_qty,
                             member_rows: algebra.outside_rows.clone(),
-                            supplied_entry: algebra.outside_entry,
                             displayed: false,
                         },
                         algebra.outside_exact_mass.clone(),
@@ -2015,22 +2081,10 @@ impl SetMembership {
                 }
             }
             IntersectionMode::Inclusive => {
-                let mut budget = InclusiveBudget::new(self, weights.is_some());
+                let fields = self.indicator_columns().map_or(1, <[BooleanValues]>::len)
+                    + usize::from(weights.is_some());
+                let mut budget = InclusiveBudget::new(fields);
                 budget.preflight(&algebra, include_empty_subsets)?;
-                // If originally supplied in CountMode::Inclusive, preserve original entry order for Input sort.
-                let supplied_inclusive_order: Option<HashMap<Vec<usize>, usize>> =
-                    if self.count_mode() == Some(CountMode::Inclusive) {
-                        self.canonical_subsets().map(|subsets| {
-                            subsets
-                                .iter()
-                                .enumerate()
-                                .map(|(idx, s)| (s.to_vec(), idx))
-                                .collect()
-                        })
-                    } else {
-                        None
-                    };
-
                 if include_empty_subsets {
                     let total_masks = check_powerset_budget(k, "include_empty_subsets")?;
                     let mut inclusive_vals: Vec<BigInt> = vec![BigInt::zero(); total_masks];
@@ -2083,16 +2137,12 @@ impl SetMembership {
                         let member_rows = ordered_inclusive_rows(
                             rows_by_mask.as_mut().map(|m| std::mem::take(&mut m[mask])),
                         )?;
-                        let supplied_entry = supplied_inclusive_order
-                            .as_ref()
-                            .and_then(|map| map.get(&subset).copied());
                         candidates.push((
                             EvaluatedIntersection {
                                 keys: keys_for_subset(&subset),
                                 subset,
                                 quantity,
                                 member_rows,
-                                supplied_entry,
                                 displayed: false,
                             },
                             exact,
@@ -2152,17 +2202,6 @@ impl SetMembership {
                             &mut budget,
                         )?;
                     }
-                    // For Input sort in supplied inclusive mode, order by original supplied entry order;
-                    // otherwise order canonically (degree asc, then set-index tuple asc).
-                    if let Some(order) = &supplied_inclusive_order {
-                        acc.sort_by_key(|(sub, _, _)| {
-                            order.get(sub).copied().unwrap_or(usize::MAX)
-                        });
-                    } else {
-                        acc.sort_by(|(a, _, _), (b, _, _)| {
-                            a.len().cmp(&b.len()).then_with(|| a.cmp(b))
-                        });
-                    }
                     for (subset, val, member_rows) in acc {
                         crate::operation::check()?;
                         let (quantity, exact) = if algebra.is_mass {
@@ -2175,16 +2214,12 @@ impl SetMembership {
                             (SetQuantity::Count(val), None)
                         };
                         let member_rows = ordered_inclusive_rows(member_rows)?;
-                        let supplied_entry = supplied_inclusive_order
-                            .as_ref()
-                            .and_then(|map| map.get(&subset).copied());
                         candidates.push((
                             EvaluatedIntersection {
                                 keys: keys_for_subset(&subset),
                                 subset,
                                 quantity,
                                 member_rows,
-                                supplied_entry,
                                 displayed: false,
                             },
                             exact,
@@ -2199,7 +2234,6 @@ impl SetMembership {
                             keys: Arc::from([]),
                             quantity: outside_qty,
                             member_rows: algebra.outside_rows.clone(),
-                            supplied_entry: algebra.outside_entry,
                             displayed: false,
                         },
                         algebra.outside_exact_mass.clone(),
@@ -2208,28 +2242,38 @@ impl SetMembership {
             }
         }
 
+        if let (Some(entries), Some(input)) = (self.canonical_subsets(), self.count_mode()) {
+            let mut sets = vec![Vec::new(); k];
+            attach_supplied_entries(
+                entries,
+                input,
+                intersection_mode,
+                &mut sets,
+                &mut candidates,
+            )?;
+            algebra.set_member_rows = Some(sets);
+        }
+
         // Apply requested sort order with deterministic canonical tie-breaking
         // (comparing exact BigInt masses before single rounding).
         match sort_by {
-            IntersectionSort::Input => {
-                // Already in input/first-seen/canonical order.
-            }
+            IntersectionSort::Input => order_by_input(self, &mut candidates)?,
             IntersectionSort::Cardinality => {
-                candidates.sort_by(|(a, a_exact), (b, b_exact)| {
+                super::source::sort_source_by(&mut candidates, |(a, a_exact), (b, b_exact)| {
                     let ord = match (a_exact, b_exact) {
                         (Some(ae), Some(be)) => be.cmp(ae),
                         _ => a.quantity.cmp_descending(&b.quantity),
                     };
                     ord.then_with(|| a.subset.cmp(&b.subset))
-                });
+                })?;
             }
             IntersectionSort::Degree => {
-                candidates.sort_by(|(a, _), (b, _)| {
+                super::source::sort_source_by(&mut candidates, |(a, _), (b, _)| {
                     b.subset
                         .len()
                         .cmp(&a.subset.len())
                         .then_with(|| a.subset.cmp(&b.subset))
-                });
+                })?;
             }
         }
 

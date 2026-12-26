@@ -264,6 +264,7 @@ struct MatrixDotItem {
     member_key: MemberKey,
     group_key: GroupKey,
     source_members: Option<Arc<SourceMembers>>,
+    member_rows: Option<Arc<SourceRows>>,
 }
 
 #[derive(Debug, Clone)]
@@ -374,6 +375,7 @@ impl UpsetPayload {
                     if let Some(sm) = &dot.source_members {
                         tag.source_members = Some(Arc::clone(sm));
                     }
+                    tag.member_rows.clone_from(&dot.member_rows);
                     let style = PointStyle {
                         color: dot.fill,
                         radius: dot.radius,
@@ -657,6 +659,12 @@ pub(crate) fn measure(
     let outer = context.assignment.local.body;
     let k = prepared.set_keys.len();
     let d = prepared.displayed_indices.len();
+    let select_rows = |slots: Option<&[usize]>| {
+        slots
+            .zip(chart.source_row_map())
+            .map(|(slots, ids)| ids.select(slots).map(Arc::new))
+            .transpose()
+    };
     let n_attr = chart.payload.upset_attributes.len();
 
     let tick_role = theme.typography.get_axes().get_tick_label();
@@ -910,15 +918,14 @@ pub(crate) fn measure(
                 .get(row)
                 .and_then(Clone::clone)
                 .map(Arc::new);
-            let member_rows = prepared
-                .evaluated
-                .algebra
-                .set_member_rows
-                .as_ref()
-                .and_then(|rows| {
-                    let ids = chart.payload.source_rows.as_ref()?;
-                    ids.select(&rows[row]).ok().map(Arc::new)
-                });
+            let member_rows = select_rows(
+                prepared
+                    .evaluated
+                    .algebra
+                    .set_member_rows
+                    .as_ref()
+                    .map(|sets| sets[row].as_slice()),
+            )?;
 
             bars.push(BarRectItem {
                 rect,
@@ -1084,10 +1091,7 @@ pub(crate) fn measure(
                 .get(inter_idx)
                 .and_then(Clone::clone)
                 .map(Arc::new);
-            let member_rows = item.member_rows.as_ref().and_then(|rows| {
-                let ids = chart.payload.source_rows.as_ref()?;
-                ids.select(rows).ok().map(Arc::new)
-            });
+            let member_rows = select_rows(item.member_rows.as_deref())?;
 
             // 1. Intersection size bar (skip degenerate zero-area bars; diagnose sub-pixel positive ink)
             if item.quantity.is_positive() {
@@ -1133,7 +1137,7 @@ pub(crate) fn measure(
                     member_key: agg_member,
                     group_key: group_key.clone(),
                     source_members: sm.clone(),
-                    member_rows,
+                    member_rows: member_rows.clone(),
                 });
             }
 
@@ -1152,6 +1156,7 @@ pub(crate) fn measure(
                     member_key: cell_key,
                     group_key: group_key.clone(),
                     source_members: if active { sm.clone() } else { None },
+                    member_rows: if active { member_rows.clone() } else { None },
                 });
             }
         }
