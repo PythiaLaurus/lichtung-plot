@@ -139,9 +139,12 @@ time spans keep exact temporal endpoints.
 For a nonlinear display conversion, form relative error bounds at the original
 matrix estimate or numeric span end. Express both nonnegative distances in
 that point's difference unit. A bare distance inherits the source axis unit
-even when the end column carries a different prefix. Then convert `end - minus` and `end + plus`
-as positions. Order the displayed bounds while retaining the original offset
-bindings and members. Signed heights still require an affine conversion.
+even when the end column carries a different prefix. Then convert
+`end - minus` and `end + plus` as positions. Order the displayed bounds
+while retaining the original offset bindings and members. Signed heights
+still require an affine conversion. For every numeric bar, reject a positive
+error distance if its endpoint rounds back to the center. A zero distance
+may intentionally coincide with the center.
 
 Numeric bar labels evaluate `endpoint` and `segment` from the prepared
 scientific bar in target coordinates rather than reconstructing values from

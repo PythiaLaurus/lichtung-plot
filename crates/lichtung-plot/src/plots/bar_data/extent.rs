@@ -964,7 +964,13 @@ fn direct_interval(
                     "bar relative errors at source row {original} must be nonnegative; got minus {minus}, plus {plus}"
                 )));
             }
-            Ok(Some((end - minus, end + plus)))
+            let (lower, upper) = (end - minus, end + plus);
+            if (minus > 0. && lower >= end) || (plus > 0. && upper <= end) {
+                return Err(error(format!(
+                    "bar error endpoint collapses to center at source row {original}"
+                )));
+            }
+            Ok(Some((lower, upper)))
         }
     }
 }

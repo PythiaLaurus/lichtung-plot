@@ -240,6 +240,9 @@ def test_supplied_bar_intervals_are_independent_of_the_estimate():
     with pytest.raises(ValueError, match="lower <= value <= upper"):
         lp.bar(category=["a"], estimate=[20.], lower=[1.], upper=[3.]).stat_result()
 
+    with pytest.raises(lp.DataError, match="collapses to center"):
+        lp.bar(category=["a"], height=[1.], minus=[0.], plus=[1e-20]).stat_result()
+
     axes = dict(categories=["z", "a"], series_keys=[3, 1, 2], baseline=10.)
     values = [[-3., 2., 3.], [4., 5., 6.]]
     lower, upper = [[5., 11., 12.], [13., 12., 15.]], [[8., 13., 14.], [15., 19., 17.]]
