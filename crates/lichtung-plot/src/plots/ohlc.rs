@@ -187,56 +187,12 @@ pub(crate) fn intrinsic_body_minimum(
     Ok((x_min, y_min))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum ExactTime {
-    Numeric(u64),
-    Exact(i128),
-}
-
-impl ExactTime {
-    fn from_f64(value: f64) -> Self {
-        let normalized = if value == 0.0 { 0.0 } else { value };
-        let bits = normalized.to_bits();
-        let ordered = if bits & (1_u64 << 63) != 0 {
-            !bits
-        } else {
-            bits ^ (1_u64 << 63)
-        };
-        Self::Numeric(ordered)
-    }
-}
-
-impl Ord for ExactTime {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match (*self, *other) {
-            (Self::Numeric(a), Self::Numeric(b)) => a.cmp(&b),
-            (Self::Exact(a), Self::Exact(b)) => a.cmp(&b),
-            _ => unreachable!("all rows in one OHLC plot share one time representation"),
-        }
-    }
-}
-
-impl PartialOrd for ExactTime {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 enum RawTimeValue {
     Numeric(f64),
     Date(i128),
     Instant(i128),
     Duration(i128),
-}
-
-impl RawTimeValue {
-    fn sort_key(self) -> ExactTime {
-        match self {
-            Self::Numeric(v) => ExactTime::from_f64(v),
-            Self::Date(d) | Self::Instant(d) | Self::Duration(d) => ExactTime::Exact(d),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -369,47 +325,55 @@ fn read_raw_time(
     }
 }
 
-/// Compute local positive numeric spacing for each selected panel record.
+/// Compute local positive spacing for each record from sorted `(time, row)` entries.
 ///
 /// Duplicate timestamps share the exact spacing to their nearest strictly distinct neighbors;
-/// when fewer than two distinct timestamps exist in the panel, all entries remain `None`.
-fn compute_local_positive_spacings(times: &[RawTimeValue]) -> Result<Vec<Option<f64>>> {
+/// when fewer than two distinct timestamps exist, all entries remain `None`.
+fn local_positive_spacings<T, D, FCmp, FDiff, FMin>(
+    mut order: Vec<(T, usize)>,
+    cmp: FCmp,
+    positive_diff: FDiff,
+    min_diff: FMin,
+) -> Result<Vec<Option<D>>>
+where
+    T: Copy,
+    D: Copy,
+    FCmp: Fn(&T, &T) -> Ordering,
+    FDiff: Fn(T, T) -> Result<D>,
+    FMin: Fn(D, D) -> D,
+{
+    let len = order.len();
     let mut spacings = Vec::new();
-    reserve_source(&mut spacings, times.len())?;
-    spacings.resize(times.len(), None);
-    if times.len() < 2 {
+    reserve_source(&mut spacings, len)?;
+    spacings.resize(len, None);
+    if len < 2 {
         return Ok(spacings);
     }
-    let mut order: Vec<(ExactTime, usize)> = Vec::new();
-    reserve_source(&mut order, times.len())?;
-    for (row, &t) in times.iter().enumerate() {
-        crate::operation::check()?;
-        push_source(&mut order, (t.sort_key(), row))?;
-    }
-    sort_source_by(&mut order, |a, b| a.0.cmp(&b.0))?;
+    sort_source_by(&mut order, |a, b| cmp(&a.0, &b.0))?;
 
     let mut run_start = 0;
     while run_start < order.len() {
         crate::operation::check()?;
-        let key = order[run_start].0;
+        let current = order[run_start].0;
         let mut run_end = run_start + 1;
-        while run_end < order.len() && order[run_end].0 == key {
+        while run_end < order.len() && cmp(&order[run_end].0, &current) == Ordering::Equal {
+            crate::operation::check()?;
             run_end += 1;
         }
-        let current = times[order[run_start].1];
         let left_gap = (run_start > 0)
-            .then(|| raw_time_positive_diff(times[order[run_start - 1].1], current))
+            .then(|| positive_diff(order[run_start - 1].0, current))
             .transpose()?;
         let right_gap = (run_end < order.len())
-            .then(|| raw_time_positive_diff(current, times[order[run_end].1]))
+            .then(|| positive_diff(current, order[run_end].0))
             .transpose()?;
         let local = match (left_gap, right_gap) {
-            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), Some(b)) => Some(min_diff(a, b)),
             (Some(a), None) | (None, Some(a)) => Some(a),
             (None, None) => None,
         };
-        if let Some(val) = local.filter(|v| v.is_finite() && *v > 0.0) {
+        if let Some(val) = local {
             for &(_, row) in &order[run_start..run_end] {
+                crate::operation::check()?;
                 spacings[row] = Some(val);
             }
         }
@@ -418,44 +382,36 @@ fn compute_local_positive_spacings(times: &[RawTimeValue]) -> Result<Vec<Option<
     Ok(spacings)
 }
 
-fn raw_time_positive_diff(earlier: RawTimeValue, later: RawTimeValue) -> Result<f64> {
-    match (earlier, later) {
-        (RawTimeValue::Numeric(a), RawTimeValue::Numeric(b)) => {
-            let diff = b - a;
+fn compute_numeric_local_spacings(times: &[RawTimeValue]) -> Result<Vec<Option<f64>>> {
+    let mut order: Vec<(f64, usize)> = Vec::new();
+    reserve_source(&mut order, times.len())?;
+    for (row, &t) in times.iter().enumerate() {
+        crate::operation::check()?;
+        let RawTimeValue::Numeric(raw) = t else {
+            return Err(Error::Render(
+                "ohlc numeric spacing requires numeric timestamps".into(),
+            ));
+        };
+        let normalized = if raw == 0.0 { 0.0 } else { raw };
+        push_source(&mut order, (normalized, row))?;
+    }
+    local_positive_spacings(
+        order,
+        f64::total_cmp,
+        |earlier, later| {
+            let diff = later - earlier;
             if !diff.is_finite() || diff <= 0.0 {
                 return Err(Error::Data(
                     "ohlc time spacing overflows finite numeric range".into(),
                 ));
             }
             Ok(diff)
-        }
-        (RawTimeValue::Date(a), RawTimeValue::Date(b)) => {
-            let diff_days = b.checked_sub(a).ok_or_else(|| {
-                Error::Data("ohlc date spacing overflows exact integer range".into())
-            })?;
-            let diff_ns = diff_days.checked_mul(DAY_NS).ok_or_else(|| {
-                Error::Data("ohlc date spacing overflows nanosecond range".into())
-            })?;
-            Ok(diff_ns as f64)
-        }
-        (RawTimeValue::Instant(a), RawTimeValue::Instant(b))
-        | (RawTimeValue::Duration(a), RawTimeValue::Duration(b)) => {
-            let diff = b.checked_sub(a).ok_or_else(|| {
-                Error::Data("ohlc temporal spacing overflows exact integer range".into())
-            })?;
-            Ok(diff as f64)
-        }
-        _ => unreachable!("all rows in one OHLC plot share one time representation"),
-    }
+        },
+        f64::min,
+    )
 }
 
-fn compute_local_positive_spacings_i128(times: &[RawTimeValue]) -> Result<Vec<Option<i128>>> {
-    let mut spacings = Vec::new();
-    reserve_source(&mut spacings, times.len())?;
-    spacings.resize(times.len(), None);
-    if times.len() < 2 {
-        return Ok(spacings);
-    }
+fn compute_temporal_local_spacings(times: &[RawTimeValue]) -> Result<Vec<Option<i128>>> {
     let mut order: Vec<(i128, usize)> = Vec::new();
     reserve_source(&mut order, times.len())?;
     for (row, &t) in times.iter().enumerate() {
@@ -465,47 +421,25 @@ fn compute_local_positive_spacings_i128(times: &[RawTimeValue]) -> Result<Vec<Op
                 Error::Data("ohlc date overflows nanosecond spacing range".into())
             })?,
             RawTimeValue::Instant(ns) | RawTimeValue::Duration(ns) => ns,
-            RawTimeValue::Numeric(_) => return Ok(spacings),
+            RawTimeValue::Numeric(_) => {
+                return Err(Error::Render(
+                    "ohlc temporal spacing requires temporal timestamps".into(),
+                ));
+            }
         };
         push_source(&mut order, (exact, row))?;
     }
-    sort_source_by(&mut order, |a, b| a.0.cmp(&b.0))?;
-
-    let mut run_start = 0;
-    while run_start < order.len() {
-        crate::operation::check()?;
-        let current = order[run_start].0;
-        let mut run_end = run_start + 1;
-        while run_end < order.len() && order[run_end].0 == current {
-            run_end += 1;
-        }
-        let left_gap = (run_start > 0)
-            .then(|| {
-                current.checked_sub(order[run_start - 1].0).ok_or_else(|| {
-                    Error::Data("ohlc temporal spacing overflows exact range".into())
-                })
-            })
-            .transpose()?;
-        let right_gap = (run_end < order.len())
-            .then(|| {
-                order[run_end].0.checked_sub(current).ok_or_else(|| {
-                    Error::Data("ohlc temporal spacing overflows exact range".into())
-                })
-            })
-            .transpose()?;
-        let local = match (left_gap, right_gap) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) | (None, Some(a)) => Some(a),
-            (None, None) => None,
-        };
-        if let Some(val) = local.filter(|&v| v > 0) {
-            for &(_, row) in &order[run_start..run_end] {
-                spacings[row] = Some(val);
-            }
-        }
-        run_start = run_end;
-    }
-    Ok(spacings)
+    local_positive_spacings(
+        order,
+        Ord::cmp,
+        |earlier, later| {
+            later
+                .checked_sub(earlier)
+                .filter(|&d| d > 0)
+                .ok_or_else(|| Error::Data("ohlc temporal spacing overflows exact range".into()))
+        },
+        Ord::min,
+    )
 }
 
 fn validate_bar_width_declaration(
@@ -938,9 +872,10 @@ fn resolve_horizontal_extent(
                 ));
             }
             validate_scale_domain(x_scale, center_disp, "time", source_row)?;
-            let anchor =
-                DataCoordinate::numeric(NumericCoordinate(center_disp, x_display_unit.cloned()))
-                    .ok();
+            let anchor = Some(DataCoordinate::numeric(NumericCoordinate(
+                center_disp,
+                x_display_unit.cloned(),
+            ))?);
             match width {
                 ResolvedOhlcWidth::Px(w_px) => {
                     let decreasing = x_converter.is_some_and(Converter::is_decreasing);
@@ -1324,12 +1259,12 @@ pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result
     }
 
     let numeric_spacings = if needs_auto_spacing && !is_temporal_x {
-        compute_local_positive_spacings(&raw_times)?
+        compute_numeric_local_spacings(&raw_times)?
     } else {
         Vec::new()
     };
     let temporal_spacings = if needs_auto_spacing && is_temporal_x {
-        compute_local_positive_spacings_i128(&raw_times)?
+        compute_temporal_local_spacings(&raw_times)?
     } else {
         Vec::new()
     };
@@ -1439,12 +1374,8 @@ pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result
         let y_coord = DataCoordinate::numeric(NumericCoordinate(
             close_disp,
             y_target_unit.or(price_ref_unit).cloned(),
-        ))
-        .ok();
-        let data_position = match (x_coord, y_coord) {
-            (Some(x), Some(y)) => Some(DataPosition { x, y }),
-            _ => None,
-        };
+        ))?;
+        let data_position = x_coord.map(|x| DataPosition { x, y: y_coord });
         let fill_alpha = ObservationAlpha::resolve(data, &fill_alpha_spec, row)?;
         let line_alpha = ObservationAlpha::resolve(data, &line_alpha_spec, row)?;
 
@@ -1569,8 +1500,7 @@ fn append_vertical_segment(
     if projection.x_breaks().is_empty() && projection.y_breaks().is_empty() {
         let (px0, py0) = projection.try_project(x, vy0)?;
         let (px1, py1) = projection.try_project(x, vy1)?;
-        reserve_source(segments, 1)?;
-        segments.push([Point2D::new(px0, py0), Point2D::new(px1, py1)]);
+        push_source(segments, [Point2D::new(px0, py0), Point2D::new(px1, py1)])?;
     } else {
         for piece in split_segment_by_breaks(
             (x, vy0),
@@ -1578,11 +1508,11 @@ fn append_vertical_segment(
             projection.x_breaks(),
             projection.y_breaks(),
         )? {
+            crate::operation::check()?;
             let [(ax, ay), (bx, by)] = piece.points;
             let (px0, py0) = projection.try_project(ax, ay)?;
             let (px1, py1) = projection.try_project(bx, by)?;
-            reserve_source(segments, 1)?;
-            segments.push([Point2D::new(px0, py0), Point2D::new(px1, py1)]);
+            push_source(segments, [Point2D::new(px0, py0), Point2D::new(px1, py1)])?;
         }
     }
     Ok(())
@@ -1611,8 +1541,7 @@ fn append_horizontal_data_segment(
     if projection.x_breaks().is_empty() && projection.y_breaks().is_empty() {
         let (px0, py0) = projection.try_project(vx0, y)?;
         let (px1, py1) = projection.try_project(vx1, y)?;
-        reserve_source(segments, 1)?;
-        segments.push([Point2D::new(px0, py0), Point2D::new(px1, py1)]);
+        push_source(segments, [Point2D::new(px0, py0), Point2D::new(px1, py1)])?;
     } else {
         for piece in split_segment_by_breaks(
             (vx0, y),
@@ -1620,11 +1549,11 @@ fn append_horizontal_data_segment(
             projection.x_breaks(),
             projection.y_breaks(),
         )? {
+            crate::operation::check()?;
             let [(ax, ay), (bx, by)] = piece.points;
             let (px0, py0) = projection.try_project(ax, ay)?;
             let (px1, py1) = projection.try_project(bx, by)?;
-            reserve_source(segments, 1)?;
-            segments.push([Point2D::new(px0, py0), Point2D::new(px1, py1)]);
+            push_source(segments, [Point2D::new(px0, py0), Point2D::new(px1, py1)])?;
         }
     }
     Ok(())
@@ -1747,8 +1676,7 @@ fn append_horizontal_px_segment(
     let Some((a, b)) = clip_px_span_to_segment(cx, raw_left, raw_right, x_phys_segments) else {
         return Ok(());
     };
-    reserve_source(segments, 1)?;
-    segments.push([Point2D::new(a, py), Point2D::new(b, py)]);
+    push_source(segments, [Point2D::new(a, py), Point2D::new(b, py)])?;
     Ok(())
 }
 
@@ -1795,13 +1723,15 @@ fn append_data_candle_body(
             crate::operation::check()?;
             let (px0, py0) = projection.try_project(rx0, ry0)?;
             let (px1, py1) = projection.try_project(rx1, ry1)?;
-            reserve_source(polygons, 1)?;
-            polygons.push([
-                Point2D::new(px0, py0),
-                Point2D::new(px0, py1),
-                Point2D::new(px1, py1),
-                Point2D::new(px1, py0),
-            ]);
+            push_source(
+                polygons,
+                [
+                    Point2D::new(px0, py0),
+                    Point2D::new(px0, py1),
+                    Point2D::new(px1, py1),
+                    Point2D::new(px1, py0),
+                ],
+            )?;
         }
     }
 
@@ -1810,40 +1740,40 @@ fn append_data_candle_body(
         if y_pieces.first().is_some_and(|&(a, _)| exact_f64_eq(a, y0)) {
             for &(rx0, rx1) in &x_pieces {
                 if rx0 < rx1 {
+                    crate::operation::check()?;
                     let (ax, ay) = projection.try_project(rx0, y0)?;
                     let (bx, by) = projection.try_project(rx1, y0)?;
-                    reserve_source(segments, 1)?;
-                    segments.push([Point2D::new(ax, ay), Point2D::new(bx, by)]);
+                    push_source(segments, [Point2D::new(ax, ay), Point2D::new(bx, by)])?;
                 }
             }
         }
         if y_pieces.last().is_some_and(|&(_, b)| exact_f64_eq(b, y1)) {
             for &(rx0, rx1) in &x_pieces {
                 if rx0 < rx1 {
+                    crate::operation::check()?;
                     let (ax, ay) = projection.try_project(rx0, y1)?;
                     let (bx, by) = projection.try_project(rx1, y1)?;
-                    reserve_source(segments, 1)?;
-                    segments.push([Point2D::new(ax, ay), Point2D::new(bx, by)]);
+                    push_source(segments, [Point2D::new(ax, ay), Point2D::new(bx, by)])?;
                 }
             }
         }
         if x_pieces.first().is_some_and(|&(a, _)| exact_f64_eq(a, x0)) {
             for &(ry0, ry1) in &y_pieces {
                 if ry0 < ry1 {
+                    crate::operation::check()?;
                     let (ax, ay) = projection.try_project(x0, ry0)?;
                     let (bx, by) = projection.try_project(x0, ry1)?;
-                    reserve_source(segments, 1)?;
-                    segments.push([Point2D::new(ax, ay), Point2D::new(bx, by)]);
+                    push_source(segments, [Point2D::new(ax, ay), Point2D::new(bx, by)])?;
                 }
             }
         }
         if x_pieces.last().is_some_and(|&(_, b)| exact_f64_eq(b, x1)) {
             for &(ry0, ry1) in &y_pieces {
                 if ry0 < ry1 {
+                    crate::operation::check()?;
                     let (ax, ay) = projection.try_project(x1, ry0)?;
                     let (bx, by) = projection.try_project(x1, ry1)?;
-                    reserve_source(segments, 1)?;
-                    segments.push([Point2D::new(ax, ay), Point2D::new(bx, by)]);
+                    push_source(segments, [Point2D::new(ax, ay), Point2D::new(bx, by)])?;
                 }
             }
         }
@@ -1927,43 +1857,43 @@ fn append_px_candle_body(
         crate::operation::check()?;
         let py0 = projection.try_project_axis(AxisSide::Left, ry0)?;
         let py1 = projection.try_project_axis(AxisSide::Left, ry1)?;
-        reserve_source(polygons, 1)?;
-        polygons.push([
-            Point2D::new(px0, py0),
-            Point2D::new(px0, py1),
-            Point2D::new(px1, py1),
-            Point2D::new(px1, py0),
-        ]);
+        push_source(
+            polygons,
+            [
+                Point2D::new(px0, py0),
+                Point2D::new(px0, py1),
+                Point2D::new(px1, py1),
+                Point2D::new(px1, py0),
+            ],
+        )?;
     }
 
     if clipped_any {
         if y_pieces.first().is_some_and(|&(a, _)| exact_f64_eq(a, y0)) {
             let py = projection.try_project_axis(AxisSide::Left, y0)?;
-            reserve_source(segments, 1)?;
-            segments.push([Point2D::new(px0, py), Point2D::new(px1, py)]);
+            push_source(segments, [Point2D::new(px0, py), Point2D::new(px1, py)])?;
         }
         if y_pieces.last().is_some_and(|&(_, b)| exact_f64_eq(b, y1)) {
             let py = projection.try_project_axis(AxisSide::Left, y1)?;
-            reserve_source(segments, 1)?;
-            segments.push([Point2D::new(px0, py), Point2D::new(px1, py)]);
+            push_source(segments, [Point2D::new(px0, py), Point2D::new(px1, py)])?;
         }
         if px0 <= raw_left + eps {
             for &(ry0, ry1) in &y_pieces {
                 if ry0 < ry1 {
+                    crate::operation::check()?;
                     let py0 = projection.try_project_axis(AxisSide::Left, ry0)?;
                     let py1 = projection.try_project_axis(AxisSide::Left, ry1)?;
-                    reserve_source(segments, 1)?;
-                    segments.push([Point2D::new(px0, py0), Point2D::new(px0, py1)]);
+                    push_source(segments, [Point2D::new(px0, py0), Point2D::new(px0, py1)])?;
                 }
             }
         }
         if px1 >= raw_right - eps {
             for &(ry0, ry1) in &y_pieces {
                 if ry0 < ry1 {
+                    crate::operation::check()?;
                     let py0 = projection.try_project_axis(AxisSide::Left, ry0)?;
                     let py1 = projection.try_project_axis(AxisSide::Left, ry1)?;
-                    reserve_source(segments, 1)?;
-                    segments.push([Point2D::new(px1, py0), Point2D::new(px1, py1)]);
+                    push_source(segments, [Point2D::new(px1, py0), Point2D::new(px1, py1)])?;
                 }
             }
         }
@@ -2041,7 +1971,16 @@ pub(crate) fn measure_marks(
     let mut full = crate::render::geometry::GeometrySnapshot::new();
 
     if chart.primary_present_spec() && chart.primary_visible_spec() {
-        reserve_source(&mut items, prepared.records.len() * 3)?;
+        let marks_per_record = match prepared.style {
+            OhlcStyle::Candle => 2,
+            OhlcStyle::Ticks => 3,
+        };
+        let item_capacity = prepared
+            .records
+            .len()
+            .checked_mul(marks_per_record)
+            .ok_or_else(|| Error::Render("ohlc mark item capacity overflow".into()))?;
+        reserve_source(&mut items, item_capacity)?;
         for rec in &prepared.records {
             crate::operation::check()?;
             let row_id = chart.source_row_map().and_then(|sr| sr.get(rec.slot));
