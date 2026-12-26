@@ -790,6 +790,13 @@ impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Forward native `point_radius` fixed-radius configuration (CSS px),
+    /// retiring any previously mapped `point_size` binding.
+    pub fn point_radius(mut self, radius: f64) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.point_radius(radius)?;
+        Ok(self)
+    }
+
     /// Forward native `show_point_size_legend` configuration.
     #[must_use]
     pub fn show_point_size_legend(mut self, visible: bool) -> Self {
@@ -798,15 +805,11 @@ impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
     }
 
     /// Forward native `point_size_legend` representative-value and optional title configuration.
-    pub fn point_size_legend<I, T>(
+    pub fn point_size_legend(
         mut self,
-        values: I,
+        values: impl lichtung_plot::scales::PointSizeLegendInput,
         title: impl lichtung_plot::text::OptionalText,
-    ) -> std::result::Result<Self, crate::AdapterError>
-    where
-        I: IntoIterator<Item = T>,
-        T: std::borrow::Borrow<f64>,
-    {
+    ) -> std::result::Result<Self, crate::AdapterError> {
         self.plot = self.plot.point_size_legend(values, title)?;
         Ok(self)
     }
@@ -2203,6 +2206,57 @@ impl PlotAdapter<'_, kind::Timeline> {
     }
 }
 
+impl PlotAdapter<'_, kind::Ohlc> {
+    /// Select the OHLC mark style (`OhlcStyle::Candle` by default, or `OhlcStyle::Ticks`).
+    #[must_use]
+    pub fn style(mut self, style: lichtung_plot::plots::OhlcStyle) -> Self {
+        self.plot = self.plot.style(style);
+        self
+    }
+
+    /// Read the authored OHLC style without preparing the plot.
+    #[must_use]
+    pub fn get_style(&self) -> lichtung_plot::plots::OhlcStyle {
+        self.plot.get_style()
+    }
+
+    /// Restore the default `OhlcStyle::Candle` representation.
+    #[must_use]
+    pub fn clear_style(mut self) -> Self {
+        self.plot = self.plot.clear_style();
+        self
+    }
+
+    /// Bind or declare the full OHLC entity width in its explicit unit (`px`, `data`, or `duration`).
+    pub fn bar_width(
+        mut self,
+        width: impl crate::binding::BarWidthInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let width = crate::binding::BarWidthInput::bind_bar_width(
+            width,
+            self.source.as_deref(),
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "bar_width",
+        )?;
+        self.plot = self.plot.bar_width(width);
+        Ok(self)
+    }
+
+    /// Restore automatic local positive-spacing bar width.
+    #[must_use]
+    pub fn clear_bar_width(mut self) -> Self {
+        self.plot = self.plot.clear_bar_width();
+        self
+    }
+
+    /// Read the authored OHLC width declaration without preparing the plot.
+    #[must_use]
+    pub fn get_bar_width(&self) -> Option<&MarkWidth> {
+        self.plot.get_bar_width()
+    }
+}
+
 impl PlotAdapter<'_, kind::Strip> {
     /// Select the strip orientation (`Vertical` or `Horizontal`).
     #[must_use]
@@ -2391,6 +2445,12 @@ impl<K: kind::ContinuousColor> PlotAdapter<'_, K> {
 }
 
 impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
+    /// Forward native `get_point_radius`.
+    #[must_use]
+    pub fn get_point_radius(&self) -> Option<f64> {
+        self.plot.get_point_radius()
+    }
+
     /// Forward native `get_show_point_size_legend`.
     #[must_use]
     pub fn get_show_point_size_legend(&self) -> bool {

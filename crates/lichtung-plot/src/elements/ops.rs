@@ -158,6 +158,16 @@ pub(crate) fn active_primary_children_in(
         PlotKind::Rugplot => out.push((R::Rug, None, 0)),
         PlotKind::Eventplot => out.push((R::Event, None, 0)),
         PlotKind::Timeline => out.push((R::TimelineSpan, None, 0)),
+        PlotKind::Ohlc => {
+            out.push((R::Wick, None, 0));
+            match desc.ohlc_style_spec() {
+                crate::plots::OhlcStyle::Candle => out.push((R::CandleBody, None, 0)),
+                crate::plots::OhlcStyle::Ticks => {
+                    out.push((R::OpenTick, None, 0));
+                    out.push((R::CloseTick, None, 0));
+                }
+            }
+        }
         PlotKind::Dotplot => out.push((R::Point, None, 0)),
         PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween => {
             out.push((R::Area, None, 0));
@@ -622,7 +632,8 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         | R::Connector
         | R::Stem
         | R::Rug
-        | R::Event => vec![
+        | R::Event
+        | R::Wick => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -673,6 +684,50 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::LineJoin,
             F::MiterLimit,
             F::Visible,
+            F::PathEffects,
+            F::Opacity,
+            F::Blend,
+            F::Transform,
+            F::Clip,
+        ],
+        R::CandleBody => vec![
+            F::Fill,
+            F::FillColor,
+            F::FillPattern,
+            F::FillAlpha,
+            F::Outline,
+            F::EdgeColor,
+            F::EdgeWidth,
+            F::EdgeAlpha,
+            F::HatchSpacing,
+            F::FillRule,
+            F::Stroke,
+            F::LineColor,
+            F::LineWidth,
+            F::LinePattern,
+            F::LineAlpha,
+            F::LineCap,
+            F::LineJoin,
+            F::MiterLimit,
+            F::BarWidth,
+            F::Visible,
+            F::PathEffects,
+            F::Opacity,
+            F::Blend,
+            F::Transform,
+            F::Clip,
+        ],
+        R::OpenTick | R::CloseTick => vec![
+            F::Stroke,
+            F::LineColor,
+            F::LineWidth,
+            F::LinePattern,
+            F::LineAlpha,
+            F::BarWidth,
+            F::Visible,
+            F::LineCap,
+            F::LineJoin,
+            F::MiterLimit,
             F::PathEffects,
             F::Opacity,
             F::Blend,
@@ -982,12 +1037,15 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         | R::Rug
         | R::Event
         | R::Connector
-        | R::Stem => vec![G::Segment],
+        | R::Stem
+        | R::Wick
+        | R::OpenTick
+        | R::CloseTick => vec![G::Segment],
         R::Path | R::MissingMark | R::LimitMarker => vec![G::Path],
         R::Bar | R::Bin | R::BoxBody | R::Cell | R::Rectangle | R::ReferenceBand => {
             vec![G::Rectangle]
         }
-        R::TimelineSpan => vec![G::Rectangle, G::Segment],
+        R::TimelineSpan | R::CandleBody => vec![G::Rectangle, G::Segment],
         R::Polygon | R::ViolinBody | R::Area | R::Band | R::DensityFill => vec![G::Polygon],
         R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],

@@ -378,7 +378,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -399,14 +399,14 @@ macro_rules! prepare_capability {
             Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
+        prepare_kinds!($native, [Histogram, Density, Ecdf, Rugplot, Eventplot, Timeline, Ohlc, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
             LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Bar, HorizontalBar,
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
-            Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline], $config => $body)
+            Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline, Ohlc], $config => $body)
     };
     ($kind:ident, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [$kind], $config => $body)
@@ -4138,6 +4138,45 @@ owner_api! {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (data=None, *, time, open, high, low, close, style="candle", bar_width=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Python ohlc constructor exposes time, four price roles, style, and optional bar_width"
+    )]
+    fn ohlc(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        time: &Bound<'_, PyAny>,
+        open: &Bound<'_, PyAny>,
+        high: &Bound<'_, PyAny>,
+        low: &Bound<'_, PyAny>,
+        close: &Bound<'_, PyAny>,
+        style: &str,
+        bar_width: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let style = core::plots::OhlcStyle::parse(style).map_err(|err| {
+            pyo3::exceptions::PyValueError::new_err(err.to_string())
+        })?;
+        let default_theme = PyTheme::capture_default(py)?;
+        let prepared = input::ohlc(
+            data,
+            input::OhlcArgs {
+                time,
+                open,
+                high,
+                low,
+                close,
+                style,
+                bar_width,
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::Ohlc),
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, hue=None, group=None))]
     #[expect(
         clippy::too_many_arguments,
@@ -7359,13 +7398,39 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (values=None, scale=None, *, radius=None, name=None))]
     fn point_size(
         slf: &Bound<'_, Self>,
-        values: &Bound<'_, PyAny>,
+        values: Option<&Bound<'_, PyAny>>,
         scale: Option<&crate::values::numeric::coords::PySizeScale>,
-        name: &str,
+        radius: Option<&Bound<'_, PyAny>>,
+        name: Option<&str>,
     ) -> PyResult<()> {
+        if let Some(radius_obj) = radius {
+            if values.is_some() || scale.is_some() || name.is_some() {
+                return Err(PyTypeError::new_err(
+                    "point_size(radius=...) cannot be combined with values, scale, or name",
+                ));
+            }
+            let r: f64 = crate::input::numeric_argument(radius_obj)?;
+            let py = slf.py();
+            return Self::prepare_input(slf, |native, roots| match native {
+                NativePlot::Scatter(config) => input::point_radius(py, config, roots, r)
+                    .map(|prepared| PreparedPlot::new(prepared, NativePlot::Scatter)),
+                NativePlot::Strip(config) => input::point_radius(py, config, roots, r)
+                    .map(|prepared| PreparedPlot::new(prepared, NativePlot::Strip)),
+                _ => Err(PyTypeError::new_err(
+                    "point_size is only supported on Scatter or Strip",
+                )),
+            });
+        }
+        let Some(values) = values else {
+            return Err(PyTypeError::new_err(
+                "point_size requires either values or radius=",
+            ));
+        };
         let sc = scale.map_or_else(core::scales::SizeScale::default, |s| s.native.clone());
+        let name = name.unwrap_or("");
         Self::prepare_input(slf, |native, roots| match native {
             NativePlot::Scatter(config) => input::point_size(config, roots, values, sc, name)
                 .map(|prepared| PreparedPlot::new(prepared, NativePlot::Scatter)),
@@ -7375,6 +7440,17 @@ owner_api! {
                 "point_size is only supported on Scatter or Strip",
             )),
         })
+    }
+
+    fn get_point_radius(&self) -> PyResult<Option<f64>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Scatter(config) => Ok(config.native.get_point_radius()),
+            NativePlot::Strip(config) => Ok(config.native.get_point_radius()),
+            _ => Err(PyTypeError::new_err(
+                "get_point_radius is only supported on Scatter or Strip",
+            )),
+        }
     }
 
     fn show_point_size_legend(slf: &Bound<'_, Self>, visible: bool) -> PyResult<()> {
@@ -7429,11 +7505,7 @@ owner_api! {
                     ));
                 } else {
                     let py = obj.py();
-                    let iter = obj.try_iter().map_err(|_| {
-                        PyTypeError::new_err(
-                            "point_size_legend values must be a sequence or 1D iterable of real numbers",
-                        )
-                    })?;
+                    let iter = obj.try_iter()?;
                     let mut out = Vec::new();
                     for item in iter {
                         py.check_signals()?;
@@ -7451,10 +7523,10 @@ owner_api! {
         let title = title.map(values::text_value).transpose()?;
         Self::update(slf, |native| match (native, samples) {
             (NativePlot::Scatter(config), SampleInput::Measured(nv)) => Ok(NativePlot::Scatter(
-                config.try_map_native(|plot| plot.point_size_legend_measured(&nv, title))?,
+                config.try_map_native(|plot| plot.point_size_legend(&nv, title))?,
             )),
             (NativePlot::Strip(config), SampleInput::Measured(nv)) => Ok(NativePlot::Strip(
-                config.try_map_native(|plot| plot.point_size_legend_measured(&nv, title))?,
+                config.try_map_native(|plot| plot.point_size_legend(&nv, title))?,
             )),
             (NativePlot::Scatter(config), SampleInput::Bare(samples)) => Ok(NativePlot::Scatter(
                 config.try_map_native(|plot| plot.point_size_legend(&samples, title))?,
@@ -8940,7 +9012,7 @@ owner_api! {
     fn bar_width(slf: &Bound<'_, Self>, unit: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let (width, roots) = input::bar_controls::from_roots_width(roots, slf.py(), unit, value)?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Ohlc],
                 plot => plot.bar_width(width))?;
             Ok(PreparedPlot { native, roots })
         })
@@ -8949,7 +9021,7 @@ owner_api! {
     fn clear_bar_width(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let roots = roots.stage(slf.py())?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Ohlc],
                 plot => plot.clear_bar_width())?;
             Ok(PreparedPlot { native, roots })
         })
@@ -8962,6 +9034,7 @@ owner_api! {
             NativePlot::HorizontalBar(config) => config.native.get_bar_width().cloned(),
             NativePlot::StackedBar(config) => config.native.get_bar_width().cloned(),
             NativePlot::StackedHorizontalBar(config) => config.native.get_bar_width().cloned(),
+            NativePlot::Ohlc(config) => config.native.get_bar_width().cloned(),
             _ => return Err(PyTypeError::new_err("this family has no bar width")),
         };
         Ok(width.map(|native| crate::values::bar::PyMarkWidth { native }))
@@ -10109,6 +10182,27 @@ owner_api! {
             return Err(PyTypeError::new_err("overlap requires a Timeline"));
         };
         Ok(config.native.get_overlap().as_str())
+    }
+
+    fn ohlc_style(slf: &Bound<'_, Self>, style: &str) -> PyResult<()> {
+        let style = core::plots::OhlcStyle::parse(style).map_err(|err| {
+            pyo3::exceptions::PyValueError::new_err(err.to_string())
+        })?;
+        Self::update(slf, |native| {
+            let NativePlot::Ohlc(mut config) = native else {
+                return Err(PyTypeError::new_err("style requires an Ohlc plot"));
+            };
+            config.native = config.native.style(style);
+            Ok(NativePlot::Ohlc(config))
+        })
+    }
+
+    fn get_ohlc_style(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Ohlc(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("style requires an Ohlc plot"));
+        };
+        Ok(config.native.get_style().as_str())
     }
 
     fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {

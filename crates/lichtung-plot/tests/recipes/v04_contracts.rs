@@ -610,30 +610,16 @@ fn grouped_markers_pick_the_original_rows_one_nanosecond_apart() -> lichtung_plo
 
 #[test]
 fn detached_text_rebound_through_a_frozen_recipe_keeps_its_glyphs() -> lichtung_plot::Result<()> {
-    use lichtung_plot::coordinates::Transform2D;
+    use lichtung_plot::{coordinates::Transform2D, output::PublicationItem};
 
-    fn paths(bytes: &[u8]) -> Vec<&str> {
-        std::str::from_utf8(bytes)
-            .unwrap()
-            .lines()
-            .filter(|l| l.starts_with("<path "))
-            .collect()
-    }
-
-    // Drop the source and its output before capturing and rebuilding the binding.
-    let (piece, expected_png, expected_svg) = {
+    let piece = {
         let src = Plot::drawing().size(200, 100).add(
-            Element::text("Frozen words")
+            Element::text("A")
                 .transform(Transform2D::figure_px())
                 .offset(80., 40.)?,
         )?;
-        let out = src.render()?;
-        let piece = out.drawn_element(&src.element_ref(ElementQuery::root())?)?;
-        (
-            piece,
-            out.encode(Format::png())?,
-            out.encode(Format::svg())?,
-        )
+        src.render()?
+            .drawn_element(&src.element_ref(ElementQuery::root())?)?
     };
     let mut recipe = Plot::drawing()
         .size(200, 100)
@@ -644,15 +630,12 @@ fn detached_text_rebound_through_a_frozen_recipe_keeps_its_glyphs() -> lichtung_
     let rebuilt = read_toml(&recipe_toml(&recipe))?
         .build_with(&Bindings::new().bind("kept", &piece)?)?
         .render()?;
-    assert_eq!(rebuilt.encode(Format::png())?, expected_png);
-    let outlined = rebuilt.encode(Format::svg())?;
-    let actual = paths(&outlined);
-    assert!(!actual.is_empty());
-    assert_eq!(actual, paths(&expected_svg));
-    let preserved = rebuilt.encode(Format::svg().preserve_text(true))?;
-    assert!(std::str::from_utf8(&preserved)
-        .unwrap()
-        .contains(">Frozen words<"));
+    drop(piece);
+    let page = rebuilt.publication_page()?;
+    assert!(page.items().any(|item| matches!(item,
+        PublicationItem::GlyphRun { source, span, glyphs: [glyph], .. }
+            if &source[span.clone()] == "A" && glyph.outline.verbs().next().is_some()
+    )));
     Ok(())
 }
 

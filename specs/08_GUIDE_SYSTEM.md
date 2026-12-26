@@ -1638,3 +1638,12 @@ separate guides rather than merging. Full recipes retain the boolean
 `point_size_legend_values`, `point_size_legend_unit`, and
 `point_size_legend_equivalency` fields; style and layout recipes keep their
 existing responsibilities.
+
+Setting a fixed point radius via Rust `Plot::point_radius(radius)` (also on
+`ndarray` and `polars` adapters) or Python `point_size(radius=...)` uses the
+same `PointSizeDeclaration::Fixed` channel with non-negative finite CSS px
+radii (zero hides point ink; read back via `get_point_radius()`). Switching
+from a mapped `point_size` channel to a fixed radius retires the mapped data
+binding, primary `PointSize` scale target and shared-domain entry, explicit
+legend samples, and `point_size_label`, releasing any Python input roots owned
+only by the replaced mapping and producing no size legend.

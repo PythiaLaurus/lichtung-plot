@@ -2733,6 +2733,25 @@ impl<K: crate::kind::ObservationPoints> Plot<K> {
         self
     }
 
+    /// Set a fixed point marker radius in CSS pixels (`radius >= 0`, finite).
+    ///
+    /// Replaces any previously bound mapped `point_size` channel, retiring its
+    /// source binding, physical scale reference, and explicit legend samples.
+    /// Zero hides point ink without fabricating a size scale or legend.
+    pub fn point_radius(mut self, radius: f64) -> crate::Result<Self> {
+        if !radius.is_finite() || radius < 0.0 {
+            return Err(crate::Error::Data(
+                format!("point_radius must be finite and non-negative; got {radius}").into(),
+            ));
+        }
+        let radius = if radius == 0.0 { 0.0 } else { radius };
+        self.description
+            .set_point_size(Some(super::description::PointSizeDeclaration::Fixed(
+                radius,
+            )));
+        Ok(self)
+    }
+
     /// Toggle whether the proportional point-size legend guide is rendered.
     #[must_use]
     pub fn show_point_size_legend(mut self, visible: bool) -> Self {
@@ -2743,76 +2762,22 @@ impl<K: crate::kind::ObservationPoints> Plot<K> {
     /// Select explicit representative values (and an optional title) for the
     /// mapped point-size legend guide.
     ///
-    /// Accepts arrays, slices, `&Vec<f64>`, or any `IntoIterator` yielding
-    /// `Borrow<f64>`. Passing `None` for `title` preserves any previously
-    /// configured `point_size_label`. Requires a mapped `point_size` scale.
-    pub fn point_size_legend<I, T>(
-        self,
-        values: I,
-        title: impl crate::text::OptionalText,
-    ) -> crate::Result<Self>
-    where
-        I: IntoIterator<Item = T>,
-        T: std::borrow::Borrow<f64>,
-    {
-        self.set_point_size_legend(values, None, title)
-    }
-
-    /// Select explicit representative values from a [`crate::NumericValues`]
-    /// column (preserving and converting any attached physical unit into the
-    /// active `point_size` reference).
-    #[doc(hidden)]
-    pub fn point_size_legend_measured(
-        self,
-        values: &crate::NumericValues,
+    /// Accepts arrays, slices, `&Vec<f64>`, any `IntoIterator` yielding
+    /// `Borrow<f64>`, or a [`crate::NumericValues`] column (converting any
+    /// attached physical unit into the active `point_size` reference). Passing
+    /// `None` for `title` preserves any previously configured `point_size_label`.
+    /// Requires a mapped `point_size` scale.
+    pub fn point_size_legend(
+        mut self,
+        values: impl crate::scales::PointSizeLegendInput,
         title: impl crate::text::OptionalText,
     ) -> crate::Result<Self> {
-        let mut samples = Vec::new();
-        crate::data::source::reserve_source(&mut samples, values.len())?;
-        for slot in values.iter() {
-            crate::operation::check()?;
-            let Some(v) = slot else {
-                return Err(crate::Error::Data(
-                    "point_size_legend values must not contain nulls".into(),
-                ));
-            };
-            samples.push(v);
-        }
-        self.set_point_size_legend(samples, values.get_unit(), title)
-    }
-
-    fn set_point_size_legend<I, T>(
-        mut self,
-        values: I,
-        input_unit: Option<&crate::units::Unit>,
-        title: impl crate::text::OptionalText,
-    ) -> crate::Result<Self>
-    where
-        I: IntoIterator<Item = T>,
-        T: std::borrow::Borrow<f64>,
-    {
         if self.description.point_size_spec().is_none() {
             return Err(crate::Error::Data(
                 "point_size_legend requires a mapped point_size scale; bind point_size with values and a SizeScale first".into(),
             ));
         }
-        let iter = values.into_iter();
-        let mut samples = Vec::new();
-        let (lower, _) = iter.size_hint();
-        if lower > 0 {
-            crate::data::source::reserve_source(&mut samples, lower)?;
-        }
-        for item in iter {
-            crate::operation::check()?;
-            let v = *item.borrow();
-            if !v.is_finite() {
-                return Err(crate::Error::Data(
-                    format!("point_size_legend values must be finite; got {v}").into(),
-                ));
-            }
-            crate::data::source::reserve_source(&mut samples, 1)?;
-            samples.push(if v == 0.0 { 0.0 } else { v });
-        }
+        let (mut samples, input_unit) = values.collect_size_legend_values()?;
         if samples.is_empty() {
             return Err(crate::Error::Data(
                 "point_size_legend requires at least one finite value".into(),
@@ -2823,7 +2788,7 @@ impl<K: crate::kind::ObservationPoints> Plot<K> {
             text.validate_content("point-size guide title")?;
         }
         let active = self.description.point_size_scale_reference();
-        let (unit, relation) = match (input_unit, active) {
+        let (unit, relation) = match (input_unit.as_ref(), active) {
             (Some(from_unit), Some((active_unit, active_relation))) => {
                 if !from_unit.same_representation(&active_unit) {
                     let converter = from_unit
@@ -5038,6 +5003,51 @@ impl Plot<crate::kind::Timeline> {
     #[must_use]
     pub fn clear_overlap(self) -> Self {
         self.overlap(crate::plots::TimelineOverlap::Overlay)
+    }
+}
+
+impl Plot<crate::kind::Ohlc> {
+    /// Select the OHLC mark style (`OhlcStyle::Candle` by default, or `OhlcStyle::Ticks`).
+    #[must_use]
+    pub fn style(mut self, style: crate::plots::OhlcStyle) -> Self {
+        if let PlotInput::Ohlc { style: current, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *current = style;
+        }
+        self
+    }
+
+    /// Read the authored OHLC style without preparing the plot.
+    #[must_use]
+    pub fn get_style(&self) -> crate::plots::OhlcStyle {
+        self.description.ohlc_style_spec()
+    }
+
+    /// Restore the default `OhlcStyle::Candle` representation.
+    #[must_use]
+    pub fn clear_style(self) -> Self {
+        self.style(crate::plots::OhlcStyle::Candle)
+    }
+
+    /// Set the full entity width in original data units, exact duration, or CSS pixels.
+    #[must_use]
+    pub fn bar_width(mut self, width: impl Into<Option<crate::plots::MarkWidth>>) -> Self {
+        self.description.payload_mut().bar_width = width.into();
+        self
+    }
+
+    /// Read the authored OHLC bar width declaration without preparing the plot.
+    #[must_use]
+    pub fn get_bar_width(&self) -> Option<&crate::plots::MarkWidth> {
+        self.description.bar_width_spec()
+    }
+
+    /// Restore automatic local positive-spacing bar width.
+    #[must_use]
+    pub fn clear_bar_width(mut self) -> Self {
+        self.description.payload_mut().bar_width = None;
+        self
     }
 }
 
