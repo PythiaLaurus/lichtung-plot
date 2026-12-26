@@ -116,20 +116,20 @@ record!(
 fn indicator_reduction(
     py: Python<'_>,
     reduction: Option<&lichtung_plot::IndicatorReduction>,
-) -> PyResult<Py<PyAny>> {
+) -> Py<PyAny> {
     use lichtung_plot::{stats::Summary, IndicatorReduction as R};
     let name = match reduction {
-        None => return Ok(py.None()),
+        None => return py.None(),
         Some(R::LastValid) => "last_valid",
         Some(R::Summary(Summary::Sum)) => "sum",
         Some(R::Summary(Summary::Mean)) => "mean",
         Some(R::Summary(Summary::Median)) => "median",
         Some(R::Summary(Summary::Function(_))) => "function",
         Some(R::Summary(Summary::Quantile(q))) => {
-            return Ok(pyo3::types::PyFloat::new(py, *q).into_any().unbind())
+            return pyo3::types::PyFloat::new(py, *q).into_any().unbind()
         }
     };
-    Ok(pyo3::types::PyString::new(py, name).into_any().unbind())
+    pyo3::types::PyString::new(py, name).into_any().unbind()
 }
 
 #[pymethods]
@@ -231,11 +231,11 @@ impl PyIndicatorResult {
             .map(|native| PySourceMembers { native })
     }
     #[getter]
-    fn value_reduction(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    fn value_reduction(&self, py: Python<'_>) -> Py<PyAny> {
         indicator_reduction(py, self.native.value_reduction())
     }
     #[getter]
-    fn reference_reduction(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    fn reference_reduction(&self, py: Python<'_>) -> Py<PyAny> {
         indicator_reduction(py, self.native.reference_reduction())
     }
     #[getter]
