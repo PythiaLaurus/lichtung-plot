@@ -516,6 +516,12 @@ pub(crate) fn active_primary_children_in(
             out.push((R::ReferenceLine, None, 0));
             out.push((R::DataLabel, None, 0));
         }
+        PlotKind::Upset => {
+            out.push((R::Bar, Some(ElementSide::Upper), 0));
+            out.push((R::Bar, Some(ElementSide::Left), 0));
+            out.push((R::Point, None, 0));
+            out.push((R::Connector, None, 0));
+        }
         PlotKind::Drawing | PlotKind::Table => {}
     }
     out
@@ -1004,20 +1010,20 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
     match (kind, role) {
         (PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween, R::Area)
         | (PlotKind::Ribbon, R::Band) => vec![M::Segment],
-        (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
+        (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark)
+        | (PlotKind::Upset, R::Point) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (PlotKind::Dotplot, R::Point) => vec![M::Repeat, M::Level, M::Index, M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) | (PlotKind::Violin, R::Quantile) => vec![M::Level],
         (PlotKind::Boxplot, R::Mean)
         | (PlotKind::Violin, R::Mean | R::Extrema)
         | (PlotKind::Boxenplot, R::Median)
-        | (PlotKind::Ridgeline, R::DensityFill) => vec![M::Aggregate],
-        (
+        | (PlotKind::Ridgeline, R::DensityFill)
+        | (
             PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
             R::BoxBody | R::ViolinBody | R::Median | R::Whisker | R::WhiskerCap,
-        ) => {
-            vec![M::Aggregate]
-        }
+        )
+        | (PlotKind::Upset, R::Bar | R::Connector) => vec![M::Aggregate],
         (
             PlotKind::Bar
             | PlotKind::HorizontalBar

@@ -994,6 +994,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Density(native) => wrap!(PyDensityResult, native),
         ScientificResult::Ecdf(native) => wrap!(PyEcdfResult, native),
         ScientificResult::Stackplot(native) => wrap!(PyStackplotResult, native),
+        ScientificResult::Upset(native) => wrap!(PyUpsetResult, native),
         ScientificResult::ProbabilityPlot(native) => wrap!(PyProbabilityPlotResult, native),
         ScientificResult::Fit(native) => wrap!(PyFitResult, native),
         ScientificResult::Stat(native) => wrap!(PyStatResult, native),
@@ -1988,6 +1989,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyDensityResult>()?;
     module.add_class::<PyEcdfResult>()?;
     module.add_class::<PyStackplotResult>()?;
+    module.add_class::<PyUpsetResult>()?;
     module.add_class::<PyStackObservation>()?;
     module.add_class::<PyStackNode>()?;
     module.add_class::<PyStackSpan>()?;
@@ -2008,6 +2010,187 @@ record!(
     "lichtung_plot.plots",
     lichtung_plot::plots::StackplotResult
 );
+
+record!(
+    PyUpsetResult,
+    "UpsetResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::UpsetResult
+);
+
+#[pymethods]
+impl PyUpsetResult {
+    #[getter]
+    fn set_keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.set_keys().clone(),
+        }
+    }
+
+    #[getter]
+    fn intersection_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let mut tuples = Vec::with_capacity(self.native.intersection_keys().len());
+        for subset in self.native.intersection_keys() {
+            let items: Vec<Py<PyAny>> = subset
+                .iter()
+                .map(|k| key_object(py, k))
+                .collect::<PyResult<_>>()?;
+            tuples.push(PyTuple::new(py, items)?);
+        }
+        PyTuple::new(py, tuples)
+    }
+
+    #[getter]
+    fn intersection_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .intersection_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn intersection_mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .intersection_mass()
+            .map(|v| PyNumericValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn set_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .set_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn set_mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .set_mass()
+            .map(|v| PyNumericValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn population_count(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .population_count()
+            .map(|v| integer_object(py, v))
+            .transpose()
+    }
+
+    #[getter]
+    fn population_mass(&self) -> Option<f64> {
+        self.native.population_mass()
+    }
+
+    #[getter]
+    fn union_count(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .union_count()
+            .map(|v| integer_object(py, v))
+            .transpose()
+    }
+
+    #[getter]
+    fn union_mass(&self) -> Option<f64> {
+        self.native.union_mass()
+    }
+
+    #[getter]
+    fn outside_count(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .outside_count()
+            .map(|v| integer_object(py, v))
+            .transpose()
+    }
+
+    #[getter]
+    fn outside_mass(&self) -> Option<f64> {
+        self.native.outside_mass()
+    }
+
+    #[getter]
+    fn member_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .member_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn displayed(&self) -> PyBooleanValues {
+        PyBooleanValues {
+            native: self.native.displayed().clone(),
+        }
+    }
+
+    #[getter]
+    fn members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .members()
+                .iter()
+                .map(|m| m.clone().map(|native| PySourceMembers { native })),
+        )
+    }
+
+    fn members_for(&self, keys: &Bound<'_, PyAny>) -> PyResult<Option<PySourceMembers>> {
+        let parsed = super::data::access::parse_subset_key(keys)?;
+        Ok(self
+            .native
+            .members_for(&parsed)
+            .map_err(native_error)?
+            .cloned()
+            .map(|native| PySourceMembers { native }))
+    }
+
+    #[getter]
+    fn set_members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .set_members()
+                .iter()
+                .map(|m| m.clone().map(|native| PySourceMembers { native })),
+        )
+    }
+
+    #[getter]
+    fn omitted_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .omitted_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+
+    #[getter]
+    fn omitted_count(&self) -> usize {
+        self.native.omitted_count()
+    }
+
+    #[getter]
+    fn intersection_mode(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "IntersectionMode",
+            self.native.intersection_mode().as_str(),
+        )
+    }
+
+    #[getter]
+    fn sort_by(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "IntersectionSort",
+            self.native.sort_by().as_str(),
+        )
+    }
+
+    #[getter]
+    fn mass_unit(&self) -> Option<PyUnit> {
+        self.native.mass_unit().cloned().map(PyUnit)
+    }
+}
 #[pymethods]
 impl PyStackplotResult {
     #[getter]

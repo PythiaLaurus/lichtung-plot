@@ -4127,3 +4127,117 @@ impl PlotAdapter<'_, kind::Stackplot> {
         self.plot.get_baseline()
     }
 }
+
+stat_result!(Upset, crate::plots::UpsetResult);
+impl PlotAdapter<'_, kind::Upset> {
+    /// Select exclusive or inclusive intersection display semantics.
+    pub fn intersection_mode(
+        mut self,
+        mode: crate::plots::IntersectionMode,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.intersection_mode(mode)?;
+        Ok(self)
+    }
+
+    /// Select ordering of intersections (`Cardinality`, `Degree`, or `Input`).
+    pub fn sort_by(mut self, sort: crate::plots::IntersectionSort) -> BindingResult<Self> {
+        self.plot = self.plot.sort_by(sort)?;
+        Ok(self)
+    }
+
+    /// Show or hide the empty/outside (`()`) combination.
+    pub fn include_outside(mut self, include: bool) -> BindingResult<Self> {
+        self.plot = self.plot.include_outside(include)?;
+        Ok(self)
+    }
+
+    /// Show or hide zero-valued non-empty set combinations.
+    pub fn include_empty_subsets(mut self, include: bool) -> BindingResult<Self> {
+        self.plot = self.plot.include_empty_subsets(include)?;
+        Ok(self)
+    }
+
+    /// Configure how null boolean indicators and weights are handled.
+    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> BindingResult<Self> {
+        self.plot = self.plot.missing(policy)?;
+        Ok(self)
+    }
+
+    /// Attach nonnegative observation weights from the bound DataFrame or a direct Series/Column.
+    pub fn weights(mut self, values: impl crate::binding::NumericInput) -> BindingResult<Self> {
+        let capture = self.capture();
+        let weights = capture.bind(values, 1, |input, s| input.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(weights)?;
+        Ok(self)
+    }
+
+    /// Filter displayed intersections to those with count/mass at least `threshold`.
+    pub fn min_intersection(
+        mut self,
+        threshold: impl Into<crate::plots::SetThreshold>,
+    ) -> BindingResult<Self> {
+        self.plot = self.plot.min_intersection(threshold)?;
+        Ok(self)
+    }
+
+    /// Clear any `min_intersection` display filter.
+    pub fn clear_min_intersection(mut self) -> BindingResult<Self> {
+        self.plot = self.plot.clear_min_intersection()?;
+        Ok(self)
+    }
+
+    /// Limit the number of displayed intersections (positive or `None`).
+    pub fn max_intersections(mut self, limit: Option<usize>) -> BindingResult<Self> {
+        self.plot = self.plot.max_intersections(limit)?;
+        Ok(self)
+    }
+
+    /// Mount an attribute sub-panel, resolving Polars fields against this plot's DataFrame.
+    pub fn attribute_panel(mut self, draw: impl Into<super::PanelDraw>) -> BindingResult<Self> {
+        let draw = self.bind_regional_draw(draw.into())?;
+        self.plot = self.plot.attribute_panel(draw)?;
+        Ok(self)
+    }
+
+    /// Read the authored intersection display mode.
+    #[must_use]
+    pub fn get_intersection_mode(&self) -> crate::plots::IntersectionMode {
+        self.plot.get_intersection_mode()
+    }
+
+    /// Read the authored intersection sort rule.
+    #[must_use]
+    pub fn get_sort_by(&self) -> crate::plots::IntersectionSort {
+        self.plot.get_sort_by()
+    }
+
+    /// Read the authored `min_intersection` display filter.
+    #[must_use]
+    pub fn get_min_intersection(&self) -> Option<&crate::plots::SetThreshold> {
+        self.plot.get_min_intersection()
+    }
+
+    /// Read the authored `max_intersections` display cap.
+    #[must_use]
+    pub fn get_max_intersections(&self) -> Option<usize> {
+        self.plot.get_max_intersections()
+    }
+
+    /// Read whether the outside (`()`) combination is included.
+    #[must_use]
+    pub fn get_include_outside(&self) -> bool {
+        self.plot.get_include_outside()
+    }
+
+    /// Read whether zero-valued non-empty subsets are included.
+    #[must_use]
+    pub fn get_include_empty_subsets(&self) -> bool {
+        self.plot.get_include_empty_subsets()
+    }
+
+    /// Read the authored missing-indicator policy.
+    #[must_use]
+    pub fn get_missing(&self) -> crate::plots::SetMissingPolicy {
+        self.plot.get_missing()
+    }
+}

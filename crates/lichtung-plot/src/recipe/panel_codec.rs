@@ -335,7 +335,7 @@ pub(crate) enum Projection {
 }
 
 fn single_area() -> serde_json::Value {
-    json!({"properties":{"kind":{"not":{"enum":["matrix","marginal"]}}}})
+    json!({"properties":{"kind":{"not":{"enum":["matrix","marginal","upset"]}}}})
 }
 
 impl Projection {

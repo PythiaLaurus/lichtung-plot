@@ -5041,6 +5041,287 @@ impl Plot<crate::kind::Timeline> {
     }
 }
 
+impl Plot<crate::kind::Upset> {
+    /// Attach nonnegative observation weights to an indicator-mode UpSet plot.
+    ///
+    /// Preserves the weights' physical unit and switches the plot into mass mode
+    /// (`intersection_mass`/`set_mass`/`population_mass`/`union_mass`). Rejected
+    /// for supplied counts or supplied mass.
+    pub fn weights(mut self, weights: NumericValues) -> crate::Result<Self> {
+        {
+            let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+            if let PlotInput::Upset {
+                membership,
+                weights: slot,
+                ..
+            } = input
+            {
+                if membership.kind() != crate::data::SetMembershipKind::Indicators {
+                    return Err(crate::Error::Data(
+                        "upset.weights() is only valid for indicator-mode SetMembership; supplied counts and mass cannot attach observation weights".into(),
+                    ));
+                }
+                let expected = membership.observation_count().unwrap_or(0);
+                if weights.len() != expected {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "upset.weights() length {} does not match {expected} indicator observations",
+                            weights.len()
+                        )
+                        .into(),
+                    ));
+                }
+                *slot = Some(weights);
+            }
+        }
+        self.description.renew_role(DataRole::Weights);
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Borrow the authored indicator weights, when present.
+    #[must_use]
+    pub fn get_weights(&self) -> Option<&NumericValues> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { weights, .. } => weights.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Borrow the authored [`crate::data::SetMembership`] declaration.
+    #[must_use]
+    pub fn get_set_membership(&self) -> Option<&crate::data::SetMembership> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { membership, .. } => Some(membership),
+            _ => None,
+        }
+    }
+
+    /// Select exclusive (default) or inclusive intersection display semantics.
+    pub fn intersection_mode(
+        mut self,
+        mode: crate::plots::IntersectionMode,
+    ) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.intersection_mode = mode;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored intersection display mode.
+    #[must_use]
+    pub fn get_intersection_mode(&self) -> crate::plots::IntersectionMode {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.intersection_mode,
+            _ => crate::plots::IntersectionMode::Exclusive,
+        }
+    }
+
+    /// Select ordering of intersections (`Cardinality`, `Degree`, or `Input`).
+    pub fn sort_by(mut self, sort: crate::plots::IntersectionSort) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.sort_by = sort;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored intersection sort rule.
+    #[must_use]
+    pub fn get_sort_by(&self) -> crate::plots::IntersectionSort {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.sort_by,
+            _ => crate::plots::IntersectionSort::Cardinality,
+        }
+    }
+
+    /// Filter displayed intersections to those with count/mass at least `threshold`.
+    /// Does not alter full set totals, union, or population.
+    pub fn min_intersection(
+        mut self,
+        threshold: impl Into<crate::plots::SetThreshold>,
+    ) -> crate::Result<Self> {
+        let threshold = threshold.into();
+        threshold.validate()?;
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.min_intersection = Some(threshold);
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Clear any `min_intersection` display filter.
+    pub fn clear_min_intersection(mut self) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.min_intersection = None;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored `min_intersection` display filter, when set.
+    #[must_use]
+    pub fn get_min_intersection(&self) -> Option<&crate::plots::SetThreshold> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.min_intersection.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Limit the number of displayed intersections (must be positive, or `None` for unlimited).
+    /// Does not alter full set totals, union, or population.
+    pub fn max_intersections(mut self, limit: Option<usize>) -> crate::Result<Self> {
+        if limit == Some(0) {
+            return Err(crate::Error::Data(
+                "upset.max_intersections() must be positive (at least 1)".into(),
+            ));
+        }
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.max_intersections = limit;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored `max_intersections` display cap.
+    #[must_use]
+    pub fn get_max_intersections(&self) -> Option<usize> {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.max_intersections,
+            _ => None,
+        }
+    }
+
+    /// Show or hide the empty/outside (`()`) combination (default `false`).
+    ///
+    /// Rejected during preparation when the outside total is unknown (inclusive
+    /// supplied counts/mass without an explicit `()` population entry).
+    pub fn include_outside(mut self, include: bool) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.include_outside = include;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read whether the outside (`()`) combination is included.
+    #[must_use]
+    pub fn get_include_outside(&self) -> bool {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.include_outside,
+            _ => false,
+        }
+    }
+
+    /// Show or hide zero-valued non-empty set combinations (default `false`).
+    pub fn include_empty_subsets(mut self, include: bool) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.include_empty_subsets = include;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read whether zero-valued non-empty subsets are materialized for display.
+    #[must_use]
+    pub fn get_include_empty_subsets(&self) -> bool {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.include_empty_subsets,
+            _ => false,
+        }
+    }
+
+    /// Configure how null boolean indicators (and null weights) are handled.
+    pub fn missing(mut self, policy: crate::plots::SetMissingPolicy) -> crate::Result<Self> {
+        if let PlotInput::Upset { spec, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            spec.missing = policy;
+        }
+        self.description.refresh_upset_attributes()?;
+        Ok(self)
+    }
+
+    /// Read the authored null-handling policy.
+    #[must_use]
+    pub fn get_missing(&self) -> crate::plots::SetMissingPolicy {
+        match self.description.payload.input.as_ref() {
+            PlotInput::Upset { spec, .. } => spec.missing,
+            _ => crate::plots::SetMissingPolicy::Reject,
+        }
+    }
+
+    /// Mount an attribute sub-panel aligned with the displayed intersections.
+    ///
+    /// For indicator-mode inputs, `draw` may be a [`crate::data::PanelDraw`]
+    /// function or recipe receiving `s.category("intersection")` and any attached
+    /// attribute columns, or an independent [`Plot`]. For supplied counts/mass,
+    /// projected callbacks/recipes are rejected (counts cannot be expanded into
+    /// fake individuals); pass an independent [`Plot`] instead.
+    pub fn attribute_panel(mut self, draw: impl crate::data::IntoPanelDraw) -> crate::Result<Self> {
+        self.description.validate_mapping()?;
+        let index = self.description.payload.upset_attributes.len();
+        let panel = crate::plots::upset::mount::UpsetAttributePanel::bind(
+            &self.description,
+            index,
+            draw.into_panel_draw(),
+        )?;
+        self.description.payload_mut().upset_attributes.push(panel);
+        Ok(self)
+    }
+
+    /// Borrow the mounted attribute panel draw declarations in attachment order.
+    #[must_use]
+    pub fn attribute_panels(&self) -> Vec<&crate::data::PanelDraw> {
+        self.description
+            .payload
+            .upset_attributes
+            .iter()
+            .map(|p| &p.binding.draw)
+            .collect()
+    }
+
+    /// Borrow the underlying [`crate::data::SetMembership`] input.
+    #[must_use]
+    pub fn membership(&self) -> &crate::data::SetMembership {
+        let crate::input::PlotInput::Upset { membership, .. } =
+            self.description.payload.input.as_ref()
+        else {
+            unreachable!("Upset plot always stores Upset input");
+        };
+        membership
+    }
+
+    /// Snapshot an independently owned mounted attribute sub-panel without rerunning its draw.
+    pub fn get_panel(&self, panel: &crate::layout::PanelPath) -> crate::Result<Plot> {
+        let mounted = self
+            .description
+            .mounted_upset_attribute(panel)
+            .ok_or_else(|| {
+                crate::Error::Data(format!("no mounted UpSet attribute panel at {panel:?}").into())
+            })?;
+        Ok(Plot {
+            description: mounted.child.clone(),
+            marker: std::marker::PhantomData,
+        })
+    }
+}
+
 impl Plot<crate::kind::Coefficient> {
     /// Set the scientific reference/null line.
     #[must_use]

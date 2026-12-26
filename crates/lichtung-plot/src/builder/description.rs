@@ -1834,6 +1834,7 @@ pub(crate) struct SharedPayload {
     pub(crate) insets: Vec<PlotInset>,
     pub(crate) matrix_regions: Option<Box<crate::plots::matrix::regions::Regions>>,
     pub(crate) strips: [Option<Box<crate::plots::marginal::StripPanel>>; 3],
+    pub(crate) upset_attributes: Vec<crate::plots::upset::mount::UpsetAttributePanel>,
     /// A split already consumed by selecting an enclosing overlay's source
     /// facet. Indexed by original input slot, independent of the new host.
     pub(crate) overlay_row_mask: Option<crate::elements::overlay::RetainedRows>,
@@ -2029,6 +2030,7 @@ impl SharedPayload {
         self.matrix_units.clone_from(&src.matrix_units);
         self.matrix_regions.clone_from(&src.matrix_regions);
         self.strips.clone_from(&src.strips);
+        self.upset_attributes.clone_from(&src.upset_attributes);
     }
 
     pub(crate) fn joint_panel(&self) -> Option<&crate::plots::marginal::StripPanel> {
@@ -2040,7 +2042,9 @@ impl SharedPayload {
     }
 
     pub(crate) fn has_mounted_panels(&self) -> bool {
-        self.has_mounted_strips() || self.matrix_regions.is_some()
+        self.has_mounted_strips()
+            || self.matrix_regions.is_some()
+            || !self.upset_attributes.is_empty()
     }
 
     pub(crate) fn has_recursive_contents(&self) -> bool {
@@ -2064,6 +2068,9 @@ impl SharedPayload {
             regions.take_recursive_contents(pending);
         }
         for panel in self.strips.iter_mut().filter_map(Option::take) {
+            panel.take_recursive_contents(pending);
+        }
+        for panel in std::mem::take(&mut self.upset_attributes) {
             panel.take_recursive_contents(pending);
         }
         for inset in std::mem::take(&mut self.insets) {
@@ -2340,6 +2347,7 @@ impl PlotDescription {
                 insets: Vec::new(),
                 matrix_regions: None,
                 strips: [None, None, None],
+                upset_attributes: Vec::new(),
                 axis_order: super::AxisOrder::Direct,
                 overlay_row_mask: None,
                 series: None,
@@ -3683,6 +3691,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::FillBetween
         | PlotKind::StackedHorizontalBar
         | PlotKind::Waterfall
+        | PlotKind::Upset
         | PlotKind::Ridgeline
         | PlotKind::Drawing
         | PlotKind::Table => None,

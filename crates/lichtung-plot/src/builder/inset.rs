@@ -90,6 +90,12 @@ impl PlotDescription {
             [PanelStep::Marginal(region)] if self.kind() == crate::spec::PlotKind::Marginal => {
                 Ok([0, MarginalStrip::from_region(*region).slot()])
             }
+            [PanelStep::UpsetAttribute(index)]
+                if self.kind() == crate::spec::PlotKind::Upset
+                    && *index < self.payload.upset_attributes.len() =>
+            {
+                Ok([0, *index])
+            }
             _ => Err(Error::Data(
                 format!("inset requires a local Matrix cell or Marginal region, got {path:?}")
                     .into(),
@@ -105,7 +111,7 @@ impl PlotDescription {
         for step in steps {
             match step {
                 PanelStep::Facet(_) => parent = Some(step),
-                PanelStep::Matrix(..) | PanelStep::Marginal(_) => {
+                PanelStep::Matrix(..) | PanelStep::Marginal(_) | PanelStep::UpsetAttribute(_) => {
                     let path = PanelPath::from_steps(std::slice::from_ref(step));
                     if let Some(child) = plot.region_drawing(&path).ok()? {
                         plot = child;
@@ -130,7 +136,11 @@ impl PlotDescription {
         Ok(self
             .matrix_child(path)?
             .map(|p| (&p.child, &p.identity))
-            .or_else(|| self.mounted_strip(path).map(|p| (&p.child, &p.identity))))
+            .or_else(|| self.mounted_strip(path).map(|p| (&p.child, &p.identity)))
+            .or_else(|| {
+                self.mounted_upset_attribute(path)
+                    .map(|p| (&p.child, &p.identity))
+            }))
     }
 
     pub(crate) fn region_drawing(&self, path: &PanelPath) -> Result<Option<&Self>> {
@@ -373,6 +383,7 @@ impl PlotDescription {
         !self.insets_spec().is_empty()
             || self.payload.matrix_regions.is_some()
             || self.payload.has_mounted_strips()
+            || !self.payload.upset_attributes.is_empty()
     }
 
     /// Push child occurrences in reverse display/declaration order for stack
@@ -394,6 +405,12 @@ impl PlotDescription {
         for panel in self.payload.strips.iter().rev().flatten() {
             visit(
                 PanelPath::root().marginal(panel.binding.strip.region()),
+                &panel.child,
+            )?;
+        }
+        for panel in self.payload.upset_attributes.iter().rev() {
+            visit(
+                PanelPath::root().upset_attribute(panel.binding.index),
                 &panel.child,
             )?;
         }

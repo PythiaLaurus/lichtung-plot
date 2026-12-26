@@ -749,6 +749,16 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct an UpSet set-intersection plot from an ordered [`crate::data::SetMembership`].
+    #[must_use]
+    pub fn upset(membership: crate::data::SetMembership) -> Plot<crate::kind::Upset> {
+        Self::new(PlotInput::Upset {
+            membership,
+            weights: None,
+            spec: crate::plots::upset::UpsetSpec::default(),
+        })
+    }
+
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {

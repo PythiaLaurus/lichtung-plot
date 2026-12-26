@@ -45,6 +45,9 @@ enum ChildArea {
         strip: MarginalStrip,
     },
     Matrix(matrix::Target),
+    UpsetAttribute {
+        index: usize,
+    },
 }
 
 enum PreparedChild {
@@ -188,7 +191,8 @@ impl PreparedInsets {
                     region: Some(_), ..
                 }
                 | ChildArea::Strip { .. }
-                | ChildArea::Matrix(_) => None,
+                | ChildArea::Matrix(_)
+                | ChildArea::UpsetAttribute { .. } => None,
             })
             .ok()
             .map(|i| roots[i])
@@ -611,6 +615,18 @@ impl PendingInset<'_> {
                         .map_or_else(|| suffix.to_owned(), |name| format!("{name}-{suffix}")),
                 )
             }
+            ChildArea::UpsetAttribute { index, .. } => {
+                let ordinal = u32::try_from(index)
+                    .map_err(|_| Error::Render("upset attribute index overflowed".into()))?;
+                let suffix = format!("upset-attribute-{index}");
+                (
+                    self.parent_address
+                        .child(AddressRole::SpecializedInterior, ordinal)?,
+                    self.parent_render_name
+                        .as_deref()
+                        .map_or(suffix.clone(), |name| format!("{name}-{suffix}")),
+                )
+            }
         })
     }
 }
@@ -645,6 +661,21 @@ fn pending_children<'src>(
             source_window: None,
             connectors: false,
             occurrence: occurrence.marginal_strip(panel)?,
+            parent_address: parent.scope.address.clone(),
+            parent_appearance: parent.appearance.clone(),
+            parent_render_name: parent.scope.render_name.clone(),
+        });
+    }
+    for panel in parent.source.payload.upset_attributes.iter().rev() {
+        crate::layout::fit::reserve_growth(&mut stack, 1, "UpSet attribute panel")?;
+        stack.push(PendingInset {
+            area: ChildArea::UpsetAttribute {
+                index: panel.binding.index,
+            },
+            source: &panel.child,
+            source_window: None,
+            connectors: false,
+            occurrence: occurrence.upset_attribute(panel)?,
             parent_address: parent.scope.address.clone(),
             parent_appearance: parent.appearance.clone(),
             parent_render_name: parent.scope.render_name.clone(),
@@ -770,6 +801,9 @@ pub(crate) fn prepare_children(
                 ChildArea::Strip { strip, .. } => error.with_prefix(strip.name()),
                 ChildArea::Matrix(_) => {
                     error.with_prefix(&format!("matrix {:?}", pending.occurrence.declaring_panel))
+                }
+                ChildArea::UpsetAttribute { index, .. } => {
+                    error.with_prefix(&format!("upset.attribute_panel[{index}]"))
                 }
                 ChildArea::Inset { .. } => error,
             })?;
@@ -1211,6 +1245,13 @@ fn measure_child(
         }
         ChildArea::Matrix(target) => target.outer(registered, parent, round)?,
         ChildArea::Strip { strip, .. } => linked::outer(strip, registered, parent, round)?,
+        ChildArea::UpsetAttribute { index, .. } => *parent
+            .result
+            .upset_attribute_rects
+            .get(index)
+            .ok_or_else(|| {
+                Error::Render(format!("missing measured UpSet attribute rect {index}").into())
+            })?,
     };
     let target_size = RootSize::new(outer.width(), outer.height());
     target_size.dimensions()?;

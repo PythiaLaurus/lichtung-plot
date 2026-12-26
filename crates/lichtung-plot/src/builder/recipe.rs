@@ -43,6 +43,7 @@ mod anchor_units;
 mod cells;
 mod components;
 mod extras;
+mod upset;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
 mod boxenplot;
 mod boxplot;
@@ -132,6 +133,34 @@ choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
 choice!(StemHead {Circle=>"circle",None=>"none"});
 choice!(TimelineOverlap {Overlay=>"overlay",Pack=>"pack"});
+choice!(crate::plots::IntersectionMode {Exclusive=>"exclusive",Inclusive=>"inclusive"});
+choice!(crate::plots::IntersectionSort {Input=>"input",Cardinality=>"cardinality",Degree=>"degree"});
+choice!(crate::plots::SetMissingPolicy {Reject=>"reject",OmitNull=>"omit_null"});
+impl Encode for crate::plots::SetThreshold {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Integer(v) => v.encode(),
+            Self::Float(v) => v.encode(),
+        }
+    }
+}
+impl Codec for crate::plots::SetThreshold {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<crate::data::ExactInteger>(),
+            serde_json::json!({"type": "number", "minimum": 0.0}),
+        ])
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let thresh = if let Some(v) = item.as_float() {
+            Self::Float(v)
+        } else {
+            Self::Integer(crate::data::ExactInteger::decode(item, None)?)
+        };
+        thresh.validate()?;
+        Ok(thresh)
+    }
+}
 choice!(crate::coordinates::AxisSide {Bottom=>"bottom",Top=>"top",Left=>"left",Right=>"right"});
 impl Encode for RugBaseline {
     fn encode(&self) -> Value {
@@ -699,6 +728,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Theme>("default_theme"),
     grammar::custom("marginal", false, marginal::schema),
     grammar::custom("matrix", false, matrix::schema),
+    grammar::custom("attribute_panels", false, upset::schema),
     grammar::custom("panel_themes", false, panel_themes::schema),
     grammar::optional::<RootRequest>("size"),
     grammar::custom("alt_text", false, Text::recipe_content_schema),
@@ -818,6 +848,13 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<f64>("dot_size"),
     grammar::optional::<f64>("stack_ratio"),
     grammar::optional::<TimelineOverlap>("overlap"),
+    grammar::optional::<crate::plots::IntersectionMode>("intersection_mode"),
+    grammar::optional::<crate::plots::IntersectionSort>("sort_by"),
+    grammar::optional::<crate::plots::SetThreshold>("min_intersection"),
+    grammar::optional::<usize>("max_intersections"),
+    grammar::optional::<bool>("include_outside"),
+    grammar::optional::<bool>("include_empty_subsets"),
+    grammar::optional::<crate::plots::SetMissingPolicy>("missing"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
@@ -977,6 +1014,7 @@ pub(crate) struct Blueprint {
     connectors: Vec<connector::Connector>,
     components: Vec<components::Component>,
     strips: Vec<marginal::Strip>,
+    upset_attributes: Vec<upset::AttributePanel>,
     insets: insets::Plan,
     matrix: Option<Box<matrix::Plan>>,
 }
@@ -1236,6 +1274,31 @@ impl Blueprint {
         let dotplot_size: f64 = field(fields, "dot_size", Some(1.0))?;
         let dotplot_stack_ratio: f64 = field(fields, "stack_ratio", Some(1.0))?;
         let timeline_overlap = field(fields, "overlap", Some(TimelineOverlap::default()))?;
+        let upset_intersection_mode = field(
+            fields,
+            "intersection_mode",
+            Some(crate::plots::IntersectionMode::default()),
+        )?;
+        let upset_sort_by = field(
+            fields,
+            "sort_by",
+            Some(crate::plots::IntersectionSort::default()),
+        )?;
+        let upset_min_intersection: Option<crate::plots::SetThreshold> =
+            field(fields, "min_intersection", Some(None))?;
+        let upset_max_intersections: Option<usize> =
+            field(fields, "max_intersections", Some(None))?;
+        if upset_max_intersections == Some(0) {
+            return Err(invalid("max_intersections must be positive (at least 1)"));
+        }
+        let upset_include_outside: bool = field(fields, "include_outside", Some(false))?;
+        let upset_include_empty_subsets: bool =
+            field(fields, "include_empty_subsets", Some(false))?;
+        let upset_missing = field(
+            fields,
+            "missing",
+            Some(crate::plots::SetMissingPolicy::default()),
+        )?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
@@ -1719,6 +1782,13 @@ impl Blueprint {
             inputs,
         )?;
         let strips = marginal::read(fields.get("marginal"), path, &domain, fallback, inputs)?;
+        let upset_attributes = upset::read(
+            fields.get("attribute_panels"),
+            path,
+            &domain,
+            fallback,
+            inputs,
+        )?;
         let matrix =
             matrix::read(fields.get("matrix"), path, &domain, fallback, inputs)?.map(Box::new);
         let insets = insets::Plan::read(fields, path, fallback, inputs)?;
@@ -1858,6 +1928,20 @@ impl Blueprint {
                         timeline_overlap,
                     )?;
                     *overlap = timeline_overlap;
+                }
+                if kind == PlotKind::Upset {
+                    let crate::input::PlotInput::Upset { spec, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected an UpSet input"));
+                    };
+                    spec.intersection_mode = upset_intersection_mode;
+                    spec.sort_by = upset_sort_by;
+                    spec.min_intersection = upset_min_intersection;
+                    spec.max_intersections = upset_max_intersections;
+                    spec.include_outside = upset_include_outside;
+                    spec.include_empty_subsets = upset_include_empty_subsets;
+                    spec.missing = upset_missing;
                 }
                 payload.position = position;
                 payload.caption = caption;
@@ -2052,6 +2136,7 @@ impl Blueprint {
             connectors,
             components,
             strips,
+            upset_attributes,
             insets,
             matrix,
         })
@@ -2102,6 +2187,7 @@ impl Blueprint {
         payload.labels = std::mem::take(&mut payload.labels)
             .with_captured_aliases_from(&resolver.take_captured_labels());
         marginal::install(self.strips, &mut description, resolver)?;
+        upset::install(self.upset_attributes, &mut description, resolver)?;
         if let Some(matrix) = self.matrix {
             matrix.install(&mut description, resolver)?;
         }
@@ -3231,6 +3317,46 @@ impl PlotDescription {
                 &TimelineOverlap::default(),
             );
         }
+        if self.kind() == PlotKind::Upset {
+            if let crate::input::PlotInput::Upset { spec, .. } = self.input_ref() {
+                authored(
+                    &mut fields,
+                    "intersection_mode",
+                    &spec.intersection_mode,
+                    &crate::plots::IntersectionMode::default(),
+                );
+                authored(
+                    &mut fields,
+                    "sort_by",
+                    &spec.sort_by,
+                    &crate::plots::IntersectionSort::default(),
+                );
+                if let Some(min_i) = &spec.min_intersection {
+                    fields.insert("min_intersection", min_i.encode());
+                }
+                if let Some(max_i) = spec.max_intersections {
+                    fields.insert("max_intersections", max_i.encode());
+                }
+                authored(
+                    &mut fields,
+                    "include_outside",
+                    &spec.include_outside,
+                    &false,
+                );
+                authored(
+                    &mut fields,
+                    "include_empty_subsets",
+                    &spec.include_empty_subsets,
+                    &false,
+                );
+                authored(
+                    &mut fields,
+                    "missing",
+                    &spec.missing,
+                    &crate::plots::SetMissingPolicy::default(),
+                );
+            }
+        }
         if !self.payload.position.steps().is_empty() {
             fields.insert(
                 "position",
@@ -3774,6 +3900,7 @@ impl PlotDescription {
         extras::capture(self, writer.as_deref_mut(), context, path, &mut fields)?;
         overrides::capture_plot_v04(writer.as_deref_mut(), self, context, path, &mut fields)?;
         marginal::capture(self, context, path, &mut fields)?;
+        upset::capture(self, context, path, &mut fields)?;
         matrix::capture(self, context, path, &mut fields)?;
         components::capture(self, &mut fields, path, Some(context))?;
         insets::capture(self, &mut fields, Some(context), path)?;

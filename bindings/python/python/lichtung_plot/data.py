@@ -33,6 +33,7 @@ from ._native import (
     BooleanBinding,
     ErrorArms,
     IntervalBands,
+    SetMembership,
     RangeErrors,
     VariableValues,
     NamedNumericValues,
@@ -330,7 +331,19 @@ class DataValueType(_Enum):
     BASELINE = "baseline"
     BAR_SPACING = "bar_spacing"
     INTERVAL_BANDS = "interval_bands"
+    SET_MEMBERSHIP = "set_membership"
     ERROR_ARMS = "error_arms"
+
+
+class SetMembershipKind(_Enum):
+    INDICATORS = "indicators"
+    COUNTS = "counts"
+    MASS = "mass"
+
+
+class CountMode(_Enum):
+    EXCLUSIVE = "exclusive"
+    INCLUSIVE = "inclusive"
 
 
 class AxisValueType(_Enum):
@@ -420,7 +433,7 @@ NativeDataValue: _TypeAlias = _Union[
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "BoxSummary", "LetterValues", "DensityProfiles", "Alpha",
-    "MarkWidth", "Baseline", "BarSpacing", IntervalBands, ErrorArms,
+    "MarkWidth", "Baseline", "BarSpacing", IntervalBands, SetMembership, ErrorArms,
 ]
 
 _UNSET: object = object()
@@ -561,6 +574,9 @@ __all__ = [
     "BooleanBinding",
     "ErrorArms",
     "IntervalBands",
+    "SetMembership",
+    "SetMembershipKind",
+    "CountMode",
     "RangeErrors",
     "NamedKeyValues",
     "KeyColumns",

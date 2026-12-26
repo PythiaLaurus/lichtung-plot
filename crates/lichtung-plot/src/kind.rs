@@ -141,6 +141,7 @@ markers! {
     Matrix => "Scatter-matrix family marker.",
     Beeswarm => "Beeswarm-plot family marker.",
     Waterfall => "Waterfall-plot family marker.",
+    Upset => "UpSet set-intersection family marker.",
     Drawing => "Blank authorable 2D drawing area marker (`01`).",
 }
 
@@ -178,7 +179,7 @@ capabilities! {
     SourceRows, "Plots that accept aligned source-row identities." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
         Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
-        Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing, Table,
+        Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Upset, Drawing, Table,
     ];
     Positioned, "Plots that support position adjustments on prepared marks." => [Scatter, Strip, Errorbar, Histogram, Density, Dotplot, Bar, HorizontalBar, Violin];
     ObservationPoints, "Observation-point plots with per-point size, color, and label channels." => [Scatter, Strip];
@@ -210,8 +211,8 @@ capabilities! {
     CategoricalX, "Plots that can select horizontal categorical labels; Trajectory, Step and SummaryLine check their actual axis." => [
         Errorbar, Rugplot, Eventplot, Area, Ribbon, FillBetween, Step, SummaryLine, Trajectory, Stem, Strip, Interaction, Heatmap, Bar, StackedBar, Boxplot, Boxenplot, Violin, Raincloud, Drawing,
     ];
-    XAxisText,"Exact families with actual horizontal coordinate-axis text." => [Scatter, Strip,Errorbar, Histogram,Density,Ecdf,Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween,Qq,PointInterval,Line, SummaryLine, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Boxenplot,Violin,Ridgeline,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
-    YAxisText,"Exact families with actual vertical coordinate-axis text." => [Scatter, Strip,Errorbar, Histogram,Density,Ecdf,Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween,Qq,PointInterval,Line, SummaryLine, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Boxenplot,Violin,Ridgeline,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Drawing];
+    XAxisText,"Exact families with actual horizontal coordinate-axis text." => [Scatter, Strip,Errorbar, Histogram,Density,Ecdf,Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween,Qq,PointInterval,Line, SummaryLine, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Boxenplot,Violin,Ridgeline,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Upset,Drawing];
+    YAxisText,"Exact families with actual vertical coordinate-axis text." => [Scatter, Strip,Errorbar, Histogram,Density,Ecdf,Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween,Qq,PointInterval,Line, SummaryLine, Step, Stairs,Trajectory,LinePath, Stem,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Boxenplot,Violin,Ridgeline,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall,Upset,Drawing];
     EstimateDetailText,"Estimate families with unavailable-row or adjacent-detail text." => [PointInterval,Coefficient,Forest];
     CategoricalY, "Plots that can select vertical categorical labels." => [
         Errorbar, Rugplot, Eventplot, Area, Ribbon, FillBetween, Timeline, Stem, Strip, PointInterval, Coefficient, Forest, Dumbbell, Heatmap, HorizontalBar, StackedHorizontalBar, Beeswarm, Ridgeline, Waterfall, Drawing,
@@ -267,7 +268,7 @@ capabilities! {
         Scatter, Strip, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction,
         Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar,
         StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Regression, Marginal, Matrix,
-        Beeswarm, Waterfall, Drawing,
+        Beeswarm, Waterfall, Upset, Drawing,
     ];
     PointAlpha, "Plots that accept explicit observation alpha for actual point fills, independently of outlines and supplemental layers." => [
         Scatter, Strip, Dotplot, Errorbar, Qq, PointInterval, Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,

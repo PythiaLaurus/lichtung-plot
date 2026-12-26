@@ -84,7 +84,10 @@ pub(super) fn read(
             if !matches!(
                 panel.steps(),
                 [
-                    PanelStep::Facet(_) | PanelStep::Matrix(..) | PanelStep::Marginal(_),
+                    PanelStep::Facet(_)
+                        | PanelStep::Matrix(..)
+                        | PanelStep::Marginal(_)
+                        | PanelStep::UpsetAttribute(_),
                     PanelStep::Inset(_),
                     ..
                 ]

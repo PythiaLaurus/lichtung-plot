@@ -179,6 +179,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Matrix => "matrix",
         core::plots::PlotKind::Beeswarm => "beeswarm",
         core::plots::PlotKind::Waterfall => "waterfall",
+        core::plots::PlotKind::Upset => "upset",
         core::plots::PlotKind::Drawing => "drawing",
         core::plots::PlotKind::Table => "table",
         _ => return Err(unsupported_view("plot kind")),

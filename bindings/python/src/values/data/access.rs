@@ -713,6 +713,14 @@ impl PyPanelPath {
             native: self.native.clone().inset(nonnegative_index(index)?),
         })
     }
+    fn upset_attribute(&self, index: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: self
+                .native
+                .clone()
+                .upset_attribute(nonnegative_index(index)?),
+        })
+    }
 }
 
 #[pymethods]
@@ -2347,6 +2355,7 @@ pub(in crate::values) fn payload_object(
         DataPayload::Baseline(native) => wrap!(PyBaseline, native),
         DataPayload::BarSpacing(native) => wrap!(PyBarSpacing, native),
         DataPayload::IntervalBands(native) => wrap!(PyIntervalBands, native),
+        DataPayload::SetMembership(native) => wrap!(PySetMembership, native),
         DataPayload::ErrorArms(native) => Ok(Py::new(
             py,
             crate::values::error_arms::PyErrorArms {
@@ -2566,7 +2575,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyEvaluationGrid>()?;
     module.add_class::<PyVariableValues>()?;
     module.add_class::<PyNamedNumericValues>()?;
-    module.add_class::<PyIntervalBands>()
+    module.add_class::<PyIntervalBands>()?;
+    module.add_class::<PySetMembership>()
 }
 
 fn interval_bands_index(
@@ -2696,6 +2706,314 @@ impl PyIntervalBands {
             self.native
                 .get_unit()
                 .map(lichtung_plot::units::Unit::expression),
+        )
+    }
+}
+
+pub(crate) fn parse_count_mode(value: &Bound<'_, PyAny>) -> PyResult<data::CountMode> {
+    let raw = if let Ok(s) = value.extract::<String>() {
+        s
+    } else {
+        enum_value(value, DATA, "CountMode")?
+    };
+    data::CountMode::parse(&raw)
+        .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))
+}
+
+pub(crate) fn parse_set_keys(value: &Bound<'_, PyAny>) -> PyResult<data::RawKeyValues> {
+    if let Ok(keys) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return Ok(keys.native.clone());
+    }
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<pyo3::types::PyBytes>()
+        || value.is_instance_of::<pyo3::types::PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "set_keys must be an ordered sequence of keys, not a string or bytes",
+        ));
+    }
+    let mut keys = Vec::new();
+    for item in value.try_iter()? {
+        let item = item?;
+        keys.push(capture_key(&item)?);
+    }
+    data::RawKeyValues::new("set_keys", keys).map_err(crate::native_error)
+}
+
+pub(crate) fn parse_subset_key(value: &Bound<'_, PyAny>) -> PyResult<Vec<data::RawKey>> {
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<pyo3::types::PyBytes>()
+        || value.is_instance_of::<pyo3::types::PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "each intersection key must be a tuple or sequence of set keys, not a string",
+        ));
+    }
+    let mut out = Vec::new();
+    for item in value.try_iter()? {
+        let item = item?;
+        out.push(capture_key(&item)?);
+    }
+    Ok(out)
+}
+
+fn intersection_entries<'py>(
+    value: &Bound<'py, PyAny>,
+) -> PyResult<Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
+    if let Ok(dict) = value.cast::<pyo3::types::PyDict>() {
+        return Ok(dict.iter().collect());
+    }
+    let abc = PyModule::import(value.py(), "collections.abc")?;
+    if value.is_instance(&abc.getattr("Mapping")?)? {
+        let mut out = Vec::new();
+        for item in value.call_method0("items")?.try_iter()? {
+            let item = item?;
+            let (k, v): (Bound<'py, PyAny>, Bound<'py, PyAny>) = item.extract()?;
+            out.push((k, v));
+        }
+        return Ok(out);
+    }
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<pyo3::types::PyBytes>()
+        || value.is_instance_of::<pyo3::types::PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "intersections must be a mapping or ordered sequence of (subset_keys, value) pairs",
+        ));
+    }
+    let mut out = Vec::new();
+    for item in value.try_iter()? {
+        let item = item?;
+        let (k, v): (Bound<'py, PyAny>, Bound<'py, PyAny>) = item.extract()?;
+        out.push((k, v));
+    }
+    Ok(out)
+}
+
+pub(crate) fn parse_counts_membership(
+    set_keys: &Bound<'_, PyAny>,
+    intersections: &Bound<'_, PyAny>,
+    count_mode: &Bound<'_, PyAny>,
+) -> PyResult<data::SetMembership> {
+    let set_keys = parse_set_keys(set_keys)?;
+    let mode = parse_count_mode(count_mode)?;
+    let raw_entries = intersection_entries(intersections)?;
+    let mut keys = Vec::with_capacity(raw_entries.len());
+    let mut counts = Vec::with_capacity(raw_entries.len());
+    for (k, v) in raw_entries {
+        if !v.is_instance_of::<PyInt>() || v.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "SetMembership counts require exact integers, not booleans or floats",
+            ));
+        }
+        keys.push(parse_subset_key(&k)?);
+        counts.push(Some(super::exact_integer(&v)?));
+    }
+    let count_values =
+        data::IntegerValues::nullable("counts", counts).map_err(crate::native_error)?;
+    data::SetMembership::counts_from_values(set_keys, keys, count_values, mode)
+        .map_err(crate::native_error)
+}
+
+pub(crate) fn parse_mass_membership(
+    set_keys: &Bound<'_, PyAny>,
+    intersections: &Bound<'_, PyAny>,
+    count_mode: &Bound<'_, PyAny>,
+    unit: Option<&Bound<'_, PyAny>>,
+) -> PyResult<data::SetMembership> {
+    let set_keys = parse_set_keys(set_keys)?;
+    let mode = parse_count_mode(count_mode)?;
+    let raw_entries = intersection_entries(intersections)?;
+    let mut keys = Vec::with_capacity(raw_entries.len());
+    let mut values = Vec::with_capacity(raw_entries.len());
+    for (k, v) in raw_entries {
+        if v.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "SetMembership mass requires finite numeric values, not booleans",
+            ));
+        }
+        let val = v
+            .extract::<f64>()
+            .map_err(|_| PyTypeError::new_err("SetMembership mass requires numeric values"))?;
+        keys.push(parse_subset_key(&k)?);
+        values.push(val);
+    }
+    let mut mass_values = lichtung_plot::NumericValues::new("mass", values);
+    if let Some(u) = unit.filter(|u| !u.is_none()) {
+        let parsed = crate::values::units::extract_unit(u)?;
+        mass_values = mass_values.unit(parsed).map_err(crate::native_error)?;
+    }
+    data::SetMembership::mass_from_values(set_keys, keys, mass_values, mode)
+        .map_err(crate::native_error)
+}
+
+pub(crate) fn parse_indicators_membership(
+    set_keys: &Bound<'_, PyAny>,
+    flags: &Bound<'_, PyAny>,
+) -> PyResult<data::SetMembership> {
+    let set_keys = parse_set_keys(set_keys)?;
+    if let Ok(arr) = flags.extract::<PyRef<'_, PyNdArray>>() {
+        if let data::ArrayValues::BoolD2(matrix) = &arr.native {
+            return data::SetMembership::indicators(set_keys, matrix.clone())
+                .map_err(crate::native_error);
+        }
+        return Err(PyTypeError::new_err(
+            "SetMembership indicators require a 2D boolean NdArray",
+        ));
+    }
+    let mut roots = crate::input::InputRoots::default();
+    let mut aliases = Vec::new();
+    let booleans = crate::input::Booleans::prepare_matrix(&mut roots, flags, &mut aliases)?;
+    let (nrows, ncols) = booleans.matrix().dim();
+    let flat: Vec<Option<bool>> = booleans.matrix().iter().copied().collect();
+    let matrix = data::NdArray::nullable([nrows, ncols], flat).map_err(crate::native_error)?;
+    data::SetMembership::indicators(set_keys, matrix).map_err(crate::native_error)
+}
+
+#[pyclass(
+    name = "SetMembership",
+    module = "lichtung_plot.data",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PySetMembership {
+    pub(crate) native: data::SetMembership,
+}
+
+#[pymethods]
+impl PySetMembership {
+    #[staticmethod]
+    fn indicators(set_keys: &Bound<'_, PyAny>, flags: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: parse_indicators_membership(set_keys, flags)?,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (set_keys, intersections, count_mode=None))]
+    fn counts(
+        set_keys: &Bound<'_, PyAny>,
+        intersections: &Bound<'_, PyAny>,
+        count_mode: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mode_default = PyString::new(set_keys.py(), "exclusive");
+        let mode = count_mode.unwrap_or(mode_default.as_any());
+        Ok(Self {
+            native: parse_counts_membership(set_keys, intersections, mode)?,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (set_keys, intersections, count_mode=None, *, unit=None))]
+    fn mass(
+        set_keys: &Bound<'_, PyAny>,
+        intersections: &Bound<'_, PyAny>,
+        count_mode: Option<&Bound<'_, PyAny>>,
+        unit: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mode_default = PyString::new(set_keys.py(), "exclusive");
+        let mode = count_mode.unwrap_or(mode_default.as_any());
+        Ok(Self {
+            native: parse_mass_membership(set_keys, intersections, mode, unit)?,
+        })
+    }
+
+    #[getter]
+    fn kind(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(py, DATA, "SetMembershipKind", self.native.kind().as_str())
+    }
+
+    #[getter]
+    fn set_keys(&self) -> PyRawKeyValues {
+        PyRawKeyValues {
+            native: self.native.set_keys().clone(),
+        }
+    }
+
+    #[getter]
+    fn intersection_keys<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let Some(keys) = self.native.intersection_keys() else {
+            return Ok(None);
+        };
+        let mut tuples = Vec::with_capacity(keys.len());
+        for subset in keys {
+            let items: Vec<Py<PyAny>> = subset
+                .iter()
+                .map(|k| key_object(py, k))
+                .collect::<PyResult<_>>()?;
+            tuples.push(PyTuple::new(py, items)?);
+        }
+        Ok(Some(PyTuple::new(py, tuples)?))
+    }
+
+    #[getter]
+    fn count_mode(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .count_mode()
+            .map(|mode| enum_member(py, DATA, "CountMode", mode.as_str()))
+            .transpose()
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<crate::values::units::PyUnit> {
+        self.native
+            .get_unit()
+            .cloned()
+            .map(crate::values::units::PyUnit)
+    }
+
+    fn with_unit(&self, unit: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let parsed = crate::values::units::extract_unit(unit)?;
+        let native = self
+            .native
+            .clone()
+            .unit(parsed)
+            .map_err(crate::native_error)?;
+        Ok(Self { native })
+    }
+
+    fn get_indicators(&self) -> Option<PyNdArray> {
+        self.native.get_indicators().map(|m| PyNdArray {
+            native: data::ArrayValues::BoolD2(m.clone()),
+        })
+    }
+
+    fn get_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .get_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    fn get_mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .get_mass()
+            .map(|v| PyNumericValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn observation_count(&self) -> Option<usize> {
+        self.native.observation_count()
+    }
+
+    #[getter]
+    fn entry_count(&self) -> Option<usize> {
+        self.native.entry_count()
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, Self>>()
+            .is_ok_and(|rhs| self.native == rhs.native)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SetMembership(kind={:?}, sets={}, observations={:?}, entries={:?})",
+            self.native.kind().as_str(),
+            self.native.set_count(),
+            self.native.observation_count(),
+            self.native.entry_count(),
         )
     }
 }

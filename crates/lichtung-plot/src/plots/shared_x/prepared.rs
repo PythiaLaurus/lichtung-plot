@@ -775,6 +775,35 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
             Ok(PreparedFamily::Timeline(marks))
         }
+        PlotKind::Upset => {
+            let occurrence = &panel.scope.occurrence;
+            let owner = crate::elements::ElementRef::layer(
+                &occurrence.root,
+                &occurrence.ancestors,
+                &occurrence.placement,
+                &source.identity,
+                crate::elements::ElementMount::Scientific(crate::elements::LayerSlot::Primary),
+                &panel.scope.panel_path(),
+                &occurrence.declaring_panel,
+            );
+            let marks = crate::plots::upset::prepare(source, &owner)?;
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "UpSet set and displayed intersection counts are bounded"
+            )]
+            let d = marks.displayed_indices.len().max(1) as f64;
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "UpSet set and displayed intersection counts are bounded"
+            )]
+            let k = marks.set_keys.len().max(1) as f64;
+            panel.axes = Some(prepare_pair_axes(
+                panel,
+                [Some((0.0, d)), Some((0.0, k))],
+                [None, None],
+            )?);
+            Ok(PreparedFamily::Upset(Box::new(marks)))
+        }
         PlotKind::Dotplot => {
             let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(source, data, None)?;
             panel
@@ -1034,6 +1063,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Eventplot
             | PlotKind::Dotplot
             | PlotKind::Timeline
+            | PlotKind::Upset
             | PlotKind::Stackplot
             | PlotKind::Area
             | PlotKind::Ribbon
@@ -1415,6 +1445,11 @@ pub(crate) fn prepare_registered(
             let family = match source.kind() {
                 PlotKind::Table => {
                     return Err(crate::Error::Data("Table is not a scientific layer".into()))
+                }
+                PlotKind::Upset => {
+                    return Err(crate::Error::Data(
+                        "UpSet does not support generic row faceting".into(),
+                    ))
                 }
                 PlotKind::Drawing => PreparedFamily::Drawing(crate::plots::drawing::prepare(
                     source,
@@ -2481,6 +2516,13 @@ fn prepare(
             return Err(Error::Render(
                 "Matrix has no single panel axis owner".into(),
             ))
+        }
+        PlotKind::Upset => {
+            let marks = marks!(reference, PreparedFamily::Upset(marks) => marks, "UpSet axes require prepared semantics");
+            [
+                (0.0, marks.displayed_indices.len().max(1) as f64),
+                (0.0, marks.set_keys.len().max(1) as f64),
+            ]
         }
     };
     // Individual observations already occupy their physical coordinates.

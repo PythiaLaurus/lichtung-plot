@@ -28,7 +28,7 @@ from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
 from .coordinates import Axis, AxisOptions, UnitTransform, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
-from .data import DataRole, DataSelector, GroupDimension, GroupKey, PanelData, PanelDraw, RawKey, Wide, _UNSET
+from .data import CountMode, DataRole, DataSelector, GroupDimension, GroupKey, PanelData, PanelDraw, RawKey, SetMembership, Wide, _UNSET
 from .elements import (
     DomainUseValue,
     DrawnElement,
@@ -121,6 +121,7 @@ from ._native import (
     DensityResult,
     EcdfResult,
     StackplotResult,
+    UpsetResult,
     ProbabilityPlotResult,
     FitResult,
     StatResult,
@@ -215,7 +216,7 @@ if TYPE_CHECKING:
 
     from .composition import _AxisInput, _CompositionInput, _PlacementSource, _ProjectionFrom
     from typing import Any
-    from .plots import Table as _PlotTable
+    from .plots import IntersectionMode, IntersectionSort, SetMissingPolicy, Table as _PlotTable
     from .text import LabelRepel, TextSyntax
 
     _RailComponent: TypeAlias = (
@@ -4332,6 +4333,109 @@ class Timeline(
         return self
 
 
+class Upset(Plot):
+    """UpSet plot for exact set-membership intersection analysis."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def weights(self, values: _NumericInput) -> Upset:
+        """Attach nonnegative observation weights (switches indicator mode to mass)."""
+        self._owner.upset_weights(values)
+        return self
+
+    def intersection_mode(self, mode: IntersectionMode | Literal["exclusive", "inclusive"]) -> Upset:
+        """Choose exclusive or inclusive intersection aggregation."""
+        self._owner.upset_intersection_mode(mode)
+        return self
+
+    def get_intersection_mode(self) -> IntersectionMode:
+        """Read the authored intersection display mode."""
+        return self._owner.get_upset_intersection_mode()
+
+    def sort_by(self, sort: IntersectionSort | Literal["input", "cardinality", "degree"]) -> Upset:
+        """Choose intersection display ordering."""
+        self._owner.upset_sort_by(sort)
+        return self
+
+    def get_sort_by(self) -> IntersectionSort:
+        """Read the authored intersection sort order."""
+        return self._owner.get_upset_sort_by()
+
+    def min_intersection(self, threshold: float) -> Upset:
+        """Filter displayed intersections to those with count/mass at least `threshold`."""
+        self._owner.upset_min_intersection(threshold)
+        return self
+
+    def clear_min_intersection(self) -> Upset:
+        """Clear any `min_intersection` display filter."""
+        self._owner.upset_clear_min_intersection()
+        return self
+
+    def get_min_intersection(self) -> int | float | None:
+        """Read the authored `min_intersection` display filter."""
+        return self._owner.get_upset_min_intersection()
+
+    def max_intersections(self, limit: int | None) -> Upset:
+        """Limit the number of displayed intersections (positive integer or `None`)."""
+        self._owner.upset_max_intersections(limit)
+        return self
+
+    def get_max_intersections(self) -> int | None:
+        """Read the authored `max_intersections` display cap."""
+        return self._owner.get_upset_max_intersections()
+
+    def include_outside(self, include: bool) -> Upset:
+        """Choose whether the empty/outside (`()`) combination is included."""
+        self._owner.upset_include_outside(include)
+        return self
+
+    def get_include_outside(self) -> bool:
+        """Read whether the outside (`()`) combination is included."""
+        return self._owner.get_upset_include_outside()
+
+    def include_empty_subsets(self, include: bool) -> Upset:
+        """Choose whether zero-valued non-empty subsets are included."""
+        self._owner.upset_include_empty_subsets(include)
+        return self
+
+    def get_include_empty_subsets(self) -> bool:
+        """Read whether zero-valued non-empty subsets are included."""
+        return self._owner.get_upset_include_empty_subsets()
+
+    def missing(self, policy: SetMissingPolicy | Literal["reject", "omit_null"]) -> Upset:
+        """Select missing-indicator/missing-weight policy (`reject` or `omit_null`)."""
+        self._owner.upset_missing(policy)
+        return self
+
+    def get_missing(self) -> SetMissingPolicy:
+        """Read the authored missing-indicator policy."""
+        return self._owner.get_upset_missing()
+
+    def attribute_panel(
+        self,
+        draw: _Draw,
+        *,
+        draw_options: Mapping[str, object] | None = None,
+    ) -> Upset:
+        """Mount an attribute sub-panel aligned with the displayed intersections."""
+        self._owner.upset_attribute_panel(_draw_request(draw, draw_options))
+        return self
+
+    def get_panel(self, path: PanelPath) -> Plot:
+        """Snapshot an explicitly mounted attribute sub-panel."""
+        return self._owner.get_panel(path)
+
+    def stat_result(
+        self,
+        *,
+        panel: PanelPath | None = None,
+        cancel: CancelToken | None = None,
+    ) -> UpsetResult:
+        """Prepare the exact `UpsetResult` without rendering."""
+        return cast(UpsetResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -6613,6 +6717,88 @@ def timeline(
             overlap=overlap,
             hue=hue,
             group=group,
+        )
+    )
+
+
+_SubsetKeyT = TypeVar("_SubsetKeyT", bound=Sequence[RawKey])
+
+
+@overload
+def upset(
+    data: SetMembership,
+    /,
+    *,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset: ...
+@overload
+def upset(
+    *,
+    membership: SetMembership,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset: ...
+@overload
+def upset(
+    data: _DataSource,
+    *,
+    sets: ColumnsSelector | ColumnSelector | Sequence[RawKey] | None = None,
+    set_keys: Sequence[RawKey] | None = None,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset: ...
+@overload
+def upset(
+    *,
+    set_keys: Sequence[RawKey],
+    flags: object,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset: ...
+@overload
+def upset(
+    *,
+    set_keys: Sequence[RawKey],
+    intersections: Mapping[_SubsetKeyT, int] | Iterable[tuple[Sequence[RawKey], int]],
+    count_mode: CountMode | Literal["exclusive", "inclusive"] = "exclusive",
+) -> Upset: ...
+@overload
+def upset(
+    *,
+    set_keys: Sequence[RawKey],
+    intersection_mass: Mapping[_SubsetKeyT, float] | Iterable[tuple[Sequence[RawKey], float]],
+    count_mode: CountMode | Literal["exclusive", "inclusive"] = "exclusive",
+    unit: Unit | str | None = None,
+) -> Upset: ...
+def upset(
+    data: _DataSource | SetMembership | None = None,
+    *,
+    membership: SetMembership | None = None,
+    sets: ColumnsSelector | ColumnSelector | Sequence[RawKey] | None = None,
+    set_keys: Sequence[RawKey] | None = None,
+    flags: object | None = None,
+    intersections: Mapping[Any, int] | Iterable[tuple[Sequence[RawKey], int]] | None = None,
+    intersection_mass: Mapping[Any, float] | Iterable[tuple[Sequence[RawKey], float]] | None = None,
+    count_mode: CountMode | Literal["exclusive", "inclusive"] | None = None,
+    unit: Unit | str | None = None,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+) -> Upset:
+    """Construct an UpSet plot from a `SetMembership`, indicator table/matrix, supplied counts, or supplied mass."""
+    return Upset._from_owner(
+        _native._PlotOwner.upset(
+            data,
+            membership=membership,
+            sets=sets,
+            set_keys=set_keys,
+            flags=flags,
+            intersections=intersections,
+            intersection_mass=intersection_mass,
+            count_mode=count_mode,
+            unit=unit,
+            weights=weights,
+            source_rows=source_rows,
         )
     )
 

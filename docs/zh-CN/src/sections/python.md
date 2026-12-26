@@ -369,6 +369,17 @@ output = profiles.render()
 按实际纵域 `[lo, lo + ht]` 绘制横道，与分类 `lane` 及 `pack` 互斥，其纵轴单位来自
 纵向定位而非时间轴。
 
+`upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
+基于 `SetMembership`、表选布尔指标列（`sets=cols[...]`）、直接二维布尔矩阵、精确
+任意精度整数计数或非负带单位质量，绘制包含交集柱、左侧边际集合柱、成员点阵与竖向
+连接线及可选属性子板的 UpSet 图。集合键严格保持输入顺序与同名异型身份（如 `1` 与
+`"1"`）；给定完整 `inclusive` 域要求覆盖全部非空子集（空键 `()` 表示总体）并经精确
+超集 Möbius 反演核验。显示过滤（`.min_intersection(...)`、`.max_intersections(...)`、
+`.sort_by(...)`、`.intersection_mode(...)`）只影响展示，不改变 `UpsetResult` 中的
+全集边际、并集与总体统计。指标模式支持 `.attribute_panel(...)` 投影
+`s.category("intersection")` 与附加列；给定计数／质量拒绝展开为虚假个体，只接受独立
+`Plot`。
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
 逐点 `DataRole.BASELINE` 数据角色。`position` 接受分类、原键、数值、日期、时刻

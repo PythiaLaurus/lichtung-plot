@@ -22,7 +22,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn is_single_scientific_area(&self) -> bool {
-        !self.has_facets() && !matches!(self.kind(), PlotKind::Matrix | PlotKind::Marginal)
+        !self.has_facets()
+            && !matches!(
+                self.kind(),
+                PlotKind::Matrix | PlotKind::Marginal | PlotKind::Upset
+            )
     }
 
     pub(crate) fn validate_inset_window_options(

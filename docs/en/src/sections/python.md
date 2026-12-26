@@ -448,6 +448,21 @@ vertical extent to `[lower, lower + height]` (`DataRole.LANE_LOWER`,
 `DataRole.LANE_HEIGHT`). These columns determine the Y-axis units and
 exclude `lane` and `overlap="pack"`.
 
+`upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
+renders coordinated UpSet intersection bars, leftward marginal set bars, a
+membership dot-and-connector matrix, and optional stacked attribute sub-panels
+from a `SetMembership` value, table indicator columns (`sets=cols[...]`),
+direct 2D boolean indicators, supplied exact arbitrary-precision integer
+counts, or supplied nonnegative physical mass. Set keys preserve authored
+order and distinct types (`1` vs `"1"`). Inclusive supplied domains require
+every non-empty subset (and optional `()` for total population) and invert
+via exact superset Möbius inversion. Display filters (`.min_intersection(...)`,
+`.max_intersections(...)`, `.sort_by(...)`, `.intersection_mode(...)`) change
+what is shown without altering full-domain marginals, union, or population in
+`UpsetResult`. Use `.attribute_panel(...)` with `PanelDraw.function` or
+`PanelDraw.recipe` on indicator data (projecting `s.category("intersection")`),
+or an independent `Plot` on supplied counts/mass.
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
 `DataRole.VALUE`, and optional per-observation `DataRole.BASELINE` roles.

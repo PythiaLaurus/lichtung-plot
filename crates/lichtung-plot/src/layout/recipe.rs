@@ -356,6 +356,7 @@ const PATH_SEGMENTS: &[grammar::Field] = &[
         grammar::record(ctx, PATH_MATRIX_FIELDS)
     }),
     grammar::optional::<MarginalRegion>("marginal"),
+    grammar::optional::<usize>("upset_attribute"),
     grammar::optional::<usize>("inset"),
 ];
 
@@ -427,6 +428,7 @@ impl Encode for PanelPath {
                     record_value("matrix", fields.into())
                 }
                 PanelStep::Marginal(region) => record_value("marginal", region.encode()),
+                PanelStep::UpsetAttribute(index) => record_value("upset_attribute", index.encode()),
                 PanelStep::FloatingComponent(index) => {
                     record_value("floating_component", index.encode())
                 }
@@ -448,6 +450,7 @@ impl Codec for PanelPath {
                 "facet",
                 "matrix",
                 "marginal",
+                "upset_attribute",
                 "inset",
             ]),
         );
@@ -508,6 +511,7 @@ impl Codec for PanelPath {
                     )
                 }
                 "marginal" => path.marginal(MarginalRegion::decode(value, None)?),
+                "upset_attribute" => path.upset_attribute(usize::decode(value, None)?),
                 "inset" => path.inset(usize::decode(value, None)?),
                 _ => unreachable!("validated selector"),
             };

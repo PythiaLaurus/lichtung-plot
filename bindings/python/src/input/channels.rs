@@ -353,7 +353,7 @@ pub(crate) fn y_labels(
 
 /// Strict Boolean preparation without extending the frozen importer's Role enum.
 /// Native lists get the one explicit Boolean role; typed arrays retain their dtype.
-pub(super) struct Booleans {
+pub(crate) struct Booleans {
     values: Scratch,
     rank: usize,
     name: String,
@@ -607,6 +607,28 @@ impl Booleans {
 
     pub(super) fn grid_shape(&self) -> Option<(usize, usize)> {
         (self.rank == 2).then(|| self.bools().dim())
+    }
+
+    pub(crate) fn matrix(&self) -> &Array2<Option<bool>> {
+        self.bools()
+    }
+
+    pub(crate) fn origin(&self) -> &core::data::DataSourceInfo {
+        &self.origin
+    }
+
+    pub(crate) fn prepare_matrix(
+        roots: &mut InputRoots,
+        value: &Bound<'_, PyAny>,
+        aliases: &mut Vec<(String, String)>,
+    ) -> PyResult<Self> {
+        let booleans = Self::prepare(roots, value, false, aliases)?;
+        if booleans.rank != 2 {
+            return Err(PyTypeError::new_err(
+                "SetMembership indicators require a 2D boolean matrix",
+            ));
+        }
+        Ok(booleans)
     }
 
     fn bools(&self) -> &Array2<Option<bool>> {
