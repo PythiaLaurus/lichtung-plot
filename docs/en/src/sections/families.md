@@ -33,6 +33,7 @@ The table lists all 43 families with links to examples and usage notes:
 | `stairs` | Constant-height intervals over `n + 1` monotonic edges with optional baseline and fill | [Response over time](#time-response) |
 | `summary_line` | Repeated-observation summary series with optional single- or multi-level intervals | [Python](#python) |
 | `trajectory` | Repeated trajectories kept separate by an explicit group | [Ordered processes](#ordered-processes) |
+| `partial_dependence` | Supplied ICE rows and a supplied or computed population curve | [Partial dependence](#partial-dependence) |
 | `stackplot` | Contributions on a shared or independently sampled x axis | [Stacked areas](#stackplot) |
 | `line_path` | Numeric paths connected in input order | [Ordered processes](#ordered-processes) |
 | `stem` | Two-dimensional stems from a true baseline to each value, with optional circle heads and vertical or horizontal orientation | [Ordered processes](#ordered-processes) |
@@ -125,6 +126,48 @@ table grouped by rows. See [facets and Canvas](#composition).
 The [Python interface](#python) provides the same 43 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
+
+<a id="partial-dependence"></a>
+### Comparing individual responses with a population curve
+
+Suppose two individuals have predictions at three temperatures. Each row
+of the individual conditional expectation (ICE) matrix follows one person
+across the grid. The column means are 2, 3 and 4. A separate study reports
+a partial dependence curve of 10, 11 and 12. Supply it as `average` to
+compare that population with these individuals:
+
+```python
+import lichtung_plot as lp
+
+p = lp.partial_dependence(
+    grid=[0, 1, 2], individual=[[1, 2, 3], [3, 4, 5]],
+    individual_ids=["B", "A"], average=[10, 11, 12],
+    rug_values=[0.2, 0.4, 0.5, 1.7], average_name="Study population",
+).line_alpha(fixed=0.35)
+r = p.centered(True).stat_result()
+assert list(r.average) == [10, 11, 12]
+assert list(r.display_average) == [0, 1, 2]
+assert r.counts is None
+```
+
+All three curves now coincide: each increases by two units from its own
+first prediction. Use `centered(False)` to see their levels. A `reference`
+index starts at zero and refers to the original grid even after zooming.
+For responses in °C, a change of 1 °C displays as 1.8 Δ°F when you set
+`y_target_unit("Δ°F")` after centering.
+
+Omit `average` to compute means from the supplied ICE rows. The result
+reports `counts`, `weight_sums` and `members` for each column. With
+`missing="omit_null"` those members can vary along the curve. A column
+with zero mass leaves a gap. `rug_quantiles([0.1, 0.5, 0.9])` replaces
+individual ticks with quantiles of the observed feature sample.
+
+In Rust, use `Plot::partial_dependence(DependenceInput::individual(grid, ice, ids)?)`
+with a two-dimensional `NdArray`, or pass `DependenceInput::average(grid, pdp)?`
+for a population alone. In a Python table call, use `individual=lp.cols["cold",
+"mild", "warm"]` in grid order and `individual_ids="id"`. Select fields from
+other tables with `grid_data`, `average_data` and `rug_data`. Generate the
+corresponding TOML with `lichtung-plot template partial_dependence --input-mode individual`.
 
 <a id="stackplot"></a>
 ### Stacked areas on different sampling grids

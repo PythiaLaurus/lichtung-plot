@@ -32,6 +32,7 @@
 | `stairs` | `n + 1` 单调边界上的分段常量阶梯，可选基线与填充 | [时间响应](#time-response) |
 | `summary_line` | 重复观测的分组汇总折线，支持单级与多级样本区间 | [Python](#python) |
 | `trajectory` | 按显式分组保持分离的重复轨迹 | [有序过程](#ordered-processes) |
+| `partial_dependence` | 给定的 ICE 个体曲线与外部或逐列计算的总体平均曲线 | [部分依赖](#partial-dependence) |
 | `stackplot` | 共同或独立采样的 x 轴上各系列的贡献量 | [叠面积](#stackplot) |
 | `line_path` | 按输入顺序连接的数值路径 | [有序过程](#ordered-processes) |
 | `stem` | 从真实基线指向各观测值的二维针状／棒棒糖图，可选圆头与竖／横方向 | [有序过程](#ordered-processes) |
@@ -115,6 +116,44 @@ plot = lp.waterfall(
 
 [Python 接口](#python)同样以精确类提供这 43 个图族及各自的选项。可按科学问题浏览
 [图库](#gallery)，找到完整图形和源码。
+
+<a id="partial-dependence"></a>
+### 比较个体响应与总体平均曲线
+
+假设在三个温度下分别预测了两个人的响应。个体条件期望（ICE）矩阵的每一行
+记录同一个人在各温度下的预测值，三列的均值依次为 2、3、4。另一项研究给出
+的总体部分依赖曲线为 10、11、12。将它传给 `average`，即可与这两个人比较：
+
+```python
+import lichtung_plot as lp
+
+p = lp.partial_dependence(
+    grid=[0, 1, 2], individual=[[1, 2, 3], [3, 4, 5]],
+    individual_ids=["B", "A"], average=[10, 11, 12],
+    rug_values=[0.2, 0.4, 0.5, 1.7], average_name="Study population",
+).line_alpha(fixed=0.35)
+r = p.centered(True).stat_result()
+assert list(r.average) == [10, 11, 12]
+assert list(r.display_average) == [0, 1, 2]
+assert r.counts is None
+```
+
+三条曲线此时重合，因为各自相对于首个预测值都增加了两个单位。用
+`centered(False)` 查看原始水平。`reference` 从 0 开始计数，缩放窗口后仍指向
+原网格上的位置。若响应以摄氏度计量，居中后设置 `y_target_unit("Δ°F")`，
+升高 1 °C 就显示为 1.8 Δ°F。
+
+省略 `average`，即可从给定的 ICE 逐列计算平均值。结果的 `counts`、
+`weight_sums` 和 `members` 分别记录每列的有效人数、权重总量与成员行号。
+选择 `missing="omit_null"` 后，各列的成员可能不同；权重总量为零的列留下断口。
+用 `rug_quantiles([0.1, 0.5, 0.9])` 可将逐个特征观测的刻线换成该样本的分位刻线。
+
+Rust 可将二维 `NdArray` 传给
+`Plot::partial_dependence(DependenceInput::individual(grid, ice, ids)?)`；
+只有总体曲线时用 `DependenceInput::average(grid, pdp)?`。Python 可按网格顺序用
+`individual=lp.cols["cold", "mild", "warm"]` 选列，以 `individual_ids="id"` 指定
+个体键。用 `grid_data`、`average_data` 和 `rug_data` 从其他表取对应字段。
+运行 `lichtung-plot template partial_dependence --input-mode individual` 生成 TOML 模板。
 
 <a id="stackplot"></a>
 ### 在不同采样位置叠面积

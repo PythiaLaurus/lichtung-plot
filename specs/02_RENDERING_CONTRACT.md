@@ -753,6 +753,67 @@ explicit author Stroke or Paint pass keeps its own outward expansion as authored
 Semantic geometry, picking, frozen extraction, SVG and every other output device
 consume that same ring geometry.
 
+### Partial dependence and individual conditional expectation
+
+`Plot::partial_dependence` consumes predictions. The caller supplies a nonempty
+strictly increasing numeric, date, instant or duration `Grid` and one or both
+of the following:
+
+- `Individual`: a `LabeledMatrix` of shape `[n, k]`. Its row axis contains
+  unique, non-null original individual keys, and its column axis is the grid.
+  The ordered numeric columns retain field identity, validity and source slots.
+  `Weights`, if present, are nonnegative case masses on the individual axis.
+- `Mean`: a supplied vector of length `k` on a separate population domain.
+  Its positions correspond to grid slots. It has no individual members, even
+  when ICE is present or the two populations have equal sizes.
+
+A population-only input defaults to `Average`. With ICE the default is `Both`,
+except that explicitly disabling computation without a supplied mean selects
+`Individual`. A requested average uses the supplied mean whenever present.
+Otherwise the engine computes it from ICE. An explicit `average_from_individual`
+must agree with whether this calculation takes place. A request for unavailable
+paths fails. Weights require an actual reduction.
+
+Strict validity is the default. `omit_null(true)` drops null responses and null
+masses independently at each grid position. Nonfinite values and negative
+masses remain errors. Computation returns the mean, valid record counts, raw
+mass sums and original zero-based individual member slots in grid order.
+Each valid record counts once, including a zero-mass record. Empty and
+zero-mass columns have null means. An unweighted record has unit mass.
+Nulls split paths. No computational counts, sums or member lists accompany a
+supplied mean.
+
+`centered(true)` subtracts the response at the zero-based `reference` grid
+slot (default 0) separately for each displayed path. This includes the
+population path after reduction. An absent reference on any displayed path
+is an error. A reference requires centering. Subtraction precedes conversion
+to the target difference unit, so an offset temperature point yields a
+temperature interval. `DependenceResult` keeps the original grid, ICE and
+population responses alongside `display_individual` and `display_average`
+for the paths actually shown.
+
+Optional `RugValues` form a separate sample in the feature domain. By default
+each observation supplies a tick. `rug_quantiles` selects unweighted sample
+quantiles at distinct finite probabilities strictly between zero and one,
+in request order, on a numeric sample. The result exposes the original sample
+and tick positions. ICE weights never enter this estimate.
+
+The individual and population `Line` declarations have distinct names and
+strokes. The individual declaration admits the original keys as path groups;
+`line_alpha` controls its common opacity. `Rug` owns the feature ticks.
+A path links the same individual to successive grid positions without
+expanding source rows. A window clips geometry after scientific preparation.
+`stat_result` and the same-frame `ScientificResult::PartialDependence`
+use the same calculation.
+
+Recipes use `kind = "partial_dependence"` and one input mode:
+`input.individual` declares `grid`, `individual`, `individual_ids` and optional
+`average` or `weights`; `input.average` declares `grid` and `average`.
+The input table also carries `display_mode`, `average_from_individual`,
+`missing`, `centered`, `reference`, `individual_name`, `average_name`,
+`rug_values` and `rug_quantiles` when applicable. A replacement must satisfy
+the ordered grid, matrix, keys, units and reference constraints again.
+
 ### Stackplot
 
 `Stackplot` consumes supplied contributions. The declaration owns one long
