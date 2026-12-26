@@ -453,7 +453,10 @@ unitless column shows only circles and numbers. Use
 `show_point_size_legend(false)` to hide the key,
 `clear_point_size_legend_values()` (or `point_size_legend(values=None)` in
 Python) to return to automatic values, and `get_point_size_legend_values()` to
-read back the configured samples.
+read back the configured samples. To use a fixed marker radius instead of a
+mapped size scale, call `point_radius(radius)` in Rust or `point_size(radius=...)`
+in Python (finite CSS px `>= 0`; read back with `get_point_radius()`), which
+retires any prior mapped size binding and produces no size legend.
 
 In Python, `.color_label(None)` removes the heading and frees its space.
 Use `.color_label("")` to keep one blank line. A later `.color_label("Dose (Gy)")`
