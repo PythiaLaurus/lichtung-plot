@@ -75,7 +75,11 @@ declares explicit positive finite coordinate scales per unit normal distance.
 Tangents use one-sided differences at run endpoints and central differences at
 interior points, splitting cleanly at gaps and groups without inventing
 connectors. Supplied normals are normalized in the declared metric directly,
-allowing coincident path vertices.
+allowing coincident path vertices. A missing distance follows the path's gap
+policy: `break` splits both the line and band, and `connect` joins their retained
+neighbors. Both edges use the path's connection template, or join projected
+endpoints directly by default. Each picked segment includes the supplied
+normal components at both endpoints.
 
 #### What each dot represents
 

@@ -2095,6 +2095,44 @@ impl SourceMembers {
         accumulator.finish().map(Some)
     }
 
+    /// Each vector row contributes its actual cells alongside the scalar
+    /// observation fields. Deduplicate only within one endpoint.
+    pub(crate) fn from_vector_rows(
+        observations: &[&DataValue],
+        vectors: &DataValue,
+        slots: [usize; 2],
+    ) -> Result<Self> {
+        let [cells] = vectors.info.domains() else {
+            return Err(Error::Render("expected one vector domain".into()));
+        };
+        let [_, width] = cells.shape() else {
+            return Err(Error::Render("expected a rectangular vector domain".into()));
+        };
+        let mut accumulator = MemberAccumulator::default();
+        for slot in slots {
+            accumulator.begin_observation();
+            for value in observations {
+                let [domain] = value.info.domains() else {
+                    return Err(Error::Render("expected one observation domain".into()));
+                };
+                accumulator.append(domain, slot)?;
+            }
+            let rows = observations
+                .first()
+                .and_then(|v| v.info.domains().first())
+                .ok_or_else(|| Error::Render("missing vector observation domain".into()))?;
+            for column in 0..*width {
+                let cell = cells.resolve(&MemberAddress::Index(vec![slot, column]))?;
+                for component in cells.components() {
+                    if let Some(entry) = component.origin_at(rows, cell, Some(slot)) {
+                        accumulator.append_entry(&entry)?;
+                    }
+                }
+            }
+        }
+        accumulator.finish()
+    }
+
     pub(crate) fn from_slots(
         values: &[&DataValue],
         slots: impl IntoIterator<Item = usize>,
@@ -2363,6 +2401,16 @@ struct OriginalAddress {
 
 impl DataComponentInfo {
     fn origin(&self, bound: &DataDomainInfo, member: usize) -> Option<SourceMembersEntry> {
+        self.origin_at(bound, member, None)
+    }
+
+    // A matrix cell and its owning observation have different logical slots.
+    fn origin_at(
+        &self,
+        bound: &DataDomainInfo,
+        member: usize,
+        vector_row: Option<usize>,
+    ) -> Option<SourceMembersEntry> {
         let relation = self.relation.as_ref()?;
         let OriginalAddress {
             coordinate,
@@ -2378,15 +2426,18 @@ impl DataComponentInfo {
         let mut row_identity = None;
         let row_member = matches!(coordinate, SourceCoordinate::Rows | SourceCoordinate::Array);
         if row_member
-            && relation.source.has_distinct_rows()
+            && (vector_row.is_some() || relation.source.has_distinct_rows())
             && info.generation().is_none()
             && info.grid_axis().is_none()
         {
-            row_id = bound.source_rows().and_then(|rows| rows.get(member));
+            row_id = bound
+                .source_rows()
+                .and_then(|rows| rows.get(vector_row.unwrap_or(member)));
             if coordinate == SourceCoordinate::Rows
-                && relation.source.preserves_original_row_order()
-                && info.member_shape().first() == Some(&relation.length)
-                && shape.as_slice() == [relation.length]
+                && (vector_row.is_some()
+                    || (relation.source.preserves_original_row_order()
+                        && info.member_shape().first() == Some(&relation.length)
+                        && shape.as_slice() == [relation.length]))
                 && bound.shape() == shape.as_slice()
             {
                 rows = bound.source_rows().cloned();

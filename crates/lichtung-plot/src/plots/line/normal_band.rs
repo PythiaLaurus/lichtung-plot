@@ -6,16 +6,17 @@
 use std::fmt;
 use std::sync::Arc;
 
-use super::{LineGroup, LineMark, LinePoint};
+use super::{
+    connection_piece, ConnectionCoordinate, ConnectionPoint, LineGroup, LineMark, Projected,
+};
 use crate::builder::PlotDescription;
-use crate::coordinates::scale::clip_polygon_axis as clip;
 use crate::data::source::{collect_source, push_source, reserve_source};
 use crate::data::{DataRole, DataValue, NdArray, SourceMembers, SourceRows};
 use crate::input::NormalBandInput;
 use crate::layout::{Layout, Projection};
 use crate::numeric::binary::has_nonzero_area;
 use crate::render::backend::{FillStyle, Point2D};
-use crate::spec::{GapPolicy, PlotMeasureContext};
+use crate::spec::PlotMeasureContext;
 use crate::units::{Converter, Unit};
 use crate::{Error, NumericValues, Result};
 
@@ -90,16 +91,19 @@ impl fmt::Display for NormalMetric {
     }
 }
 
-/// One simple (non-self-intersecting) normal-band polygon between two adjacent
-/// retained observations along a [`LineGroup`].
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Endpoint {
+    pub(super) source: [f64; 2],
+    pub(super) display: [f64; 2],
+}
+
+/// Two directed edges in source order. Only an explicit template interpolates
+/// the source endpoints; the default path joins projected vertices.
 #[derive(Debug, Clone)]
-pub(crate) struct NormalBandSpan {
-    /// Display-unit polygon vertices in `(x, y)` order (3 or 4 vertices).
-    pub(crate) display_face: Vec<[f64; 2]>,
-    /// Source-unit polygon vertices when either axis has a nonlinear unit map.
-    pub(crate) source_face: Option<Vec<[f64; 2]>>,
+pub(super) struct NormalBandSpan {
+    pub(super) edges: [[Endpoint; 2]; 2],
     /// Parent table row slots `[start, end]` of the two source endpoints.
-    pub(crate) parent_slots: [usize; 2],
+    parent_slots: [usize; 2],
 }
 
 enum MetricPlan {
@@ -446,6 +450,24 @@ fn read_supplied_normal(
     validate_unit_normal(comp_x, comp_y, slot, metric)
 }
 
+/// Decide adjacency before building either the stroke or its offsets.
+/// Even an omitted position must not conceal invalid supplied data.
+pub(super) fn retained_position(
+    band: &NormalBandInput,
+    slot: usize,
+    position: Option<(f64, f64)>,
+    allow_gaps: bool,
+) -> Result<Option<(f64, f64)>> {
+    let distance = read_error_slot(&band.error, slot, allow_gaps, band.metric)?;
+    if position.is_some() && distance.is_some() {
+        return Ok(position);
+    }
+    if let Some(normals) = &band.normals {
+        read_supplied_normal(normals, slot, band.metric)?;
+    }
+    Ok(None)
+}
+
 fn read_error_slot(
     error: &NumericValues,
     slot: usize,
@@ -576,12 +598,7 @@ fn simple_faces(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> Vec<Vec<[
 pub(super) type GroupSpans = (Vec<NormalBandSpan>, Option<[(f64, f64); 2]>);
 
 /// Compute normal-band polygons and display-unit range extents for a single [`LineGroup`].
-#[expect(
-    clippy::too_many_lines,
-    reason = "single pass validates slots, resolves tangents/normals, converts once, and builds simple band spans"
-)]
 pub(super) fn compute_group_spans(
-    chart: &PlotDescription,
     band: &NormalBandInput,
     group: &LineGroup,
     converters: &[Option<Converter>; 2],
@@ -590,197 +607,192 @@ pub(super) fn compute_group_spans(
 ) -> Result<GroupSpans> {
     let metric = band.metric;
     let plan = MetricPlan::resolve(metric, x_unit, y_unit, band.error.get_unit())?;
-    let allow_gaps = chart.gaps != GapPolicy::FamilyDefault;
-    let nonlinear = converters[0].as_ref().is_some_and(|c| !c.is_affine())
-        || converters[1].as_ref().is_some_and(|c| !c.is_affine());
-
     let mut spans = Vec::new();
-    let mut range_x: Option<(f64, f64)> = None;
-    let mut range_y: Option<(f64, f64)> = None;
-    let mut include = |pt: [f64; 2]| {
-        range_x = Some(match range_x {
-            Some((lo, hi)) => (lo.min(pt[0]), hi.max(pt[0])),
-            None => (pt[0], pt[0]),
-        });
-        range_y = Some(match range_y {
-            Some((lo, hi)) => (lo.min(pt[1]), hi.max(pt[1])),
-            None => (pt[1], pt[1]),
-        });
-    };
-
-    for raw_run in group.runs() {
-        // Split run further if normal_error has a null gap under an explicit GapPolicy.
-        let mut sub_run: Vec<(&LinePoint, f64)> = Vec::new();
-        let mut sub_runs: Vec<Vec<(&LinePoint, f64)>> = Vec::new();
-        for point in raw_run {
+    let mut range = [(f64::INFINITY, f64::NEG_INFINITY); 2];
+    for run in group.runs() {
+        reserve_source(&mut spans, run.len().saturating_sub(1))?;
+        let mut previous: Option<[Endpoint; 2]> = None;
+        for (i, pt) in run.iter().enumerate() {
             crate::operation::check()?;
-            let slot = point.alpha.slot;
-            let Some(err_raw) = read_error_slot(&band.error, slot, allow_gaps, metric)? else {
-                if !sub_run.is_empty() {
-                    sub_runs.push(std::mem::take(&mut sub_run));
-                }
+            let slot = pt.alpha.slot;
+            let supplied = band
+                .normals
+                .as_ref()
+                .map(|n| read_supplied_normal(n, slot, metric))
+                .transpose()?;
+            if run.len() < 2 {
                 continue;
+            }
+            let raw = band.error.get(slot).flatten().expect("retained error");
+            let em = plan.error_to_metric(raw, slot, metric)?;
+            let (nx, ny) = if let Some(normal) = supplied {
+                normal
+            } else {
+                let p0 = &run[i.saturating_sub(1)];
+                let p1 = &run[(i + 1).min(run.len() - 1)];
+                let dx = p1.source_x.unwrap_or(p1.x) - p0.source_x.unwrap_or(p0.x);
+                let dy = p1.source_y.unwrap_or(p1.y) - p0.source_y.unwrap_or(p0.y);
+                let (tx, ty) = plan.tangent_to_metric(dx, dy, slot, metric)?;
+                let t_norm = tx.hypot(ty);
+                if !t_norm.is_finite() || t_norm == 0.0 {
+                    return Err(Error::Data(format!(
+                        "line path normal_band: zero or non-finite tangent at source slot {slot} under metric {metric}; supply explicit normals(...) or remove coincident points"
+                    ).into()));
+                }
+                (-ty / t_norm, tx / t_norm)
             };
-            let em = plan.error_to_metric(err_raw, slot, metric)?;
-            if let Some(normals) = &band.normals {
-                // Validate supplied normals even on singleton runs.
-                let _ = read_supplied_normal(normals, slot, metric)?;
-            }
-            sub_run.push((point, em));
-        }
-        if !sub_run.is_empty() {
-            sub_runs.push(sub_run);
-        }
-
-        for run in sub_runs {
-            let m = run.len();
-            if m < 2 {
-                continue;
-            }
-            let mut src_plus: Vec<[f64; 2]> = Vec::with_capacity(m);
-            let mut src_minus: Vec<[f64; 2]> = Vec::with_capacity(m);
-            let mut disp_plus: Vec<[f64; 2]> = Vec::with_capacity(m);
-            let mut disp_minus: Vec<[f64; 2]> = Vec::with_capacity(m);
-
-            for i in 0..m {
-                crate::operation::check()?;
-                let (pt, em) = run[i];
-                let slot = pt.alpha.slot;
-                let rx = pt.source_x.unwrap_or(pt.x);
-                let ry = pt.source_y.unwrap_or(pt.y);
-
-                let (nx, ny) = if let Some(normals) = &band.normals {
-                    read_supplied_normal(normals, slot, metric)?
-                } else {
-                    let (p0, p1) = if i == 0 {
-                        (run[0].0, run[1].0)
-                    } else if i + 1 == m {
-                        (run[m - 2].0, run[m - 1].0)
-                    } else {
-                        (run[i - 1].0, run[i + 1].0)
-                    };
-                    let dx = p1.source_x.unwrap_or(p1.x) - p0.source_x.unwrap_or(p0.x);
-                    let dy = p1.source_y.unwrap_or(p1.y) - p0.source_y.unwrap_or(p0.y);
-                    let (tx, ty) = plan.tangent_to_metric(dx, dy, slot, metric)?;
-                    let t_norm = tx.hypot(ty);
-                    if !t_norm.is_finite() || t_norm == 0.0 {
-                        return Err(Error::Data(
-                            format!(
-                                "line path normal_band: zero or non-finite tangent at source slot {slot} under metric {metric}; supply explicit normals(...) or remove coincident points"
-                            )
-                            .into(),
-                        ));
-                    }
-                    (-ty / t_norm, tx / t_norm)
-                };
-
-                let (x_offset, y_offset) = plan.offset_to_source(em, nx, ny, slot, metric)?;
-                let (xp, xm) = add_offset_checked(rx, x_offset, "x", slot, metric)?;
-                let (yp, ym) = add_offset_checked(ry, y_offset, "y", slot, metric)?;
-                let sp = [xp, yp];
-                let sm = [xm, ym];
-                let dp = convert_point(sp, converters, slot, metric)?;
-                let dm = convert_point(sm, converters, slot, metric)?;
-                include(dp);
-                include(dm);
-                src_plus.push(sp);
-                src_minus.push(sm);
-                disp_plus.push(dp);
-                disp_minus.push(dm);
-            }
-
-            reserve_source(&mut spans, m - 1)?;
-            for i in 0..(m - 1) {
-                let parent_slots = [run[i].0.alpha.slot, run[i + 1].0.alpha.slot];
-                if nonlinear {
-                    for face in
-                        simple_faces(src_plus[i], src_plus[i + 1], src_minus[i + 1], src_minus[i])
-                    {
-                        let disp_face = collect_source(
-                            face.iter()
-                                .copied()
-                                .map(|pt| convert_point(pt, converters, parent_slots[0], metric)),
-                        )?;
-                        push_source(
-                            &mut spans,
-                            NormalBandSpan {
-                                display_face: disp_face,
-                                source_face: Some(face),
-                                parent_slots,
-                            },
-                        )?;
-                    }
-                } else {
-                    for face in simple_faces(
-                        disp_plus[i],
-                        disp_plus[i + 1],
-                        disp_minus[i + 1],
-                        disp_minus[i],
-                    ) {
-                        push_source(
-                            &mut spans,
-                            NormalBandSpan {
-                                display_face: face,
-                                source_face: None,
-                                parent_slots,
-                            },
-                        )?;
-                    }
+            let (dx, dy) = plan.offset_to_source(em, nx, ny, slot, metric)?;
+            let (xp, xm) = add_offset_checked(pt.source_x.unwrap_or(pt.x), dx, "x", slot, metric)?;
+            let (yp, ym) = add_offset_checked(pt.source_y.unwrap_or(pt.y), dy, "y", slot, metric)?;
+            let endpoint = |source| -> Result<Endpoint> {
+                let display = convert_point(source, converters, slot, metric).map_err(|e| {
+                    e.with_prefix(&format!(
+                        "normal_band source slot {slot} under metric {metric}"
+                    ))
+                })?;
+                Ok(Endpoint { source, display })
+            };
+            let pair = [endpoint([xp, yp])?, endpoint([xm, ym])?];
+            for (axis, (lo, hi)) in range.iter_mut().enumerate() {
+                let [a, b] = pair.map(|p| p.display[axis]);
+                let center = [pt.x, pt.y][axis];
+                // Exact equality detects a representable source offset rounded
+                // away by conversion, including opposite signed zeros.
+                #[expect(clippy::float_cmp, reason = "detect exact endpoint collapse")]
+                let collapsed = a == center || b == center || a == b;
+                if [dx, dy][axis] != 0. && collapsed {
+                    return Err(Error::Data(format!(
+                        "line path normal_band: {} offset lost precision after unit conversion at source slot {slot} under metric {metric}", ["x","y"][axis]
+                    ).into()));
                 }
+                *lo = lo.min(a).min(b);
+                *hi = hi.max(a).max(b);
             }
+            if let Some([plus, minus]) = previous {
+                spans.push(NormalBandSpan {
+                    edges: [[plus, pair[0]], [minus, pair[1]]],
+                    parent_slots: [run[i - 1].alpha.slot, slot],
+                });
+            }
+            previous = Some(pair);
         }
     }
-
-    let range = match (range_x, range_y) {
-        (Some(rx), Some(ry)) => Some([rx, ry]),
-        _ => None,
-    };
-    Ok((spans, range))
+    let extents = (!spans.is_empty()).then_some(range);
+    Ok((spans, extents))
 }
 
-fn project_face(
-    face: &[[f64; 2]],
-    projection: &Projection,
-    chart: &PlotDescription,
-    converters: &[Option<Converter>; 2],
-    in_source_space: bool,
-) -> Result<Vec<Point2D>> {
-    let conv_x = in_source_space.then_some(converters[0].as_ref()).flatten();
-    let conv_y = in_source_space.then_some(converters[1].as_ref()).flatten();
-    let project = |[x, y]: [f64; 2]| -> Result<Point2D> {
-        let x = conv_x.map_or(Ok(x), |c| c.convert(x))?;
-        let y = conv_y.map_or(Ok(y), |c| c.convert(y))?;
-        let (sx, sy) = projection.try_project(x, y)?;
-        Ok(Point2D::new(sx, sy))
-    };
-    let nonlinear = projection.has_custom_coordinates()
-        || chart.x_axis_spec().scale.is_nonlinear()
-        || chart.y_axis_spec().scale.is_nonlinear()
-        || conv_x.is_some()
-        || conv_y.is_some();
-    if !nonlinear {
-        return collect_source(face.iter().copied().map(project));
+impl Endpoint {
+    pub(super) fn coord<'a>(
+        &self,
+        axis: usize,
+        converters: &'a [Option<Converter>; 2],
+    ) -> ConnectionCoordinate<'a> {
+        match &converters[axis] {
+            Some(c) => {
+                ConnectionCoordinate::converted_numeric(self.display[axis], self.source[axis], c)
+            }
+            None => ConnectionCoordinate::numeric(self.display[axis]),
+        }
     }
-    let mut out = Vec::new();
-    let mut a = *face.last().expect("nonempty face");
-    let mut pa = project(a)?;
-    for &b in face {
-        let pb = project(b)?;
-        let mut pending = vec![(a, pa, b, pb, 0_u8)];
-        while let Some((u, start, v, end, depth)) = pending.pop() {
-            let mid = [u[0].midpoint(v[0]), u[1].midpoint(v[1])];
-            let center = project(mid)?;
-            let error =
-                (center.x - start.x.midpoint(end.x)).hypot(center.y - start.y.midpoint(end.y));
-            if depth < 12 && (depth < 1 || error > 0.25) {
-                pending.push((mid, center, v, end, depth + 1));
-                pending.push((u, start, mid, center, depth + 1));
+}
+
+impl NormalBandSpan {
+    fn projected_faces(
+        &self,
+        chart: &PlotDescription,
+        projection: &Projection,
+        converters: &[Option<Converter>; 2],
+    ) -> Result<Vec<Vec<[f64; 2]>>> {
+        let breaks = !projection.x_breaks().is_empty() || !projection.y_breaks().is_empty();
+        let template = chart.line_connection_spec();
+        let mut face = Vec::new();
+        for (side, edge) in self.edges.iter().enumerate() {
+            let start = face.len();
+            if let Some(template) = template {
+                let [from, to] = edge
+                    .map(|p| ConnectionPoint::new(p.coord(0, converters), p.coord(1, converters)));
+                let samples = connection_piece(
+                    template,
+                    chart.payload.axis_order,
+                    from,
+                    to,
+                    None,
+                    &mut |x, y| Projected::primary(projection, x, y),
+                )?;
+                reserve_source(&mut face, samples.len())?;
+                for sample in samples {
+                    let (x, y) = if breaks { sample.data } else { sample.css };
+                    face.push([x, y]);
+                }
             } else {
-                push_source(&mut out, end)?;
+                for p in edge {
+                    push_source(&mut face, p.display)?;
+                }
+            }
+            if side == 1 {
+                face[start..].reverse();
             }
         }
+        // The stroke cuts fitted edges at open strips in display units.
+        // Viewport clipping, in contrast, must follow projection.
+        let pieces = crate::coordinates::scale::split_polygon_by_breaks(
+            face,
+            projection.x_breaks(),
+            projection.y_breaks(),
+        )?;
+        let mut output = Vec::new();
+        for piece in pieces {
+            let pixels = if template.is_some() && !breaks {
+                piece
+            } else if template.is_none() && projection.has_custom_coordinates() {
+                custom_face(&piece, projection)?
+            } else {
+                collect_source(
+                    piece
+                        .into_iter()
+                        .map(|[x, y]| projection.try_project(x, y).map(Into::into)),
+                )?
+            };
+            let faces = match pixels.as_slice() {
+                &[a, b, c, d] => simple_faces(a, b, c, d),
+                _ => vec![pixels],
+            };
+            // LinePayload applies the panel clip to geometry, picking and paint.
+            // An extra polygon cut here creates artificial near-coincident vertices
+            // where a projected edge passes through a viewport corner.
+            for polygon in faces {
+                if has_nonzero_area(&polygon)? {
+                    push_source(&mut output, polygon)?;
+                }
+            }
+        }
+        Ok(output)
+    }
+}
+
+fn custom_face(face: &[[f64; 2]], projection: &Projection) -> Result<Vec<[f64; 2]>> {
+    let mut out = Vec::new();
+    let mut a = *face.last().expect("nonempty face");
+    for &b in face {
+        crate::operation::check()?;
+        let pieces = super::subdivide_custom_segment(a.into(), b.into(), &|x, y| {
+            let (u, v) = projection.project(x, y);
+            Point2D::new(u, v)
+        });
+        let [piece] = pieces.as_slice() else {
+            return Err(Error::Data(
+                "normal_band: discontinuous custom projection along boundary".into(),
+            ));
+        };
+        if !piece.from_start || !piece.to_end {
+            return Err(Error::Data(
+                "normal_band: undefined custom projection along boundary".into(),
+            ));
+        }
+        for point in piece.points.iter().skip(1) {
+            push_source(&mut out, [point.x, point.y])?;
+        }
         a = b;
-        pa = pb;
     }
     Ok(out)
 }
@@ -822,29 +834,19 @@ pub(super) fn project_group_spans(
         return Ok(());
     }
     let projection = &layout.projection;
-    let phys_ranges =
-        context.assignment.local.ranges().ok_or_else(|| {
-            Error::Render("line path normal_band requires coordinate axes".into())
-        })?;
-    let x_extent = (
-        phys_ranges[0].0.min(phys_ranges[0].1),
-        phys_ranges[0].0.max(phys_ranges[0].1),
-    );
-    let y_extent = (
-        phys_ranges[1].0.min(phys_ranges[1].1),
-        phys_ranges[1].0.max(phys_ranges[1].1),
-    );
-    let x_segs =
-        crate::coordinates::FloatingAxis::sample_varying_segments(x_extent, projection.x_breaks());
-    let y_segs =
-        crate::coordinates::FloatingAxis::sample_varying_segments(y_extent, projection.y_breaks());
     let source_rows = chart.source_row_map();
     let layer = crate::orchestrator::science::primary(
         context.registered,
         &context.registered.scope.panel_path(),
     )?;
     let role_values = collect_role_values(context.registered.source, &layer);
-    let role_refs: Vec<&DataValue> = role_values.iter().collect();
+    let vectors = role_values
+        .iter()
+        .find(|v| v.info().role() == Some(DataRole::Normals));
+    let role_refs: Vec<&DataValue> = role_values
+        .iter()
+        .filter(|v| v.info().role() != Some(DataRole::Normals))
+        .collect();
 
     for span in &group.normal_band_spans {
         crate::operation::check()?;
@@ -870,7 +872,13 @@ pub(super) fn project_group_spans(
         if let Some(group_key) = &group.key {
             member_key = member_key.group(group_key.clone());
         }
-        let members = if role_refs.is_empty() {
+        let members = if let Some(vectors) = vectors {
+            Some(Arc::new(SourceMembers::from_vector_rows(
+                &role_refs,
+                vectors,
+                span.parent_slots,
+            )?))
+        } else if role_refs.is_empty() {
             None
         } else {
             Some(Arc::new(SourceMembers::from_slots(
@@ -882,30 +890,19 @@ pub(super) fn project_group_spans(
             .map(|ids| Ok::<_, Error>(Arc::new(SourceRows::new(ids)?)))
             .transpose()?;
 
-        let base_face = span.display_face.as_slice();
-        for &(x_min, x_max) in &x_segs {
-            let x_clipped = clip(&clip(base_face, 0, x_min, true), 0, x_max, false);
-            if !has_nonzero_area(&x_clipped)? {
-                continue;
-            }
-            for &(y_min, y_max) in &y_segs {
-                let face = clip(&clip(&x_clipped, 1, y_min, true), 1, y_max, false);
-                if !has_nonzero_area(&face)? {
-                    continue;
-                }
-                let polygon = project_face(&face, projection, chart, converters, false)?;
-                push_source(
-                    marks,
-                    LineMark::Ribbon {
-                        polygon,
-                        style: style.clone(),
-                        group_key: group.key.clone(),
-                        member_key: Some(Box::new(member_key.clone())),
-                        members: members.clone(),
-                        member_rows: member_rows.clone(),
-                    },
-                )?;
-            }
+        for face in span.projected_faces(chart, projection, converters)? {
+            let polygon = collect_source(face.into_iter().map(|[x, y]| Ok(Point2D::new(x, y))))?;
+            push_source(
+                marks,
+                LineMark::Ribbon {
+                    polygon,
+                    style: style.clone(),
+                    group_key: group.key.clone(),
+                    member_key: Some(Box::new(member_key.clone())),
+                    members: members.clone(),
+                    member_rows: member_rows.clone(),
+                },
+            )?;
         }
     }
     Ok(())

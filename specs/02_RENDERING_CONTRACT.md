@@ -368,11 +368,18 @@ display-unit conversion, axis reversal, or nonlinear scale projection. Under
 difference units (rejecting absolute temperature points as error units and
 requiring explicit error units when X and Y use different units). Supplied
 normals are normalized in the declared metric without computing tangents,
-permitting coincident vertices. Missing coordinates or error values under
-`GapPolicy::Break` split runs without generating connectors or bands across the
-gap, while non-finite or negative errors, zero/non-finite tangents or normals,
+permitting coincident vertices. Both the path and its band use the same
+retained observations. Missing coordinates or distances split runs under
+`GapPolicy::Break`; `Connect` joins the retained neighbors. A skipped coordinate
+does not exempt a supplied distance or normal from validation. In particular,
+non-finite or negative errors, zero/non-finite tangents or normals,
 incommensurable units, shape mismatches, and precision loss (underflow,
 overflow, or ULP collapse) are rejected with the offending slot and metric.
+Check nonzero offsets against the center in both source and display units.
+The default edges join projected endpoints directly. Explicit templates use
+the same source interpolation, extrapolation and projection as the path.
+The `Normals` domain is rectangular: a segment contributes both cells of each
+endpoint in path order, preserving selected fields or original array indices.
 Band polygons expand both axes' automatic domains and are clipped against
 viewport limits and dual-axis breaks without emitting spurious boundary edges.
 

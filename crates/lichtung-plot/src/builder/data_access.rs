@@ -1424,9 +1424,16 @@ impl<'a> RoleInventory<'a> {
             let array = crate::data::ArrayValues::F64D2(normals.clone());
             let shape = array.shape();
             let payload = crate::data::DataPayload::Array(array);
-            let component = crate::data::DataComponentInfo::captured("values", &payload)
-                .expect("native normals array component");
-            let domain = self.domain(DomainSlot::Observations, self.length, vec![component]);
+            let source = crate::data::VectorSource::new(normals.get_source().clone());
+            let component =
+                DataComponentInfo::ndarray_2d(vec!["values".into()], None, normals, &source, None);
+            let domain = self
+                .domain(
+                    DomainSlot::Cells(Role::Normals),
+                    normals.len(),
+                    vec![component],
+                )
+                .rectangular(normals.shape());
             self.push(Role::Normals, payload, Some(shape), None, vec![domain]);
         }
     }

@@ -1469,7 +1469,17 @@ impl PreparedLine {
             let mut break_before = false;
             for &row in &rows {
                 crate::operation::check()?;
-                let (Some(raw_x), Some(raw_y)) = (x.at(row), y.at(row)) else {
+                let coordinates = x.at(row).zip(y.at(row));
+                let coordinates = match chart.normal_band_spec() {
+                    Some(band) => normal_band::retained_position(
+                        band,
+                        data.row_index(row),
+                        coordinates,
+                        allow_gaps,
+                    )?,
+                    None => coordinates,
+                };
+                let Some((raw_x, raw_y)) = coordinates else {
                     break_before = chart.gaps == GapPolicy::Break;
                     continue;
                 };
@@ -1607,14 +1617,8 @@ impl PreparedLine {
             }
             .or_else(|| chart.source_unit(y_side));
             for group in &mut groups {
-                let (spans, band_range) = normal_band::compute_group_spans(
-                    chart,
-                    band,
-                    group,
-                    &converters,
-                    x_unit,
-                    y_unit,
-                )?;
+                let (spans, band_range) =
+                    normal_band::compute_group_spans(band, group, &converters, x_unit, y_unit)?;
                 if !spans.is_empty() {
                     group.has_band = true;
                     group.normal_band_spans = spans;
@@ -1687,12 +1691,10 @@ impl PreparedLine {
                     std::mem::swap(&mut point.exact_x, &mut point.exact_y);
                 }
                 for span in &mut group.normal_band_spans {
-                    for pt in &mut span.display_face {
-                        pt.swap(0, 1);
-                    }
-                    if let Some(src) = &mut span.source_face {
-                        for pt in src {
-                            pt.swap(0, 1);
+                    for edge in &mut span.edges {
+                        for point in edge {
+                            point.display.swap(0, 1);
+                            point.source.swap(0, 1);
                         }
                     }
                 }
@@ -1709,6 +1711,19 @@ impl PreparedLine {
                     continue;
                 };
                 for group in groups.iter() {
+                    for span in &group.normal_band_spans {
+                        for [a, b] in &span.edges {
+                            extent.include(
+                                a.coord(side, converters),
+                                b.coord(side, converters),
+                                Some(&data.primary_input(side).spec.scale),
+                                |v| {
+                                    range.0 = range.0.min(v);
+                                    range.1 = range.1.max(v);
+                                },
+                            )?;
+                        }
+                    }
                     for pair in group.runs().flat_map(|run| run.windows(2)) {
                         let coord = |point| {
                             let p = line_connection_point(
