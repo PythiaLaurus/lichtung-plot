@@ -295,7 +295,7 @@ pub(crate) fn prepare(chart:&PlotDescription,owner:&ElementRef)->Result<Prepared
         if o.approximate{format!("Approximate areas: diag_error = {diag:.6}")}else{String::new()}
     };
     let outlines=outlines(&o.boundaries,m)?;
-    let bounds=outlines.iter().map(|(_,p,_)|p.bounding_box()).reduce(kurbo::Rect::union).ok_or_else(||Error::Data("empty Euler bounds".into()))?;
+    let bounds=outlines.iter().map(|(_,p,_)|p.bounding_box()).reduce(|a,b|a.union(b)).ok_or_else(||Error::Data("empty Euler bounds".into()))?;
     let ranges=[(bounds.x0,bounds.x1),(bounds.y0,bounds.y1)];
     if ranges.iter().any(|&(a,b)|!(b-a).is_normal()){return Err(Error::Data("Euler planar extent cannot be represented".into()));}
     Ok(PreparedEuler{result:EulerResult(Arc::new(o)),paths,outlines,note,ranges})

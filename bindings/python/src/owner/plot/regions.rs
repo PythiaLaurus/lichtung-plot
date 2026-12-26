@@ -410,6 +410,33 @@ pub(super) fn edit_upset(
     commit_draw(slf, &baseline, staged)
 }
 
+pub(super) fn edit_euler(
+    slf: &Bound<'_, PyPlotOwner>,
+    edit: impl FnOnce(
+            Plot<lichtung_plot::kind::Euler>,
+        ) -> lichtung_plot::Result<Plot<lichtung_plot::kind::Euler>>
+        + Send,
+) -> PyResult<()> {
+    let py = slf.py();
+    let mut staged = PyPlotOwner::copy(slf)?;
+    let baseline = native_snapshot(staged.native.as_ref())?;
+    let NativePlot::Euler(config) = baseline.as_ref() else {
+        return Err(PyTypeError::new_err("expected an Euler plot"));
+    };
+    let plot = config.native.clone();
+    let (plot, events) = callbacks::draw_batch(py, vec![], move || edit(plot))?;
+    for event in events {
+        let (path, roots, ev_inputs, factory) = event.into_region();
+        staged.roots.reset_regions(py, |p| p == &path, |_| true)?;
+        staged
+            .roots
+            .replace_region(path, roots, ev_inputs, factory, false)?;
+    }
+    let next_config = input::defaults(Config::restored(plot)?, &staged.inputs, vec![]);
+    staged.native = Some(Arc::new(NativePlot::Euler(next_config)));
+    commit_draw(slf, &baseline, staged)
+}
+
 pub(super) fn mount(slf: &Bound<'_, PyPlotOwner>, requests: &Bound<'_, PyTuple>) -> PyResult<()> {
     edit(slf, |native, staged| match native {
         NativePlot::Marginal(c) => attach(staged, c.native.clone(), requests),

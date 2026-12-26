@@ -247,6 +247,7 @@ families!(
     Beeswarm,
     Waterfall,
     Upset,
+    Euler,
     Table
 );
 impl AdapterExactFamily for kind::Drawing {}

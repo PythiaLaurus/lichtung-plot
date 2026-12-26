@@ -179,7 +179,7 @@ pub(crate) struct TimelineArgs<'a, 'py> {
     pub(crate) group: Option<&'a Bound<'py, PyAny>>,
 }
 #[derive(Clone, Copy)]
-pub(crate) struct UpsetArgs<'a, 'py> {
+pub(crate) struct MembershipArgs<'a, 'py> {
     pub(crate) membership: Option<&'a Bound<'py, PyAny>>,
     pub(crate) sets: Option<&'a Bound<'py, PyAny>>,
     pub(crate) set_keys: Option<&'a Bound<'py, PyAny>>,
@@ -3101,16 +3101,17 @@ pub(crate) fn stackplot(
     clippy::too_many_lines,
     reason = "upset constructor dispatches mutually exclusive membership, table indicator, direct indicator, count, and mass inputs in one atomic pass"
 )]
-pub(crate) fn upset(
+pub(crate) fn membership_plot<K:kind::Marker>(
     data: Option<&Bound<'_, PyAny>>,
-    args: UpsetArgs<'_, '_>,
-) -> PyResult<Prepared<kind::Upset>> {
+    args: MembershipArgs<'_, '_>,
+    build: impl FnOnce(core::data::SetMembership,Option<core::NumericValues>,Option<core::data::SourceRows>)->core::Result<Plot<K>>,
+) -> PyResult<Prepared<K>> {
     use crate::values::data::access::{
         parse_counts_membership, parse_indicators_membership, parse_mass_membership,
         parse_set_keys, PySetMembership,
     };
 
-    let UpsetArgs {
+    let MembershipArgs {
         membership,
         sets,
         set_keys,
@@ -3123,7 +3124,7 @@ pub(crate) fn upset(
         source_rows,
     } = args;
 
-    // Allow passing a SetMembership as the positional first argument `upset(membership)`.
+    // Allow passing a SetMembership as the positional first argument `membership plot (membership)`.
     let (data, membership) = match (data, membership) {
         (Some(first), None) if first.is_instance_of::<PySetMembership>() => (None, Some(first)),
         other => other,
@@ -3146,7 +3147,7 @@ pub(crate) fn upset(
         + usize::from(data.is_some());
     if mode_count == 0 {
         return Err(PyTypeError::new_err(
-            "upset requires data, membership, (set_keys, flags), (set_keys, intersections), or (set_keys, intersection_mass)",
+            "membership plot requires data, membership, (set_keys, flags), (set_keys, intersections), or (set_keys, intersection_mass)",
         ));
     }
 
@@ -3164,7 +3165,7 @@ pub(crate) fn upset(
             || unit.is_some()
         {
             return Err(PyTypeError::new_err(
-                "upset(membership) cannot be combined with data, sets, set_keys, flags, intersections, intersection_mass, count_mode, or unit",
+                "membership plot (membership) cannot be combined with data, sets, set_keys, flags, intersections, intersection_mass, count_mode, or unit",
             ));
         }
         m.extract::<PyRef<'_, PySetMembership>>()?.native.clone()
@@ -3176,11 +3177,11 @@ pub(crate) fn upset(
             || unit.is_some()
         {
             return Err(PyTypeError::new_err(
-                "upset counts mode accepts set_keys, intersections, and optional count_mode",
+                "membership plot counts mode accepts set_keys, intersections, and optional count_mode",
             ));
         }
         let sk = set_keys.ok_or_else(|| {
-            PyTypeError::new_err("upset counts mode requires set_keys alongside intersections")
+            PyTypeError::new_err("membership plot counts mode requires set_keys alongside intersections")
         })?;
         let py = sk.py();
         let default_mode = pyo3::types::PyString::new(py, "exclusive");
@@ -3189,11 +3190,11 @@ pub(crate) fn upset(
     } else if let Some(mass) = intersection_mass {
         if data.is_some() || sets.is_some() || flags.is_some() || intersections.is_some() {
             return Err(PyTypeError::new_err(
-                "upset mass mode accepts set_keys, intersection_mass, optional count_mode, and optional unit",
+                "membership plot mass mode accepts set_keys, intersection_mass, optional count_mode, and optional unit",
             ));
         }
         let sk = set_keys.ok_or_else(|| {
-            PyTypeError::new_err("upset mass mode requires set_keys alongside intersection_mass")
+            PyTypeError::new_err("membership plot mass mode requires set_keys alongside intersection_mass")
         })?;
         let py = sk.py();
         let default_mode = pyo3::types::PyString::new(py, "exclusive");
@@ -3202,11 +3203,11 @@ pub(crate) fn upset(
     } else if let Some(flags_arg) = flags {
         if data.is_some() || sets.is_some() || count_mode.is_some() || unit.is_some() {
             return Err(PyTypeError::new_err(
-                "upset direct indicator mode accepts set_keys and flags (with optional weights/source_rows)",
+                "membership plot direct indicator mode accepts set_keys and flags (with optional weights/source_rows)",
             ));
         }
         let sk = set_keys.ok_or_else(|| {
-            PyTypeError::new_err("upset indicator mode requires set_keys alongside flags")
+            PyTypeError::new_err("membership plot indicator mode requires set_keys alongside flags")
         })?;
         parse_indicators_membership(sk, flags_arg)?
     } else {
@@ -3217,7 +3218,7 @@ pub(crate) fn upset(
         }
         let table = source
             .as_ref()
-            .ok_or_else(|| PyTypeError::new_err("upset table mode requires a data source"))?;
+            .ok_or_else(|| PyTypeError::new_err("membership plot table mode requires a data source"))?;
         let selected = table.table_selection(sets)?;
         let mut columns = Vec::with_capacity(selected.indices.len());
         let mut inferred_keys = Vec::with_capacity(selected.indices.len());
@@ -3266,23 +3267,9 @@ pub(crate) fn upset(
             .map_err(crate::native_error)?
     };
 
-    let mut native = Plot::upset(resolved_membership);
-    if let Some(w) = weights {
-        let scalar = Scalar::prepare(
-            source.as_ref(),
-            w,
-            super::array::Role::Numeric,
-            "weights",
-            &mut roots,
-            &mut aliases,
-        )?;
-        let values = scalar.numeric("weights")?;
-        native = native.weights(values).map_err(crate::native_error)?;
-    }
-    if let Some(sr) = source_rows {
-        let ids = binding::capture_rows(&mut roots, sr, &mut aliases, |_| Ok(()))?;
-        native = native.source_rows(ids);
-    }
+    let weights=weights.map(|w|Scalar::prepare(source.as_ref(),w,super::array::Role::Numeric,"weights",&mut roots,&mut aliases)?.numeric("weights")).transpose()?;
+    let ids=source_rows.map(|sr|binding::capture_rows(&mut roots,sr,&mut aliases,|_|Ok(()))).transpose()?;
+    let native=build(resolved_membership,weights,ids).map_err(crate::native_error)?;
     if let Some(source) = source {
         source.verify()?;
     }
@@ -3302,8 +3289,7 @@ pub(crate) struct PreparedWeights {
     pub(crate) aliases: Vec<(String, String)>,
 }
 
-pub(crate) fn upset_weights(
-    config: &Config<kind::Upset>,
+pub(crate) fn membership_weights(
     roots: &InputRoots,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<PreparedWeights> {
@@ -3317,7 +3303,6 @@ pub(crate) fn upset_weights(
         &mut aliases,
     )?;
     let values = scalar.numeric("weights")?;
-    let _ = config;
     Ok(PreparedWeights {
         values,
         roots: staged,

@@ -67,7 +67,7 @@ pub(crate) use families::{
     marginal, point_interval, point_interval_levels, qq, regression, ribbon, ribbon_where,
     ridgeline, rugplot, sample_sets, scatter_cells, set_weights, stacked_bar,
     stacked_horizontal_bar, stackplot, stairs, stem, step, strip, summary_line, timeline,
-    timeline_lane, timeline_lane_extent, trajectory, upset, upset_weights, waterfall, AreaArgs,
+    timeline_lane, timeline_lane_extent, trajectory, membership_plot, membership_weights, waterfall, AreaArgs,
     BarArgs, BarHeightsArgs, BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs,
     BoxenplotSummaryArgs, BoxplotArgs, BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs,
     DensityArgs, DensityCurveArgs, DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs,
@@ -75,7 +75,7 @@ pub(crate) use families::{
     InteractionArgs, LineArgs, LinePathArgs, MarginalArgs, MatrixArgs, PointIntervalArgs,
     PreparedWeights, QqArgs, RaincloudArgs, RegressionArgs, RibbonArgs, RidgelineArgs, RugplotArgs,
     StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs,
-    StripArgs, SummaryLineArgs, TimelineArgs, TrajectoryArgs, UpsetArgs, ViolinArgs,
+    StripArgs, SummaryLineArgs, TimelineArgs, TrajectoryArgs, MembershipArgs, ViolinArgs,
     ViolinCurvesArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{

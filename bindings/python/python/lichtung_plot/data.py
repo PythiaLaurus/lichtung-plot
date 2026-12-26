@@ -34,6 +34,7 @@ from ._native import (
     ErrorArms,
     IntervalBands,
     SetMembership,
+    Geometry2D as _Geometry2D,
     RangeErrors,
     VariableValues,
     NamedNumericValues,
@@ -331,6 +332,7 @@ class DataValueType(_Enum):
     BASELINE = "baseline"
     BAR_SPACING = "bar_spacing"
     INTERVAL_BANDS = "interval_bands"
+    GEOMETRY_2D = "geometry_2d"
     SET_MEMBERSHIP = "set_membership"
     ERROR_ARMS = "error_arms"
 
@@ -433,7 +435,7 @@ NativeDataValue: _TypeAlias = _Union[
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "BoxSummary", "LetterValues", "DensityProfiles", "Alpha",
-    "MarkWidth", "Baseline", "BarSpacing", IntervalBands, SetMembership, ErrorArms,
+    "MarkWidth", "Baseline", "BarSpacing", IntervalBands, SetMembership, ErrorArms, _Geometry2D,
 ]
 
 _UNSET: object = object()

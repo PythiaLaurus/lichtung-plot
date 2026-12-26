@@ -1913,7 +1913,7 @@ impl<'a> RoleInventory<'a> {
                     let mut components=vec![DataComponentInfo::raw_keys(vec!["keys".into()],keys,None)];
                     if let Some(e)=g.get_keyed_ellipses(){
                         for (name,a) in [("centers",e.centers()),("semi_axes",e.semi_axes())] {
-                            components.push(DataComponentInfo::captured(name,&DataPayload::Array(data::ArrayValues::F64D2(a.clone()))).expect("array"));
+                            components.push(DataComponentInfo::captured(name,&DataPayload::Array(data::ArrayValues::F64D2(a.clone()))).expect("array").with_unit(g.get_unit().cloned()));
                         }
                         components.push(numeric_field("rotation_deg",e.rotation_deg()));
                     }

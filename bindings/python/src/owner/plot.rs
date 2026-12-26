@@ -4158,9 +4158,9 @@ owner_api! {
         source_rows: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let default_theme = PyTheme::capture_default(py)?;
-        let prepared = input::upset(
+        let prepared = input::membership_plot(
             data,
-            input::UpsetArgs {
+            input::MembershipArgs {
                 membership,
                 sets,
                 set_keys,
@@ -4172,9 +4172,63 @@ owner_api! {
                 weights,
                 source_rows,
             },
+            |m,w,rows|{
+                let mut plot=core::Plot::upset(m);
+                if let Some(w)=w{plot=plot.weights(w)?;}
+                if let Some(rows)=rows{plot=plot.source_rows(rows);}
+                Ok(plot)
+            },
         )?;
         Ok(Self::from_prepared(
             PreparedPlot::new(prepared, NativePlot::Upset),
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Python euler constructor exposes mutually exclusive membership, indicator, count, and mass inputs plus optional weights/source_rows"
+    )]
+    fn euler(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        membership: Option<&Bound<'_, PyAny>>,
+        sets: Option<&Bound<'_, PyAny>>,
+        set_keys: Option<&Bound<'_, PyAny>>,
+        flags: Option<&Bound<'_, PyAny>>,
+        intersections: Option<&Bound<'_, PyAny>>,
+        intersection_mass: Option<&Bound<'_, PyAny>>,
+        count_mode: Option<&Bound<'_, PyAny>>,
+        unit: Option<&Bound<'_, PyAny>>,
+        weights: Option<&Bound<'_, PyAny>>,
+        source_rows: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let prepared = input::membership_plot(
+            data,
+            input::MembershipArgs {
+                membership,
+                sets,
+                set_keys,
+                flags,
+                intersections,
+                intersection_mass,
+                count_mode,
+                unit,
+                weights,
+                source_rows,
+            },
+            |m,w,rows|{
+                let mut plot=core::Plot::euler(m);
+                if let Some(w)=w{plot=plot.weights(w)?;}
+                if let Some(rows)=rows{plot=plot.source_rows(rows);}
+                Ok(plot)
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::Euler),
             default_theme,
         ))
     }
@@ -8793,6 +8847,7 @@ owner_api! {
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Ecdf),
                 NativePlot::Stackplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stackplot),
+                NativePlot::Euler(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Euler),
                 NativePlot::Upset(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Upset),
                 NativePlot::SummaryLine(config) => match group {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
@@ -10026,6 +10081,140 @@ owner_api! {
         Ok(config.native.get_overlap().as_str())
     }
 
+    fn euler_weights(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
+        let py = slf.py();
+        let mut staged = PyPlotOwner::copy(slf)?;
+        let baseline = native_snapshot(staged.native.as_ref())?;
+        let NativePlot::Euler(config) = baseline.as_ref() else {
+            return Err(PyTypeError::new_err("weights requires an Euler plot"));
+        };
+        let input::PreparedWeights {
+            values: weights,
+            roots,
+            aliases,
+        } = input::membership_weights(&staged.inputs, values)?;
+        staged.inputs = roots;
+        let plot = config.native.clone();
+        let (plot, events) =
+            callbacks::draw_batch(py, vec![], move || plot.weights(weights))?;
+        for event in events {
+            let (path, ev_roots, ev_inputs, factory) = event.into_region();
+            staged.roots.reset_regions(py, |p| p == &path, |_| true)?;
+            staged
+                .roots
+                .replace_region(path, ev_roots, ev_inputs, factory, false)?;
+        }
+        let next_config = input::defaults(input::Config::restored(plot)?, &staged.inputs, aliases);
+        staged.native = Some(Arc::new(NativePlot::Euler(next_config)));
+        regions::commit_draw(slf, &baseline, staged)
+    }
+
+    fn euler_missing(slf: &Bound<'_, Self>, policy: &Bound<'_, PyAny>) -> PyResult<()> {
+        let raw = if let Ok(s) = policy.extract::<String>() {
+            s
+        } else {
+            values::data::enum_value(policy, "lichtung_plot.plots", "SetMissingPolicy")?
+        };
+        let policy = core::plots::SetMissingPolicy::parse(&raw)
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        regions::edit_euler(slf, move |plot| plot.missing(policy))
+    }
+
+    fn get_euler_missing(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("missing requires an Euler plot"));
+        };
+        values::data::enum_member(
+            py,
+            "lichtung_plot.plots",
+            "SetMissingPolicy",
+            config.native.get_missing().as_str(),
+        )
+    }
+
+
+    fn euler_mode(slf:&Bound<'_,Self>,value:&Bound<'_,PyAny>)->PyResult<()>{
+        let name=if let Ok(s)=value.extract::<String>(){s}else{values::data::enum_value(value,"lichtung_plot.plots","EulerMode")?};
+        let v=match name.as_str(){"euler"=>core::plots::EulerMode::Euler,"venn"=>core::plots::EulerMode::Venn,_=>return Err(pyo3::exceptions::PyValueError::new_err("invalid Euler mode"))};
+        regions::edit_euler(slf,move |p|Ok(p.mode(v)))
+    }
+    fn get_euler_mode(&self,py:Python<'_>)->PyResult<Py<PyAny>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+        values::data::enum_member(py,"lichtung_plot.plots","EulerMode",if c.native.get_mode()==core::plots::EulerMode::Euler{"euler"}else{"venn"})
+    }
+
+    fn euler_shape(slf:&Bound<'_,Self>,value:&Bound<'_,PyAny>)->PyResult<()>{
+        let name=if let Ok(s)=value.extract::<String>(){s}else{values::data::enum_value(value,"lichtung_plot.plots","EulerShape")?};
+        let v=match name.as_str(){"circle"=>core::plots::EulerShape::Circle,"ellipse"=>core::plots::EulerShape::Ellipse,_=>return Err(pyo3::exceptions::PyValueError::new_err("invalid Euler shape"))};
+        regions::edit_euler(slf,move |p|Ok(p.shape(v)))
+    }
+    fn get_euler_shape(&self,py:Python<'_>)->PyResult<Py<PyAny>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+        values::data::enum_member(py,"lichtung_plot.plots","EulerShape",if c.native.get_shape()==core::plots::EulerShape::Circle{"circle"}else{"ellipse"})
+    }
+
+    fn euler_max_iterations(slf:&Bound<'_,Self>,value:usize)->PyResult<()>{
+
+        regions::edit_euler(slf,move|p|p.max_iterations(value))
+    }
+    fn get_euler_max_iterations(&self)->PyResult<usize>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+        Ok(c.native.get_max_iterations())
+    }
+
+    fn euler_seed(slf:&Bound<'_,Self>,value:u64)->PyResult<()>{
+
+        regions::edit_euler(slf,move|p|Ok(p.seed(value)))
+    }
+    fn get_euler_seed(&self)->PyResult<u64>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+        Ok(c.native.get_seed())
+    }
+
+    fn euler_region_labels(slf:&Bound<'_,Self>,value:bool)->PyResult<()>{
+
+        regions::edit_euler(slf,move|p|Ok(p.region_labels(value)))
+    }
+    fn get_euler_region_labels(&self)->PyResult<bool>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+        Ok(c.native.get_region_labels())
+    }
+
+    fn euler_allow_approximate(slf:&Bound<'_,Self>,value:bool)->PyResult<()>{
+
+        regions::edit_euler(slf,move|p|Ok(p.allow_approximate(value)))
+    }
+    fn get_euler_allow_approximate(&self)->PyResult<bool>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+        Ok(c.native.get_allow_approximate())
+    }
+
+    fn euler_area_tolerance(slf:&Bound<'_,Self>,value:f64)->PyResult<()>{
+
+        regions::edit_euler(slf,move|p|p.area_tolerance(value))
+    }
+    fn get_euler_area_tolerance(&self)->PyResult<f64>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+        Ok(c.native.get_area_tolerance())
+    }
+
+    fn euler_boundaries(slf:&Bound<'_,Self>,value:&values::elements::PyGeometry2D)->PyResult<()>{
+        let value=value.native.clone();
+        regions::edit_euler(slf,move|p|p.boundaries(value))
+    }
+    fn get_euler_boundaries(&self)->PyResult<Option<values::elements::PyGeometry2D>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let NativePlot::Euler(c)=native.as_ref() else{return Err(PyTypeError::new_err("expected Euler"));};
+        Ok(c.native.get_boundaries().cloned().map(|native|values::elements::PyGeometry2D{native}))
+    }
     fn upset_weights(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
         let py = slf.py();
         let mut staged = PyPlotOwner::copy(slf)?;
@@ -10037,7 +10226,7 @@ owner_api! {
             values: weights,
             roots,
             aliases,
-        } = input::upset_weights(config, &staged.inputs, values)?;
+        } = input::membership_weights(&staged.inputs, values)?;
         staged.inputs = roots;
         let plot = config.native.clone();
         let (plot, events) =

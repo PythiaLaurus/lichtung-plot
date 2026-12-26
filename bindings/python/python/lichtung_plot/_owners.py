@@ -121,6 +121,7 @@ from ._native import (
     DensityResult,
     EcdfResult,
     StackplotResult,
+    EulerResult,
     UpsetResult,
     ProbabilityPlotResult,
     FitResult,
@@ -216,7 +217,7 @@ if TYPE_CHECKING:
 
     from .composition import _AxisInput, _CompositionInput, _PlacementSource, _ProjectionFrom
     from typing import Any
-    from .plots import IntersectionMode, IntersectionSort, SetMissingPolicy, Table as _PlotTable
+    from .plots import EulerMode, EulerShape, IntersectionMode, IntersectionSort, SetMissingPolicy, Table as _PlotTable
     from .text import LabelRepel, TextSyntax
 
     _RailComponent: TypeAlias = (
@@ -4303,6 +4304,108 @@ class Timeline(
         return self
 
 
+class Euler(Plot):
+    """Area-fitted Euler diagram or explicit schematic Venn diagram."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def weights(self, values: _NumericInput) -> Euler:
+        """Attach observation weights and use the resulting exclusive masses."""
+        self._owner.euler_weights(values)
+        return self
+
+    def mode(self, value: EulerMode | Literal["euler", "venn"]) -> Euler:
+        """Set the diagram's mode."""
+        self._owner.euler_mode(value)
+        return self
+
+    def get_mode(self) -> EulerMode:
+        """Read the authored mode."""
+        return self._owner.get_euler_mode()
+
+    def shape(self, value: EulerShape | Literal["circle", "ellipse"]) -> Euler:
+        """Set the diagram's shape."""
+        self._owner.euler_shape(value)
+        return self
+
+    def get_shape(self) -> EulerShape:
+        """Read the authored shape."""
+        return self._owner.get_euler_shape()
+
+    def seed(self, value: int) -> Euler:
+        """Set the diagram's seed."""
+        self._owner.euler_seed(value)
+        return self
+
+    def get_seed(self) -> int:
+        """Read the authored seed."""
+        return self._owner.get_euler_seed()
+
+    def max_iterations(self, value: int) -> Euler:
+        """Set the diagram's max iterations."""
+        self._owner.euler_max_iterations(value)
+        return self
+
+    def get_max_iterations(self) -> int:
+        """Read the authored max iterations."""
+        return self._owner.get_euler_max_iterations()
+
+    def area_tolerance(self, value: float) -> Euler:
+        """Set the diagram's area tolerance."""
+        self._owner.euler_area_tolerance(value)
+        return self
+
+    def get_area_tolerance(self) -> float:
+        """Read the authored area tolerance."""
+        return self._owner.get_euler_area_tolerance()
+
+    def allow_approximate(self, value: bool) -> Euler:
+        """Set the diagram's allow approximate."""
+        self._owner.euler_allow_approximate(value)
+        return self
+
+    def get_allow_approximate(self) -> bool:
+        """Read the authored allow approximate."""
+        return self._owner.get_euler_allow_approximate()
+
+    def region_labels(self, value: bool) -> Euler:
+        """Set the diagram's region labels."""
+        self._owner.euler_region_labels(value)
+        return self
+
+    def get_region_labels(self) -> bool:
+        """Read the authored region labels."""
+        return self._owner.get_euler_region_labels()
+
+    def missing(self, value: SetMissingPolicy | Literal["reject", "omit_null"]) -> Euler:
+        """Set the diagram's missing."""
+        self._owner.euler_missing(value)
+        return self
+
+    def get_missing(self) -> SetMissingPolicy:
+        """Read the authored missing."""
+        return self._owner.get_euler_missing()
+
+    def boundaries(self, value: Geometry2D) -> Euler:
+        """Set the diagram's boundaries."""
+        self._owner.euler_boundaries(value)
+        return self
+
+    def get_boundaries(self) -> Geometry2D | None:
+        """Read the authored boundaries."""
+        return self._owner.get_euler_boundaries()
+
+    def stat_result(
+        self,
+        *,
+        panel: PanelPath | None = None,
+        cancel: CancelToken | None = None,
+    ) -> EulerResult:
+        """Compute the same exclusive region measurements used for drawing."""
+        return cast(EulerResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+
 class Upset(Plot):
     """UpSet plot for exact set-membership intersection analysis."""
 
@@ -6692,6 +6795,154 @@ def timeline(
 
 
 _SubsetKeyT = TypeVar("_SubsetKeyT", bound=Sequence[RawKey])
+
+
+@overload
+def euler(
+    data: SetMembership,
+    /,
+    *,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    *,
+    membership: SetMembership,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    data: _DataSource,
+    *,
+    sets: ColumnsSelector | ColumnSelector | Sequence[RawKey] | None = None,
+    set_keys: Sequence[RawKey] | None = None,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    *,
+    set_keys: Sequence[RawKey],
+    flags: object,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    *,
+    set_keys: Sequence[RawKey],
+    intersections: Mapping[_SubsetKeyT, int] | Iterable[tuple[Sequence[RawKey], int]],
+    count_mode: CountMode | Literal["exclusive", "inclusive"] = "exclusive",
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+@overload
+def euler(
+    *,
+    set_keys: Sequence[RawKey],
+    intersection_mass: Mapping[_SubsetKeyT, float] | Iterable[tuple[Sequence[RawKey], float]],
+    count_mode: CountMode | Literal["exclusive", "inclusive"] = "exclusive",
+    unit: Unit | str | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler: ...
+def euler(
+    data: _DataSource | SetMembership | None = None,
+    *,
+    membership: SetMembership | None = None,
+    sets: ColumnsSelector | ColumnSelector | Sequence[RawKey] | None = None,
+    set_keys: Sequence[RawKey] | None = None,
+    flags: object | None = None,
+    intersections: Mapping[Any, int] | Iterable[tuple[Sequence[RawKey], int]] | None = None,
+    intersection_mass: Mapping[Any, float] | Iterable[tuple[Sequence[RawKey], float]] | None = None,
+    count_mode: CountMode | Literal["exclusive", "inclusive"] | None = None,
+    unit: Unit | str | None = None,
+    weights: _NumericInput | None = None,
+    source_rows: _IdInput | None = None,
+    mode: EulerMode | Literal["euler", "venn"] = "euler",
+    shape: EulerShape | Literal["circle", "ellipse"] = "circle",
+    seed: int = 0,
+    max_iterations: int = 2000,
+    area_tolerance: float = 0.01,
+    allow_approximate: bool = False,
+    region_labels: bool = True,
+    missing: SetMissingPolicy | Literal["reject", "omit_null"] = "reject",
+    boundaries: Geometry2D | None = None,
+) -> Euler:
+    """Construct an Euler plot from a `SetMembership`, indicator table/matrix, supplied counts, or supplied mass."""
+    plot = Euler._from_owner(
+        _native._PlotOwner.euler(
+            data,
+            membership=membership,
+            sets=sets,
+            set_keys=set_keys,
+            flags=flags,
+            intersections=intersections,
+            intersection_mass=intersection_mass,
+            count_mode=count_mode,
+            unit=unit,
+            weights=weights,
+            source_rows=source_rows,
+        )
+    )
+    plot.mode(mode).shape(shape).seed(seed).max_iterations(max_iterations)
+    plot.area_tolerance(area_tolerance).allow_approximate(allow_approximate)
+    plot.region_labels(region_labels).missing(missing)
+    if boundaries is not None:
+        plot.boundaries(boundaries)
+    return plot
 
 
 @overload

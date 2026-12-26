@@ -45,7 +45,7 @@ macro_rules! all_families {
             [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
              LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
              HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
-             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Upset, Drawing $(,$additional)*]
+             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Upset, Euler, Drawing $(,$additional)*]
             $($args)*
         }
     };

@@ -30,6 +30,7 @@ from ._native import (
     DensityResult,
     EcdfResult,
     StackplotResult,
+    EulerResult,
     UpsetResult,
     StackObservation,
     StackNode,
@@ -87,6 +88,7 @@ from ._owners import (
     Table,
     Timeline,
     Trajectory,
+    Euler,
     Upset,
     Violin,
     Waterfall,
@@ -162,9 +164,35 @@ class PlotKind(_Enum):
     MATRIX = "matrix"
     BEESWARM = "beeswarm"
     WATERFALL = "waterfall"
+    EULER = "euler"
     UPSET = "upset"
     DRAWING = "drawing"
     TABLE = "table"
+
+
+class EulerMode(_Enum):
+    """Area fitting or schematic set relationships."""
+
+    EULER = "euler"
+    VENN = "venn"
+
+
+class EulerShape(_Enum):
+    """Shape family for generated sets."""
+
+    CIRCLE = "circle"
+    ELLIPSE = "ellipse"
+
+
+class EulerStatus(_Enum):
+    """Reason diagram construction stopped."""
+
+    SUPPLIED = "supplied"
+    SCHEMATIC = "schematic"
+    TOLERANCE = "tolerance"
+    ITERATION_LIMIT = "iteration_limit"
+    STALLED = "stalled"
+    INFEASIBLE = "infeasible"
 
 
 class IntersectionMode(_Enum):
@@ -239,6 +267,11 @@ __all__ = [
     "DensityResult",
     "EcdfResult",
     "StackplotResult",
+    "Euler",
+    "EulerResult",
+    "EulerStatus",
+    "EulerMode",
+    "EulerShape",
     "UpsetResult",
     "StackObservation",
     "StackNode",

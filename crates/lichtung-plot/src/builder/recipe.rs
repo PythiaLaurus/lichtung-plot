@@ -44,6 +44,7 @@ mod cells;
 mod components;
 mod extras;
 mod upset;
+mod euler;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
 mod boxenplot;
 mod boxplot;
@@ -135,6 +136,8 @@ choice!(StemHead {Circle=>"circle",None=>"none"});
 choice!(TimelineOverlap {Overlay=>"overlay",Pack=>"pack"});
 choice!(crate::plots::IntersectionMode {Exclusive=>"exclusive",Inclusive=>"inclusive"});
 choice!(crate::plots::IntersectionSort {Input=>"input",Cardinality=>"cardinality",Degree=>"degree"});
+choice!(crate::plots::EulerMode {Euler=>"euler",Venn=>"venn"});
+choice!(crate::plots::EulerShape {Circle=>"circle",Ellipse=>"ellipse"});
 choice!(crate::plots::SetMissingPolicy {Reject=>"reject",OmitNull=>"omit_null"});
 impl Encode for crate::plots::SetThreshold {
     fn encode(&self) -> Value {
@@ -854,6 +857,14 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<usize>("max_intersections"),
     grammar::optional::<bool>("include_outside"),
     grammar::optional::<bool>("include_empty_subsets"),
+    grammar::optional::<crate::plots::EulerMode>("mode"),
+    grammar::optional::<crate::plots::EulerShape>("shape"),
+    grammar::optional::<crate::data::ExactInteger>("seed"),
+    grammar::optional::<usize>("max_iterations"),
+    grammar::custom("area_tolerance",false,|_|serde_json::json!({"type":"number","exclusiveMinimum":0})),
+    grammar::optional::<bool>("region_labels"),
+    grammar::optional::<bool>("allow_approximate"),
+    grammar::custom("boundaries",false,euler::schema),
     grammar::optional::<crate::plots::SetMissingPolicy>("missing"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
@@ -1267,6 +1278,7 @@ impl Blueprint {
         let dotplot_size: f64 = field(fields, "dot_size", Some(1.0))?;
         let dotplot_stack_ratio: f64 = field(fields, "stack_ratio", Some(1.0))?;
         let timeline_overlap = field(fields, "overlap", Some(TimelineOverlap::default()))?;
+        let euler_spec=(kind==PlotKind::Euler).then(||euler::read(fields)).transpose()?;
         let upset_intersection_mode = field(
             fields,
             "intersection_mode",
@@ -1921,6 +1933,11 @@ impl Blueprint {
                         timeline_overlap,
                     )?;
                     *overlap = timeline_overlap;
+                }
+                if let Some(euler)=&euler_spec {
+                    let crate::input::PlotInput::Euler {spec,membership,..}=std::sync::Arc::make_mut(&mut payload.input) else{return Err(invalid("expected Euler input"));};
+                    if let Some(g)=&euler.boundaries{crate::plots::euler::validate_keys(membership,g)?;}
+                    *spec=euler.clone();
                 }
                 if kind == PlotKind::Upset {
                     let crate::input::PlotInput::Upset { spec, .. } =
@@ -3310,6 +3327,7 @@ impl PlotDescription {
                 &TimelineOverlap::default(),
             );
         }
+        if let crate::input::PlotInput::Euler{spec,..}=self.input_ref(){euler::capture(&mut fields,spec)?;}
         if self.kind() == PlotKind::Upset {
             if let crate::input::PlotInput::Upset { spec, .. } = self.input_ref() {
                 authored(

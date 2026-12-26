@@ -88,6 +88,7 @@ from ._owners import (
     timeline,
     trajectory,
     upset,
+    euler,
     violin,
     waterfall,
 )
@@ -178,6 +179,7 @@ __all__ = [
     "timeline",
     "trajectory",
     "upset",
+    "euler",
     "violin",
     "waterfall",
 ]

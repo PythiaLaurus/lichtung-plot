@@ -994,6 +994,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Density(native) => wrap!(PyDensityResult, native),
         ScientificResult::Ecdf(native) => wrap!(PyEcdfResult, native),
         ScientificResult::Stackplot(native) => wrap!(PyStackplotResult, native),
+        ScientificResult::Euler(native)=>wrap!(PyEulerResult,native),
         ScientificResult::Upset(native) => wrap!(PyUpsetResult, native),
         ScientificResult::ProbabilityPlot(native) => wrap!(PyProbabilityPlotResult, native),
         ScientificResult::Fit(native) => wrap!(PyFitResult, native),
@@ -1989,6 +1990,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyDensityResult>()?;
     module.add_class::<PyEcdfResult>()?;
     module.add_class::<PyStackplotResult>()?;
+    module.add_class::<PyEulerResult>()?;
     module.add_class::<PyUpsetResult>()?;
     module.add_class::<PyStackObservation>()?;
     module.add_class::<PyStackNode>()?;
@@ -2010,6 +2012,126 @@ record!(
     "lichtung_plot.plots",
     lichtung_plot::plots::StackplotResult
 );
+
+record!(
+    PyEulerResult,
+    "EulerResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::EulerResult
+);
+
+#[pymethods]
+impl PyEulerResult {
+    #[getter]
+    fn set_keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.set_keys().clone(),
+        }
+    }
+
+    #[getter]
+    fn region_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let mut tuples = Vec::with_capacity(self.native.region_keys().len());
+        for subset in self.native.region_keys() {
+            let items: Vec<Py<PyAny>> = subset
+                .iter()
+                .map(|k| key_object(py, k))
+                .collect::<PyResult<_>>()?;
+            tuples.push(PyTuple::new(py, items)?);
+        }
+        PyTuple::new(py, tuples)
+    }
+
+    #[getter]
+    fn region_counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .region_counts()
+            .map(|v| PyIntegerValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn region_mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .region_mass()
+            .map(|v| PyNumericValues { native: v.clone() })
+    }
+
+    #[getter]
+    fn members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .members()
+                .iter()
+                .map(|m| m.clone().map(|native| PySourceMembers { native })),
+        )
+    }
+
+    fn members_for(&self, keys: &Bound<'_, PyAny>) -> PyResult<Option<PySourceMembers>> {
+        let parsed = super::data::access::parse_subset_key(keys)?;
+        Ok(self
+            .native
+            .members_for(&parsed)
+            .map_err(native_error)?
+            .cloned()
+            .map(|native| PySourceMembers { native }))
+    }
+
+    #[getter]
+    fn set_members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .set_members()
+                .iter()
+                .map(|m| m.clone().map(|native| PySourceMembers { native })),
+        )
+    }
+
+    #[getter]
+    fn omitted_members(&self) -> Option<PySourceMembers> {
+        self.native
+            .omitted_members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+
+    #[getter]
+    fn omitted_count(&self) -> usize {
+        self.native.omitted_count()
+    }
+
+
+    #[getter]
+    fn mass_unit(&self)->Option<PyUnit>{self.native.mass_unit().cloned().map(PyUnit)}
+    #[getter]
+    fn boundaries(&self)->super::elements::PyGeometry2D{super::elements::PyGeometry2D{native:self.native.boundaries().clone()}}
+    #[getter]
+    fn areas<'py>(&self,py:Python<'py>)->PyResult<Bound<'py,PyTuple>>{PyTuple::new(py,self.native.areas())}
+    #[getter]
+    fn region_error<'py>(&self,py:Python<'py>)->PyResult<Option<Bound<'py,PyTuple>>>{self.native.region_error().map(|v|PyTuple::new(py,v)).transpose()}
+    #[getter]
+    fn mode(&self,py:Python<'_>)->PyResult<Py<PyAny>>{
+        enum_member(py,"lichtung_plot.plots","EulerMode",if self.native.mode()==lichtung_plot::plots::EulerMode::Euler{"euler"}else{"venn"})
+    }
+    #[getter]
+    fn status(&self,py:Python<'_>)->PyResult<Py<PyAny>>{
+        use lichtung_plot::plots::EulerStatus as S;
+        enum_member(py,"lichtung_plot.plots","EulerStatus",match self.native.status(){
+            S::Supplied=>"supplied",S::Schematic=>"schematic",S::Tolerance=>"tolerance",S::IterationLimit=>"iteration_limit",S::Stalled=>"stalled",S::Infeasible=>"infeasible",
+        })
+    }
+    #[getter]
+    fn iterations(&self)->usize{self.native.iterations()}
+    #[getter]
+    fn approximate(&self)->bool{self.native.approximate()}
+    #[getter]
+    fn geometry_error(&self)->f64{self.native.geometry_error()}
+    #[getter]
+    fn stress(&self)->Option<f64>{self.native.stress()}
+    #[getter]
+    fn diag_error(&self)->Option<f64>{self.native.diag_error()}
+}
 
 record!(
     PyUpsetResult,

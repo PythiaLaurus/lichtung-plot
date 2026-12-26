@@ -2355,6 +2355,7 @@ pub(in crate::values) fn payload_object(
         DataPayload::Baseline(native) => wrap!(PyBaseline, native),
         DataPayload::BarSpacing(native) => wrap!(PyBarSpacing, native),
         DataPayload::IntervalBands(native) => wrap!(PyIntervalBands, native),
+        DataPayload::Geometry2D(native)=>{use crate::values::elements::PyGeometry2D;wrap!(PyGeometry2D,native)},
         DataPayload::SetMembership(native) => wrap!(PySetMembership, native),
         DataPayload::ErrorArms(native) => Ok(Py::new(
             py,

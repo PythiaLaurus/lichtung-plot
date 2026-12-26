@@ -1608,16 +1608,18 @@ impl<'source> PlotAdapter<'source, kind::Errorbar> {
     }
 }
 
-impl<'source> PlotAdapter<'source, kind::Upset> {
-    /// Construct an UpSet plot from an already-validated [`crate::data::SetMembership`].
+macro_rules! set_constructors {
+    ($family:ident,$constructor:ident) => {
+impl<'source> PlotAdapter<'source, kind::$family> {
+    /// Construct a set diagram from an already-validated [`crate::data::SetMembership`].
     pub fn new(membership: crate::data::SetMembership) -> BindingResult<Self> {
         let len = membership
             .observation_count()
             .or_else(|| membership.entry_count());
-        Ok(Self::bound(Plot::upset(membership), None, len, None))
+        Ok(Self::bound(Plot::$constructor(membership), None, len, None))
     }
 
-    /// Construct an indicator-mode UpSet plot from ordered set keys and a `[n, k]` boolean array.
+    /// Construct an indicator-mode set diagram from ordered set keys and a `[n, k]` boolean array.
     pub fn indicators<K>(
         set_keys: impl IntoIterator<Item = K>,
         flags: crate::data::NdArray<bool, 2>,
@@ -1631,7 +1633,7 @@ impl<'source> PlotAdapter<'source, kind::Upset> {
         Self::new(membership)
     }
 
-    /// Construct an indicator-mode UpSet plot by selecting named boolean columns from a Polars `DataFrame`.
+    /// Construct an indicator-mode set diagram by selecting named boolean columns from a Polars `DataFrame`.
     pub fn indicators_from_data<S>(
         source: &'source DataFrame,
         sets: impl IntoIterator<Item = S>,
@@ -1654,14 +1656,14 @@ impl<'source> PlotAdapter<'source, kind::Upset> {
         let set_keys = crate::data::RawKeyValues::new("set_keys", keys)?;
         let membership = crate::data::SetMembership::from_indicator_columns(set_keys, columns)?;
         Ok(Self::bound(
-            Plot::upset(membership),
+            Plot::$constructor(membership),
             Some(source),
             len,
             capture.reference(),
         ))
     }
 
-    /// Construct an UpSet plot from supplied exact integer intersection counts.
+    /// Construct a set diagram from supplied exact integer intersection counts.
     pub fn counts<K, I, S, V>(
         set_keys: impl IntoIterator<Item = K>,
         entries: I,
@@ -1679,7 +1681,7 @@ impl<'source> PlotAdapter<'source, kind::Upset> {
         Self::new(membership)
     }
 
-    /// Construct an UpSet plot from supplied nonnegative intersection masses.
+    /// Construct a set diagram from supplied nonnegative intersection masses.
     pub fn mass<K, I, S>(
         set_keys: impl IntoIterator<Item = K>,
         entries: I,
@@ -1696,3 +1698,7 @@ impl<'source> PlotAdapter<'source, kind::Upset> {
         Self::new(membership)
     }
 }
+    };
+}
+set_constructors!(Upset,upset);
+set_constructors!(Euler,euler);
