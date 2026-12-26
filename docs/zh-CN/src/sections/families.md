@@ -202,7 +202,7 @@ let plot = Plot::bar(
 import lichtung_plot as lp
 
 p = (
-    lp.bar(category=["A", "B"], heights=[3.0, -2.0], y_minus=[1.0, 1.5], y_plus=[2.0, 1.0])
+    lp.bar(category=["A", "B"], height=[3.0, -2.0], minus=[1.0, 1.5], plus=[2.0, 1.0])
     .baseline(10.0)
     .bar_labels(value="segment", anchor="error_end", padding=5.0)
     .bar_label_format("+.1f")
