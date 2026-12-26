@@ -833,6 +833,52 @@ pub(crate) fn eventplot_line_lengths(
     Ok(finish(next, staged, aliases))
 }
 
+pub(crate) fn waffle(
+    data: Option<&Bound<'_, PyAny>>,
+    category: &Bound<'_, PyAny>,
+    count: Option<&Bound<'_, PyAny>>,
+    mass: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Prepared<kind::Waffle>> {
+    required(&[("category", category)])?;
+    let (source, mut roots) = context(data)?;
+    let mut aliases = Vec::new();
+    let source = source.as_ref();
+    let category = bind_role!(
+        source,
+        category,
+        &mut roots,
+        &mut aliases,
+        category,
+        category
+    )?;
+    let input = match (count, mass) {
+        (Some(n), None) => core::plots::WaffleInput::counts(
+            category,
+            super::panel::capture_id(source, n, "count", "count", &mut roots, &mut aliases)?,
+        ),
+        (None, Some(v)) => core::plots::WaffleInput::mass(
+            category,
+            bind_role!(source, v, &mut roots, &mut aliases, mass, numeric)?,
+        ),
+        _ => {
+            return Err(PyTypeError::new_err(
+                "waffle requires exactly one of count or mass",
+            ))
+        }
+    };
+    if let Some(source) = source {
+        source.verify()?;
+    }
+    Ok(finish(
+        Config {
+            native: Plot::waffle(input),
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}
+
 fn dotplot_config(
     data: Option<&Bound<'_, PyAny>>,
     source: Option<&Source<'_>>,

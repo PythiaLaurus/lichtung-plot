@@ -4177,6 +4177,66 @@ owner_api! {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (data=None, *, category, count=None, mass=None))]
+    fn waffle(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        category: &Bound<'_, PyAny>,
+        count: Option<&Bound<'_, PyAny>>,
+        mass: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let theme = PyTheme::capture_default(py)?;
+        let prepared = input::waffle(data, category, count, mass)?;
+        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Waffle), theme))
+    }
+
+    #[pyo3(signature = (*, rows=None, columns=None, unit_value=None, rounding=None, order=None, start=None, gap=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn waffle_options(
+        slf: &Bound<'_, Self>,
+        rows: Option<usize>,
+        columns: Option<usize>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] unit_value: Option<f64>,
+        rounding: Option<&str>,
+        order: Option<&str>,
+        start: Option<&str>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] gap: Option<f64>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::Waffle(mut config) = native else {
+                return Err(PyTypeError::new_err("expected Waffle"));
+            };
+            let mut plot = config.native;
+            if let Some(v) = rows {
+                plot = plot.rows(v).map_err(crate::native_error)?;
+            }
+            if let Some(v) = columns {
+                plot = plot.columns(v).map_err(crate::native_error)?;
+            }
+            if let Some(v) = unit_value {
+                plot = plot.unit_value(v).map_err(crate::native_error)?;
+            }
+            if let Some(v) = gap {
+                plot = plot.gap(v).map_err(crate::native_error)?;
+            }
+            if let Some(v) = rounding {
+                plot = plot.rounding(core::plots::WaffleRounding::from_name(v)
+                    .ok_or_else(|| PyValueError::new_err(format!("invalid waffle rounding: {v}")))?);
+            }
+            if let Some(v) = order {
+                plot = plot.order(core::plots::WaffleOrder::from_name(v)
+                    .ok_or_else(|| PyValueError::new_err(format!("invalid waffle order: {v}")))?);
+            }
+            if let Some(v) = start {
+                plot = plot.start(core::plots::WaffleStart::from_name(v)
+                    .ok_or_else(|| PyValueError::new_err(format!("invalid waffle start: {v}")))?);
+            }
+            config.native = plot;
+            Ok(NativePlot::Waffle(config))
+        })
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, hue=None, group=None))]
     #[expect(
         clippy::too_many_arguments,
@@ -8941,6 +9001,7 @@ owner_api! {
                 NativePlot::StackedBar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::StackedHorizontalBar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Interaction(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::Waffle(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Waffle),
                 NativePlot::Waterfall(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Boxplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Box),
                 NativePlot::Boxenplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::LetterValues),

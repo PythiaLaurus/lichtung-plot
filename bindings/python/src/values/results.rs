@@ -107,6 +107,18 @@ record!(
     HistogramResult
 );
 record!(
+    PyWaffleResult,
+    "WaffleResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::WaffleResult
+);
+record!(
+    PyWaffleCell,
+    "WaffleCell",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::WaffleCell
+);
+record!(
     PyDotplotResult,
     "DotplotResult",
     "lichtung_plot.plots",
@@ -989,6 +1001,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
     use super::curve::PySampleResult;
     match value {
         ScientificResult::Histogram(native) => wrap!(PyHistogramResult, native),
+        ScientificResult::Waffle(native) => wrap!(PyWaffleResult, native),
         ScientificResult::Dotplot(native) => wrap!(PyDotplotResult, native),
         ScientificResult::QuantileDots(native) => wrap!(PyQuantileDotResult, native),
         ScientificResult::Density(native) => wrap!(PyDensityResult, native),
@@ -1292,6 +1305,173 @@ impl PyHistogramResult {
         })
     }
 
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+#[pymethods]
+impl PyWaffleCell {
+    #[getter]
+    fn category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_object(py, self.native.category())
+    }
+    #[getter]
+    fn ordinal(&self) -> usize {
+        self.native.ordinal()
+    }
+    #[getter]
+    fn row(&self) -> usize {
+        self.native.row()
+    }
+    #[getter]
+    fn column(&self) -> usize {
+        self.native.column()
+    }
+}
+#[pymethods]
+impl PyWaffleResult {
+    #[getter]
+    fn category_keys(&self) -> super::data::PyRawKeyValues {
+        super::data::PyRawKeyValues {
+            native: self.native.category_keys().clone(),
+        }
+    }
+    #[getter]
+    fn counts(&self) -> Option<PyIntegerValues> {
+        self.native
+            .counts()
+            .cloned()
+            .map(|native| PyIntegerValues { native })
+    }
+    #[getter]
+    fn mass(&self) -> Option<PyNumericValues> {
+        self.native
+            .mass()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+    #[getter]
+    fn blocks(&self) -> PyIntegerValues {
+        PyIntegerValues {
+            native: self.native.blocks().clone(),
+        }
+    }
+    #[getter]
+    fn total_count(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .total_count()
+            .map(|v| integer_object(py, v))
+            .transpose()
+    }
+    #[getter]
+    fn unit(&self) -> Option<PyUnit> {
+        self.native.unit().map(Into::into)
+    }
+    #[getter]
+    fn cells<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .cells()
+                .iter()
+                .cloned()
+                .map(|native| PyWaffleCell { native }),
+        )
+    }
+    #[getter]
+    fn rows(&self) -> usize {
+        self.native.rows()
+    }
+    #[getter]
+    fn columns(&self) -> usize {
+        self.native.columns()
+    }
+    #[getter]
+    fn capacity(&self) -> usize {
+        self.native.capacity()
+    }
+    #[getter]
+    fn used_blocks(&self) -> usize {
+        self.native.used_blocks()
+    }
+    #[getter]
+    fn total_mass(&self) -> Option<f64> {
+        self.native.total_mass()
+    }
+    #[getter]
+    fn declared_unit_value(&self) -> Option<f64> {
+        self.native.declared_unit_value()
+    }
+    #[getter]
+    fn value_per_block(&self) -> Option<f64> {
+        self.native.value_per_block()
+    }
+    #[getter]
+    fn is_exact_counts(&self) -> bool {
+        self.native.is_exact_counts()
+    }
+    #[getter]
+    fn proportions(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.proportions().clone(),
+        }
+    }
+    #[getter]
+    fn quotas(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.quotas().clone(),
+        }
+    }
+    #[getter]
+    fn rounding_errors(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.rounding_errors().clone(),
+        }
+    }
+    #[getter]
+    fn order(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "WaffleOrder",
+            self.native.order().as_str(),
+        )
+    }
+    #[getter]
+    fn start(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "WaffleStart",
+            self.native.start().as_str(),
+        )
+    }
+    #[getter]
+    fn rounding(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "WaffleRounding",
+            self.native.rounding().as_str(),
+        )
+    }
     fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         domains_object(py, self.native.domains())
     }
@@ -1983,6 +2163,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyGroupedObservations>()?;
     module.add_class::<PyStatFieldInfo>()?;
     module.add_class::<PyHistogramResult>()?;
+    module.add_class::<PyWaffleCell>()?;
+    module.add_class::<PyWaffleResult>()?;
     module.add_class::<PyDotplotResult>()?;
     module.add_class::<PyQuantileDotResult>()?;
     module.add_class::<PyDensityResult>()?;

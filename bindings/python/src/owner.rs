@@ -41,6 +41,9 @@ macro_rules! all_families {
         all_families! { @with [MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
+        all_families!(@axes [Waffle $(,$additional)*] $consumer, $($args)*)
+    };
+    (@axes [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
             [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory,
              LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,

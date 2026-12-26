@@ -25,6 +25,8 @@ from ._native import (
     ProfileQuantiles,
     HistogramBinsData,
     HistogramResult,
+    WaffleCell,
+    WaffleResult,
     DotplotResult,
     QuantileDotResult,
     DensityResult,
@@ -52,6 +54,7 @@ from ._owners import (
     Boxenplot,
     Coefficient,
     Density,
+    Waffle,
     Dotplot,
     Dumbbell,
     Ecdf,
@@ -118,6 +121,25 @@ class CellSide(_Enum):
     LEFT = "left"
 
 
+class WaffleOrder(_Enum):
+    ROW_MAJOR = "row_major"
+    COLUMN_MAJOR = "column_major"
+
+
+class WaffleStart(_Enum):
+    TOP_LEFT = "top_left"
+    TOP_RIGHT = "top_right"
+    BOTTOM_LEFT = "bottom_left"
+    BOTTOM_RIGHT = "bottom_right"
+
+
+class WaffleRounding(_Enum):
+    LARGEST_REMAINDER = "largest_remainder"
+    NEAREST = "nearest"
+    FLOOR = "floor"
+    CEIL = "ceil"
+
+
 class PlotKind(_Enum):
     SCATTER = "scatter"
     HISTOGRAM = "histogram"
@@ -125,6 +147,7 @@ class PlotKind(_Enum):
     ECDF = "ecdf"
     RUGPLOT = "rugplot"
     EVENTPLOT = "eventplot"
+    WAFFLE = "waffle"
     DOTPLOT = "dotplot"
     TIMELINE = "timeline"
     OHLC = "ohlc"
@@ -202,6 +225,12 @@ __all__ = [
     "Boxplot",
     "Coefficient",
     "Density",
+    "Waffle",
+    "WaffleCell",
+    "WaffleResult",
+    "WaffleOrder",
+    "WaffleStart",
+    "WaffleRounding",
     "Dotplot",
     "DotplotResult",
     "Dumbbell",

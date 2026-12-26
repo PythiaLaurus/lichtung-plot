@@ -120,6 +120,7 @@ from ._native import (
     HistogramResult,
     DensityResult,
     EcdfResult,
+    WaffleResult,
     StackplotResult,
     ProbabilityPlotResult,
     FitResult,
@@ -215,6 +216,11 @@ if TYPE_CHECKING:
 
     from .composition import _AxisInput, _CompositionInput, _PlacementSource, _ProjectionFrom
     from typing import Any
+    from .plots import WaffleOrder, WaffleRounding, WaffleStart
+
+    _WaffleOrder: TypeAlias = WaffleOrder | Literal["row_major", "column_major"]
+    _WaffleRounding: TypeAlias = WaffleRounding | Literal["largest_remainder", "nearest", "floor", "ceil"]
+    _WaffleStart: TypeAlias = WaffleStart | Literal["top_left", "top_right", "bottom_left", "bottom_right"]
     from .plots import Table as _PlotTable
     from .text import LabelRepel, TextSyntax
 
@@ -5951,6 +5957,59 @@ class Beeswarm(
     __slots__ = ()
 
 
+class Waffle(_CategoricalScale, Plot):
+    """A grid of exact counts or integer allocations of mass."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> WaffleResult:
+        """Compute quotas and placements without drawing the figure."""
+        return cast(WaffleResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+    def grid(self, rows: int, columns: int) -> Waffle:
+        _waffle_dimensions(rows, columns)
+        self._owner.waffle_options(rows=rows, columns=columns)
+        return self
+
+    def rows(self, rows: int) -> Waffle:
+        _waffle_dimensions(rows, None)
+        self._owner.waffle_options(rows=rows)
+        return self
+
+    def columns(self, columns: int) -> Waffle:
+        _waffle_dimensions(None, columns)
+        self._owner.waffle_options(columns=columns)
+        return self
+
+    def unit_value(self, value: float) -> Waffle:
+        self._owner.waffle_options(unit_value=value)
+        return self
+
+    def gap(self, gap: float) -> Waffle:
+        self._owner.waffle_options(gap=gap)
+        return self
+
+    def order(self, order: _WaffleOrder) -> Waffle:
+        self._owner.waffle_options(order=order if isinstance(order, str) else order.value)
+        return self
+
+    def start(self, start: _WaffleStart) -> Waffle:
+        self._owner.waffle_options(start=start if isinstance(start, str) else start.value)
+        return self
+
+    def rounding(self, rule: _WaffleRounding) -> Waffle:
+        self._owner.waffle_options(rounding=rule if isinstance(rule, str) else rule.value)
+        return self
+
+
+def _waffle_dimensions(rows: int | None, columns: int | None) -> None:
+    if rows is None and columns is None:
+        raise TypeError("waffle requires rows or columns")
+    if isinstance(rows, bool) or isinstance(columns, bool):
+        raise TypeError("waffle dimensions must be positive integers")
+
+
 class Waterfall(
     _StatResult,
     _SeriesRole, _CategoricalScale, _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _FillAlpha, Plot,
@@ -6725,6 +6784,60 @@ def ohlc(
             bar_width=bar_width,
         )
     )
+
+
+@overload
+def waffle(
+    data: _DataSource | None = None,
+    *,
+    category: _DiscreteKeyInput,
+    count: _Frequencies,
+    rows: int | None = None,
+    columns: int | None = None,
+    order: _WaffleOrder = "row_major",
+    start: _WaffleStart = "top_left",
+    gap: float = 0.12,
+) -> Waffle: ...
+@overload
+def waffle(
+    data: _DataSource | None = None,
+    *,
+    category: _DiscreteKeyInput,
+    mass: _NumericInput,
+    unit_value: float | None = None,
+    rounding: _WaffleRounding | None = None,
+    rows: int | None = None,
+    columns: int | None = None,
+    order: _WaffleOrder = "row_major",
+    start: _WaffleStart = "top_left",
+    gap: float = 0.12,
+) -> Waffle: ...
+def waffle(
+    data: _DataSource | None = None,
+    *,
+    category: _DiscreteKeyInput,
+    count: _Frequencies | None = None,
+    mass: _NumericInput | None = None,
+    unit_value: float | None = None,
+    rounding: _WaffleRounding | None = None,
+    rows: int | None = None,
+    columns: int | None = None,
+    order: _WaffleOrder = "row_major",
+    start: _WaffleStart = "top_left",
+    gap: float = 0.12,
+) -> Waffle:
+    """Allocate one cell per supplied count or apportion nonnegative mass."""
+    _waffle_dimensions(rows, columns)
+    if count is not None and (rounding is not None or unit_value is not None):
+        raise TypeError("waffle rounding and unit_value require mass")
+    owner = _native._PlotOwner.waffle(data, category=category, count=count, mass=mass)
+    owner.waffle_options(
+        rows=rows, columns=columns, unit_value=unit_value, gap=gap,
+        rounding=rounding if rounding is None or isinstance(rounding, str) else rounding.value,
+        order=order if isinstance(order, str) else order.value,
+        start=start if isinstance(start, str) else start.value,
+    )
+    return Waffle._from_owner(owner)
 
 
 @overload

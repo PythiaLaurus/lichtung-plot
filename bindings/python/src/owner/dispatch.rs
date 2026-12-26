@@ -193,7 +193,7 @@ macro_rules! map_capability {
     (CategoricalScale, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Strip, Errorbar, Line, SummaryLine, Step, Trajectory, LinePath, Stem, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Bar,
             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Interaction,
-            Violin, Ridgeline, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Drawing], $plot => $body)
+            Violin, Ridgeline, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix, Waffle, Waterfall, Drawing], $plot => $body)
     };
     (Connectors, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Interaction, Waterfall], $plot => $body)
@@ -223,10 +223,10 @@ macro_rules! map_capability {
         non_table_families!(map_non_table, $native, $plot => $body)
     };
     (XAxisText, $native:expr, $plot:ident => $body:expr) => {
-        non_table_families!(map_non_table, $native, $plot => $body)
+        all_families!(@axes [MappedMarginal,MappedMatrix] map_non_table, $native, $plot => $body)
     };
     (YAxisText, $native:expr, $plot:ident => $body:expr) => {
-        non_table_families!(map_non_table, $native, $plot => $body)
+        all_families!(@axes [MappedMarginal,MappedMatrix] map_non_table, $native, $plot => $body)
     };
     // Exact-only native methods, not invented capability traits.
     ($kind:ident, $native:expr, $plot:ident => $body:expr) => {
