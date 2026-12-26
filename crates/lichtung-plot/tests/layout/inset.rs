@@ -38,6 +38,8 @@ fn standalone_inset_matches_exact_geometry_projection_and_picking() -> lichtung_
         .y_limits(0., 30.)
         .size(640, 480);
     let child = line([0., 1., 2.], [10., 20., 10.])
+        .show_markers(true)
+        .source_rows(SourceRows::new([28, 14, 42])?)
         .x_limits(0., 2.)
         .y_limits(0., 40.);
     let parent = main
@@ -84,8 +86,10 @@ fn standalone_inset_matches_exact_geometry_projection_and_picking() -> lichtung_
         }
         other => panic!("expected unique child inverse, got {other:?}"),
     }
-    let hits = frame.hit_test_with_radius(projected, 8.0)?;
+    let hits = frame.hit_test(projected)?;
     assert_eq!(hits[0].panel(), &child_path);
+    assert_eq!(hits[0].source_rows().unwrap().as_slice(), [14]);
+    assert_eq!(hits[0].element().unwrap().role(), ElementRole::Point);
     Ok(())
 }
 
@@ -110,6 +114,11 @@ fn inset_partition_keeps_empty_tracks_without_training_empty_cells() -> lichtung
     let report = frame.output().layout_report()?;
     report.rect(&RectRef::panel(&hole))?;
     assert!(frame.project_in(&hole, (2., 1.)).is_err());
+    let south = grid.clone().facet(("S", "b"));
+    let point = frame.project_in(&south, (102., 1.))?.unwrap();
+    let hits = frame.hit_test(point)?;
+    assert_eq!(hits[0].panel(), &south);
+    assert_eq!(hits[0].source_rows().unwrap().as_slice(), [12, 4]);
     let north = grid.facet(("N", "a"));
     let p = frame.project_in(&north, (2., 1.))?.unwrap();
     let hits = frame.hit_test(p)?;
@@ -135,7 +144,18 @@ fn nested_insets_use_the_selected_producers_final_area() -> lichtung_plot::Resul
     let report = frame.output().layout_report()?;
     let area = report.rect(&RectRef::plot_area(&b))?;
     let nested = report.rect(&RectRef::panel(b.clone().inset(0)))?;
-    assert!(close(nested.left(), area.left() + 0.1 * area.width()));
+    assert!(same_rect(
+        nested,
+        Rect::new(
+            area.left() + 0.1 * area.width(),
+            area.top() + 0.1 * area.height(),
+            0.8 * area.width(),
+            0.8 * area.height()
+        )?
+    ));
+    let path = b.clone().inset(0);
+    let p = frame.project_in(&path, (0.5, 1.5))?.unwrap();
+    assert_eq!(frame.hit_test(p)?[0].panel(), &path);
     let absent = grid.facet("A").inset(0);
     assert!(frame.project_in(&absent, (0., 1.)).is_err());
     // Both producers consume the shared domain, not just B's [100, 101].
@@ -179,8 +199,8 @@ fn regional_inset_follows_the_drawing_but_retires_its_old_reference() -> lichtun
     use lichtung_plot::{data::PanelData, elements::ViewTarget, layout::MarginalRegion::Joint};
     let x = NumericValues::new("x", [0., 1., 2.]);
     let y = NumericValues::new("y", [2., 3., 1.]);
-    let child = Plot::scatter(x.clone(), y.clone());
-    let parent = Plot::marginal(x, y);
+    let child = Plot::scatter(x.clone(), y.clone()).source_rows(SourceRows::new([60, 40, 80])?);
+    let parent = Plot::marginal(x, y).size(920, 720);
     let rect = LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?;
     assert!(parent.clone().inset(&child, rect).is_err());
     let joint = PanelPath::root().marginal(Joint);
@@ -188,11 +208,18 @@ fn regional_inset_follows_the_drawing_but_retires_its_old_reference() -> lichtun
     let plot = parent
         .inset_with(child, rect, options)?
         .joint(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)))?;
-    let query = ElementQuery::root().panel(joint.inset(0));
+    let path = joint.inset(0);
+    let query = ElementQuery::root().panel(path.clone());
     let old = plot.element_ref(query.clone())?;
     let rebound = plot.source_rows(SourceRows::new([6, 4, 8])?)?;
     assert!(rebound.element_info(&old).is_err());
-    rebound.element_ref(query)?;
+    let new = rebound.element_ref(query)?;
+    let frame = rebound.render_for_picking()?;
+    let p = frame.project_in(&path, (1., 3.))?.unwrap();
+    let hits = frame.hit_test(p)?;
+    assert_eq!(hits[0].panel(), &path);
+    assert_eq!(hits[0].source_rows().unwrap().as_slice(), [40]);
+    assert_ne!(old, new);
     Ok(())
 }
 
@@ -218,11 +245,16 @@ fn nested_composite_insets_keep_the_actual_mounted_owner() -> lichtung_plot::Res
     assert_eq!(hit.panel(), &path);
     assert_eq!(hit.source_rows().unwrap().as_slice(), [6]);
     let edited = plot.edit_elements([layer.row_id(6)], [ElementEdit::visible(false)])?;
-    assert!(edited
-        .render_for_picking()?
-        .hit_test(p)?
+    let after = edited.render_for_picking()?;
+    let retained: Vec<_> = after
+        .elements()
         .iter()
-        .all(|hit| hit.panel() != &path));
+        .filter(|e| e.panel() == &path && e.role() == ElementRole::Point)
+        .flat_map(|e| e.source_rows().unwrap().as_slice())
+        .copied()
+        .collect();
+    assert_eq!(retained, [8, 9]);
+    assert!(after.hit_test(p)?.iter().all(|hit| hit.panel() != &path));
     Ok(())
 }
 
@@ -243,7 +275,15 @@ fn composite_connectors_require_a_parent_window_even_with_a_joint() -> lichtung_
         let output = attach(explicit)?.render()?;
         let report = output.layout_report()?;
         let outer = report.rect(&RectRef::panel(PanelPath::root().inset(0)))?;
-        assert!(close(outer.width(), rect.width()));
+        let host = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+        assert!(same_rect(
+            outer,
+            Rect::new(host.left() + 500., host.top() + 50., 950., 700.)?
+        ));
+        assert!(report
+            .paint_order()
+            .iter()
+            .any(|b| b.role() == PaintRole::Annotation && matches!(b.ink(), InkExtent::Bounds(_))));
     }
     Ok(())
 }
@@ -303,7 +343,18 @@ fn composed_inset_keeps_nested_owner_paths_and_scientific_results() -> lichtung_
     );
     assert_eq!(rendered.results().len(), 1);
     assert_eq!(rendered.results()[0].layers()[0], child_layer);
-    assert_eq!(rendered.results()[0].layers()[0].panel(), &child_path);
+    assert_eq!(rendered.results()[0].panel(), &child_path);
+    let lichtung_plot::stats::ScientificResult::Histogram(hist) = rendered.results()[0].value()
+    else {
+        panic!("wrong child result")
+    };
+    let lichtung_plot::data::DataPayload::Integer(counts) =
+        hist.bins().values(lichtung_plot::stats::BinField::Count)?
+    else {
+        panic!("expected exact counts")
+    };
+    let entries: usize = counts.iter().map(|n| n.unwrap().to_usize().unwrap()).sum();
+    assert_eq!(entries, 4);
     Ok(())
 }
 
@@ -339,14 +390,24 @@ fn inset_mount_identity_is_independent_and_stale_checked() -> lichtung_plot::Res
     assert_eq!(edited.element_properties(&pts1)?.point_size()?, None);
     assert!(!edited.data_roles_at(&pts0)?.is_empty());
     let frame = edited.render_for_picking()?;
-    let hit = frame.project_in(&p0, (7., 5.))?.unwrap();
-    assert!(frame
-        .hit_test_with_radius(hit, 20.)?
-        .iter()
-        .any(|hit| hit.element().and_then(|e| e.declaration()) == Some(&pts0)));
-    assert!(!frame.output().drawn_element(&pts0)?.is_empty());
+    let width = |panel: &PanelPath,
+                 expected: &lichtung_plot::elements::ElementRef|
+     -> lichtung_plot::Result<f64> {
+        let hit = frame.project_in(panel, (7., 5.))?.unwrap();
+        let hits = frame.hit_test(hit)?;
+        let el = hits[0].element().unwrap();
+        assert_eq!(el.declaration(), Some(expected));
+        Ok(el.visible_bounds().unwrap().width())
+    };
+    let enlarged = width(&p0, &pts0)?;
+    let default = width(&p1, &pts1)?;
+    assert!(enlarged > default);
+    let ink = frame.output().drawn_element(&pts0)?;
+    assert_eq!(ink.panel(), &p0);
+    assert!(ink.ink_bounds().is_some());
     let replaced = canvas.clone().set_panel(0, 0, &host)?;
     assert!(replaced.element_info(&r0).is_err());
+    replaced.element_info(&r1)?;
     Ok(())
 }
 
@@ -395,9 +456,12 @@ fn inset_numeric_owners_follow_each_mounted_occurrence() -> lichtung_plot::Resul
         [(false, None), (false, None)]
     );
     let svg = output.encode(Format::svg().preserve_text(true))?;
+    assert_eq!(seen.lock().unwrap().len(), 2);
     let xml = std::str::from_utf8(&svg).expect("utf8 svg");
     for index in 0..2 {
-        assert_eq!(xml.matches(&format!("insetHigh{index}")).count(), 1);
+        for name in ["Low", "High"] {
+            assert_eq!(xml.matches(&format!("inset{name}{index}")).count(), 1);
+        }
     }
     Ok(())
 }
@@ -474,6 +538,12 @@ fn inset_source_windows_and_connectors_follow_actual_projections() -> lichtung_p
         .size(1250, 810)
         .x_breaks([AxisInterval::open(2., 4.)?])?;
     let plain = broken.clone().inset(&child, rect)?.render_for_picking()?;
+    assert!(plain
+        .output()
+        .layout_report()?
+        .paint_order()
+        .iter()
+        .all(|batch| batch.role() != PaintRole::Annotation));
     let base_pixels = plain.output().pixels()?;
     for (lo, hi, edge_x) in [(1., 2., 2.), (4., 8., 4.)] {
         let marked = broken
@@ -494,7 +564,15 @@ fn inset_source_windows_and_connectors_follow_actual_projections() -> lichtung_p
                     != pixels.as_bytes()[offset..offset + 20]
             })
             .count();
-        assert!(painted_rows > 150, "open break edge at x={edge_x} erased");
+        let sampled = (bottom.1 as usize - top.1 as usize) - 8;
+        assert!(
+            sampled > 0 && painted_rows == sampled,
+            "missing source edge at x={edge_x}"
+        );
+        assert_eq!(
+            plain.project_in(&path, (14., 9.))?,
+            marked.project_in(&path, (14., 9.))?
+        );
     }
     Ok(())
 }
@@ -538,7 +616,19 @@ fn targeted_insets_keep_original_slots_and_follow_the_split_birth() -> lichtung_
     let page = Canvas::grid(2, 1)?.size(1800, 1520).panel(0, 0, &edited)?;
     let axis = |slot| Axis::from_panel(PanelPath::from((0, 0)).facet("B").inset(slot), AxisRef::X);
     assert!(page.clone().panel(1, 0, axis(0))?.render().is_err());
-    page.panel(1, 0, axis(1))?.render()?;
+    let frame = page.panel(1, 0, axis(1))?.render_for_picking()?;
+    let widths = |key: &str| {
+        let path = PanelPath::from((0, 0)).facet(key).inset(1);
+        frame
+            .elements()
+            .iter()
+            .filter(|e| e.panel() == &path && e.role() == ElementRole::Point)
+            .map(|e| e.visible_bounds().unwrap().width())
+            .collect::<Vec<_>>()
+    };
+    let (smaller, larger) = (widths("A"), widths("B"));
+    assert_eq!((smaller.len(), larger.len()), (2, 2));
+    assert!(smaller.iter().zip(larger).all(|(a, b)| *a < b));
     assert!(edited.facet(split()?).element_properties(&b).is_err());
     Ok(())
 }
