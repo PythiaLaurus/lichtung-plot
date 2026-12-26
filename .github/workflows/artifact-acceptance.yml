@@ -230,7 +230,8 @@ jobs:
           test "${#unpacked[@]}" -eq 1
       - name: Check native font, output and scientific measurement contracts
         if: matrix.product == 'cli'
-        run: just test-font test-output test-units test-unit-adapters
+        # The Ubuntu Rust job also runs the DejaVu-specific PDF cases.
+        run: just test-font test-output-portable test-units test-unit-adapters
       - name: Build wheel from independently unpacked source
         if: matrix.product == 'wheel'
         run: |

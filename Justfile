@@ -117,10 +117,17 @@ test-unit-adapters:
     cargo test --locked --offline -p lichtung-plot-ndarray -p lichtung-plot-polars \
         --features lichtung-plot-ndarray/uom --test units --test table --test bar_intervals --test distribution_units
 
-# Exercise native atomic output, font embedding and physical image metadata.
+# Exercise native output and all PDF shaping cases (local DejaVu Sans and Serif 2.37).
 test-output:
+    just _output pdf::embedded::
+
+# Use the host's default face for PDF matrix checks on runners without DejaVu.
+test-output-portable:
+    just _output embedded_text_uses_each_frozen_glyph_matrix_
+
+_output embedded:
     cargo test --locked --offline -p lichtung-plot --lib --test output -- \
-        orchestrator::artifacts:: pdf::embed explicit_matte_reaches_ jp2_dpi_sets_ \
+        orchestrator::artifacts:: pdf::embed:: {{embedded}} explicit_matte_reaches_ jp2_dpi_sets_ \
         rational_seconds_survive_ rational_cadence_ decimal_seconds_keep_ video_recipe_keeps_ \
         output::raster::timed::tests:: timed_avif_ offline_frames_keep_
 

@@ -3,7 +3,7 @@ use lichtung_plot::{
     coordinates::{Affine2D, Transform2D},
     output::{Format, Graphics, Pages, PdfText, PublicationItem},
     style::BlendMode,
-    text::{font_families, FontFamily, FontStack},
+    text::{FontFamily, FontStack},
     Element, Output, Plot, Result, Theme,
 };
 
@@ -13,20 +13,20 @@ fn embedded() -> Format {
         .graphics(Graphics::VectorOnly)
 }
 
-// The ligature and bidi cases need a known face with these substitutions.
-fn has_dejavu() -> Result<bool> {
-    Ok(font_families()?.iter().any(|name| name == "DejaVu Sans"))
+// The ligatures, bidi runs and math assemblies require known substitutions.
+// Missing test fonts must fail the font-specific suite during rendering.
+fn dejavu(family: &str) -> Result<Theme> {
+    Theme::publication()
+        .customize()
+        .font_stack(FontStack::new([FontFamily::named(family)?])?)?
+        .build()
 }
 
 fn label(text: &str, group: bool) -> Result<Output> {
-    let theme = if has_dejavu()? {
-        Theme::publication()
-            .customize()
-            .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
-            .build()?
-    } else {
-        Theme::publication()
-    };
+    render_label(text, group, dejavu("DejaVu Sans")?)
+}
+
+fn render_label(text: &str, group: bool, theme: Theme) -> Result<Output> {
     let px = Transform2D::figure_px().after(Affine2D::matrix(1., 0.125, -0.125, 1., 5., -12.)?);
     let mut element = Element::text(text).at((210., 60.), px)?;
     if group {
@@ -41,9 +41,6 @@ fn label(text: &str, group: bool) -> Result<Output> {
 
 #[test]
 fn real_text_reuses_a_subset_across_pages_and_isolated_groups() -> Result<()> {
-    if !has_dejavu()? {
-        return Ok(());
-    }
     let a = label("Temperature – α", false)?;
     let b = label("Mapping: fi fl αβγ — 0123", true)?;
     let pages = Pages::new(&[&a, &b, &a])?;
@@ -72,9 +69,6 @@ fn real_text_reuses_a_subset_across_pages_and_isolated_groups() -> Result<()> {
 
 #[test]
 fn distinct_unicode_sequences_can_share_one_design_glyph() -> Result<()> {
-    if !has_dejavu()? {
-        return Ok(());
-    }
     let out = label("fi ﬁ fl é e\u{301} x\u{301} 😀", false)?;
     let page = out.publication_page()?;
     let count: usize = page
@@ -101,9 +95,6 @@ fn distinct_unicode_sequences_can_share_one_design_glyph() -> Result<()> {
 
 #[test]
 fn arabic_ligature_keeps_its_combining_mark_in_logical_order() -> Result<()> {
-    if !has_dejavu()? {
-        return Ok(());
-    }
     let pdf = label("سَلَام", true)?.encode(embedded())?;
     let body = String::from_utf8_lossy(&pdf).to_ascii_uppercase();
     // Lam, fatha, alef: reversing the glyphs must not reverse their source.
@@ -113,13 +104,7 @@ fn arabic_ligature_keeps_its_combining_mark_in_logical_order() -> Result<()> {
 
 #[test]
 fn assembled_math_retains_each_visible_part_and_one_symbol_per_construction() -> Result<()> {
-    if !font_families()?.iter().any(|name| name == "DejaVu Serif") {
-        return Ok(());
-    }
-    let theme = Theme::publication()
-        .customize()
-        .font_stack(FontStack::new([FontFamily::named("DejaVu Serif")?])?)?
-        .build()?;
+    let theme = dejavu("DejaVu Serif")?;
     let formula =
         lichtung_plot::Text::math(r"\left(\begin{matrix}1\\2\\3\\4\\5\\6\\7\\8\end{matrix}\right)");
     let out = Plot::drawing()
@@ -162,7 +147,7 @@ fn assembled_math_retains_each_visible_part_and_one_symbol_per_construction() ->
 
 #[test]
 fn embedded_text_uses_each_frozen_glyph_matrix_without_a_second_outline_pass() -> Result<()> {
-    let out = label("AV", false)?;
+    let out = render_label("AV", false, Theme::publication())?;
     let pdf = out.encode(embedded())?;
     let body = String::from_utf8_lossy(&pdf);
     let (_, stream) = body.split_once("stream\n").unwrap();
@@ -223,17 +208,11 @@ fn rejected_second_page(first: &Output, second: &Output, cause: &str) -> Result<
 #[test]
 fn reordered_runs_cannot_cross_distinct_paints_during_embedding() -> Result<()> {
     use lichtung_plot::{text::TextRunStyle, Color, Text, TextRun};
-    if !has_dejavu()? {
-        return Ok(());
-    }
     let text = Text::runs(vec![
         TextRun::from("ABC שלום "),
         TextRun::from("123").style(TextRunStyle::default().color(Color::rgb(255, 0, 0))),
     ]);
-    let theme = Theme::publication()
-        .customize()
-        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
-        .build()?;
+    let theme = dejavu("DejaVu Sans")?;
     let out = Plot::drawing()
         .size(480, 128)
         .theme(theme)
@@ -244,13 +223,7 @@ fn reordered_runs_cannot_cross_distinct_paints_during_embedding() -> Result<()> 
 
 #[test]
 fn rtl_label_keeps_the_sign_and_digits_in_one_selectable_value() -> Result<()> {
-    if !has_dejavu()? {
-        return Ok(());
-    }
-    let theme = Theme::publication()
-        .customize()
-        .font_stack(FontStack::new([FontFamily::named("DejaVu Sans")?])?)?
-        .build()?;
+    let theme = dejavu("DejaVu Sans")?;
     let out = Plot::drawing()
         .size(480, 128)
         .theme(theme)
@@ -265,9 +238,6 @@ fn rtl_label_keeps_the_sign_and_digits_in_one_selectable_value() -> Result<()> {
 
 #[test]
 fn terminal_rtl_embedding_keeps_the_ltr_prefix_and_word_boundaries() -> Result<()> {
-    if !has_dejavu()? {
-        return Ok(());
-    }
     let pdf = label("ABC שלום 123", false)?.encode(embedded())?;
     let body = String::from_utf8_lossy(&pdf);
     let (_, tail) = body.split_once("/ReversedChars BMC").unwrap();
@@ -279,9 +249,6 @@ fn terminal_rtl_embedding_keeps_the_ltr_prefix_and_word_boundaries() -> Result<(
 
 #[test]
 fn combining_clusters_retain_the_following_source_space_once() -> Result<()> {
-    if !has_dejavu()? {
-        return Ok(());
-    }
     let bytes = label("x\u{301} q\u{323}\u{301} fi", false)?.encode(embedded())?;
     let body = String::from_utf8_lossy(&bytes).to_ascii_uppercase();
     for value in ["007803010020", "0071032303010020"] {
