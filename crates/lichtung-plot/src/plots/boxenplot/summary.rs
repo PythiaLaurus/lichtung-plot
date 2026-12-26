@@ -58,19 +58,14 @@ pub(crate) fn prepare_summary(
     }
 
     let position = chart.distribution_position(1)?;
-    let authored_unit = chart
-        .input_unit(1)
-        .or_else(|| position.as_ref().map(crate::units::Converter::source))
-        .or_else(|| {
-            [centers.median(), layers.lower(), layers.upper()]
-                .into_iter()
-                .chain(
-                    summary
-                        .get_outliers()
-                        .map(crate::data::GroupedObservations::values),
-                )
-                .find_map(crate::NumericValues::get_unit)
-        });
+    // LetterValues validates that the measurement columns are all bare or
+    // all measured. Bare columns share the declared source directly; only
+    // measured columns need aligning before the display conversion.
+    let authored_unit = centers.median().get_unit().map(|unit| {
+        position
+            .as_ref()
+            .map_or(unit, crate::units::Converter::source)
+    });
 
     let med_auth =
         common_unit_converter(authored_unit, centers.median(), "boxenplot summary median")?;
