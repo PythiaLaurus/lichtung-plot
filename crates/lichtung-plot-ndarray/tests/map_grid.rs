@@ -11,7 +11,7 @@ use nd::{
 };
 
 type Field<'a> = (usize, &'a dyn ArraySource);
-static CALLS: AtomicUsize = AtomicUsize::new(0);
+static SEEN: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn map_grid_binds_reversed_views_roles_members_and_empty_draws() -> Result<(), AdapterError> {
@@ -47,9 +47,11 @@ fn map_grid_binds_reversed_views_roles_members_and_empty_draws() -> Result<(), A
         assert_eq!(rows.get_source().reference(), batch);
         assert_eq!(info.selector(), Some(&BindingSelector::Index(5)));
         assert_eq!((id.name(), panel.key("id")?), ("z", RawKey::from("z")));
+        for (local, &slot) in panel.slots().iter().enumerate() {
+            let expected = [Some(i64::MIN), Some(i64::MAX), None][slot].map(ExactInteger::from);
+            assert_eq!(id.get(local), Some(expected.as_ref()));
+        }
         let slot = panel.slots()[0];
-        let expected = (slot < 2).then(|| ExactInteger::from([i64::MIN, i64::MAX][slot]));
-        assert_eq!(id.get(0).flatten().cloned(), expected);
         let value = panel.values("id")?;
         let linked = value.members(MemberAddress::Slot(0))?.unwrap();
         let linked_member = &linked.entries()[0].members().unwrap()[0];
@@ -76,14 +78,20 @@ fn map_grid_binds_reversed_views_roles_members_and_empty_draws() -> Result<(), A
     assert_eq!(member.row_id(), Some(12));
     let (rv, cv) = (rr.slice(s![..;-1]), cr.slice(s![..;-1]));
     let empty = nd::PanelDraw::function(|panel: &PanelData| {
-        assert_eq!(panel.len(), if panel.slots() == [0, 1] { 2 } else { 1 });
+        let mask = match panel.slots() {
+            [0, 1] => 1,
+            [2] => 2,
+            other => panic!("unexpected panel slots: {other:?}"),
+        };
+        SEEN.fetch_or(mask, Relaxed);
         let axis = |name| NumericValues::new(name, [0.; 3]);
         Ok(Plot::scatter(axis("x"), axis("y")))
     });
     let _bare = nd::Faceted::map_grid(tv, rv, cv, empty)?;
+    assert_eq!(SEEN.swap(0, Relaxed), 3);
     let make = || {
         nd::PanelDraw::function(|panel: &PanelData| {
-            CALLS.fetch_add(1, Relaxed);
+            SEEN.store(1, Relaxed);
             Ok(Plot::scatter(panel.numeric("t")?, panel.numeric("t")?))
         })
         .numeric("t", 0usize)
@@ -94,6 +102,6 @@ fn map_grid_binds_reversed_views_roles_members_and_empty_draws() -> Result<(), A
     assert!(nd::Faceted::map_grid(tv, rv, cv, make().numeric("v", 5usize)).is_err());
     assert!(nd::Faceted::map_grid(tv, rv, cv, make().numeric("v", short.view())).is_err());
     assert!(nd::Faceted::map_grid(tv, rv.slice(s![..2]), cv, make()).is_err());
-    assert_eq!(CALLS.load(Relaxed), 0);
+    assert_eq!(SEEN.load(Relaxed), 0);
     Ok(())
 }

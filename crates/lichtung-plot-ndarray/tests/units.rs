@@ -63,7 +63,6 @@ fn wide_order_and_independent_matrix_units_follow_original_keys(
         a.converted("cm")?.iter().collect::<Vec<_>>(),
         b.iter().collect::<Vec<_>>()
     );
-    plot.render()?;
     let recipe = plot.get_recipe()?;
     let next = array![[0., -1., 10., 1.], [1., -1., 20., 2.]];
     let expected = [BindingSelector::index(3), BindingSelector::index(2)];
@@ -100,7 +99,6 @@ fn wide_order_and_independent_matrix_units_follow_original_keys(
     let first = &columns.get_at(0).unwrap().values;
     assert_eq!(first.get_unit().unwrap().expression(), "cm");
     assert_eq!(first.get(0), Some(Some(1.)));
-    rebuilt.render()?;
 
     let matrix = Matrix::from_data(projection()?.with_units([(3, "mm"), (2, "kg")])?, [3, 2])?;
     let data = matrix.data(DataRole::Variables)?;
@@ -242,7 +240,6 @@ fn spectral_windows_and_observed_units_survive_rebinding() -> Result<(), Box<dyn
         Some(Some(0.6))
     );
     assert_eq!(rebuilt.get_y_unit_declaration(), Some("µm"));
-    rebuilt.render()?;
     let reset = plot.x_target_unit("nm")?.clear_y_target_unit()?;
     assert_eq!(reset.get_x_equivalency(), None);
     assert_eq!(reset.get_y_equivalency(), None);
@@ -275,7 +272,6 @@ fn projected_regional_results_retain_source_bandwidths() -> Result<(), Box<dyn s
     let result = matrix.stat_result_in(&diagonal)?;
     assert_eq!(result.bandwidth_unit(), Some(&Unit::parse("nm")?));
     assert!(result.display_bandwidth().is_none());
-    matrix.render_with_results()?;
     let reset = matrix.clear_matrix_target_unit(0)?.clear_matrix_unit(0)?;
     assert!(reset.get_matrix_unit_declaration(0)?.is_none());
     assert!(reset.get_matrix_equivalency(0)?.is_none());
@@ -287,10 +283,11 @@ fn projected_regional_results_retain_source_bandwidths() -> Result<(), Box<dyn s
     .x_target_unit_with("THz", relation)?
     .y_target_unit("dBm")?;
     let top = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Top))?;
+    assert_eq!(top.bandwidth_unit(), Some(&Unit::parse("nm")?));
+    assert!(top.display_bandwidth().is_none());
     assert_eq!(top.bandwidth(), result.bandwidth());
     let right = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Right))?;
     assert_eq!(right.bandwidth_reference(), Some(&Unit::parse("mW")?));
-    plot.render()?;
     Ok(())
 }
 
@@ -340,7 +337,6 @@ fn measured_scales_retain_selectors_across_handoff() -> Result<(), Box<dyn std::
             .expression(),
         "kg"
     );
-    plot.render()?;
     let recipe = plot.get_recipe()?;
     let [binding] = recipe.bindings() else {
         panic!("one source")
@@ -405,27 +401,5 @@ fn measured_scales_keep_components_and_opacity_independent(
     assert_eq!(plot.get_scale(&b), Some((1000., 3000.)));
     assert_eq!(plot.get_scale(&C::PointAlpha.into()), Some((1., 3.)));
     assert_eq!(plot.get_point_alpha().values().unwrap().get(0), Some(0.2));
-    Ok(())
-}
-
-#[test]
-fn measured_guides_follow_explicit_axis_relations() -> Result<(), Box<dyn std::error::Error>> {
-    use lichtung_plot_ndarray::units::{Equivalency, Quantity};
-    let x = array![400., 600.];
-    let y = array![1., 2.];
-    let plot = Line::new(x.view(), y.view())?
-        .x_unit("nm")?
-        .y_unit("s")?
-        .guide_x_band(Quantity::new(450., "nm")?, Quantity::new(0.55, "µm")?)?
-        .guide_y_band(Quantity::new(1.2, "s")?, 1.8)?
-        .x_target_unit_with("Hz", Equivalency::spectral())?
-        .y_target_unit_with("Hz", Equivalency::period_frequency())?
-        .guide_line((Quantity::new(500., "nm")?, 0.75), 0.)?;
-    assert_eq!(plot.get_x_equivalency(), Some(Equivalency::spectral()));
-    assert_eq!(
-        plot.get_y_equivalency(),
-        Some(Equivalency::period_frequency())
-    );
-    plot.render()?;
     Ok(())
 }

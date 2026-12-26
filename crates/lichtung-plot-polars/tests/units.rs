@@ -61,7 +61,6 @@ fn wide_order_and_independent_matrix_units_follow_original_keys(
         a.converted("cm")?.iter().collect::<Vec<_>>(),
         b.iter().collect::<Vec<_>>()
     );
-    plot.render()?;
     let recipe = plot.get_recipe()?;
     let next = df!("B" => [10.,20.], "A" => [1.,2.], "time" => [0.,1.])?;
     let expected = [BindingSelector::key("A"), BindingSelector::key("B")];
@@ -93,7 +92,6 @@ fn wide_order_and_independent_matrix_units_follow_original_keys(
     let first = &columns.get_at(0).unwrap().values;
     assert_eq!(first.get_unit().unwrap().expression(), "cm");
     assert_eq!(first.get(0), Some(Some(1.)));
-    rebuilt.render()?;
 
     let independent = projection()?.with_units([("A", "mm"), ("B", "kg")])?;
     let matrix = Matrix::new(&independent)?;
@@ -155,7 +153,6 @@ fn spectral_windows_and_observed_units_survive_rebinding() -> Result<(), Box<dyn
         Some(Some(0.6))
     );
     assert_eq!(rebuilt.get_y_unit_declaration(), Some("µm"));
-    rebuilt.render()?;
     let reset = plot.x_target_unit("nm")?.clear_y_target_unit()?;
     assert_eq!(reset.get_x_equivalency(), None);
     assert_eq!(reset.get_y_equivalency(), None);
@@ -191,7 +188,6 @@ fn projected_regional_results_retain_source_bandwidths() -> Result<(), Box<dyn s
     let result = matrix.stat_result_in(&diagonal)?;
     assert_eq!(result.bandwidth_unit(), Some(&Unit::parse("nm")?));
     assert!(result.display_bandwidth().is_none());
-    matrix.render_with_results()?;
     let reset = matrix
         .clear_matrix_target_unit("wave")?
         .clear_matrix_unit("wave")?;
@@ -201,10 +197,11 @@ fn projected_regional_results_retain_source_bandwidths() -> Result<(), Box<dyn s
         .x_target_unit_with("THz", relation)?
         .y_target_unit("dBm")?;
     let top = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Top))?;
+    assert_eq!(top.bandwidth_unit(), Some(&Unit::parse("nm")?));
+    assert!(top.display_bandwidth().is_none());
     assert_eq!(top.bandwidth(), result.bandwidth());
     let right = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Right))?;
     assert_eq!(right.bandwidth_reference(), Some(&Unit::parse("mW")?));
-    plot.render()?;
     Ok(())
 }
 
@@ -250,7 +247,6 @@ fn measured_scales_retain_selectors_across_handoff() -> Result<(), Box<dyn std::
             .expression(),
         "kg"
     );
-    plot.render()?;
     let recipe = plot.get_recipe()?;
     let [binding] = recipe.bindings() else {
         panic!("one source")

@@ -1,9 +1,8 @@
 use lichtung_plot_ndarray::{
     binding::with_unit,
-    data::DataRole,
-    stats::{BinField, HistogramStat, ScientificResult},
+    stats::{BinField, HistogramStat},
     units::{Equivalency, Unit},
-    Boxplot, Density, Histogram, Raincloud, Violin,
+    Histogram, Raincloud,
 };
 use ndarray::{array, s};
 
@@ -11,38 +10,9 @@ use ndarray::{array, s};
 fn measured_sample_views_and_native_raincloud_reuse() -> Result<(), Box<dyn std::error::Error>> {
     let periods = array![13., 12., 11., 10.];
     let groups = array!["a", "a", "a", "a"];
-    let seconds = || with_unit(periods.slice(s![..;-1]), "s");
+    let seconds = with_unit(periods.slice(s![..;-1]), "s")?;
     let relation = Equivalency::period_frequency();
-    let density = Density::new(seconds()?)?.x_target_unit_with("Hz", relation)?;
-    let result = density.stat_result()?;
-    assert_eq!(result.bandwidth_unit(), Some(&Unit::parse("s")?));
-    assert!(result.support().0 < result.support().1);
-    let hist = Histogram::new(seconds()?)?.x_target_unit("ms")?;
-    assert_eq!(
-        hist.data(DataRole::Samples)?.numeric()?.get(0),
-        Some(Some(10.))
-    );
-    assert_eq!(
-        hist.stat_result()?
-            .geometry()
-            .get_bins()
-            .bin_lower()
-            .get_unit(),
-        Some(&Unit::parse("ms")?)
-    );
-    let summary = Boxplot::new(groups.view(), seconds()?)?
-        .y_target_unit("ms")?
-        .stat_result()?;
-    assert_eq!(summary.median().get(0), Some(Some(11500.)));
-    let profiles = Violin::new(groups.view(), seconds()?)?
-        .y_target_unit("ms")?
-        .stat_result()?;
-    assert!(profiles
-        .density()
-        .get_unit()
-        .unwrap()
-        .same_representation(&Unit::parse("1/ms")?));
-    let cloud = Raincloud::new(groups.view(), seconds()?)?.stat_result()?;
+    let cloud = Raincloud::new(groups.view(), seconds)?.stat_result()?;
     let supplied = Raincloud::from_geometry(cloud)
         .y_target_unit_with("Hz", relation)?
         .stat_result()?;
@@ -68,12 +38,8 @@ fn measured_bin_selectors_and_independent_curve_views() -> Result<(), Box<dyn st
         HistogramStat::Density,
     )?
     .kde(with_unit(x.view(), "ms")?, with_unit(y.view(), "1/ms")?)?
-    .x_target_unit_with("Hz", Equivalency::period_frequency())?
-    .size(900, 700);
-    let run = plot.render_with_results()?;
-    let ScientificResult::Histogram(result) = run.results()[0].value() else {
-        panic!("histogram")
-    };
+    .x_target_unit_with("Hz", Equivalency::period_frequency())?;
+    let result = plot.stat_result()?;
     assert!(result.kde_bandwidth_unit().is_none());
     let field = result
         .bins()

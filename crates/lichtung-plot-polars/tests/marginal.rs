@@ -10,7 +10,7 @@ fn right_rebinds_exact_ids_after_filtering_missing_x() -> Result<(), AdapterErro
     let data = DataFrame::new_infer_height(vec![
         Series::new("x".into(), [Some(1.), None, Some(3.)]).into_column(),
         Series::new("y".into(), [4., 5., 6.]).into_column(),
-        Series::new("id".into(), [8u64, 2, u64::MAX]).into_column(),
+        Series::new("id".into(), [8u64, 2, usize::MAX as u64]).into_column(),
     ])
     .unwrap();
     let plot = Marginal::from_data(&data, "x", "y")?
