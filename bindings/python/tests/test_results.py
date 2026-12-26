@@ -287,6 +287,9 @@ def test_span_errors_follow_the_rebound_end(tmp_path):
 
     result = rebound(1000.)
     assert [result.values(f)[0] for f in (F.ESTIMATE, F.LOWER, F.UPPER)] == [1 / 3, 1 / 6, 1 / 2]
+    entries = result.members(F.LOWER)[0].entries
+    paths = {tuple(part.value for part in e.domain.components[0].path) for e in entries}
+    assert {("x", "minus"), ("x", "plus")} <= paths
     for invalid in (-1., 3000.):  # Negative distance or zero-second endpoint.
         with pytest.raises(lp.DataError):
             rebound(invalid)
