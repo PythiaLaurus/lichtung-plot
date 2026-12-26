@@ -43,6 +43,7 @@ fn element_selector_keeps_hidden_installations_in_the_address_space() -> Result<
         .edit_elements([layer], [ElementEdit::visible(false)])?;
     let page = Canvas::grid(1, 2)?
         .panel(0, 0, plot)?
+        .name_panel(0, 0, "shown")?
         .panel(0, 1, hidden)?
         .name_panel(0, 1, "other")?
         .render()?;
@@ -53,6 +54,7 @@ fn element_selector_keeps_hidden_installations_in_the_address_space() -> Result<
         error.contains("ambiguous") && error.contains("notes"),
         "{error}"
     );
+    assert!(!selected(&page, &format!(r#"panel="shown",{target}"#))?.is_empty());
     assert!(selected(&page, &format!(r#"panel="other",{target}"#))?.is_empty());
     Ok(())
 }
@@ -81,6 +83,7 @@ fn scale_owner_and_explicit_panel_must_resolve_to_the_same_cell() -> Result<()> 
         ScaleChannel::PointSize,
     );
     let actual = page.text_outline(TextTarget::scale_title(scale))?;
+    assert!(!actual.is_empty());
     assert_eq!(selected(&page, &format!("panel=[0,1],{address}"))?, actual);
     let err = selected(&page, &format!("panel=[0,0],{address}"))
         .unwrap_err()

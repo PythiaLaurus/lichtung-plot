@@ -93,10 +93,6 @@ panels=[
     std::fs::create_dir(&other).unwrap();
     let written = other.join("plate.toml");
     recipe.write(&written).unwrap();
-    assert!(std::fs::read_to_string(&written)
-        .unwrap()
-        .contains("literal jan"));
-
     // Only the detached panel should keep reading "local" after the shared edit.
     let mut reloaded = Recipe::read(written).unwrap();
     reloaded
@@ -106,6 +102,15 @@ panels=[
     assert_eq!(panel_values(&changed, "jan", DataRole::Y), [50., 60.]);
     assert_eq!(panel_values(&changed, "feb", DataRole::Y), [90., 80.]);
     assert_eq!(panel_values(&changed, "mar", DataRole::Y), [120., 140.]);
+    let svg = changed
+        .encode(lichtung_plot::output::Format::svg().preserve_text(true))
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&svg)
+            .matches(">literal jan</text>")
+            .count(),
+        3
+    );
 }
 
 #[test]
@@ -239,6 +244,7 @@ at=[0,0]
         "<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><rect width='2' height='2'/></svg>",
     ).unwrap();
     restored.check().unwrap();
+    assert_eq!(restored.placements().unwrap().len(), 2);
 }
 
 #[test]
@@ -261,7 +267,7 @@ inputs={}
 [faceted.map.draw.plot]
 kind="scatter"
 input.xy={binding="data",x="x",y="y"}
-components=[{side="right",use="photo"},{placement={asset="sample.svg",at=[10,20]}}]
+components=[{side="right",use="photo"},{placement={asset="stamp.svg",at=[10,20]}}]
 "#,
     )?;
     let recipe = Recipe::read(&path)?;
@@ -273,6 +279,9 @@ components=[{side="right",use="photo"},{placement={asset="sample.svg",at=[10,20]
     std::fs::write(dir.path().join("obs.csv"), "g,x,y\nA,2,3\nA,1,5\n")?;
     std::fs::write(dir.path().join("sample.svg"),
         "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4'/></svg>")?;
+    let error = copy.check().unwrap_err().to_string();
+    assert!(error.contains("stamp.svg"), "{error}");
+    std::fs::copy(dir.path().join("sample.svg"), dir.path().join("stamp.svg"))?;
     copy.check()?;
     Ok(())
 }
