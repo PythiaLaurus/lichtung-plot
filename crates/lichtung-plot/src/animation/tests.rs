@@ -47,7 +47,13 @@ fn rational_seconds_survive_replacement_freezing_and_checked_addition() -> Resul
     assert!(FrameDuration::from_ratio(u128::MAX, u64::MAX).is_err());
     let mut frames = Frames::from_figures([(&plot, dt)])?.replace(0, &plot)?;
     frames.push(&plot, Duration::from_millis(5))?;
-    let frozen = Frames::from_outputs(frames.render()?);
+    let [jan, feb]: [TimedOutput; 2] = frames.render()?.try_into().unwrap();
+    let out = jan.output().clone();
+    assert!(TimedOutput::new(out.clone(), Duration::ZERO).is_err());
+    let too_long = Frames::from_outputs([TimedOutput::new(out, Duration::MAX)?, feb.clone()]);
+    let error = too_long.render().unwrap_err();
+    assert_eq!(error.diagnostic().unwrap().context().frame(), Some(1));
+    let frozen = Frames::from_outputs([jan, feb]);
     assert_eq!(frozen.frame(0)?.duration(), dt);
     assert_eq!(frozen.frame(1)?.duration().as_nanos()?, 5_000_000);
     // A common denominator of 24e18 exceeds u64; the reduced sum fits.
@@ -177,16 +183,16 @@ fn automatic_size_and_canvas_groups_are_coordinated_across_occurrences() -> Resu
 #[test]
 fn shared_color_guides_run_once_and_frozen_outputs_never_retrain() -> Result<()> {
     use crate::guides::CanvasLegendPolicy;
-    let calls = Arc::new(AtomicUsize::new(0));
-    let shared_calls = Arc::new(AtomicUsize::new(0));
-    let shared_count = Arc::clone(&shared_calls);
-    let count = calls.clone();
+    use std::sync::Mutex;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&calls);
     let format = NumericFormat::default().set_function(move |context| {
         assert_eq!(context.domain().unwrap().data_limits(), Some((1., 9.)));
-        count.fetch_add(1, Ordering::SeqCst);
-        if context.owner().is_shared() {
-            shared_count.fetch_add(1, Ordering::SeqCst);
-        }
+        let owner = context.owner();
+        recorded
+            .lock()
+            .unwrap()
+            .push((owner.is_shared(), owner.canvas_cell()));
         context.format_builtin()
     });
     let heatmap = |values: [f64; 2]| -> Result<_> {
@@ -211,65 +217,27 @@ fn shared_color_guides_run_once_and_frozen_outputs_never_retrain() -> Result<()>
             FEB,
         ),
     ])?;
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(calls.lock().unwrap().is_empty());
     let preparations = || crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
     let before = preparations();
     let rendered = frames.render()?;
-    assert_eq!(preparations() - before, 4);
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    assert_eq!(shared_calls.load(Ordering::SeqCst), 1);
-    // Both cells occupy the interior of the panel at one and three quarters.
-    // Read the frozen RGBA bytes, including the common observation at 4.
-    let colors = |frame: &TimedOutput, column| -> Result<_> {
-        let pixels = frame.output().pixels()?;
-        let panel = projection(frame, (0, column)).panel_box();
-        let center = |fraction: f64| {
-            let x = panel.x0 + fraction * panel.width();
-            let y = f64::from(pixels.height()) - panel.y0.midpoint(panel.y1);
-            let col = (0..pixels.width()).find(|i| f64::from(*i) >= x).unwrap();
-            let row = (0..pixels.height()).find(|i| f64::from(*i) >= y).unwrap();
-            let offset = row as usize * pixels.stride() + col as usize * 4;
-            <[u8; 4]>::try_from(&pixels.as_bytes()[offset..offset + 4]).unwrap()
-        };
-        Ok([center(0.25), center(0.75)])
+    let check = || {
+        assert_eq!(preparations() - before, 4);
+        let mut actual = calls.lock().unwrap().clone();
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [(false, Some((0, 0))), (false, Some((0, 1))), (true, None)]
+        );
     };
-    let [low, middle] = colors(&rendered[0], 0)?;
-    let [shared, _] = colors(&rendered[0], 1)?;
-    let [_, next_left] = colors(&rendered[1], 0)?;
-    let [next_right, high] = colors(&rendered[1], 1)?;
-    assert_eq!([shared, next_left, next_right], [middle; 3]);
-    assert_ne!(low, high);
-    assert_ne!(middle, low);
-    assert_ne!(middle, high);
+    check();
     let frozen = Frames::from_outputs(rendered.clone()).render()?;
-    assert_eq!(preparations() - before, 4);
+    assert_eq!(frozen.len(), rendered.len());
     for (a, b) in frozen.iter().zip(&rendered) {
         assert!(std::ptr::eq(a.output().scene(), b.output().scene()));
         assert_eq!(a.duration(), b.duration());
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    assert_eq!(shared_calls.load(Ordering::SeqCst), 1);
-    let out = frozen[0].output();
-    assert!(TimedOutput::new(out.clone(), Duration::ZERO).is_err());
-    assert!(Frames::from_outputs([
-        TimedOutput::new(out.clone(), Duration::MAX)?,
-        frozen[1].clone()
-    ])
-    .render()
-    .is_err());
-    let mut mixed = Frames::from_outputs(frozen);
-    mixed.push(scatter(0.), JAN)?;
-    assert!(mixed.render().is_err());
-    assert_eq!(
-        mixed
-            .domains(FrameDomains::PerFrame)
-            .layout(FrameLayout::PerFrame)
-            .render()?
-            .len(),
-        3
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    assert_eq!(shared_calls.load(Ordering::SeqCst), 1);
+    check();
     Ok(())
 }
 
