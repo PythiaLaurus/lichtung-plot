@@ -105,8 +105,9 @@ fields stay distinct even if display values/aliases or paints are equal.
 Discrete `group` and `hue` roles accept exact strings (continuing on the plain
 `CategoryValues` path) as well as exact raw keys (`RawKeyValues` for arbitrary-
 precision integers without `f64` conversion, finite floats, and Booleans).
-Measured numeric values carrying a physical unit and present non-finite floats
-are rejected; partial nulls remain distinct missing slots at binding. Distinct
+Measured values carrying a physical unit, unavailable identities and non-finite
+floats are rejected, including inside tuple and interval keys. Null slots
+remain missing at binding. Distinct
 raw keys never merge by formatted display text, and readback reports
 `DataValueType::Category` for strings and `DataValueType::RawKeys` (with unit
 `None`) for non-string keys through `data(role)`, picking (`GroupKey` /
