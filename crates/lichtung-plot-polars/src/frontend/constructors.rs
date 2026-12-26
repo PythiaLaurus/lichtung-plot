@@ -61,6 +61,17 @@ macro_rules! records {
         }
     };
 }
+records!(DataEllipse,new,from_data,bind_xy_coords,(x:NumericInput=>bind_numeric,y:NumericInput=>bind_numeric),(spec:crate::stats::EllipseSpec),Plot::data_ellipse(x,y,spec));
+impl PlotAdapter<'_, kind::DataEllipse> {
+    /// Bind reliability weights to the paired observations.
+    pub fn weights(mut self, values: impl NumericInput) -> BindingResult<Self> {
+        let weights = self
+            .capture()
+            .bind(values, 1, |v, s| v.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(weights);
+        Ok(self)
+    }
+}
 records!(CovarianceEllipse,new,from_data,bind_xy_coords,(x:NumericInput=>bind_numeric,y:NumericInput=>bind_numeric),(n_std:f64),Plot::covariance_ellipse(x,y,n_std));
 impl PlotAdapter<'_, kind::CovarianceEllipse> {
     /// Use a supplied covariance matrix without a sample table.

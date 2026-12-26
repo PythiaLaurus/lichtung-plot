@@ -636,3 +636,10 @@ The center uses axis point units. Matrix entries use difference products
 the center becomes Aμ+b and the covariance becomes A S Aᵀ. Supplied
 matrices require affine conversions. Principal radii are numerical lengths
 in the declared coordinate basis; unequal dimensions have no shared length.
+
+A Euclidean radius uses the specified difference unit or the original
+horizontal difference unit. Both axes must admit that common distance
+(or both be unitless). Converting the radius to each displayed difference
+unit independently may give unequal numerical radii. A supplied center
+uses the original point units. Neither canvas shape nor scale reversal
+participates in the metric.

@@ -1100,6 +1100,7 @@ impl PlotDescription {
                                 | PlotInput::Eventplot { .. }
                                 | PlotInput::Timeline { .. }
                                 | PlotInput::Ohlc { .. }
+                                | PlotInput::EllipseSamples { .. }
                                 | PlotInput::SuppliedEllipse { .. }
                         )
                     {

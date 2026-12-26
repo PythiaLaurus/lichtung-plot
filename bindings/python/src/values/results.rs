@@ -995,6 +995,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Ecdf(native) => wrap!(PyEcdfResult, native),
         ScientificResult::Stackplot(native) => wrap!(PyStackplotResult, native),
         ScientificResult::ProbabilityPlot(native) => wrap!(PyProbabilityPlotResult, native),
+        ScientificResult::DataEllipse(native) => wrap!(PyDataEllipseResult, native),
         ScientificResult::CovarianceEllipse(native) => wrap!(PyCovarianceEllipseResult, native),
         ScientificResult::Fit(native) => wrap!(PyFitResult, native),
         ScientificResult::Stat(native) => wrap!(PyStatResult, native),
@@ -1993,6 +1994,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyStackNode>()?;
     module.add_class::<PyStackSpan>()?;
     module.add_class::<PyProbabilityPlotResult>()?;
+    module.add_class::<PyDataEllipseResult>()?;
     module.add_class::<PyCovarianceEllipseResult>()?;
     module.add_class::<PyFit>()?;
     module.add_class::<PyFitResult>()?;
@@ -2279,5 +2281,127 @@ impl PyCovarianceEllipseResult {
             .iter()
             .map(|u| u.as_ref().map(Into::into))
             .collect()
+    }
+}
+
+record!(
+    PyDataEllipseResult,
+    "DataEllipseResult",
+    "lichtung_plot.stats",
+    std::sync::Arc<lichtung_plot::stats::DataEllipseResult>
+);
+#[pymethods]
+impl PyDataEllipseResult {
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+    fn members(&self) -> Option<PySourceMembers> {
+        self.native
+            .members()
+            .cloned()
+            .map(|native| PySourceMembers { native })
+    }
+
+    #[getter]
+    fn method(&self) -> &'static str {
+        self.native.method().name()
+    }
+    #[getter]
+    fn group(&self) -> Option<PyGroupKey> {
+        self.native
+            .group
+            .clone()
+            .map(|native| PyGroupKey { native })
+    }
+    #[getter]
+    fn center(&self) -> (f64, f64) {
+        self.native.center.into()
+    }
+    #[getter]
+    fn shape(&self) -> Option<[(f64, f64); 2]> {
+        self.native.shape.map(|matrix| matrix.map(Into::into))
+    }
+    #[getter]
+    fn semi_axes(&self) -> (f64, f64) {
+        self.native.semi_axes.into()
+    }
+    #[getter]
+    fn direction(&self) -> (f64, f64) {
+        self.native.direction.into()
+    }
+    #[getter]
+    fn level(&self) -> Option<f64> {
+        self.native.spec.level()
+    }
+    #[getter]
+    fn n(&self) -> Option<usize> {
+        self.native.n
+    }
+    #[getter]
+    fn slots(&self) -> Vec<usize> {
+        self.native.slots.clone()
+    }
+    #[getter]
+    fn rows(&self) -> Vec<usize> {
+        self.native.rows.clone()
+    }
+    #[getter]
+    fn pairs(&self) -> Vec<(f64, f64)> {
+        self.native.pairs.iter().copied().map(Into::into).collect()
+    }
+    #[getter]
+    fn weights(&self) -> Option<Vec<f64>> {
+        self.native.weights.clone()
+    }
+    #[getter]
+    fn units(&self) -> Vec<Option<PyUnit>> {
+        self.native
+            .units
+            .iter()
+            .map(|u| u.as_ref().map(Into::into))
+            .collect()
+    }
+    #[getter]
+    fn shape_units(&self) -> Option<Vec<Option<PyUnit>>> {
+        self.native
+            .shape_units
+            .as_ref()
+            .map(|u| u.iter().map(|v| v.as_ref().map(Into::into)).collect())
+    }
+    #[getter]
+    fn radius_unit(&self) -> Option<PyUnit> {
+        self.native.radius_unit.as_ref().map(Into::into)
+    }
+    #[getter]
+    fn radius(&self) -> Option<f64> {
+        self.native.spec.radius()
+    }
+    #[getter]
+    fn nu(&self) -> Option<f64> {
+        self.native.spec.solver().map(|s| s.0)
+    }
+    #[getter]
+    fn tolerance(&self) -> Option<f64> {
+        self.native.spec.solver().map(|s| s.1)
+    }
+    #[getter]
+    fn max_iterations(&self) -> Option<usize> {
+        self.native.spec.solver().map(|s| s.2)
+    }
+    #[getter]
+    fn df(&self) -> Option<(usize, usize)> {
+        self.native.df
+    }
+    #[getter]
+    fn factor(&self) -> Option<f64> {
+        self.native.factor
+    }
+    #[getter]
+    fn iterations(&self) -> Option<usize> {
+        self.native.iterations
+    }
+    #[getter]
+    fn converged(&self) -> Option<bool> {
+        self.native.converged
     }
 }

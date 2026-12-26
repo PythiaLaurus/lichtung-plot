@@ -12,6 +12,11 @@ use crate::{
     Error, Result,
 };
 
+mod model;
+use model::{Contour, DataFit};
+pub use model::{EllipseMethod, EllipseSpec};
+pub(crate) use model::{EllipseMode, Policy};
+
 /// How the scatter matrix was obtained.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CovarianceEllipseMethod {
@@ -32,21 +37,17 @@ impl CovarianceEllipseMethod {
 
 /// Principal axes and actual inputs of one group, in effective coordinate units.
 #[derive(Debug, Clone)]
-pub struct CovarianceEllipseResult {
+pub struct EllipseGeometry {
     domains: Vec<crate::data::DataDomainInfo>,
     members: Option<crate::data::SourceMembers>,
     /// Original grouping key.
     pub group: Option<GroupKey>,
     /// Center point.
     pub center: [f64; 2],
-    /// Symmetric covariance matrix.
-    pub covariance: [[f64; 2]; 2],
     /// Decreasing principal radii.
     pub semi_axes: [f64; 2],
     /// Unit direction of first principal axis.
     pub direction: [f64; 2],
-    /// Actual multiplier.
-    pub n_std: f64,
     /// Count before removing zero mass, absent for supplied matrices.
     pub n: Option<usize>,
     /// Retained input slots.
@@ -59,22 +60,82 @@ pub struct CovarianceEllipseResult {
     pub weights: Option<Vec<f64>>,
     /// Units of center coordinates.
     pub units: [Option<Unit>; 2],
-    /// Units of xx, xy and yy.
-    pub covariance_units: [Option<Unit>; 3],
 }
 
+/// Scatter or supplied covariance, scaled by a standard deviation multiple.
+#[derive(Debug, Clone)]
+pub struct CovarianceEllipseResult {
+    geometry: EllipseGeometry,
+    /// Covariance in axis units.
+    pub covariance: Matrix,
+    /// Coordinate difference product units xx, xy, yy.
+    pub covariance_units: [Option<Unit>; 3],
+    /// Standard deviation multiple.
+    pub n_std: f64,
+}
+/// Statistical ellipse or metric circle for a single group.
+#[derive(Debug, Clone)]
+pub struct DataEllipseResult {
+    geometry: EllipseGeometry,
+    /// Actual scientific settings.
+    pub spec: EllipseSpec,
+    /// Effective scatter for t and norm; absent for euclid.
+    pub shape: Option<Matrix>,
+    /// Product units xx, xy and yy for a fitted matrix.
+    pub shape_units: Option<[Option<Unit>; 3]>,
+    /// Numerator and denominator degrees of freedom.
+    pub df: Option<(usize, usize)>,
+    /// Finite-sample multiplier.
+    pub factor: Option<f64>,
+    /// Completed robust iterations.
+    pub iterations: Option<usize>,
+    /// Actual convergence status, only for iterative methods.
+    pub converged: Option<bool>,
+    /// Radius unit for a measured Euclidean distance.
+    pub radius_unit: Option<Unit>,
+}
+impl DataEllipseResult {
+    /// Selected scientific method.
+    pub const fn method(&self) -> EllipseMethod {
+        self.spec.method()
+    }
+}
+impl std::ops::Deref for DataEllipseResult {
+    type Target = EllipseGeometry;
+    fn deref(&self) -> &EllipseGeometry {
+        &self.geometry
+    }
+}
+impl std::ops::Deref for CovarianceEllipseResult {
+    type Target = EllipseGeometry;
+    fn deref(&self) -> &EllipseGeometry {
+        &self.geometry
+    }
+}
 #[derive(Debug)]
-pub(crate) struct PreparedCovarianceEllipse {
-    pub(crate) results: Vec<CovarianceEllipseResult>,
+pub(crate) struct PreparedResult {
+    pub(crate) geometry: EllipseGeometry,
+    matrix: Option<Matrix>,
+    products: [Option<Unit>; 3],
+    model: Calibration,
+}
+#[derive(Debug)]
+enum Calibration {
+    Scatter(f64),
+    Data(DataFit),
+}
+#[derive(Debug)]
+pub(crate) struct PreparedEllipse {
+    pub(crate) results: Vec<PreparedResult>,
     pub(crate) ranges: [Option<(f64, f64)>; 2],
 }
-impl PreparedCovarianceEllipse {
+impl PreparedEllipse {
     pub(crate) fn primary_mark_count(&self) -> u128 {
         self.results.len() as u128
     }
 }
 fn invalid(msg: &str) -> Error {
-    Error::Data(format!("covariance ellipse: {msg}").into())
+    Error::Data(format!("ellipse: {msg}").into())
 }
 
 use crate::numeric::binary::{signed_ratio, units as dyadic};
@@ -214,24 +275,50 @@ impl Sample {
         })
     }
 }
-impl PreparedCovarianceEllipse {
+impl PreparedEllipse {
     fn append(
         &mut self,
         group: Option<GroupKey>,
         sample: Sample,
-        shape: Shape,
-        n_std: f64,
+        contour: Contour,
         units: [Option<Unit>; 2],
     ) -> Result<()> {
-        let (semi_axes, direction) = shape.principal(n_std)?;
-        let Shape {
-            center,
-            matrix: covariance,
-            ..
-        } = shape;
+        let (center, semi_axes, direction, radii, matrix, model) = match contour {
+            Contour::Circle(center, [x, y], fit) => {
+                let (axes, direction) = if x >= y {
+                    ([x, y], [1., 0.])
+                } else {
+                    ([y, x], [0., 1.])
+                };
+                (
+                    center,
+                    axes,
+                    direction,
+                    [x, y],
+                    None,
+                    Calibration::Data(fit),
+                )
+            }
+            Contour::Scatter(shape, k) | Contour::Fitted(shape, k, _) => {
+                let (axes, direction) = shape.principal(k)?;
+                let model = if let Contour::Fitted(_, _, fit) = contour {
+                    Calibration::Data(fit)
+                } else {
+                    Calibration::Scatter(k)
+                };
+                (
+                    shape.center,
+                    axes,
+                    direction,
+                    [0, 1].map(|i| k * shape.matrix[i][i].sqrt()),
+                    Some(shape.matrix),
+                    model,
+                )
+            }
+        };
         let mut delta = [None, None];
         for i in 0..2 {
-            let radius = n_std * covariance[i][i].sqrt();
+            let radius = radii[i];
             let (low, high) = (center[i] - radius, center[i] + radius);
             if !low.is_finite() || !high.is_finite() || !semi_axes[i].is_finite() {
                 return Err(invalid("non-finite ellipse extent"));
@@ -249,22 +336,24 @@ impl PreparedCovarianceEllipse {
         };
         push_source(
             &mut self.results,
-            CovarianceEllipseResult {
-                domains: Vec::new(),
-                members: None,
-                group,
-                center,
-                covariance,
-                n_std,
-                semi_axes,
-                direction,
-                n: (!sample.rows.is_empty()).then_some(sample.rows.len()),
-                slots: sample.slots,
-                rows: sample.rows,
-                pairs: sample.pairs,
-                weights: sample.weights,
-                units,
-                covariance_units: [product(0, 0)?, product(0, 1)?, product(1, 1)?],
+            PreparedResult {
+                model,
+                matrix,
+                geometry: EllipseGeometry {
+                    domains: Vec::new(),
+                    members: None,
+                    group,
+                    center,
+                    semi_axes,
+                    direction,
+                    n: (!sample.rows.is_empty()).then_some(sample.rows.len()),
+                    slots: sample.slots,
+                    rows: sample.rows,
+                    pairs: sample.pairs,
+                    weights: sample.weights,
+                    units,
+                },
+                products: [product(0, 0)?, product(0, 1)?, product(1, 1)?],
             },
         )
     }
@@ -340,12 +429,9 @@ fn paired_samples(
     }
     Ok(groups)
 }
-pub(crate) fn prepare(
-    chart: &PlotDescription,
-    data: PlotData<'_, '_>,
-) -> Result<PreparedCovarianceEllipse> {
+pub(crate) fn prepare(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result<PreparedEllipse> {
     data.validate_row_source()?;
-    let mut out = PreparedCovarianceEllipse {
+    let mut out = PreparedEllipse {
         results: Vec::new(),
         ranges: [None, None],
     };
@@ -384,13 +470,18 @@ pub(crate) fn prepare(
                     shape[1][0] = shape[0][1];
                 }
             }
-            out.append(None, Sample::default(), supplied, *n_std, units)?;
+            out.append(
+                None,
+                Sample::default(),
+                Contour::Scatter(supplied, *n_std),
+                units,
+            )?;
         }
         PlotInput::EllipseSamples {
             x,
             y,
             weights,
-            n_std,
+            mode,
         } => {
             for (unit, v) in units.iter_mut().zip([x, y]) {
                 if unit.is_none() {
@@ -399,8 +490,9 @@ pub(crate) fn prepare(
             }
             let groups = paired_samples(data, x, y, weights.as_ref(), group)?;
             for (key, sample) in groups {
-                let shape = sample.moments(key.as_ref())?;
-                out.append(key, sample, shape, *n_std, units.clone())?;
+                let source = axes.map(|axis| axis.units.as_deref().and_then(|u| u.source.as_ref()));
+                let contour = model::fit(&sample, key.as_ref(), mode, source, &units)?;
+                out.append(key, sample, contour, units.clone())?;
             }
         }
         _ => unreachable!(),
@@ -426,13 +518,50 @@ enum Ink {
 }
 impl CovarianceEllipseResult {
     /// Distinguish supplied scatter from an estimate.
-    pub const fn method(&self) -> CovarianceEllipseMethod {
+    pub fn method(&self) -> CovarianceEllipseMethod {
         if self.n.is_some() {
             CovarianceEllipseMethod::Sample
         } else {
             CovarianceEllipseMethod::Supplied
         }
     }
+}
+impl PreparedResult {
+    pub(crate) fn capture(
+        &self,
+        chart: &PlotDescription,
+        layer: &crate::elements::ElementRef,
+    ) -> Result<crate::stats::ScientificResult> {
+        use crate::{data::source::source_arc, stats::ScientificResult};
+        let geometry = self
+            .geometry
+            .capture(chart, layer, self.matrix, &self.products)?;
+        Ok(match &self.model {
+            Calibration::Scatter(k) => {
+                ScientificResult::CovarianceEllipse(source_arc(CovarianceEllipseResult {
+                    geometry,
+                    n_std: *k,
+                    covariance: self.matrix.expect("scatter matrix"),
+                    covariance_units: self.products.clone(),
+                })?)
+            }
+            Calibration::Data(fit) => {
+                ScientificResult::DataEllipse(source_arc(DataEllipseResult {
+                    geometry,
+                    spec: fit.spec.clone(),
+                    shape: self.matrix,
+                    shape_units: self.matrix.map(|_| self.products.clone()),
+                    df: fit.df,
+                    factor: fit.factor,
+                    iterations: fit.iterations,
+                    converged: fit.iterations.map(|_| true),
+                    radius_unit: fit.radius_unit.clone(),
+                })?)
+            }
+        })
+    }
+}
+impl EllipseGeometry {
     /// Derived one-row domain of this actual group or supplied shape.
     pub fn domains(&self) -> &[crate::data::DataDomainInfo] {
         &self.domains
@@ -441,10 +570,12 @@ impl CovarianceEllipseResult {
     pub fn members(&self) -> Option<&crate::data::SourceMembers> {
         self.members.as_ref()
     }
-    pub(crate) fn capture(
+    fn capture(
         &self,
         chart: &PlotDescription,
         layer: &crate::elements::ElementRef,
+        matrix: Option<Matrix>,
+        products: &[Option<Unit>; 3],
     ) -> Result<Self> {
         use crate::data::{
             DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, SourceMembers,
@@ -463,27 +594,20 @@ impl CovarianceEllipseResult {
             )?);
         }
         let mut components = Vec::new();
-        for (label, value, unit) in [
+        let mut fields = vec![
             ("center_x", self.center[0], self.units[0].as_ref()),
             ("center_y", self.center[1], self.units[1].as_ref()),
-            (
-                "covariance_xx",
-                self.covariance[0][0],
-                self.covariance_units[0].as_ref(),
-            ),
-            (
-                "covariance_xy",
-                self.covariance[0][1],
-                self.covariance_units[1].as_ref(),
-            ),
-            (
-                "covariance_yy",
-                self.covariance[1][1],
-                self.covariance_units[2].as_ref(),
-            ),
             ("semi_major", self.semi_axes[0], None),
             ("semi_minor", self.semi_axes[1], None),
-        ] {
+        ];
+        if let Some(matrix) = matrix {
+            fields.extend([
+                ("covariance_xx", matrix[0][0], products[0].as_ref()),
+                ("covariance_xy", matrix[0][1], products[1].as_ref()),
+                ("covariance_yy", matrix[1][1], products[2].as_ref()),
+            ]);
+        }
+        for (label, value, unit) in fields {
             let mut v = crate::NumericValues::new(label, [value]);
             if let Some(unit) = unit {
                 v = v.with_default_unit(unit);
@@ -642,8 +766,9 @@ pub(crate) fn measure_marks(
     use crate::layout::interior::{
         automatic_absolute_ink_expansions, MarkPayload, SelectedMarkPlan,
     };
+    use crate::orchestrator::registration::FamilyRef;
     let reg = context.registered;
-    let crate::orchestrator::registration::FamilyRef::CovarianceEllipse(prepared) =
+    let (FamilyRef::CovarianceEllipse(prepared) | FamilyRef::DataEllipse(prepared)) =
         reg.family.as_ref()
     else {
         return Err(
@@ -671,6 +796,7 @@ pub(crate) fn measure_marks(
         for (idx, r) in prepared.results.iter().enumerate() {
             crate::operation::check()?;
             let rgb = accents.color(idx)?;
+            let r = &r.geometry;
             let tag = r.tag(&refs, chart.source_row_map().is_some())?;
             for (points, ink) in r.geometry(projection, chart, request, rgb)? {
                 for (snapshot, clipping) in [(&mut geometry, Some(clip)), (&mut full, None)] {

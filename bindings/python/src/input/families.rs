@@ -313,6 +313,12 @@ arguments!(HistogramArgs {
     rug_x: &'a Bound<'py, PyAny>, rug_baseline: &'a Bound<'py, PyAny>,
     rug_top: &'a Bound<'py, PyAny>, unset: &'a Bound<'py, PyAny>,
 });
+arguments!(DataEllipseArgs {
+    x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, weights: Option<&'a Bound<'py, PyAny>>,
+    group: Option<&'a Bound<'py, PyAny>>, method: &'a str, level: Option<f64>,
+    radius: Option<f64>, radius_unit: Option<&'a str>, center: Option<[f64; 2]>,
+    nu: Option<f64>, tolerance: Option<f64>, max_iterations: Option<usize>,
+});
 arguments!(CovarianceEllipseArgs{x:&'a Bound<'py,PyAny>,y:&'a Bound<'py,PyAny>,n_std:&'a Bound<'py,PyAny>,weights:Option<&'a Bound<'py,PyAny>>,group:Option<&'a Bound<'py,PyAny>>});
 arguments!(RegressionArgs { x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny> });
 arguments!(MarginalArgs {
@@ -2051,65 +2057,107 @@ record!(stacked_bar, StackedBarArgs, StackedBar, new,
 record!(stacked_horizontal_bar, StackedHorizontalBarArgs, StackedHorizontalBar, new,
     (category: axis, value: numeric, series: category), (),
     Plot::stacked_horizontal_bar(category, value, series), ());
+macro_rules! ellipse_input {
+    ($constructor:ident,$family:ident,$args:ident,$spec:ident,$data:ident) => {{
+        let native = native_call($data, &[$args.x, $args.y])?;
+        let (source, mut roots) = context($data)?;
+        let polars = columns::polars_route(source.as_ref(), &[$args.x, $args.y])?;
+        let mut aliases = Vec::new();
+        let x = bind_role!(
+            source.as_ref(),
+            $args.x,
+            &mut roots,
+            &mut aliases,
+            x,
+            numeric
+        )?;
+        let y = bind_role!(
+            source.as_ref(),
+            $args.y,
+            &mut roots,
+            &mut aliases,
+            y,
+            numeric
+        )?;
+        let mut config = if native {
+            Config {
+                native: Plot::$constructor(x, y, $spec),
+                origin: Origin::Core,
+            }
+        } else if polars {
+            from_pl(pl::$family::new(x, y, $spec).map_err(super::pl_error)?)
+        } else {
+            from_nd(nd::$family::new(x, y, $spec).map_err(super::nd_error)?)
+        };
+        if let Some(w) = $args.weights {
+            let weights = bind_role!(
+                source.as_ref(),
+                w,
+                &mut roots,
+                &mut aliases,
+                weights,
+                numeric
+            )?;
+            config.native = config.native.weights(weights);
+        }
+        let config = super::channels::initial_group(
+            config,
+            source.as_ref(),
+            &mut roots,
+            &mut aliases,
+            $args.group,
+        )?;
+        if let Some(source) = &source {
+            source.verify()?;
+        }
+        Ok(finish(config, roots, aliases))
+    }};
+}
 pub(crate) fn covariance_ellipse(
     data: Option<&Bound<'_, PyAny>>,
     args: CovarianceEllipseArgs<'_, '_>,
 ) -> PyResult<Prepared<kind::CovarianceEllipse>> {
     required(&[("x", args.x), ("y", args.y)])?;
     let n_std = columns::literal(args.n_std, "n_std")?;
-    let native = native_call(data, &[args.x, args.y])?;
-    let (source, mut roots) = context(data)?;
-    let polars = columns::polars_route(source.as_ref(), &[args.x, args.y])?;
-    let mut aliases = Vec::new();
-    let x = bind_role!(
-        source.as_ref(),
-        args.x,
-        &mut roots,
-        &mut aliases,
-        x,
-        numeric
-    )?;
-    let y = bind_role!(
-        source.as_ref(),
-        args.y,
-        &mut roots,
-        &mut aliases,
-        y,
-        numeric
-    )?;
-    let mut config = if native {
-        Config {
-            native: Plot::covariance_ellipse(x, y, n_std),
-            origin: Origin::Core,
-        }
-    } else if polars {
-        from_pl(pl::CovarianceEllipse::new(x, y, n_std).map_err(super::pl_error)?)
-    } else {
-        from_nd(nd::CovarianceEllipse::new(x, y, n_std).map_err(super::nd_error)?)
-    };
-    if let Some(w) = args.weights {
-        let weights = bind_role!(
-            source.as_ref(),
-            w,
-            &mut roots,
-            &mut aliases,
-            weights,
-            numeric
-        )?;
-        config.native = config.native.weights(weights);
-    }
-    let config = super::channels::initial_group(
-        config,
-        source.as_ref(),
-        &mut roots,
-        &mut aliases,
-        args.group,
-    )?;
-    if let Some(source) = &source {
-        source.verify()?;
-    }
-    Ok(finish(config, roots, aliases))
+    ellipse_input!(covariance_ellipse, CovarianceEllipse, args, n_std, data)
 }
+
+pub(crate) fn data_ellipse(
+    data: Option<&Bound<'_, PyAny>>,
+    args: DataEllipseArgs<'_, '_>,
+) -> PyResult<Prepared<kind::DataEllipse>> {
+    use core::stats::EllipseSpec;
+    required(&[("x", args.x), ("y", args.y)])?;
+    let mut spec = match (args.method, args.level, args.radius) {
+        ("norm", p, None) => EllipseSpec::norm(p.unwrap_or(0.95)),
+        ("t", p, None) => EllipseSpec::student_t(p.unwrap_or(0.95)),
+        ("euclid", None, Some(radius)) => EllipseSpec::euclid(radius),
+        _ => {
+            return Err(PyTypeError::new_err(
+                "choose t/norm with level or euclid with radius",
+            ))
+        }
+    }
+    .map_err(crate::native_error)?;
+    if let Some(center) = args.center {
+        spec = spec.center(center).map_err(crate::native_error)?;
+    }
+    if let Some(unit) = args.radius_unit {
+        let unit = core::units::Unit::parse(unit).map_err(crate::native_error)?;
+        spec = spec.radius_unit(unit).map_err(crate::native_error)?;
+    }
+    if let Some(value) = args.nu {
+        spec = spec.nu(value).map_err(crate::native_error)?;
+    }
+    if let Some(value) = args.tolerance {
+        spec = spec.tolerance(value).map_err(crate::native_error)?;
+    }
+    if let Some(value) = args.max_iterations {
+        spec = spec.max_iterations(value).map_err(crate::native_error)?;
+    }
+    ellipse_input!(data_ellipse, DataEllipse, args, spec, data)
+}
+
 record!(regression, RegressionArgs, Regression, new,
     (x: numeric, y: numeric), (), Plot::regression(x, y), ());
 record!(marginal, MarginalArgs, Marginal, new,

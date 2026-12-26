@@ -91,3 +91,5 @@ pub use crate::spec::{
     ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure,
     WidthUnit,
 };
+
+pub use ellipse::EllipseSpec;

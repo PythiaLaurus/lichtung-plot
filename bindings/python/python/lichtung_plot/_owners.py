@@ -5772,6 +5772,11 @@ class Raincloud(
         return self
 
 
+class DataEllipse(_NumericX, _NumericY, _Facet, _Group, _Guides, _Annotations, Plot):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+
 class CovarianceEllipse(_NumericX, _NumericY, _Facet, _Group, _Guides, _Annotations, Plot):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
@@ -8698,6 +8703,24 @@ def raincloud(
         category_label=category_label, value_label=value_label, hue_label=hue_label,
         unset=_UNSET,
     )).kernel(kernel).bandwidth(bandwidth).adjust(adjust).native_scale(native_scale)
+
+
+def data_ellipse(
+    data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
+    weights: _NumericInput | None = None, group: _DiscreteKeyInput | None = None,
+    method: Literal["t", "norm", "euclid"], level: float | None = None,
+    radius: float | None = None, radius_unit: str | None = None,
+    center: Sequence[float] | None = None, nu: float | None = None,
+    tolerance: float | None = None, max_iterations: int | None = None,
+) -> DataEllipse:
+    """Fit paired t or normal contours, or use a Euclidean radius in data units."""
+    return DataEllipse._from_owner(
+        _native._PlotOwner.data_ellipse(
+            data, x=x, y=y, weights=weights, group=group, method=method, level=level,
+            radius=radius, radius_unit=radius_unit, center=center, nu=nu,
+            tolerance=tolerance, max_iterations=max_iterations,
+        )
+    )
 
 
 def covariance_ellipse(

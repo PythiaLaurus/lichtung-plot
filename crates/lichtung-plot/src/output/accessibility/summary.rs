@@ -115,6 +115,7 @@ impl Tree {
                 R::Ecdf(v) => (S::Ecdf(v.stat(), v.tail()), v.domains()),
                 R::Stackplot(v) => (S::Stackplot, v.domains()),
                 R::ProbabilityPlot(v) => (S::ProbabilityPlot, v.domains()),
+                R::DataEllipse(v) => (S::Stat, v.domains()),
                 R::CovarianceEllipse(v) => (S::Stat, v.domains()),
                 R::Fit(v) => (S::Fit, v.domains()),
                 R::Stat(v) => (S::Stat, v.domains()),

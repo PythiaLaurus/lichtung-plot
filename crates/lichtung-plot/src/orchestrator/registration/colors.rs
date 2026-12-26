@@ -118,6 +118,7 @@ impl CategoricalBinding {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::DataEllipse
                 | PlotKind::CovarianceEllipse
                 | PlotKind::Ohlc
                 | PlotKind::Boxplot

@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, CovarianceEllipse, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, DataEllipse, CovarianceEllipse, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -197,7 +197,7 @@ pub(crate) fn measure_selected_interior(
         }
         PlotKind::Dotplot => crate::plots::dotplot::measure_marks(context, request, layout),
         PlotKind::Timeline => crate::plots::timeline::measure_marks(plot, context, request, layout),
-        PlotKind::CovarianceEllipse => {
+        PlotKind::DataEllipse | PlotKind::CovarianceEllipse => {
             crate::plots::ellipse::measure_marks(plot, context, request, layout)
         }
         PlotKind::Ohlc => crate::plots::ohlc::measure_marks(plot, context, request, layout),
@@ -401,7 +401,7 @@ impl PlotDescription {
             PlotKind::Timeline => Some(crate::plots::timeline::intrinsic_body_minimum(
                 registered, theme,
             )?),
-            PlotKind::CovarianceEllipse => Some((4., 4.)),
+            PlotKind::DataEllipse | PlotKind::CovarianceEllipse => Some((4., 4.)),
             PlotKind::Ohlc => Some(crate::plots::ohlc::intrinsic_body_minimum(
                 registered, theme,
             )?),

@@ -196,6 +196,7 @@ families!(
     Ridgeline,
     Raincloud,
     CovarianceEllipse,
+    DataEllipse,
     Regression,
     Marginal,
     MappedMarginal,

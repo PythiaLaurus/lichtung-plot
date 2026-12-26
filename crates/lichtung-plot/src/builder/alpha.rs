@@ -301,6 +301,7 @@ impl PlotDescription {
                 | K::Ribbon
                 | K::FillBetween
                 | K::Ridgeline
+                | K::DataEllipse
                 | K::CovarianceEllipse
                 | K::Table => AlphaRoleOwnership::None,
             },
@@ -347,6 +348,7 @@ impl PlotDescription {
                 | K::Ribbon
                 | K::FillBetween
                 | K::Ridgeline
+                | K::DataEllipse
                 | K::CovarianceEllipse
                 | K::Table => AlphaRoleOwnership::None,
             },
@@ -394,6 +396,7 @@ impl PlotDescription {
             | K::Beeswarm
             | K::Drawing
             | K::Stackplot
+            | K::DataEllipse
             | K::CovarianceEllipse
             | K::Table => AlphaRoleOwnership::None,
         }
@@ -489,6 +492,7 @@ impl PlotDescription {
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
+                | K::DataEllipse
                 | K::CovarianceEllipse
                 | K::Table => None,
             },
@@ -535,6 +539,7 @@ impl PlotDescription {
                 | K::Beeswarm
                 | K::Drawing
                 | K::Stackplot
+                | K::DataEllipse
                 | K::CovarianceEllipse
                 | K::Table => None,
             },

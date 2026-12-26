@@ -2368,7 +2368,7 @@ pub(crate) fn primary_role_slots_for_kind(
         K::Eventplot => &[(R::Event, None, 0)],
         K::Dotplot => &[(R::Point, None, 0)],
         K::Timeline => &[(R::TimelineSpan, None, 0)],
-        K::CovarianceEllipse => &[(R::Ellipse, None, 0)],
+        K::DataEllipse | K::CovarianceEllipse => &[(R::Ellipse, None, 0)],
         K::Ohlc => &[
             (R::Wick, None, 0),
             (R::CandleBody, None, 0),

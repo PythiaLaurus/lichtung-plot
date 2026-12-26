@@ -4169,6 +4169,32 @@ Scientific results retain the effective coordinates, principal direction,
 radii, shape, actual members and multiplier. The scale describes scatter;
 it carries no coverage or mean confidence claim.
 
+### Data ellipse
+
+`Plot::data_ellipse(x, y, spec)` uses the same paired rows, group keys,
+original members, axis preparation and Ellipse mark as covariance scatter.
+Zero weight counts toward n and F degrees of freedom, with zero contribution
+to estimation. Invalid weights identify the source row. Each group emits a
+separate DataEllipseResult, including only applicable parameters.
+
+* `EllipseSpec::norm(level)` uses the reliability correction above.
+* `EllipseSpec::student_t(level)` begins at the weighted mean with mass
+  uᵢ = nqᵢ(1+2/ν). Compute squared Mahalanobis distances Q using scatter
+  divided by Σu, update uᵢ = nqᵢ(ν+2)/(ν+Qᵢ), then update the center. Stop
+  when the maximum absolute mass change is within tolerance. The reported
+  shape uses final residuals and denominator n. Defaults are ν=5,
+  tolerance 0.01 and 25 iterations. The iteration is interruptible.
+* Both require at least four valid pairs, full rank and level in (0,1).
+  Radii are scaled by sqrt(2 F⁻¹(level;2,n−1)). Rank failure and exhaustion
+  of the iteration limit are errors identifying the group.
+* `EllipseSpec::euclid(radius)` uses the supplied center or weighted mean
+  and positive data distance. It produces no fit, F statistic or shape.
+
+Recipes have separate t, norm and euclid modes. Each preserves its original
+roles and policies. Source replacement recomputes derived fields and retains
+an explicitly supplied center. Projection uses the common adaptive connection
+kernel and its CSS tolerance and work budget, including for degenerate lines.
+
 ### OHLC (`Plot::ohlc`)
 
 `Plot::ohlc(time, open, high, low, close)` constructs financial open-high-low-close

@@ -1096,6 +1096,11 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
         ],
+        K::DataEllipse => vec![
+            group("t", ELLIPSE_T),
+            group("norm", ELLIPSE_NORM),
+            group("euclid", ELLIPSE_EUCLID),
+        ],
         K::CovarianceEllipse => vec![
             group("samples", ELLIPSE_SAMPLES),
             Mode {
@@ -1260,6 +1265,9 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
         } else {
             grammar::record(ctx,mode.fields)
         };
+        if kind==PlotKind::DataEllipse{
+            shape=grammar::with(shape,json!({"properties":{"level":{"exclusiveMinimum":0,"exclusiveMaximum":1},"nu":{"exclusiveMinimum":0},"tolerance":{"exclusiveMinimum":0},"max_iterations":{"minimum":1},"radius":{"exclusiveMinimum":0},"center":{"minItems":2,"maxItems":2}}}));
+        }
         if kind==PlotKind::CovarianceEllipse {
             shape=grammar::with(shape,json!({"properties":{"n_std":{"exclusiveMinimum":0}}}));
             if mode.name=="supplied"{
@@ -1309,4 +1317,27 @@ const ELLIPSE_SUPPLIED: &[Field] = &[
     mandatory::<Vec<f64>>("center").example(Example::Literal("[0.0,0.0]")),
     mandatory::<Vec<Vec<f64>>>("covariance").example(Example::Literal("[[4.0,0.0],[0.0,1.0]]")),
     mandatory::<f64>("n_std").example(Example::Literal("2.0")),
+];
+const ELLIPSE_T: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    numeric("weights", false),
+    mandatory::<f64>("level").example(Example::Literal("0.95")),
+    optional::<f64>("nu"),
+    optional::<f64>("tolerance"),
+    optional::<usize>("max_iterations"),
+];
+const ELLIPSE_NORM: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    numeric("weights", false),
+    mandatory::<f64>("level").example(Example::Literal("0.95")),
+];
+const ELLIPSE_EUCLID: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    numeric("weights", false),
+    mandatory::<f64>("radius").example(Example::Literal("1.0")),
+    optional::<String>("radius_unit"),
+    optional::<Vec<f64>>("center"),
 ];

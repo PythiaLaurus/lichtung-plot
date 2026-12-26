@@ -72,6 +72,7 @@ from ._owners import (
     PointInterval,
     Qq,
     Raincloud,
+    DataEllipse,
     CovarianceEllipse,
     Regression,
     Ribbon,
@@ -158,6 +159,7 @@ class PlotKind(_Enum):
     VIOLIN = "violin"
     RIDGELINE = "ridgeline"
     RAINCLOUD = "raincloud"
+    DATA_ELLIPSE = "data_ellipse"
     COVARIANCE_ELLIPSE = "covariance_ellipse"
     REGRESSION = "regression"
     MARGINAL = "marginal"
@@ -244,6 +246,7 @@ __all__ = [
     "PointInterval",
     "Qq",
     "Raincloud",
+    "DataEllipse",
     "CovarianceEllipse",
     "Regression",
     "Ribbon",

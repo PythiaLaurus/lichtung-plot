@@ -360,7 +360,7 @@ macro_rules! prepare_capability {
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, CovarianceEllipse, Stackplot, Area, Ribbon, FillBetween, Errorbar, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, DataEllipse, CovarianceEllipse, Stackplot, Area, Ribbon, FillBetween, Errorbar, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip], $config => $body)
@@ -378,7 +378,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall], $config => $body)
     };
     (Facet, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, CovarianceEllipse, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar,
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, DataEllipse, CovarianceEllipse, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar,
             Line, SummaryLine, Step, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
@@ -505,6 +505,26 @@ macro_rules! owner_api {
             }
         }
     };
+}
+
+// Keep host and source dispatch in separate stack frames. Expanding every
+// host/source combination in a single closure can exhaust the Python thread
+// stack in unoptimized builds as more exact families are registered.
+#[inline(never)]
+fn attach_scientific_overlay<K: kind::ExactFamily>(
+    host: core::Plot<K>,
+    source: &NativePlot,
+    options: core::elements::Overlay,
+) -> PyResult<core::Plot<K>> {
+    macro_rules! attach {
+        ([$($kind:ident),+] $source:expr) => {
+            match $source {
+                $(NativePlot::$kind(other) => host.overlay_with(other.native.clone(), options)
+                    .map_err(crate::native_error)),+
+            }
+        };
+    }
+    all_families!(attach, source)
 }
 
 fn geometry_label(
@@ -1725,6 +1745,16 @@ owner_api! {
             category: &Bound<'_, PyAny>, coordinate: &Bound<'_, PyAny>,
             density: &Bound<'_, PyAny>, series: Option<&Bound<'_, PyAny>>,
         ) => Ridgeline, ViolinCurvesArgs { category, coordinate, density, series };
+        #[allow(clippy::too_many_arguments,reason="explicit scientific method and solver arguments")]
+        #[pyo3(signature=(data=None,*,x,y,method,level=None,radius=None,radius_unit=None,center=None,weights=None,group=None,nu=None,tolerance=None,max_iterations=None))]
+        fn data_ellipse(
+            x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, method: &str, level: Option<f64>,
+            radius: Option<f64>, radius_unit: Option<&str>, center: Option<[f64; 2]>,
+            weights: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
+            nu: Option<f64>, tolerance: Option<f64>, max_iterations: Option<usize>,
+        ) => DataEllipse, DataEllipseArgs {
+            x,y,method,level,radius,radius_unit,center,weights,group,nu,tolerance,max_iterations
+        };
         #[pyo3(signature=(data=None,*,x,y,n_std,weights=None,group=None))]
         fn covariance_ellipse(x:&Bound<'_,PyAny>,y:&Bound<'_,PyAny>,n_std:&Bound<'_,PyAny>,weights:Option<&Bound<'_,PyAny>>,group:Option<&Bound<'_,PyAny>>)=>CovarianceEllipse,CovarianceEllipseArgs{x,y,n_std,weights,group};
         #[pyo3(signature = (data=None, *, x, y))]
@@ -3109,18 +3139,11 @@ owner_api! {
                     "source plot changed during overlay preparation; the stale layer was not committed",
                 ));
             }
-            macro_rules! overlay_inner {
-                ([$($ok:ident),+] $host:expr, $ov:expr, $opts:expr) => {
-                    match $ov {
-                        $(NativePlot::$ok(o) => $host.overlay_with(o.native.clone(), $opts).map_err(crate::native_error)?),+
-                    }
-                };
-            }
             macro_rules! outer {
                 ([$($hk:ident),+] $hv:expr) => {
                     match $hv {
                         $(NativePlot::$hk(mut hcfg) => {
-                            hcfg.native = all_families!(overlay_inner, hcfg.native, other_native.as_ref(), overlay);
+                            hcfg.native = attach_scientific_overlay(hcfg.native, other_native.as_ref(), overlay)?;
                             Ok(NativePlot::$hk(hcfg))
                         }),+
                     }

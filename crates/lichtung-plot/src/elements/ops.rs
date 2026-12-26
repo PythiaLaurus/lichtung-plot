@@ -158,7 +158,7 @@ pub(crate) fn active_primary_children_in(
         PlotKind::Rugplot => out.push((R::Rug, None, 0)),
         PlotKind::Eventplot => out.push((R::Event, None, 0)),
         PlotKind::Timeline => out.push((R::TimelineSpan, None, 0)),
-        PlotKind::CovarianceEllipse => out.push((R::Ellipse, None, 0)),
+        PlotKind::DataEllipse | PlotKind::CovarianceEllipse => out.push((R::Ellipse, None, 0)),
         PlotKind::Ohlc => {
             out.push((R::Wick, None, 0));
             match desc.ohlc_style_spec() {
@@ -1080,7 +1080,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (PlotKind::Dotplot, R::Point) => vec![M::Repeat, M::Level, M::Index, M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) | (PlotKind::Violin, R::Quantile) => vec![M::Level],
-        (PlotKind::CovarianceEllipse, R::Ellipse)
+        (PlotKind::DataEllipse | PlotKind::CovarianceEllipse, R::Ellipse)
         | (PlotKind::Boxplot, R::Mean)
         | (PlotKind::Violin, R::Mean | R::Extrema)
         | (PlotKind::Boxenplot, R::Median)
@@ -1245,6 +1245,7 @@ fn sample_groups(desc: &PlotDescription) -> Option<StatisticalGroups<'_>> {
             | PlotKind::Rugplot
             | PlotKind::Eventplot
             | PlotKind::Dotplot
+            | PlotKind::DataEllipse
             | PlotKind::CovarianceEllipse
             | PlotKind::Timeline
             | PlotKind::SummaryLine

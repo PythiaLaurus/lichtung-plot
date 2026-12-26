@@ -1584,7 +1584,20 @@ impl<'a> RoleInventory<'a> {
                     self.category(Role::SamplingUnits, units);
                 }
             }
-            PlotInput::EllipseSamples { x, y, weights, .. } => {
+            PlotInput::EllipseSamples {
+                x,
+                y,
+                weights,
+                mode,
+            } => {
+                if let Some(center) = mode.center() {
+                    let payload = DataPayload::Numeric(NumericValues::new("center", center));
+                    let component =
+                        DataComponentInfo::captured("values", &payload).expect("ellipse center");
+                    let domain = self.domain(DomainSlot::Cells(Role::Center), 2, vec![component]);
+                    self.push(Role::Center, payload, Some(vec![2]), None, vec![domain]);
+                }
+
                 self.numeric(Role::X, x);
                 self.numeric(Role::Y, y);
                 if let Some(w) = weights {

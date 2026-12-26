@@ -42,6 +42,7 @@ from ._native import (
     ProbabilityPlotResult as _ProbabilityPlotResult,
     NumericValues as _NumericValues,
     Fit,
+    DataEllipseResult,
     CovarianceEllipseResult,
     FitResult,
     FitGroupResult,
@@ -173,7 +174,7 @@ class Kernel(_Enum):
 
 StatFieldRef: _TypeAlias = StatField | CountPointsField | BinField | DensityField | EcdfField | RankField | FitField | SummaryField | IntervalField | PercentileField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
-ScientificResult: _TypeAlias = _HistogramResult | _DotplotResult | _QuantileDotResult | _DensityResult | _EcdfResult | _ProbabilityPlotResult | _StackplotResult | CovarianceEllipseResult | FitResult | StatResult | _BoxSummary | _LetterValues | _DensityProfiles | _RaincloudGeometry | SampleResult
+ScientificResult: _TypeAlias = _HistogramResult | _DotplotResult | _QuantileDotResult | _DensityResult | _EcdfResult | _ProbabilityPlotResult | _StackplotResult | DataEllipseResult | CovarianceEllipseResult | FitResult | StatResult | _BoxSummary | _LetterValues | _DensityProfiles | _RaincloudGeometry | SampleResult
 
 
 __all__ = [
@@ -190,6 +191,7 @@ __all__ = [
     "KernelFunction",
     "Bandwidth",
     "Fit",
+    "DataEllipseResult",
     "CovarianceEllipseResult",
     "FitResult",
     "FitResponse",

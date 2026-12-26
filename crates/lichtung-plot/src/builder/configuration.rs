@@ -5006,6 +5006,19 @@ impl Plot<crate::kind::Timeline> {
     }
 }
 
+impl Plot<crate::kind::DataEllipse> {
+    /// Bind nonnegative weights to the original paired observations.
+    #[must_use]
+    pub fn weights(mut self, values: crate::NumericValues) -> Self {
+        if let PlotInput::EllipseSamples { weights, .. } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        {
+            *weights = Some(values);
+        }
+        self.description.renew_role(DataRole::Weights);
+        self
+    }
+}
 impl Plot<crate::kind::CovarianceEllipse> {
     /// Bind nonnegative reliability weights to paired samples.
     #[must_use]

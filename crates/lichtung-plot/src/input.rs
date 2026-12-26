@@ -779,7 +779,7 @@ pub(crate) enum PlotInput {
         x: NumericValues,
         y: NumericValues,
         weights: Option<NumericValues>,
-        n_std: f64,
+        mode: crate::plots::ellipse::EllipseMode,
     },
     SuppliedEllipse {
         center: [f64; 2],

@@ -114,3 +114,5 @@ pub use crate::plots::regression::result::{
 };
 
 pub use crate::plots::ellipse::{CovarianceEllipseMethod, CovarianceEllipseResult};
+
+pub use crate::plots::ellipse::{DataEllipseResult, EllipseGeometry, EllipseMethod, EllipseSpec};

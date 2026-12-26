@@ -50,6 +50,7 @@
 | `violin` | 分组的镜像、单侧或 split 样本／供值曲线小提琴及真实内标 | [分布诊断](#distribution-diagnostics) |
 | `ridgeline` | 以水平测量 x、沿垂直类别基线叠排的样本或供值 `DensityProfiles` 山脊密度图，支持 `overlap`、`area`/`width`/`count` 归一与 `profile_scope`/`grid_scope` | [分布诊断](#distribution-diagnostics) |
 | `raincloud` | 带密度、摘要和散点的分组样本，或完整给定的几何 | [不止于均值](#distributions) |
+| `data_ellipse` | 加权 t 或正态椭圆、数据定距圆 | [Data ellipse](#data-ellipse) |
 | `covariance_ellipse` | 配对样本或给定协方差的散布椭圆 | [Covariance](#covariance-ellipse) |
 | `regression` | 数值关系与展示用拟合回归线 | [校准](#calibration) |
 | `marginal` | 两个数值变量的联合视图与边际分布 | [联合测量](#joint-measurements) |
@@ -170,3 +171,17 @@ ndarray 与 Polars 适配器提供 `Stackplot::new`、`from_data`、`series`、
 
 已有矩阵时用 `covariance_ellipse(center=[0, 0], covariance=[[4, 0], [0, 1]], n_std=2)`，
 半轴为 4 和 2。奇异矩阵可退化为线段或点。
+
+<a id="data-ellipse"></a>
+### 选择数据椭圆的尺度
+
+`data_ellipse(table, x="x", y="y", weights="w", method="t", level=.75)`
+迭代降低远点的权重。默认 ν=5、容差 0.01、上限 25 次；可用
+`tolerance=1e-10` 和 `max_iterations=500` 收紧精度。
+`method="norm"` 使用可靠性加权样本协方差。两种方法都用自由度
+(2, n−1) 的 F 分位定标。零权有效行计入 n，但不贡献权重。每组至少要有四个完整配对，
+正权数据须张成二维。
+
+指定 `method="euclid", radius=3` 可绘制定距圆，还可给出 `center=[0, 0]`。
+有单位时半径默认采用横坐标差量单位，也可指定与两轴相容的 `radius_unit="cm"`。
+宽画布可使轮廓看起来拉长，数据距离保持不变。

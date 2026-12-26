@@ -193,9 +193,34 @@ pub(crate) fn read(
                 })
             }))
         }
-        (PlotKind::CovarianceEllipse, "samples") => {
+        (PlotKind::CovarianceEllipse, "samples")
+        | (PlotKind::DataEllipse, "t" | "norm" | "euclid") => {
+            use crate::plots::ellipse::{EllipseMode, EllipseSpec};
             let mut group = group!()?;
-            let n_std = field(group.fields, "n_std", None)?;
+            let fields = group.fields;
+            let policy = match mode {
+                "samples" => EllipseMode::Scatter(field(fields, "n_std", None)?),
+                "norm" => EllipseMode::Data(EllipseSpec::norm(field(fields, "level", None)?)?),
+                "t" => EllipseMode::Data(
+                    EllipseSpec::student_t(field(fields, "level", None)?)?
+                        .nu(field(fields, "nu", Some(5.))?)?
+                        .tolerance(field(fields, "tolerance", Some(0.01))?)?
+                        .max_iterations(field(fields, "max_iterations", Some(25))?)?,
+                ),
+                _ => {
+                    let mut spec = EllipseSpec::euclid(field(fields, "radius", None)?)?;
+                    let center: Option<Vec<f64>> = field(fields, "center", Some(None))?;
+                    let unit: Option<String> = field(fields, "radius_unit", Some(None))?;
+                    if let Some(c) = center {
+                        spec =
+                            spec.center(c.try_into().map_err(|_| invalid("expected center[2]"))?)?;
+                    }
+                    if let Some(u) = unit {
+                        spec = spec.radius_unit(crate::units::Unit::parse(&u)?)?;
+                    }
+                    EllipseMode::Data(spec)
+                }
+            };
             let x = group.required("x", Numeric)?;
             let y = group.required("y", Numeric)?;
             let weights = group.optional("weights", Numeric)?;
@@ -204,7 +229,7 @@ pub(crate) fn read(
                     x: x.numeric(resolver)?,
                     y: y.numeric(resolver)?,
                     weights: weights.map(|v| v.numeric(resolver)).transpose()?,
-                    n_std,
+                    mode: policy,
                 })
             }))
         }
@@ -2069,15 +2094,53 @@ pub(crate) fn capture(
             x,
             y,
             weights,
-            n_std,
+            mode,
         } => {
-            put!("samples", "x", x, numeric);
-            put!("samples", "y", y, numeric);
+            use crate::plots::ellipse::{EllipseMode, Policy};
+            let name = match mode {
+                EllipseMode::Scatter(k) => {
+                    fields.insert("n_std", k.encode());
+                    "samples"
+                }
+                EllipseMode::Data(spec) => {
+                    match &spec.0 {
+                        Policy::Student {
+                            level,
+                            nu,
+                            tolerance,
+                            max_iterations,
+                        } => {
+                            fields.insert("level", level.encode());
+                            fields.insert("nu", nu.encode());
+                            fields.insert("tolerance", tolerance.encode());
+                            fields.insert("max_iterations", max_iterations.encode());
+                        }
+                        Policy::Normal(level) => {
+                            fields.insert("level", level.encode());
+                        }
+                        Policy::Distance {
+                            radius,
+                            unit,
+                            center,
+                        } => {
+                            fields.insert("radius", radius.encode());
+                            if let Some(unit) = unit {
+                                fields.insert("radius_unit", Value::from(unit.expression()));
+                            }
+                            if let Some(c) = center {
+                                fields.insert("center", c.to_vec().encode());
+                            }
+                        }
+                    }
+                    spec.method().name()
+                }
+            };
+            put!(name, "x", x, numeric);
+            put!(name, "y", y, numeric);
             if let Some(w) = weights {
-                put!("samples", "weights", w, numeric);
+                put!(name, "weights", w, numeric);
             }
-            fields.insert("n_std", n_std.encode());
-            Ok(group_record("samples", fields))
+            Ok(group_record(name, fields))
         }
         PlotInput::SuppliedEllipse {
             center,

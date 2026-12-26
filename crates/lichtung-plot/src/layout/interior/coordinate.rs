@@ -421,6 +421,7 @@ impl InteriorRoute {
             Self::StandardCoordinate(StandardCoordinate::Eventplot) => true,
             Self::StandardCoordinate(
                 StandardCoordinate::Dotplot
+                | StandardCoordinate::DataEllipse
                 | StandardCoordinate::CovarianceEllipse
                 | StandardCoordinate::Ohlc,
             ) => !has_categories[0] && !has_categories[1],

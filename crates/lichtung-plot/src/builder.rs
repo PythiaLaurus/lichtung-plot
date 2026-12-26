@@ -1380,6 +1380,21 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Raincloud { input })
     }
 
+    /// Fit an explicitly scaled statistical ellipse or draw a data-distance circle.
+    #[must_use]
+    pub fn data_ellipse(
+        x: NumericValues,
+        y: NumericValues,
+        spec: crate::stats::EllipseSpec,
+    ) -> Plot<crate::kind::DataEllipse> {
+        Self::new(PlotInput::EllipseSamples {
+            x,
+            y,
+            weights: None,
+            mode: crate::plots::ellipse::EllipseMode::Data(spec),
+        })
+    }
+
     /// Draw n_std multiples of paired sample standard deviations along principal axes.
     #[must_use]
     pub fn covariance_ellipse(
@@ -1391,7 +1406,7 @@ impl Plot<crate::kind::Any> {
             x,
             y,
             weights: None,
-            n_std,
+            mode: crate::plots::ellipse::EllipseMode::Scatter(n_std),
         })
     }
     /// Draw a supplied covariance matrix without fitting observations.
