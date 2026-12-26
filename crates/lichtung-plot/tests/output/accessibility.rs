@@ -277,7 +277,9 @@ fn panel_reading_order_and_guide_units_follow_the_selected_owners() -> Result<()
         .map(|&i| &report.nodes()[i])
         .filter(|n| n.role() == Role::Panel)
         .collect();
+    assert_eq!(panels.len(), 2);
     assert_eq!(panels[0].panel(), &PanelPath::root().panel(0, 1));
+    assert_eq!(panels[1].panel(), &PanelPath::root().panel(0, 0));
     for p in panels {
         let scale = report
             .nodes()

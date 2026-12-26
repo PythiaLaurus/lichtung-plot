@@ -37,10 +37,21 @@ fn focused_nfc_and_casefold() {
 #[test]
 fn packaged_unicode_provenance() {
     use sha2::{Digest, Sha256};
+    let mut required = vec![
+        "src/font/unicode16/casefold_data.rs",
+        "src/font/unicode16/nfc_data.rs",
+        "src/layout/unicode16/data.rs",
+        "tests/fixtures/unicode16/ReadMe.txt",
+    ];
     for row in fixture("SHA256SUMS").lines() {
         let (expected, path) = row.split_once("  ").unwrap();
+        required.retain(|&name| name != path);
         let data =
             std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(data)), expected, "{path}");
     }
+    assert!(
+        required.is_empty(),
+        "missing Unicode checksums: {required:?}"
+    );
 }

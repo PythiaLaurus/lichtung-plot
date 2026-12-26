@@ -53,7 +53,17 @@ fn pdf_keeps_page_sizes_and_applies_group_opacity_once() -> Result<()> {
     assert_eq!(boxes(&pdf, "/MediaBox"), sizes);
     assert_eq!(boxes(&pdf, "/CropBox"), sizes);
     let text = String::from_utf8_lossy(&pdf);
-    assert!(text.contains("/Transparency") && text.contains("/Form"));
+    assert!(
+        text.contains("/Transparency")
+            && text.contains("/Subtype /Form")
+            && text.lines().any(|line| line.trim() == "/ca 0.5")
+    );
+    // Only the two occurrences of the grouped page use a graphics state.
+    let ops: Vec<_> = text
+        .split_whitespace()
+        .filter(|word| matches!(*word, "gs" | "Do"))
+        .collect();
+    assert_eq!(ops, ["gs", "Do", "gs", "Do"]);
     assert!(!text.contains("/Image"));
     let mut bytes = Vec::new();
     pages.write_to(&mut bytes, Format::pdf())?;

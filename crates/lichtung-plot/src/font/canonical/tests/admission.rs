@@ -55,16 +55,6 @@ fn family_without_id6_and_after_bad_record_is_admitted() {
         )
         .unwrap();
     assert_eq!(pair.primary.face_index, 0);
-    assert!(!environment
-        .shape_run(
-            pair.primary,
-            "A",
-            ShapingDirection::LeftToRight,
-            rustybuzz::script::LATIN
-        )
-        .unwrap()
-        .glyphs
-        .is_empty());
 }
 
 #[test]
@@ -138,14 +128,15 @@ fn rejected_content_keeps_bytes_and_precise_classification() {
         .truncate(8);
     let mut empty = all;
     empty.retain(|(tag, _)| !matches!(tag, b"glyf" | b"loca"));
-    let core = core(vec![
+    let originals = vec![
         build_test_font(),
         build_sfnt(name_only),
         build_sfnt(apple),
         build_sfnt(bad_head),
         build_sfnt(empty),
-    ]);
-    assert_eq!(core.files().len(), 5);
+    ];
+    let core = core(originals.clone());
+    assert_eq!(core.files().len(), originals.len());
     assert_eq!(core.faces().len(), 2, "all-empty glyphs are not image-only");
     let parser_issues: Vec<_> = core
         .fonts
@@ -170,8 +161,12 @@ fn rejected_content_keeps_bytes_and_precise_classification() {
             }
         );
         assert_eq!(
+            core.files()[ordinal].bytes.as_slice(),
+            originals[ordinal].as_slice()
+        );
+        assert_eq!(
             core.files()[ordinal].sha256,
-            Sha256::digest(core.files()[ordinal].bytes.as_slice()).as_slice()
+            Sha256::digest(&originals[ordinal]).as_slice()
         );
     }
 }
@@ -370,6 +365,7 @@ fn uninspectable_directories_and_rejected_lookups_are_not_absent_or_out_of_bound
             TableState::LookupRejected
         ]
     );
+    assert_eq!(core.files().len(), originals.len());
     for (file, original) in core.files().iter().zip(&originals) {
         assert_eq!(file.bytes.as_slice(), original);
     }

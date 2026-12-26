@@ -5139,6 +5139,7 @@ pub(crate) mod tests {
             panic!("mandatory line-break controls must not be probed")
         })
         .unwrap();
+        assert_eq!(selected.len(), controls.len());
         assert!(selected.iter().all(|selected| matches!(
             selected.selection,
             ScalarFaceSelection::NonRenderingMandatoryBreak

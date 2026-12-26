@@ -381,6 +381,7 @@ mod tests {
             page.publication_report_inner(spec)
         })?;
         let rendered = pages.render()?;
+        assert_eq!(reports.len(), rendered.len());
         for (page, report) in rendered.iter().zip(reports) {
             assert_eq!(report, page.publication_report(spec)?);
         }

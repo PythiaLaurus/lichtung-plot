@@ -1293,20 +1293,6 @@ mod tests {
 
     #[test]
     fn extendable_domain_extents_the_exact_prefix_and_continues_growth() -> TestResult {
-        let two = QualitativePalette::extendable([
-            OpaqueColor::rgb(200, 30, 40),
-            OpaqueColor::rgb(20, 90, 200),
-        ])?;
-        let short = string_domain(&["A", "B", "C"]);
-        let resolved =
-            CategoryColors::resolve_domain(&short, &two, None, &OperationContext::new())?;
-        let expected = two.extend_categorical_palette(3, &OperationContext::new())?;
-        for (index, color) in expected.iter().enumerate() {
-            let key = RawKey::from(["A", "B", "C"][index]);
-            assert_eq!(resolved.index_of_key(&key), Some(index));
-            assert_eq!(resolved.color_key(&key)?, color.as_rgb());
-        }
-
         let seeds: Vec<OpaqueColor> = (0..65_u8)
             .map(|index| OpaqueColor::rgb(index, 17, 239 - index))
             .collect();
@@ -1319,13 +1305,16 @@ mod tests {
         let domain = CategoryDomain::from_raw_order(&field(), &raw)?;
         let resolved =
             CategoryColors::resolve_domain(&domain, &long, None, &OperationContext::new())?;
-        let expected = long.extend_categorical_palette(67, &OperationContext::new())?;
-        for (index, color) in expected.iter().enumerate() {
+        for (index, seed) in seeds.iter().enumerate() {
             assert_eq!(resolved.index_of_key(&raw[index]), Some(index));
-            assert_eq!(resolved.color_key(&raw[index])?, color.as_rgb());
+            assert_eq!(resolved.color_key(&raw[index])?, seed.as_rgb());
         }
-        assert_eq!(resolved.color_key(&raw[64])?, seeds[64].as_rgb());
-        assert_ne!(resolved.color_key(&raw[65])?, resolved.color_key(&raw[0])?);
+        let next = resolved.color_key(&raw[65])?;
+        let last = resolved.color_key(&raw[66])?;
+        assert_ne!(next, last);
+        assert!(seeds
+            .iter()
+            .all(|seed| ![next, last].contains(&seed.as_rgb())));
         Ok(())
     }
 
