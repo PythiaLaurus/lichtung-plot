@@ -423,6 +423,12 @@ provisional. Unbreakable oversized text, insufficient exact hard total or collis
 without a named remedy is terminal. Arithmetic, allocation, I/O, font and invariant
 failures are fatal, never fit alternatives.
 
+An automatic nonlinear measurement window expands the actual mark extent
+in scale coordinates. Include authored baselines and interval endpoints.
+Linear padding and an artificial zero anchor do not belong to the data.
+The same rule applies to a standalone plot, a shared domain and a facet.
+An explicit window takes precedence over automatic margins.
+
 Automatic mark clearance is computed in the scale coordinates used by
 the projection, including on reversed axes. Domain feedback carries raw
 axis values. A forest axis that already projects exponents converts those
