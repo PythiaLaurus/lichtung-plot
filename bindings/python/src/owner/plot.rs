@@ -7466,11 +7466,7 @@ owner_api! {
                     ));
                 } else {
                     let py = obj.py();
-                    let iter = obj.try_iter().map_err(|_| {
-                        PyTypeError::new_err(
-                            "point_size_legend values must be a sequence or 1D iterable of real numbers",
-                        )
-                    })?;
+                    let iter = obj.try_iter()?;
                     let mut out = Vec::new();
                     for item in iter {
                         py.check_signals()?;

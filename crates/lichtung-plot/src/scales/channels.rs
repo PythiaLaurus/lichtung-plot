@@ -282,8 +282,7 @@ where
                     format!("point_size_legend values must be finite; got {v}").into(),
                 ));
             }
-            crate::data::source::reserve_source(&mut samples, 1)?;
-            samples.push(if v == 0.0 { 0.0 } else { v });
+            crate::data::source::push_source(&mut samples, if v == 0.0 { 0.0 } else { v })?;
         }
         Ok((samples, None))
     }
