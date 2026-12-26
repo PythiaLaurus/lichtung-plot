@@ -44,7 +44,7 @@ use std::sync::Arc;
 
 pub(crate) mod channel_titles;
 pub(crate) mod titles;
-use channel_titles::{numeric_title, ChannelText, Key, Kind};
+use channel_titles::{numeric_title, point_size_title, ChannelText, Key, Kind};
 
 const SECONDARY_AXIS_STRIDE_PX: f64 = 64.0;
 const MAX_INSET_FRACTION: f64 = 0.6;
@@ -401,7 +401,7 @@ fn push_plot_source_guide_census(
     let root = PanelPath::root();
     if let Some((vals, _)) = desc.point_size_spec() {
         if desc.point_size_legend_spec() {
-            let title = numeric_title(desc.point_size_label_spec(), vals)?;
+            let title = point_size_title(desc.point_size_label_spec(), desc.get_labels(), vals)?;
             push(
                 ChannelText::Title(&title, slot, Kind::Size, None),
                 GUIDE_NUMERIC_ALPHABET,
@@ -3720,21 +3720,34 @@ impl GuideColumnCursor {
     }
 }
 
-#[derive(Clone, PartialEq)]
-struct EmittedFullGuide {
+// Explicit samples belong to the source for the entire panel pass. Compare
+// them in place; a large sample list must not generate a second string key.
+#[derive(PartialEq)]
+enum FullMapping<'a> {
+    Signature(String),
+    Size(crate::scales::SizeScale, Option<&'a [f64]>),
+}
+
+impl From<String> for FullMapping<'_> {
+    fn from(signature: String) -> Self {
+        Self::Signature(signature)
+    }
+}
+
+struct EmittedFullGuide<'a> {
     group_id: usize,
     kind: &'static str,
-    mapping_sig: String,
+    mapping: FullMapping<'a>,
     domains: Vec<(f64, f64)>,
     titles: Vec<crate::Text>,
     formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
 }
 
-fn should_dedup_full(
-    seen: &mut Vec<EmittedFullGuide>,
+fn should_dedup_full<'a>(
+    seen: &mut Vec<EmittedFullGuide<'a>>,
     group_id: Option<usize>,
     kind: &'static str,
-    mapping_sig: String,
+    mapping: impl Into<FullMapping<'a>>,
     domains: Vec<(f64, f64)>,
     titles: Vec<crate::Text>,
     formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
@@ -3745,7 +3758,7 @@ fn should_dedup_full(
     let candidate = EmittedFullGuide {
         group_id: gid,
         kind,
-        mapping_sig,
+        mapping: mapping.into(),
         domains,
         titles,
         formats,
@@ -3753,7 +3766,7 @@ fn should_dedup_full(
     if seen.iter().any(|existing| {
         existing.group_id == candidate.group_id
             && existing.kind == candidate.kind
-            && existing.mapping_sig == candidate.mapping_sig
+            && existing.mapping == candidate.mapping
             && existing.domains.len() == candidate.domains.len()
             && existing
                 .domains
@@ -3938,13 +3951,13 @@ fn emit_channel_guides(
     clippy::too_many_lines,
     reason = "emits bubble size, line width, numeric/categorical/component color guides for one PlotDescription owner"
 )]
-fn emit_plot_source_channel_guides(
-    source: &PlotDescription,
+fn emit_plot_source_channel_guides<'a>(
+    source: &'a PlotDescription,
     scales: &crate::orchestrator::registration::EffectiveScaleOverrides,
     include_native_color: bool,
     root_height: f64,
     layout_cursor: &mut GuideColumnCursor,
-    seen_full: &mut Vec<EmittedFullGuide>,
+    seen_full: &mut Vec<EmittedFullGuide<'a>>,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -3961,16 +3974,18 @@ fn emit_plot_source_channel_guides(
                 .or_else(|| size_scale.get_domain())
                 .or_else(|| finite_numeric_domain(values))
                 .unwrap_or((0.0, 1.0));
-            let title = numeric_title(source.point_size_label_spec(), values)?;
+            let title =
+                point_size_title(source.point_size_label_spec(), source.get_labels(), values)?;
             let fmt = source
                 .point_size_label_format_spec()
                 .map(|f| f.try_copy().map(std::sync::Arc::new))
                 .transpose()?;
+            let explicit_samples = source.point_size_legend_values_spec();
             if !should_dedup_full(
                 seen_full,
                 scales.full_group(primary, ScaleChannel::PointSize, None),
                 "size",
-                format!("{size_scale:?}"),
+                FullMapping::Size(size_scale.clone(), explicit_samples),
                 vec![domain],
                 vec![title.try_copy()?],
                 vec![fmt],
@@ -3980,6 +3995,7 @@ fn emit_plot_source_channel_guides(
                     &title,
                     size_scale,
                     domain,
+                    explicit_samples,
                     source.point_size_label_format_spec(),
                     layout_cursor,
                     request,
@@ -4227,7 +4243,7 @@ fn emit_authored_layer_channel_guides(
     guides: crate::orchestrator::scientific_overlay::stat::GuideViews<'_>,
     root_height: f64,
     layout_cursor: &mut GuideColumnCursor,
-    seen_full: &mut Vec<EmittedFullGuide>,
+    seen_full: &mut Vec<EmittedFullGuide<'_>>,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -4246,7 +4262,7 @@ fn emit_authored_layer_channel_guides(
             seen_full,
             host_scales.full_group(slot, ScaleChannel::PointSize, None),
             "size",
-            format!("{size_scale:?}"),
+            FullMapping::Size(size_scale.clone(), None),
             vec![domain],
             vec![title.try_copy()?],
             vec![None],
@@ -4261,6 +4277,7 @@ fn emit_authored_layer_channel_guides(
                 &title,
                 size_scale,
                 domain,
+                None,
                 None,
                 layout_cursor,
                 request,
@@ -4479,7 +4496,7 @@ fn emit_prepared_paint_guide(
     slot: crate::elements::LayerSlot,
     guide: &PreparedPaintGuide,
     layout_cursor: &mut GuideColumnCursor,
-    seen_full: &mut Vec<EmittedFullGuide>,
+    seen_full: &mut Vec<EmittedFullGuide<'_>>,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -4565,6 +4582,7 @@ fn emit_size_guide_block(
     title: &crate::Text,
     size_scale: &crate::scales::SizeScale,
     domain: (f64, f64),
+    explicit_samples: Option<&[f64]>,
     format: Option<&crate::numeric::format::NumericFormat>,
     layout_cursor: &mut GuideColumnCursor,
     request: &TextRequestContext<'_, '_>,
@@ -4572,15 +4590,21 @@ fn emit_size_guide_block(
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
-    let reps = crate::scales::channels::representative_values(domain);
+    let auto_reps;
+    let reps: &[f64] = if let Some(samples) = explicit_samples {
+        samples
+    } else {
+        auto_reps = crate::scales::channels::representative_values(domain);
+        &auto_reps
+    };
     let (base_x, numbers, key) = layout_cursor.start_block(
         title,
-        Key::Size(size_scale, domain, &reps),
+        Key::Size(size_scale, domain, reps),
         guide,
         request,
         scope,
         snap,
-        || format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, &reps),
+        || format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, reps),
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
 

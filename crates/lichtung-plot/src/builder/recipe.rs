@@ -932,6 +932,13 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("point_color", false, overrides::plot_color_channel_schema),
     grammar::custom("point_size", false, overrides::plot_point_size_schema),
     grammar::optional::<bool>("point_size_legend"),
+    grammar::optional::<Vec<f64>>("point_size_legend_values"),
+    grammar::custom(
+        "point_size_legend_unit",
+        false,
+        crate::recipe::units::unit_schema,
+    ),
+    grammar::optional::<crate::units::Equivalency>("point_size_legend_equivalency"),
     grammar::optional::<Text>("point_size_label"),
     grammar::custom("point_size_label_format", false, NumericFormat::schema),
     grammar::custom("line_width", false, overrides::plot_line_width_schema),

@@ -94738,6 +94738,9 @@
                         "point_color",
                         "point_size",
                         "point_size_legend",
+                        "point_size_legend_values",
+                        "point_size_legend_unit",
+                        "point_size_legend_equivalency",
                         "point_size_label",
                         "point_size_label_format",
                         "line_width",
@@ -101817,6 +101820,15 @@
         },
         "point_size_legend": {
           "$ref": "#/$defs/bool"
+        },
+        "point_size_legend_equivalency": {
+          "$ref": "#/$defs/Equivalency"
+        },
+        "point_size_legend_unit": {
+          "$ref": "#/$defs/ScientificUnit"
+        },
+        "point_size_legend_values": {
+          "$ref": "#/$defs/Vec_f64"
         },
         "position": {
           "$ref": "#/$defs/Positions"

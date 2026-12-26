@@ -164,49 +164,6 @@ mod tests {
     use crate::render::backend::{LineStyle, PointStyle};
     use crate::style::{LinePattern, PointShape};
     use crate::{CategoryValues, NumericValues, Plot, Theme};
-    use std::sync::Arc;
-
-    fn pair_key(
-        fields: (&RawField, &RawField),
-        values: (&str, &str),
-        color: Color,
-        shape: PointShape,
-        pattern: LinePattern,
-        plot: &crate::builder::PlotDescription,
-    ) -> Result<GuideSourceKey> {
-        let (group_field, hue_field) = fields;
-        let (group, hue) = values;
-        let identity = GuideEntryIdentity::Pair {
-            group_field: group_field.clone(),
-            group_value: RawCategory::from_shared(Arc::from(group)),
-            hue_field: hue_field.clone(),
-            hue_value: RawCategory::from_shared(Arc::from(hue)),
-        };
-        let point = PointStyle {
-            color,
-            radius: 4,
-            shape,
-            outline: None,
-        };
-        let line = LineStyle {
-            color,
-            width: 2.0,
-            pattern,
-        };
-        // InteractionGroup owns point_shape; HueAuxiliary owns line_pattern.
-        let mut key = GuideSourceKey::collective(identity, plot, true)?
-            .with_point(point, PointRole::Primary)
-            .with_line(line, LineRole::SeriesLine);
-        key.mapping.style_bindings.point_shape = Some(StyleBinding::InteractionGroup {
-            field: group_field.clone(),
-            value: RawCategory::from_shared(Arc::from(group)),
-        });
-        key.mapping.style_bindings.line_pattern = Some(StyleBinding::HueAuxiliary {
-            field: hue_field.clone(),
-            value: RawCategory::from_shared(Arc::from(hue)),
-        });
-        Ok(key)
-    }
 
     #[test]
     fn separate_guide_explains_only_each_channels_own_style() -> Result<()> {
@@ -226,36 +183,42 @@ mod tests {
             crate::plots::InteractionStyle::new("g2")?.point_shape(PointShape::Square)?,
         ]);
         let desc = plot.description();
-        let gf = RawField::from_shared(Arc::from("g"));
-        let hf = RawField::from_shared(Arc::from("h"));
+        // The same group occurs with two line patterns, and the same hue
+        // with two point shapes. Neither marginal may copy the first pair.
+        let pair = |group, hue, shape, color, pattern| {
+            let identity = GuideEntryIdentity::pair(
+                RawField::new("g")?,
+                RawCategory::new(group)?,
+                RawField::new("h")?,
+                RawCategory::new(hue)?,
+            );
+            GuideSourceKey::collective(identity, desc, true)?
+                .with_point(
+                    PointStyle {
+                        color,
+                        radius: 4,
+                        shape,
+                        outline: None,
+                    },
+                    PointRole::Primary,
+                )
+                .with_interaction_group_style()?
+                .with_line(
+                    LineStyle {
+                        color,
+                        width: 2.,
+                        pattern,
+                    },
+                    LineRole::SeriesLine,
+                )
+                .with_hue_auxiliary_line_pattern()
+        };
         let blue = Color::rgb(0, 114, 178);
         let orange = Color::rgb(213, 94, 0);
-
         let keys = vec![
-            pair_key(
-                (&gf, &hf),
-                ("g1", "h1"),
-                blue,
-                PointShape::Circle,
-                LinePattern::Solid,
-                desc,
-            )?,
-            pair_key(
-                (&gf, &hf),
-                ("g1", "h2"),
-                orange,
-                PointShape::Circle,
-                LinePattern::Dashed,
-                desc,
-            )?,
-            pair_key(
-                (&gf, &hf),
-                ("g2", "h1"),
-                blue,
-                PointShape::Square,
-                LinePattern::Solid,
-                desc,
-            )?,
+            pair("g1", "h1", PointShape::Circle, blue, LinePattern::Solid)?,
+            pair("g1", "h2", PointShape::Circle, orange, LinePattern::Dashed)?,
+            pair("g2", "h1", PointShape::Square, blue, LinePattern::Solid)?,
         ];
         let mut policy = PlotScopePolicy::for_source(desc, None);
         policy.guide_composition = LegendComposition::Separate;
@@ -269,32 +232,25 @@ mod tests {
             Vec::new(),
         )?
         .expect("separate guide");
-        assert_eq!(separate.sections.len(), 2);
-        let group_entries = separate.sections[0].entries();
-        assert_eq!(group_entries.len(), 2);
-        assert_eq!(
-            group_entries[0].key.point.as_ref().unwrap().shape,
-            PointShape::Circle
-        );
-        assert_eq!(
-            group_entries[1].key.point.as_ref().unwrap().shape,
-            PointShape::Square
-        );
-        assert!(group_entries
+        let [groups, hues] = &separate.sections[..] else {
+            panic!("expected separate group and hue sections");
+        };
+        let [g1, g2] = groups.entries() else {
+            panic!("two distinct groups")
+        };
+        let [h1, h2] = hues.entries() else {
+            panic!("two distinct hues")
+        };
+        assert_eq!(g1.key.point.as_ref().unwrap().shape, PointShape::Circle);
+        assert_eq!(g2.key.point.as_ref().unwrap().shape, PointShape::Square);
+        assert_eq!(h1.key.line.as_ref().unwrap().pattern, LinePattern::Solid);
+        assert_eq!(h2.key.line.as_ref().unwrap().pattern, LinePattern::Dashed);
+        assert!(groups
+            .entries()
             .iter()
             .all(|e| e.key.line.as_ref().unwrap().pattern == LinePattern::Solid));
-
-        let hue_entries = separate.sections[1].entries();
-        assert_eq!(hue_entries.len(), 2);
-        assert_eq!(
-            hue_entries[0].key.line.as_ref().unwrap().pattern,
-            LinePattern::Solid
-        );
-        assert_eq!(
-            hue_entries[1].key.line.as_ref().unwrap().pattern,
-            LinePattern::Dashed
-        );
-        assert!(hue_entries
+        assert!(hues
+            .entries()
             .iter()
             .all(|e| e.key.point.as_ref().unwrap().shape == PointShape::Circle));
         Ok(())

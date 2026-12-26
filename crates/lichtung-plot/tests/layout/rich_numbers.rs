@@ -647,7 +647,7 @@ fn callback_structure_is_checked_even_if_hidden_and_disabled_owners_never_run() 
             SizeScale::default(),
         )
         .numeric_format(&invalid, NumericTarget::POINT_SIZE_LABEL)?;
-    figure.clone().point_size_legend(false).preflight()?;
+    figure.clone().show_point_size_legend(false).preflight()?;
     let error = figure.preflight().unwrap_err().to_string();
     assert!(
         error.contains("PointSizeLabels") && error.contains("numeric function explanation"),

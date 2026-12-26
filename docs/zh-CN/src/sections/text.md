@@ -360,6 +360,14 @@ assert b"data:image/png;" in out.encode("svg", preserve_text=True)
 别名时显示别名。没有字段名时只显示单位；两者都没有时省略标题。直接传入矩阵时，
 热力图不会把默认的 `Value` 当作标题。可以用别名为它命名。
 
+在已绑定映射 `point_size` 标尺的 `Scatter` 和 `Strip` 图上，可用
+`point_size_legend(values, title)` 指定点大小图例的示例数值和可选标题，而不改变标尺训练或数据点半径。
+省略标题（传 `None`）会保留已有的 `point_size_label`；未指定标题时，具名列按 `Labels`
+（及声明单位）显示，匿名且无单位的输入只显示示例圆与数值。用
+`show_point_size_legend(false)` 隐藏或恢复该图例，用
+`clear_point_size_legend_values()`（Python 也可传 `point_size_legend(values=None)`）恢复自动示例值，
+用 `get_point_size_legend_values()` 读回当前显式示例列表。
+
 Python 的 `.color_label(None)` 移除标题并释放该行，`.color_label("")` 则保留空行。
 随后调用 `.color_label("Dose (Gy)")` 或传入带样式的 `Text` 可重新显示标题。
 Rust 中用 `Text::new("").layout(TextLayout::default().visibility(TextVisibility::hidden()))`

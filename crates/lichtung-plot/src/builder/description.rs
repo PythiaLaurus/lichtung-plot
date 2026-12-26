@@ -37,6 +37,15 @@ impl PointSizeDeclaration {
     }
 }
 
+/// Explicit representative values for the primary `point_size` legend guide,
+/// retaining their physical reference unit independently of source rebinding.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PointSizeLegendValues {
+    pub(crate) values: Vec<f64>,
+    pub(crate) unit: Option<crate::units::Unit>,
+    pub(crate) relation: Option<crate::units::Equivalency>,
+}
+
 /// Single authoritative whole-owner declaration for primary `line_width` (`Line`).
 #[derive(Debug, Clone)]
 pub(crate) enum LineWidthDeclaration {
@@ -1933,6 +1942,7 @@ pub(crate) struct SharedPayload {
     pub(crate) component_order: Vec<ComponentOrder>,
     pub(crate) point_size: Option<PointSizeDeclaration>,
     pub(super) point_size_legend: bool,
+    pub(crate) point_size_legend_values: Option<PointSizeLegendValues>,
     pub(super) point_size_label: crate::Text,
     pub(super) point_size_label_format: Option<Arc<NumericFormat>>,
     pub(crate) point_color: Option<crate::scales::ColorChannel>,
@@ -2161,6 +2171,8 @@ impl PlotDescription {
         dst.coefficient_reference_line = src.coefficient_reference_line;
         dst.point_size.clone_from(&src.point_size);
         dst.point_size_legend = src.point_size_legend;
+        dst.point_size_legend_values
+            .clone_from(&src.point_size_legend_values);
         dst.point_size_label.clone_from(&src.point_size_label);
         dst.point_color.clone_from(&src.point_color);
         dst.scale_targets.extend(
@@ -2441,6 +2453,7 @@ impl PlotDescription {
                 component_order: Vec::new(),
                 point_size: None,
                 point_size_legend: true,
+                point_size_legend_values: None,
                 point_size_label: crate::Text::UNSET,
                 point_size_label_format: None,
                 point_color: None,

@@ -790,10 +790,31 @@ impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
         Ok(self)
     }
 
-    /// Forward native `point_size_legend` configuration.
+    /// Forward native `show_point_size_legend` configuration.
     #[must_use]
-    pub fn point_size_legend(mut self, visible: bool) -> Self {
-        self.plot = self.plot.point_size_legend(visible);
+    pub fn show_point_size_legend(mut self, visible: bool) -> Self {
+        self.plot = self.plot.show_point_size_legend(visible);
+        self
+    }
+
+    /// Forward native `point_size_legend` representative-value and optional title configuration.
+    pub fn point_size_legend<I, T>(
+        mut self,
+        values: I,
+        title: impl lichtung_plot::text::OptionalText,
+    ) -> std::result::Result<Self, crate::AdapterError>
+    where
+        I: IntoIterator<Item = T>,
+        T: std::borrow::Borrow<f64>,
+    {
+        self.plot = self.plot.point_size_legend(values, title)?;
+        Ok(self)
+    }
+
+    /// Forward native `clear_point_size_legend_values` configuration.
+    #[must_use]
+    pub fn clear_point_size_legend_values(mut self) -> Self {
+        self.plot = self.plot.clear_point_size_legend_values();
         self
     }
 
@@ -2407,6 +2428,18 @@ impl<K: kind::ContinuousColor> PlotAdapter<'_, K> {
 }
 
 impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
+    /// Forward native `get_show_point_size_legend`.
+    #[must_use]
+    pub fn get_show_point_size_legend(&self) -> bool {
+        self.plot.get_show_point_size_legend()
+    }
+
+    /// Forward native `get_point_size_legend_values`.
+    #[must_use]
+    pub fn get_point_size_legend_values(&self) -> Option<&[f64]> {
+        self.plot.get_point_size_legend_values()
+    }
+
     text_getter!(get_point_size_label);
 }
 

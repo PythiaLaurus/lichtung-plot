@@ -38,7 +38,7 @@ fn reversed_auto_axis_preserves_the_outer_stroke_of_a_mapped_point() -> crate::R
     let frame = Plot::scatter(N::new("x", [0., 1., 2.]), N::new("y", [0.; 3]))
         .size(600, 600)
         .point_size(N::new("s", [1., 2., 3.]), SizeScale::area(2., 36.)?)
-        .point_size_legend(false)
+        .show_point_size_legend(false)
         .x_reversed(true)
         .render_for_picking()?;
     let path = PanelPath::root();

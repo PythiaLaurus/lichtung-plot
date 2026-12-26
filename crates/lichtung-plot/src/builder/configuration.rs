@@ -2736,8 +2736,148 @@ impl<K: crate::kind::ObservationPoints> Plot<K> {
 
     /// Toggle whether the proportional point-size legend guide is rendered.
     #[must_use]
-    pub fn point_size_legend(mut self, visible: bool) -> Self {
+    pub fn show_point_size_legend(mut self, visible: bool) -> Self {
         self.description.payload_mut().point_size_legend = visible;
+        self
+    }
+
+    /// Select explicit representative values (and an optional title) for the
+    /// mapped point-size legend guide.
+    ///
+    /// Accepts arrays, slices, `&Vec<f64>`, or any `IntoIterator` yielding
+    /// `Borrow<f64>`. Passing `None` for `title` preserves any previously
+    /// configured `point_size_label`. Requires a mapped `point_size` scale.
+    pub fn point_size_legend<I, T>(
+        self,
+        values: I,
+        title: impl crate::text::OptionalText,
+    ) -> crate::Result<Self>
+    where
+        I: IntoIterator<Item = T>,
+        T: std::borrow::Borrow<f64>,
+    {
+        self.set_point_size_legend(values, None, title)
+    }
+
+    /// Select explicit representative values from a [`crate::NumericValues`]
+    /// column (preserving and converting any attached physical unit into the
+    /// active `point_size` reference).
+    #[doc(hidden)]
+    pub fn point_size_legend_measured(
+        self,
+        values: &crate::NumericValues,
+        title: impl crate::text::OptionalText,
+    ) -> crate::Result<Self> {
+        let mut samples = Vec::new();
+        crate::data::source::reserve_source(&mut samples, values.len())?;
+        for slot in values.iter() {
+            crate::operation::check()?;
+            let Some(v) = slot else {
+                return Err(crate::Error::Data(
+                    "point_size_legend values must not contain nulls".into(),
+                ));
+            };
+            samples.push(v);
+        }
+        self.set_point_size_legend(samples, values.get_unit(), title)
+    }
+
+    fn set_point_size_legend<I, T>(
+        mut self,
+        values: I,
+        input_unit: Option<&crate::units::Unit>,
+        title: impl crate::text::OptionalText,
+    ) -> crate::Result<Self>
+    where
+        I: IntoIterator<Item = T>,
+        T: std::borrow::Borrow<f64>,
+    {
+        if self.description.point_size_spec().is_none() {
+            return Err(crate::Error::Data(
+                "point_size_legend requires a mapped point_size scale; bind point_size with values and a SizeScale first".into(),
+            ));
+        }
+        let iter = values.into_iter();
+        let mut samples = Vec::new();
+        let (lower, _) = iter.size_hint();
+        if lower > 0 {
+            crate::data::source::reserve_source(&mut samples, lower)?;
+        }
+        for item in iter {
+            crate::operation::check()?;
+            let v = *item.borrow();
+            if !v.is_finite() {
+                return Err(crate::Error::Data(
+                    format!("point_size_legend values must be finite; got {v}").into(),
+                ));
+            }
+            crate::data::source::reserve_source(&mut samples, 1)?;
+            samples.push(if v == 0.0 { 0.0 } else { v });
+        }
+        if samples.is_empty() {
+            return Err(crate::Error::Data(
+                "point_size_legend requires at least one finite value".into(),
+            ));
+        }
+        let title = title.into_optional_text();
+        if let Some(ref text) = title {
+            text.validate_content("point-size guide title")?;
+        }
+        let active = self.description.point_size_scale_reference();
+        let (unit, relation) = match (input_unit, active) {
+            (Some(from_unit), Some((active_unit, active_relation))) => {
+                if !from_unit.same_representation(&active_unit) {
+                    let converter = from_unit
+                        .converter_in(&active_unit, active_relation)
+                        .map_err(|e| e.with_prefix("point_size_legend"))?;
+                    for value in &mut samples {
+                        crate::operation::check()?;
+                        let next = converter.convert(*value)?;
+                        if !next.is_finite() {
+                            return Err(crate::Error::Data(
+                                format!(
+                                    "point_size_legend value {value} converted to non-finite {next}"
+                                )
+                                .into(),
+                            ));
+                        }
+                        *value = if next == 0.0 { 0.0 } else { next };
+                    }
+                }
+                (Some(active_unit), active_relation)
+            }
+            (Some(from_unit), None) => {
+                return Err(crate::Error::Data(
+                    format!(
+                        "point_size_legend values have unit {:?}, but the bound point_size scale has no physical unit",
+                        from_unit.expression()
+                    )
+                    .into(),
+                ));
+            }
+            (None, Some((active_unit, active_relation))) => (Some(active_unit), active_relation),
+            (None, None) => (None, None),
+        };
+        let payload = self.description.payload_mut();
+        payload.point_size_legend_values = Some(super::description::PointSizeLegendValues {
+            values: samples,
+            unit,
+            relation,
+        });
+        if let Some(text) = title {
+            payload
+                .point_size_label
+                .replace_from(text)
+                .expect("validated public Text always has a source");
+        }
+        Ok(self)
+    }
+
+    /// Clear explicit representative values for the point-size legend guide,
+    /// returning to automatic value selection while preserving visibility and title.
+    #[must_use]
+    pub fn clear_point_size_legend_values(mut self) -> Self {
+        self.description.payload_mut().point_size_legend_values = None;
         self
     }
 
