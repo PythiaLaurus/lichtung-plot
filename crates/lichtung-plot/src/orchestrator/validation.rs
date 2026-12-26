@@ -1050,6 +1050,7 @@ impl PlotDescription {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::Ohlc
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::SummaryLine
@@ -1107,6 +1108,7 @@ impl PlotDescription {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::Ohlc
                 | PlotKind::Marginal
                 | PlotKind::Matrix
                 | PlotKind::Bar
@@ -1219,6 +1221,14 @@ impl PlotDescription {
             return Err(Error::Data(
                 format!(
                     "plot kind {kind:?}: a continuous color label requires a numeric color binding"
+                )
+                .into(),
+            ));
+        }
+        if self.point_size_legend_values_spec().is_some() && self.point_size_spec().is_none() {
+            return Err(Error::Data(
+                format!(
+                    "plot kind {kind:?}: point_size_legend values require a mapped point_size scale"
                 )
                 .into(),
             ));

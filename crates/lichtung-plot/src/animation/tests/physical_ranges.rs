@@ -232,7 +232,7 @@ fn mark_clearance_feedback_returns_to_each_frames_local_unit() -> Result<()> {
                 NumericValues::new("size", [2., size]),
                 crate::scales::SizeScale::radius(2., 44.)?.domain(2., 44.)?,
             )
-            .point_size_legend(false))
+            .show_point_size_legend(false))
         };
         Canvas::grid(1, 2)?
             .size(1060, 400)

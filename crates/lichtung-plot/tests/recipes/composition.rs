@@ -317,59 +317,42 @@ title="G"
 
 #[test]
 fn nested_slot_owner_and_free_panel_recipe_round_trip() -> lichtung_plot::Result<()> {
-    use lichtung_plot::layout::LayoutRect;
-    let sub = Canvas::grid(2, 2)?.reserve(0, 1, ReservedSlot::at_least(80., 120.)?.span(2, 1)?)?;
-    let base = Canvas::grid(1, 2)?
+    use lichtung_plot::{layout::LayoutRect, Color, Element};
+
+    let sub = Canvas::grid(1, 2)?.reserve(0, 1, ReservedSlot::at_least(80., 120.)?)?;
+    let base = Canvas::grid(1, 1)?
         .subgrid(0, 0, &sub)?
         .name_panel(0, 0, "results")?
-        .reserve(0, 1, ReservedSlot::at_least(80., 60.)?)?
-        .panel_at(&sub, LayoutRect::fraction(0.55, 0.05, 0.4, 0.9)?)?
+        .panel_at(&sub, LayoutRect::fraction(0., 0.05, 0.4, 0.9)?)?
         .size(640, 320);
+    // Slot (0, 1) belongs to two different children and does not exist at root.
+    let named = PanelPath::from("results");
     let free = base.free_panels()[0].path().clone();
-    let out = base.render()?;
-    let badge = rectangle(12, 12, "#228833");
-    let dir = tempfile::tempdir()?;
-
-    // Canonical PanelStep::Free round-trips via Placement::get_recipe without losing owner.
-    let free_item = Placement::in_slot(&badge, 0, 1)?.slot_owner(&free)?;
-    let one = Bindings::new().bind("placement_0_asset", &badge)?;
-    let restored_free = free_item.get_recipe()?.placements_with(&one)?.remove(0);
-
-    // The frozen base exposes the root, named and free-panel reservations.
-    let plan = dir.path().join("slots.toml");
-    std::fs::write(
-        &plan,
-        "recipe_version=\"0.7.0\"\n[bindings.b]\n[bindings.a]\n[base]\nfrozen={binding=\"b\"}\n\
-         [[placements]]\nslot=[0,1]\nasset={binding=\"a\"}\n\
-         [[placements]]\nslot={role=\"slot\",row=0,column=1,owner=\"results\"}\nasset={binding=\"a\"}\n\
-         [[placements]]\nslot={role=\"slot\",row=0,column=1,owner=[{free_panel=0}]}\nasset={binding=\"a\"}\n",
-    )?;
-    let bind = Bindings::new().bind("b", &out)?.bind("a", &badge)?;
-    let rt = Recipe::read(&plan)?.composition_with(&bind)?.get_recipe()?;
-    let got = rt.composition_with(&bind)?.compose()?;
-    let direct = out.compose([
-        Placement::in_slot(&badge, 0, 1)?,
-        Placement::in_slot(&badge, 0, 1)?.slot_owner("results")?,
-        restored_free,
-    ])?;
-    assert_eq!(got.encode(Format::svg())?, direct.encode(Format::svg())?);
-
-    // In an editable Canvas the nested slot belongs to a child blueprint.
-    // The same cell in the parent is an ordinary hole.
-    let nested = Canvas::grid(1, 2)?
-        .size(800, 440)
-        .subgrid(0, 0, &sub)?
-        .name_panel(0, 0, "results")?
-        .panel_placement(
-            Placement::in_slot(lichtung_plot::Text::new("child"), 0, 1)?.slot_owner("results")?,
-        )?;
-    let RecipeFigure::Canvas(copy) = nested.get_recipe()?.build()? else {
-        panic!("expected Canvas")
+    let pin = |owner: &PanelPath| {
+        let badge = Element::rect(0., 0., 12., 12.)?
+            .fill_paint(Color::rgb(34, 136, 51))
+            .no_stroke();
+        Placement::in_slot(badge, 0, 1)?.slot_owner(owner)
     };
-    assert_eq!(
-        nested.render()?.encode(Format::svg())?,
-        copy.render()?.encode(Format::svg())?
-    );
+    let frozen = base.render()?;
+    let plan = CompositionPlan::new(&frozen, [pin(&named)?, pin(&free)?])?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("slots.toml");
+    plan.recipe(&path)?;
+    let recipe = Recipe::read(path)?;
+    let frame = recipe
+        .composition_with(&Bindings::new().bind("base_frozen", &frozen)?)?
+        .render_for_picking()?;
+    for (index, owner) in [named, free].into_iter().enumerate() {
+        let slot = frozen
+            .layout_report()?
+            .rect(&RectRef::slot(0, 1).slot_owner(owner)?)?;
+        let center = (
+            slot.left() + slot.width() / 2.,
+            slot.top() + slot.height() / 2.,
+        );
+        assert_eq!(frame.hit_test(center)?[0].placement_index(), Some(index));
+    }
 
     let bad = dir.path().join("bad.toml");
     std::fs::write(

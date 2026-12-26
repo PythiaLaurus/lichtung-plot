@@ -165,6 +165,7 @@ families!(
     Eventplot,
     Dotplot,
     Timeline,
+    Ohlc,
     Stackplot,
     Area,
     Ribbon,
