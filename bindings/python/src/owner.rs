@@ -41,7 +41,7 @@ macro_rules! all_families {
         all_families! { @with [MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
-        all_families!(@guided [Indicator $(,$additional)*] $consumer, $($args)*)
+        all_families! { @guided [Indicator $(,$additional)*] $consumer, $($args)* }
     };
     (@guided [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
