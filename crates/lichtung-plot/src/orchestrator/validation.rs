@@ -1217,6 +1217,14 @@ impl PlotDescription {
                 .into(),
             ));
         }
+        if self.point_size_legend_values_spec().is_some() && self.point_size_spec().is_none() {
+            return Err(Error::Data(
+                format!(
+                    "plot kind {kind:?}: point_size_legend values require a mapped point_size scale"
+                )
+                .into(),
+            ));
+        }
         if self.continuous_color_scale_spec().is_some() && !has_numeric_color {
             return Err(Error::Data(
                 format!(

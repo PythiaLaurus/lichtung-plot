@@ -9571,6 +9571,18 @@ pub(crate) fn capture_plot_v04(
     if !p.point_size_legend {
         fields.insert("point_size_legend", Value::from(false));
     }
+    if let Some(legend) = &p.point_size_legend_values {
+        fields.insert("point_size_legend_values", legend.values.encode());
+        if let Some(unit) = &legend.unit {
+            fields.insert(
+                "point_size_legend_unit",
+                crate::recipe::units::encode_unit(unit)?,
+            );
+            if let Some(eq) = legend.relation {
+                fields.insert("point_size_legend_equivalency", eq.encode());
+            }
+        }
+    }
     if p.point_size_label != Text::UNSET {
         fields.insert(
             "point_size_label",
@@ -9863,6 +9875,64 @@ pub(crate) fn read_plot_v04(
         })
         .transpose()?;
     let point_size_legend = field(fields, "point_size_legend", Some(true))?;
+    let point_size_legend_values = match fields.get("point_size_legend_values") {
+        Some(item) => {
+            if !matches!(point_size, Some(PendingPointSize::Mapped(_, _))) {
+                return Err(invalid(
+                    "point_size_legend_values requires a mapped point_size scale",
+                ));
+            }
+            let values = Vec::<f64>::decode(item, None)
+                .map_err(|e| e.with_prefix("point_size_legend_values"))?;
+            if values.is_empty() {
+                return Err(invalid("point_size_legend_values must not be empty"));
+            }
+            if values.iter().any(|v| !v.is_finite()) {
+                return Err(invalid("point_size_legend_values must be finite"));
+            }
+            let values = values
+                .into_iter()
+                .map(|v| if v == 0.0 { 0.0 } else { v })
+                .collect();
+            let unit = fields
+                .get("point_size_legend_unit")
+                .map(crate::recipe::units::decode_unit)
+                .transpose()
+                .map_err(|e| e.with_prefix("point_size_legend_unit"))?;
+            let relation = match fields.get("point_size_legend_equivalency") {
+                Some(eq_item) => {
+                    if unit.is_none() {
+                        return Err(invalid(
+                            "point_size_legend_equivalency requires point_size_legend_unit",
+                        ));
+                    }
+                    Some(
+                        crate::units::Equivalency::decode(eq_item, None)
+                            .map_err(|e| e.with_prefix("point_size_legend_equivalency"))?,
+                    )
+                }
+                None => None,
+            };
+            Some(crate::builder::description::PointSizeLegendValues {
+                values,
+                unit,
+                relation,
+            })
+        }
+        None => {
+            if fields.contains_key("point_size_legend_unit") {
+                return Err(invalid(
+                    "point_size_legend_unit requires point_size_legend_values",
+                ));
+            }
+            if fields.contains_key("point_size_legend_equivalency") {
+                return Err(invalid(
+                    "point_size_legend_equivalency requires point_size_legend_values",
+                ));
+            }
+            None
+        }
+    };
     let point_size_label = field(fields, "point_size_label", Some(Text::UNSET))?;
     let point_size_label_format = fields
         .get("point_size_label_format")
@@ -10119,6 +10189,7 @@ pub(crate) fn read_plot_v04(
             p.point_color = pc;
             p.point_size = ps;
             p.point_size_legend = point_size_legend;
+            p.point_size_legend_values = point_size_legend_values;
             p.point_size_label = point_size_label;
             p.point_size_label_format = point_size_label_format;
             p.line_width = lw;
