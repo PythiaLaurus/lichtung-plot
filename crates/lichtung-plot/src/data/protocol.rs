@@ -58,6 +58,7 @@ impl From<String> for DataSelector {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DomainSlot {
     Observations,
+    Segments,
     HistogramBins,
     EvaluationGrid,
     HistogramKde,
@@ -820,6 +821,19 @@ impl DataComponentInfo {
                 axis_type: None,
                 cf_reference: None,
                 shape: Arc::from([statuses.len()]),
+                nullable: false,
+                has_nulls: false,
+                relation: None,
+                unit: None,
+            },
+            DataPayload::Colors(colors) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::Colors,
+                array_type: None,
+                axis_type: None,
+                cf_reference: None,
+                shape: Arc::from([colors.len()]),
                 nullable: false,
                 has_nulls: false,
                 relation: None,

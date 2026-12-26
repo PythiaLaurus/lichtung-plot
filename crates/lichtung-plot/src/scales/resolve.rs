@@ -545,7 +545,7 @@ pub(crate) fn install_facet_channels(
     };
     let scales = &mut scope.scales;
     if !desc.payload.primary_present
-        || (desc.point_color_spec().is_none()
+        || (desc.primary_color_spec().is_none()
             && desc.point_size_spec().is_none()
             && desc.line_width_spec().is_none())
     {
@@ -558,7 +558,7 @@ pub(crate) fn install_facet_channels(
         let key = (primary, channel, None);
         match candidate {
             ScaleDescriptor::CategoricalColor { categories, .. }
-                if desc.point_color_spec().is_some() =>
+                if desc.primary_color_spec().is_some() =>
             {
                 if let Entry::Vacant(entry) = scales.categorical_orders.entry(key) {
                     entry.insert(crate::data::source::source_arc(categories)?);
@@ -625,7 +625,9 @@ fn collect_slot_candidates(
                 .map(|cell| primary_facet_slots(desc, cell))
                 .transpose()?;
             let rows = selected.as_deref().or(rows);
-            if let Some(ch) = desc.point_color_spec() {
+            if let Some(ch) = desc.primary_color_spec() {
+                let selected_colors = desc.path_color_rows(rows)?;
+                let rows = selected_colors.as_deref().or(rows);
                 if let Some(d) = color_channel_to_descriptor(
                     ch,
                     component,
@@ -634,7 +636,7 @@ fn collect_slot_candidates(
                     rows,
                     desc.get_labels(),
                 )? {
-                    out.push((ScaleChannel::PointColor, d));
+                    out.push((desc.primary_color_channel(), d));
                 }
             } else if let Some(col) = desc.color_col() {
                 let concrete = if desc.kind() == PlotKind::Heatmap {

@@ -134,10 +134,10 @@ impl PlotDescription {
 
     fn numeric_color(&self, slot: LayerSlot) -> Option<&ColorChannel> {
         match self.layer_content(slot) {
-            Some(AddedLayerContent::Scientific(s)) => s.source.point_color_spec(),
+            Some(AddedLayerContent::Scientific(s)) => s.source.primary_color_spec(),
             Some(AddedLayerContent::Authored(a)) => a.point_color.as_ref(),
             None if slot == LayerSlot::Primary && self.primary_present_spec() => {
-                self.point_color_spec()
+                self.primary_color_spec()
             }
             None => None,
         }
@@ -177,7 +177,7 @@ impl PlotDescription {
             };
         }
         match key.channel() {
-            Channel::PointColor | Channel::FillColor => {
+            Channel::PointColor | Channel::FillColor | Channel::LineColor => {
                 self.continuous_color_scale_spec().and_then(|s| {
                     s.get_domain()
                         .map(|d| (d.as_pair(), s.get_reference_unit()))
@@ -226,7 +226,7 @@ impl PlotDescription {
             None => {}
         }
         match key.channel() {
-            Channel::PointColor | Channel::FillColor => {
+            Channel::PointColor | Channel::FillColor | Channel::LineColor => {
                 self.continuous_color_scale_spec()?.reference_relation
             }
             Channel::PointSize => self.point_size_spec()?.1.domain_relation,
@@ -388,7 +388,7 @@ impl PlotDescription {
     }
 
     pub(super) fn scalar_color(&self) -> Option<&NumericValues> {
-        match self.point_color_spec() {
+        match self.primary_color_spec() {
             Some(ColorChannel::Numeric { values, .. }) => Some(values),
             _ => self.input_ref().continuous_color(),
         }
@@ -397,6 +397,8 @@ impl PlotDescription {
     pub(super) fn color_channel(&self) -> Channel {
         if self.kind() == PlotKind::Heatmap {
             Channel::FillColor
+        } else if self.payload.path_color.is_some() {
+            Channel::LineColor
         } else {
             Channel::PointColor
         }
@@ -806,7 +808,7 @@ impl PlotDescription {
         if self.primary_present_spec() {
             layer(
                 LayerSlot::Primary,
-                self.point_color_spec(),
+                self.primary_color_spec(),
                 self.continuous_color_scale_spec(),
                 self.point_size_spec().map(|(_, s)| s),
                 self.line_width_spec().map(|(_, s)| s),
@@ -858,12 +860,16 @@ impl PlotDescription {
             );
         }
         match key.channel() {
-            Channel::PointColor | Channel::FillColor => {
+            Channel::PointColor | Channel::FillColor | Channel::LineColor => {
                 let values = if let Some(ColorChannel::Numeric {
                     values,
                     unit: label,
-                }) = &mut payload.point_color
-                {
+                }) = payload.point_color.as_mut().or_else(|| {
+                    payload
+                        .path_color
+                        .as_mut()
+                        .map(crate::scales::PathColor::channel_mut)
+                }) {
                     *label = Some(unit.clone());
                     values
                 } else {

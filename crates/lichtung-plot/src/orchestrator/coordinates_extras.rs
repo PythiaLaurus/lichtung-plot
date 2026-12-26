@@ -176,7 +176,7 @@ fn push_plot_channel_blocks<'a>(
             plot.line_width_label_spec().provided(),
         ));
     }
-    if let Some(ch) = plot.point_color_spec() {
+    if let Some(ch) = plot.primary_color_spec() {
         let local_categories = local_point_color_count(plot, ch, rows, prepared);
         if let Some(h) = estimate_color_channel_height(ch, local_categories) {
             blocks.push((h, plot.color_label_spec().provided()));
@@ -211,7 +211,7 @@ fn push_registered_channels<'a>(
         .scales
         .categorical_channel(
             crate::elements::LayerSlot::Primary,
-            ScaleChannel::PointColor,
+            source.primary_color_channel(),
             None,
         )
         .map(Arc::as_ref);
@@ -419,7 +419,7 @@ fn push_plot_source_guide_census(
             push_guide_format_census(push, desc.line_width_label_format_spec())?;
         }
     }
-    if let Some(ch) = desc.point_color_spec() {
+    if let Some(ch) = desc.primary_color_spec() {
         match ch {
             ColorChannel::Numeric { values, unit } => {
                 let title = desc.prepare_numeric_color_label(None, values, unit.as_ref())?;
@@ -429,8 +429,13 @@ fn push_plot_source_guide_census(
                 )?;
                 push_guide_format_census(
                     push,
-                    host.effective_color_format_for(&root, slot, ScaleChannel::PointColor, None)
-                        .or_else(|| desc.color_label_format_spec().map(std::sync::Arc::as_ref)),
+                    host.effective_color_format_for(
+                        &root,
+                        slot,
+                        desc.primary_color_channel(),
+                        None,
+                    )
+                    .or_else(|| desc.color_label_format_spec().map(std::sync::Arc::as_ref)),
                 )?;
             }
             ColorChannel::Categorical(cats) => {
@@ -521,7 +526,7 @@ pub(crate) fn collect_channel_guide_census_texts(
             .scales
             .categorical_channel(
                 crate::elements::LayerSlot::Primary,
-                ScaleChannel::PointColor,
+                source.primary_color_channel(),
                 None,
             )
             .map(Arc::as_ref);
@@ -4044,25 +4049,28 @@ fn emit_plot_source_channel_guides<'a>(
         }
     }
 
-    if let Some(ColorChannel::Numeric { values, unit }) = source.point_color_spec() {
-        let selection =
-            scales.continuous_selection(source, theme.color_scales(), ScaleChannel::PointColor)?;
+    if let Some(ColorChannel::Numeric { values, unit }) = source.primary_color_spec() {
+        let selection = scales.continuous_selection(
+            source,
+            theme.color_scales(),
+            source.primary_color_channel(),
+        )?;
         let domain = resolve_numeric_color_domain(
             source,
             Some(scales),
             primary,
-            ScaleChannel::PointColor,
+            source.primary_color_channel(),
             values,
             &selection,
         )?;
         let title = source.prepare_numeric_color_label(None, values, unit.as_ref())?;
         let fmt_arc = scales
-            .color_format(primary, ScaleChannel::PointColor, None)
+            .color_format(primary, source.primary_color_channel(), None)
             .cloned()
             .or_else(|| source.color_label_format_spec().cloned());
         if !should_dedup_full(
             seen_full,
-            scales.full_group(primary, ScaleChannel::PointColor, None),
+            scales.full_group(primary, source.primary_color_channel(), None),
             "color_num",
             format!("{selection:?}"),
             vec![domain],
@@ -4070,7 +4078,7 @@ fn emit_plot_source_channel_guides<'a>(
             vec![fmt_arc.clone()],
         ) {
             emit_numeric_colorbar_block(
-                ScaleChannel::PointColor,
+                source.primary_color_channel(),
                 &title,
                 &selection,
                 domain,
@@ -4140,17 +4148,17 @@ fn emit_plot_source_channel_guides<'a>(
         }
     }
 
-    if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
+    if let Some(ColorChannel::Categorical(cats)) = source.primary_color_spec() {
         let title = source.prepare_categorical_color_label(None, cats)?;
         let channel = scales
-            .categorical_channel(primary, ScaleChannel::PointColor, None)
+            .categorical_channel(primary, source.primary_color_channel(), None)
             .ok_or_else(|| {
                 Error::Render("categorical point_color mapping was not prepared".into())
             })?;
         if !channel.entries().is_empty()
             && !should_dedup_full(
                 seen_full,
-                scales.full_group(primary, ScaleChannel::PointColor, None),
+                scales.full_group(primary, source.primary_color_channel(), None),
                 "color_cat",
                 channel.dedup_signature(),
                 Vec::new(),
@@ -4163,10 +4171,14 @@ fn emit_plot_source_channel_guides<'a>(
                     source, theme,
                 );
             emit_categorical_color_block(
-                ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointColor),
+                ScaleGuide::new(binding.owner.layer_slot, source.primary_color_channel()),
                 channel,
                 use_auxiliary_point_shape,
-                None,
+                source
+                    .payload
+                    .path_color
+                    .is_some()
+                    .then_some(PaintGuideMaterial::Line),
                 &title,
                 layout_cursor,
                 theme,
@@ -4177,7 +4189,7 @@ fn emit_plot_source_channel_guides<'a>(
         }
     }
 
-    if let Some(ColorChannel::Components { values, scale, .. }) = source.point_color_spec() {
+    if let Some(ColorChannel::Components { values, scale, .. }) = source.primary_color_spec() {
         let mut domains = scale.train_numeric_domains(values, 0..values[0].len())?;
         for (idx, dom) in domains.iter_mut().enumerate() {
             if let Some(shared) = scales
@@ -5402,7 +5414,7 @@ pub(crate) fn finite_numeric_domain(values: &crate::NumericValues) -> Option<(f6
     (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
-fn resolve_numeric_color_domain(
+pub(crate) fn resolve_numeric_color_domain(
     source: &PlotDescription,
     scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
     slot: crate::elements::LayerSlot,

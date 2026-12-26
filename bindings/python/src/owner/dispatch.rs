@@ -108,7 +108,7 @@ macro_rules! facet_kinds {
 
 macro_rules! continuous_color {
     ($consumer:ident, $native:expr, $($args:tt)*) => {
-        $consumer!($native, [Heatmap, Beeswarm, Scatter, Strip, Drawing], $($args)*)
+        $consumer!($native, [Heatmap, Beeswarm, Scatter, Strip, Drawing, Line, LinePath], $($args)*)
     };
 }
 

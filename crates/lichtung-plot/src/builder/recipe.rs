@@ -932,6 +932,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("primary_present"),
     grammar::optional::<bool>("primary_visible"),
     grammar::optional::<bool>("drawing_editable"),
+    grammar::custom("line_color", false, overrides::path_color_schema),
     grammar::custom("point_color", false, overrides::plot_color_channel_schema),
     grammar::custom("point_size", false, overrides::plot_point_size_schema),
     grammar::optional::<bool>("point_size_legend"),

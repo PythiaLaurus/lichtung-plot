@@ -2353,9 +2353,11 @@ impl PlotDescription {
             crate::plots::PlotKind::Beeswarm => "beeswarm",
             crate::plots::PlotKind::Scatter => "scatter",
             crate::plots::PlotKind::Strip => "strip",
+            crate::plots::PlotKind::Line => "line",
+            crate::plots::PlotKind::LinePath => "line_path",
             _ => {
                 return Err(crate::Error::Render(
-                    "continuous selection requires Heatmap, Beeswarm, or Scatter".into(),
+                    "continuous selection requires a supported scalar color channel".into(),
                 ))
             }
         };

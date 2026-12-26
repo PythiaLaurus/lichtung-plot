@@ -1940,6 +1940,7 @@ pub(crate) struct SharedPayload {
     pub(super) point_size_label: crate::Text,
     pub(super) point_size_label_format: Option<Arc<NumericFormat>>,
     pub(crate) point_color: Option<crate::scales::ColorChannel>,
+    pub(crate) path_color: Option<crate::scales::PathColor>,
     pub(crate) line_width: Option<LineWidthDeclaration>,
     pub(super) line_width_legend: bool,
     pub(super) line_width_label: crate::Text,
@@ -2168,6 +2169,7 @@ impl PlotDescription {
             .clone_from(&src.point_size_legend_values);
         dst.point_size_label.clone_from(&src.point_size_label);
         dst.point_color.clone_from(&src.point_color);
+        dst.path_color.clone_from(&src.path_color);
         dst.scale_targets.extend(
             src.scale_targets
                 .iter()
@@ -2446,6 +2448,7 @@ impl PlotDescription {
                 point_size_label: crate::Text::UNSET,
                 point_size_label_format: None,
                 point_color: None,
+                path_color: None,
                 line_width: None,
                 line_width_legend: true,
                 line_width_label: crate::Text::UNSET,

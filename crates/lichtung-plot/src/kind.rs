@@ -196,7 +196,7 @@ capabilities! {
         Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall,
     ];
     ContinuousColor, "Plots that configure a continuous color channel." => [
-        Heatmap, Beeswarm, Scatter, Strip, Drawing,
+        Heatmap, Beeswarm, Scatter, Strip, Drawing, Line, LinePath,
     ];
     NumericX, "Plots that can expose a numeric horizontal axis." => [
         Scatter, Strip, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Coefficient, Forest, Dumbbell,
@@ -241,6 +241,7 @@ capabilities! {
         PointInterval, Coefficient, Forest,
     ];
     Gaps, "Paths with an explicit missing-observation policy." => [Line, Trajectory, LinePath, Errorbar];
+    PathStroke, "Observation paths supporting vertex and segment colors." => [Line, LinePath];
     Markers, "Line-like plots with configurable estimate markers." => [Line, SummaryLine, Step, LinePath, Interaction];
     CoefficientOptions, "Coefficient-specific estimate-label configuration." => [
         Coefficient,

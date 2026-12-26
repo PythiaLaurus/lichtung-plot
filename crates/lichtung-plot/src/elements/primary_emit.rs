@@ -1551,6 +1551,18 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .panel_override
             .clone()
             .unwrap_or_else(|| self.ctx.panel_path.clone());
+        // A stroke piece carries an endpoint key for editing and extraction.
+        // Picking keeps one path owner with the ordered scientific parts.
+        let path_tag;
+        let tag = if tag.connection_members.is_some() && tag.member_key.is_some() {
+            path_tag = PrimaryMarkTag {
+                member_key: None,
+                ..tag.clone()
+            };
+            &path_tag
+        } else {
+            tag
+        };
         let key = PrimaryPickOwnerKey {
             panel: panel.clone(),
             aux: tag.auxiliary_layer.clone(),

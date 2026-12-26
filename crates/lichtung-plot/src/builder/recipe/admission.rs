@@ -244,6 +244,7 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
             Cap::Markers,
             &["markers_visible", "markers_at", "marker_distance"],
         ),
+        (Cap::PathStroke, &["line_color"]),
         (Cap::CategoricalScale, &["categorical_color_scale"]),
         (
             Cap::TextAnnotation,

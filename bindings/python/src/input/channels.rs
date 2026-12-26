@@ -992,6 +992,72 @@ pub(crate) fn point_radius<K: kind::ObservationPoints>(
     Ok(families::finish(config, staged, Vec::new()))
 }
 
+pub(crate) fn line_color<K: kind::PathStroke>(
+    config: &Config<K>,
+    roots: &InputRoots,
+    segments: bool,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<K>> {
+    use core::scales::ColorChannel;
+    let py = value.py();
+    let mut staged = roots.stage(py)?;
+    let mut aliases = Vec::new();
+    let mut next = config.clone();
+    if value.is_none() {
+        next.native = next.native.clear_line_color();
+        return Ok(families::finish(next, staged, aliases));
+    }
+    let channel =
+        if let Ok(ch) = value.extract::<PyRef<'_, crate::values::object_model::PyColorChannel>>() {
+            let native = ch.live_native(py)?;
+            if matches!(native, ColorChannel::Components { .. }) {
+                return Err(PyTypeError::new_err(
+                    "line_color requires one scalar, categorical or literal color channel",
+                ));
+            }
+            native.clone()
+        } else {
+            let copies = if segments { 1 } else { config.row_copies() };
+            let rows = !segments && config.has_cell_domain();
+            let polars = matches!(&config.origin, Origin::Polars(_));
+            match prepare_numeric_batch(
+                py,
+                &mut staged,
+                &[(value, "line_color")],
+                "line color",
+                copies,
+                rows,
+                polars,
+                &mut aliases,
+            ) {
+                Ok(mut values) => ColorChannel::numeric(values.pop().expect("one color input")),
+                Err(numeric) => {
+                    staged = roots.stage(py)?;
+                    aliases.clear();
+                    let scalar = Scalar::fresh(
+                        &mut staged,
+                        value,
+                        Role::Category,
+                        "line_color",
+                        &mut aliases,
+                    )
+                    .map_err(|_| numeric)?;
+                    let cats = scalar.adopt_rows(
+                        scalar.category_on_route("line color", copies, polars)?,
+                        rows,
+                    );
+                    ColorChannel::categorical(cats)
+                }
+            }
+        };
+    next.native = next.native.line_color(if segments {
+        ColorChannel::segments(channel)
+    } else {
+        ColorChannel::vertices(channel)
+    });
+    Ok(families::finish(next, staged, aliases))
+}
+
 pub(crate) fn point_color_numeric<K: kind::ObservationPoints>(
     config: &Config<K>,
     roots: &InputRoots,

@@ -303,6 +303,7 @@ class DataRole(_Enum):
 
 
 class DataValueType(_Enum):
+    COLORS = "colors"
     TEXT_VALUES = "text_values"
     NUMERIC = "numeric"
     CATEGORY = "category"
@@ -416,6 +417,7 @@ if _TYPE_CHECKING:
 
 DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus, WaterfallMeasure]
 NativeDataValue: _TypeAlias = _Union[
+    "tuple[Color, ...]",
     NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], tuple[WaterfallMeasure, ...], VariableValues, KeyColumns, EvaluationGrid,

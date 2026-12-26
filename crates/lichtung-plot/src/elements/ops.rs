@@ -1729,6 +1729,29 @@ fn validate_member_key_payload(
                 validate_dotplot_repeat_key(src, base, *ordinal)?;
             }
         }
+        V::Segment(start, end)
+            if src_desc_for_member().is_some_and(|src| src.payload.path_color.is_some()) =>
+        {
+            let src = src_desc_for_member().expect("path source");
+            let key = |i| {
+                RawKey::from(
+                    src.source_row_map()
+                        .and_then(|rows| rows.get(i))
+                        .unwrap_or_else(|| src.observation_slot(i)),
+                )
+            };
+            if !src.path_pairs()?.iter().any(|&[a, b]| {
+                key(a) == *start
+                    && key(b) == *end
+                    && mk
+                        .group_key()
+                        .is_none_or(|group| primary_row_group_key(src, a).as_ref() == Some(group))
+            }) {
+                return Err(unknown_key_error(format!(
+                    "unknown path segment {start:?} to {end:?}"
+                )));
+            }
+        }
         V::Interval(_, _) | V::Segment(_, _) => {}
     }
     Ok(())
@@ -3202,6 +3225,9 @@ fn primary_child_record(
         }
     }
 
+    if role == ElementRole::Line && rec.line_color.is_none() {
+        rec.line_color = p.path_color.as_ref().map(|input| input.channel().clone());
+    }
     // Authoritative Scatter point channels and sole-child path effects.
     if matches!(desc.kind, PlotKind::Scatter | PlotKind::Strip) && role == ElementRole::Point {
         rec.point_color.clone_from(&p.point_color);
@@ -5000,6 +5026,7 @@ fn scope_primary_child_data(
                     | R::FacetColumn
                     | R::FacetWrap
             ),
+            (PlotKind::Line | PlotKind::LinePath, ElementRole::Point) => r != R::LineColor,
             (PlotKind::Line, ElementRole::Band) => matches!(
                 r,
                 R::X | R::Lower

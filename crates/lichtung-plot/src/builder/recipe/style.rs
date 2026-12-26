@@ -135,6 +135,7 @@ const FIELDS: &[&str] = &[
     "primary_visible",
     "point_color",
     "point_size",
+    "line_color",
     "line_width",
     "point_shape_override",
     "point_outline_stroke",
@@ -516,6 +517,15 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
 }
 
 fn capture_v04_style(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
+    if let Some(input) = description.payload.path_color.as_ref().filter(|p| {
+        matches!(
+            p.channel(),
+            crate::scales::ColorChannel::Literal(_) | crate::scales::ColorChannel::Fixed(_)
+        )
+    }) {
+        super::overrides::capture_path_color(input, &mut super::Capture::new(), "style", fields)?;
+    }
+
     let payload = &description.payload;
     if let Some(vis) = payload.primary_visible {
         fields.insert("primary_visible", Value::from(vis));
@@ -798,6 +808,10 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
         .get("primary_visible")
         .map(|it| bool::decode(it, None))
         .transpose()?;
+    let path_color = fields
+        .get("line_color")
+        .map(super::overrides::read_path_style)
+        .transpose()?;
     let point_color: Option<crate::Color> = fields
         .get("point_color")
         .map(|it| {
@@ -872,6 +886,18 @@ fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Resu
         .unwrap_or_default();
     Ok(Box::new(move |description| {
         apply_v04_channels(description, kind, point_color, point_size, line_width)?;
+        if path_color.is_some()
+            || description.payload.path_color.as_ref().is_some_and(|p| {
+                matches!(
+                    p.channel(),
+                    crate::scales::ColorChannel::Literal(_) | crate::scales::ColorChannel::Fixed(_)
+                )
+            })
+        {
+            description.payload_mut().path_color = path_color;
+            description.renew_role(crate::data::DataRole::LineColor);
+        }
+
         description.set_primary_visible(primary_visible);
         description.set_primary_point_shape(point_shape_override);
         description.set_primary_point_outline(resolved_outline_stroke);
@@ -1270,6 +1296,19 @@ pub(crate) fn apply_plot_recipe<K: Marker>(
 
 fn project_channels(source: &dyn TableLike, kind: PlotKind, style: &mut InlineTable) -> Result<()> {
     use crate::recipe::style::copy_fields;
+    if let Some(channel) = source.get("line_color").and_then(Item::as_table_like) {
+        if matches!(
+            channel
+                .get("vertices")
+                .or_else(|| channel.get("segments"))
+                .and_then(Item::as_table_like)
+                .and_then(|t| t.get("kind"))
+                .and_then(Item::as_str),
+            Some("fixed" | "literal")
+        ) {
+            copy_fields(source, style, &["line_color"])?;
+        }
+    }
     if matches!(kind, PlotKind::Scatter | PlotKind::Strip) {
         if let Some(pc) = source.get("point_color") {
             if pc

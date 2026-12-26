@@ -758,6 +758,62 @@ impl<K: kind::Positioned> PlotAdapter<'_, K> {
     }
 }
 
+forward!(line_color(channel:lichtung_plot::scales::PathColor)=>PathStroke);
+forward!(clear_line_color()=>PathStroke);
+impl<K: kind::PathStroke> PlotAdapter<'_, K> {
+    /// Bind numeric colors from a column or direct values; `segments=false` selects vertices.
+    pub fn line_color_numeric(
+        mut self,
+        segments: bool,
+        values: impl crate::binding::NumericInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let copies = if segments {
+            1
+        } else {
+            self.bindings.row_copies()
+        };
+        let rows = !segments && self.bindings.cell_shape().is_some();
+        let bound = capture.bind_scoped(values, copies, rows, |input, source| {
+            input.bind_numeric_repeated(source, "line color", copies)
+        })?;
+
+        self.bindings.source_ref = capture.reference();
+        let channel = lichtung_plot::scales::ColorChannel::numeric(bound);
+        self.plot = self.plot.line_color(if segments {
+            lichtung_plot::scales::ColorChannel::segments(channel)
+        } else {
+            lichtung_plot::scales::ColorChannel::vertices(channel)
+        });
+        Ok(self)
+    }
+    /// Bind categorical colors from a column or direct values; `segments=false` selects vertices.
+    pub fn line_color_categorical(
+        mut self,
+        segments: bool,
+        values: impl crate::binding::CategoryInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let copies = if segments {
+            1
+        } else {
+            self.bindings.row_copies()
+        };
+        let rows = !segments && self.bindings.cell_shape().is_some();
+        let bound = capture.bind_scoped(values, copies, rows, |input, source| {
+            input.bind_category_repeated(source, "line color", copies)
+        })?;
+
+        self.bindings.source_ref = capture.reference();
+        let channel = lichtung_plot::scales::ColorChannel::categorical(bound);
+        self.plot = self.plot.line_color(if segments {
+            lichtung_plot::scales::ColorChannel::segments(channel)
+        } else {
+            lichtung_plot::scales::ColorChannel::vertices(channel)
+        });
+        Ok(self)
+    }
+}
 impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
     /// Bind original strings or typed text in observation order, before filtering.
     pub fn labels_at(

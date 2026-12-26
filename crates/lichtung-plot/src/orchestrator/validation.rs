@@ -1200,19 +1200,28 @@ impl PlotDescription {
                     .into(),
             ));
         }
+        if self.payload.path_color.is_some() {
+            self.path_color_indices()?;
+        }
+        if self.payload.markers_at.is_some()
+            && !self.is_function_curve()
+            && kind != PlotKind::SummaryLine
+        {
+            self.marker_plan(None)?;
+        }
         let has_numeric_color = self.color_col().is_some()
             || matches!(
-                self.point_color_spec(),
+                self.primary_color_spec(),
                 Some(crate::scales::ColorChannel::Numeric { .. })
             );
         let has_numeric_color_labels = has_numeric_color
             || matches!(
-                self.point_color_spec(),
+                self.primary_color_spec(),
                 Some(crate::scales::ColorChannel::Components { .. })
             );
         let has_color_titles = has_numeric_color_labels
             || matches!(
-                self.point_color_spec(),
+                self.primary_color_spec(),
                 Some(crate::scales::ColorChannel::Categorical(_))
             );
         if (self.color_label_spec().is_provided() && !has_color_titles)

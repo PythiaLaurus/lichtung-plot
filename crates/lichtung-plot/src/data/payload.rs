@@ -54,6 +54,7 @@ macro_rules! payloads {
 }
 
 payloads!(
+    Colors(Arc<[crate::Color]>) => "colors",
     Numeric(NumericValues) => "numeric",
     Category(CategoryValues) => "category",
     TextValues(super::TextValues) => "text_values",

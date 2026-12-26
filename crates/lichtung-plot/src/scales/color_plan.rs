@@ -27,16 +27,25 @@ pub(crate) fn native_point_use(
         return None;
     }
     let destination = destination?;
-    let encoding = source.alpha_inputs().get(AlphaTarget::Point);
+    let stroke = source.payload.path_color.is_some();
+    let encoding = source.alpha_inputs().get(if stroke {
+        AlphaTarget::Line
+    } else {
+        AlphaTarget::Point
+    });
     let alpha = if let Some(fixed) = encoding.get_fixed() {
         (fixed, fixed)
     } else if encoding.is_theme() {
-        let role_alpha = appearance
-            .marks
-            .get_points()
-            .get_primary()
-            .lookup_rgb_alpha()
-            .unwrap_or(1.);
+        let role_alpha = if stroke {
+            1.
+        } else {
+            appearance
+                .marks
+                .get_points()
+                .get_primary()
+                .lookup_rgb_alpha()
+                .unwrap_or(1.)
+        };
         selection
             .get_alpha_range()
             .unwrap_or((role_alpha, role_alpha))

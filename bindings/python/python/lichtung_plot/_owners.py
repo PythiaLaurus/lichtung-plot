@@ -2476,13 +2476,13 @@ class _Markers(_Handle):
     __slots__ = ()
 
     def markers_at(
-        self: _H, selection: _native.IntervalSelection | Sequence[int] | _Slice | int | None = None, /, *,
+        self, selection: _native.IntervalSelection | Sequence[int] | _Slice | int | None = None, /, *,
         every: int | None = None, start: int | None = None,
         slice: _Slice | tuple[int, int, int] | None = None,
         indices: Sequence[int] | None = None, mask: _BooleanColumnInput | None = None,
         source_rows: Sequence[int] | None = None, distance: float | None = None,
         by: Literal["series"] | None = None,
-    ) -> _H:
+    ) -> Self:
         """Select primary vertices by source slot, ID, mask, stride or projected CSS distance."""
         rules: list[tuple[str, object]] = [
             ("selection", selection), ("every", every), ("slice", slice),
@@ -2527,6 +2527,10 @@ class _Markers(_Handle):
             value = tuple(slot(i) for i in (indices if indices is not None else cast(Sequence[int], source_rows)))
         self._owner.markers_at(rule, value, by == "series")
         return self
+
+    def get_markers_at(self) -> _native.IntervalSelection | float | None:
+        """Return the source rule or projected spacing, independent of visibility."""
+        return self._owner.get_markers_at()
 
     def show_markers(self: _H, visible: bool) -> _H:
         self._owner.show_markers(visible)
@@ -4496,8 +4500,37 @@ class PointInterval(
     __slots__ = ()
 
 
+class _PathStroke(_ContinuousColor):
+    __slots__ = ()
+
+    def line_color(
+        self, *,
+        vertices: ColorChannel | _NumericColumnInput | _CategoryInput | Sequence[_ColorInput] | None = None,
+        segments: ColorChannel | _NumericColumnInput | _CategoryInput | Sequence[_ColorInput] | None = None,
+    ) -> Self:
+        """Map a stroke to original vertices or to outgoing segments in source order."""
+        if (vertices is None) == (segments is None):
+            raise TypeError("line_color requires exactly one of vertices or segments")
+        values = vertices if segments is None else segments
+        if isinstance(values, (list, tuple)) and values and all(
+            isinstance(v, (Color, OpaqueColor)) or (isinstance(v, str) and v.startswith("#"))
+            for v in values
+        ):
+            values = ColorChannel.literal(cast(Sequence[_ColorInput], values))
+        self._owner.line_color(segments is not None, values)
+        return self
+
+    def line_segments(self) -> tuple[tuple[int, int], ...]:
+        """Return ordered original endpoint slots in compact segment color order."""
+        return tuple(self._owner.line_segments())
+
+    def clear_line_color(self) -> Self:
+        self._owner.line_color(False, None)
+        return self
+
+
 class Line(
-    _Gaps, _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
+    _PathStroke, _Gaps, _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
@@ -4776,7 +4809,7 @@ class Trajectory(
 
 
 class LinePath(
-    _Gaps, _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
+    _PathStroke, _Gaps, _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"

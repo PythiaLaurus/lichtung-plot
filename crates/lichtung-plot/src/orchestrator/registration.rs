@@ -239,6 +239,14 @@ impl EffectiveScaleOverrides {
             scales::{ColorChannel, ScaleChannel},
         };
         match source.kind() {
+            PlotKind::Line | PlotKind::LinePath
+                if matches!(
+                    source.primary_color_spec(),
+                    Some(ColorChannel::Numeric { .. })
+                ) =>
+            {
+                Some(ScaleChannel::LineColor)
+            }
             PlotKind::Heatmap => Some(ScaleChannel::FillColor),
             PlotKind::Beeswarm if source.color_col().is_some() => Some(ScaleChannel::PointColor),
             PlotKind::Scatter | PlotKind::Strip
@@ -979,10 +987,10 @@ impl PlotRegistration<'_> {
             Option<(ScaleChannel, FrozenColorSummary)>,
             Error,
         > {
-            if let Some(ColorChannel::Categorical(_)) = registered.source.point_color_spec() {
+            if let Some(ColorChannel::Categorical(_)) = registered.source.primary_color_spec() {
                 let Some(channel) = registered.scope.scales.categorical_channel(
                     LayerSlot::Primary,
-                    ScaleChannel::PointColor,
+                    registered.source.primary_color_channel(),
                     None,
                 ) else {
                     return Ok(None);
@@ -1002,7 +1010,7 @@ impl PlotRegistration<'_> {
                 let use_aux = channel.colors_arc().uses_auxiliary_cue()
                     && scatter_auxiliary_shape_allowed(registered.source, &registered.appearance);
                 return Ok(Some((
-                    ScaleChannel::PointColor,
+                    registered.source.primary_color_channel(),
                     FrozenColorSummary {
                         surfaces: host.surface_stack(false),
                         has_guide: guide_allowed && !colors.is_empty(),
@@ -1019,7 +1027,8 @@ impl PlotRegistration<'_> {
                     },
                 )));
             }
-            if registered.source.point_color_spec().is_some() || registered.source.colors_by_sign()
+            if registered.source.primary_color_spec().is_some()
+                || registered.source.colors_by_sign()
             {
                 return Ok(None);
             }

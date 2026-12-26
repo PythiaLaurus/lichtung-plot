@@ -4495,6 +4495,65 @@ fn color_channel_schema(ctx: &mut Schema, scoped: bool) -> serde_json::Value {
     })
 }
 
+pub(super) fn capture_path_color(
+    input: &crate::scales::PathColor,
+    capture: &mut Capture,
+    path: &str,
+    fields: &mut InlineTable,
+) -> Result<()> {
+    let name = match input {
+        crate::scales::PathColor::Vertices(_) => "vertices",
+        crate::scales::PathColor::Segments(_) => "segments",
+    };
+    let mut path_channel = InlineTable::new();
+    path_channel.insert(
+        name,
+        capture_color_channel(
+            input.channel(),
+            capture,
+            &format!("{path}.line_color.{name}"),
+        )?,
+    );
+    fields.insert("line_color", path_channel.into());
+
+    Ok(())
+}
+
+pub(super) fn read_path_style(item: &Item) -> Result<crate::scales::PathColor> {
+    let t = table(item, &["vertices", "segments"])?;
+    let (vertices, input) = match (t.get("vertices"), t.get("segments")) {
+        (Some(input), None) => (true, input),
+        (None, Some(input)) => (false, input),
+        _ => return Err(invalid("line_color requires one alignment")),
+    };
+    let t = table(input, &["kind", "color", "colors"])?;
+    let channel = match str_field(t, "kind")? {
+        "fixed" => ColorChannel::Fixed(field(t, "color", None)?),
+        "literal" => ColorChannel::Literal(
+            array_items(
+                t.get("colors")
+                    .ok_or_else(|| invalid("missing literal colors"))?,
+            )?
+            .map(|c| Color::decode(c, None))
+            .collect::<Result<Vec<_>>>()?,
+        ),
+        _ => return Err(invalid("a stroke style cannot supply a data binding")),
+    };
+    Ok(if vertices {
+        ColorChannel::vertices(channel)
+    } else {
+        ColorChannel::segments(channel)
+    })
+}
+
+pub(super) fn path_color_schema(ctx: &mut Schema) -> serde_json::Value {
+    let channel = plot_color_channel_schema(ctx);
+    serde_json::json!({"oneOf":[
+       {"type":"object","additionalProperties":false,"properties":{"vertices":channel},"required":["vertices"]},
+       {"type":"object","additionalProperties":false,"properties":{"segments":channel},"required":["segments"]}
+    ]})
+}
+
 pub(super) fn plot_color_channel_schema(ctx: &mut Schema) -> serde_json::Value {
     color_channel_schema(ctx, true)
 }
@@ -9546,6 +9605,9 @@ pub(crate) fn capture_plot_v04(
     if p.drawing_editable {
         fields.insert("drawing_editable", Value::from(true));
     }
+    if let Some(input) = &p.path_color {
+        capture_path_color(input, capture, path, fields)?;
+    }
     if let Some(ch) = &p.point_color {
         fields.insert(
             "point_color",
@@ -9825,6 +9887,31 @@ pub(crate) fn read_plot_v04(
     let primary_visible: Option<bool> = fields
         .get("primary_visible")
         .map(|it| bool::decode(it, None))
+        .transpose()?;
+    let path_color = fields
+        .get("line_color")
+        .map(|item| {
+            let t = table(item, &["vertices", "segments"])?;
+            let (key, value, scope) = match (t.get("vertices"), t.get("segments")) {
+                (Some(value), None) => ("vertices", value, domain.to_owned()),
+                (None, Some(value)) => ("segments", value, format!("{path}.line_color.segments")),
+                _ => {
+                    return Err(invalid(
+                        "line_color requires exactly one of vertices or segments",
+                    ))
+                }
+            };
+            let channel = read_color_channel(
+                value,
+                &format!("{path}.line_color.{key}"),
+                path,
+                &scope,
+                rectangular && key == "vertices",
+                fallback,
+                &mut requirements.bindings,
+            )?;
+            Ok((key, channel))
+        })
         .transpose()?;
     let point_color = fields
         .get("point_color")
@@ -10149,6 +10236,17 @@ pub(crate) fn read_plot_v04(
 
     Ok(Box::new(move |desc, resolver| {
         let pc = point_color.map(|b| b(resolver)).transpose()?;
+        let path_color = path_color
+            .map(|(key, build)| {
+                build(resolver).map(|c| {
+                    if key == "vertices" {
+                        ColorChannel::vertices(c)
+                    } else {
+                        ColorChannel::segments(c)
+                    }
+                })
+            })
+            .transpose()?;
         let ps = point_size
             .map(|pending| match pending {
                 PendingPointSize::Fixed(r) => Ok::<_, Error>(PointSizeDeclaration::Fixed(r)),
@@ -10187,6 +10285,7 @@ pub(crate) fn read_plot_v04(
             }
             p.next_added_slot = max_slot;
             p.point_color = pc;
+            p.path_color = path_color;
             p.point_size = ps;
             p.point_size_legend = point_size_legend;
             p.point_size_legend_values = point_size_legend_values;

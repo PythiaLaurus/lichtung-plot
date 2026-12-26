@@ -641,6 +641,29 @@ pub enum ColorChannel {
     },
 }
 
+/// Alignment of a path's stroke channel. Segment values follow ascending
+/// original start slots, independent of series or panel paint order.
+#[derive(Clone, Debug)]
+pub enum PathColor {
+    /// One value per original observation, including gaps.
+    Vertices(ColorChannel),
+    /// One value per actual ordered endpoint pair.
+    Segments(ColorChannel),
+}
+impl PathColor {
+    /// The original color input, before scale training or projection.
+    #[must_use]
+    pub const fn channel(&self) -> &ColorChannel {
+        match self {
+            Self::Vertices(c) | Self::Segments(c) => c,
+        }
+    }
+    pub(crate) const fn channel_mut(&mut self) -> &mut ColorChannel {
+        match self {
+            Self::Vertices(c) | Self::Segments(c) => c,
+        }
+    }
+}
 impl From<Color> for ColorChannel {
     fn from(color: Color) -> Self {
         Self::fixed(color)
@@ -666,6 +689,17 @@ impl From<CategoryValues> for ColorChannel {
 }
 
 impl ColorChannel {
+    /// Paint from the previous connector midpoint to the next midpoint.
+    #[must_use]
+    pub fn vertices(values: impl Into<Self>) -> PathColor {
+        PathColor::Vertices(values.into())
+    }
+    /// Paint each adjacent valid pair in original start-slot order.
+    #[must_use]
+    pub fn segments(values: impl Into<Self>) -> PathColor {
+        PathColor::Segments(values.into())
+    }
+
     /// Fixed complete RGBA paint (no scale or guide).
     #[must_use]
     pub const fn fixed(color: Color) -> Self {

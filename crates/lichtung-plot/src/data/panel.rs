@@ -209,6 +209,10 @@ pub(crate) const ORIGINAL_PANEL_ROLES: &[(DataRole, &[PanelColumnKind])] = &[
         &[PanelColumnKind::Numeric, PanelColumnKind::TextValues],
     ),
     (
+        DataRole::LineColor,
+        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
+    ),
+    (
         DataRole::PointColor,
         &[PanelColumnKind::Numeric, PanelColumnKind::Category],
     ),

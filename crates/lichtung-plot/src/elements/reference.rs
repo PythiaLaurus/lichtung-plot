@@ -1005,9 +1005,10 @@ impl Layer {
         Option<&crate::scales::ContinuousColorScale>,
     ) {
         match &self.declaration {
-            LayerDeclaration::Primary(desc, ..) => {
-                (desc.point_color_spec(), desc.continuous_color_scale_spec())
-            }
+            LayerDeclaration::Primary(desc, ..) => (
+                desc.primary_color_spec(),
+                desc.continuous_color_scale_spec(),
+            ),
             LayerDeclaration::Authored(layer) => (
                 layer.point_color.as_ref(),
                 layer.continuous_color_scale.as_ref(),

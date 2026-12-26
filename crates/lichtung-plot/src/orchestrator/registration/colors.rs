@@ -804,16 +804,18 @@ fn prepare_category_channel(
     operation: &OperationContext,
     background: Option<CategoricalBackgrounds>,
 ) -> Result<Arc<PreparedCategoryChannel>> {
+    let concrete = if slot == LayerSlot::Primary {
+        panel.source.primary_color_channel()
+    } else {
+        ScaleChannel::PointColor
+    };
     let field = cats.raw_field();
     let members = collect_local_category_members(panel.source, cats, rows)?;
-    let shared_order = panel
-        .scope
-        .scales
-        .categorical_order(slot, ScaleChannel::PointColor, None);
+    let shared_order = panel.scope.scales.categorical_order(slot, concrete, None);
     let is_full = panel
         .scope
         .scales
-        .full_group(slot, ScaleChannel::PointColor, None)
+        .full_group(slot, concrete, None)
         .is_some();
     let order: Vec<RawKey> = match shared_order {
         Some(order) => order.to_vec(),
@@ -832,7 +834,7 @@ fn prepare_category_channel(
         let selected = panel
             .scope
             .scales
-            .categorical_scale(slot, ScaleChannel::PointColor, None)
+            .categorical_scale(slot, concrete, None)
             .or(layer_scale)
             .or_else(|| panel.source.categorical_color_scale_spec());
         let palette = panel.appearance.color_scales().get_qualitative();
@@ -854,11 +856,10 @@ fn prepare_category_channel(
         if let Some(conditions) = conditions {
             CategoryColors::automatic_colors(&projected, palette, &[conditions], operation)?
         } else {
-            let auxiliary =
-                panel
-                    .scope
-                    .scales
-                    .categorical_auxiliary_cue(slot, ScaleChannel::PointColor, None);
+            let auxiliary = panel
+                .scope
+                .scales
+                .categorical_auxiliary_cue(slot, concrete, None);
             CategoryColors::resolve_domain_active(&projected, active, palette, selected, operation)?
                 .with_auxiliary_cue(auxiliary)
         }
@@ -885,6 +886,11 @@ fn prepare_category_channel(
         entries,
         labels,
         key_alpha: match slot {
+            LayerSlot::Primary if concrete == ScaleChannel::LineColor => panel
+                .source
+                .alpha_inputs()
+                .get(crate::alpha::AlphaTarget::Line)
+                .discrete_key_alpha(1.0),
             LayerSlot::Primary => panel
                 .source
                 .alpha_inputs()
@@ -1650,11 +1656,16 @@ pub(crate) fn prepare_panel_categorical_colors_over(
         && panel
             .scope
             .scales
-            .categorical_channel(LayerSlot::Primary, ScaleChannel::PointColor, None)
+            .categorical_channel(LayerSlot::Primary, source.primary_color_channel(), None)
             .is_none()
     {
-        if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
+        if let Some(ColorChannel::Categorical(cats)) = source.primary_color_spec() {
             let rows = primary_category_rows(panel);
+            let selected = source.path_color_rows(match rows {
+                CategoryRows::Slots(slots) => Some(slots),
+                _ => None,
+            })?;
+            let rows = selected.as_deref().map_or(rows, CategoryRows::Slots);
             channels.push((
                 LayerSlot::Primary,
                 prepare_category_channel(
@@ -1731,7 +1742,11 @@ pub(crate) fn prepare_panel_categorical_colors_over(
     for (slot, channel) in channels {
         panel.scope.scales.insert_categorical_channel(
             slot,
-            ScaleChannel::PointColor,
+            if slot == LayerSlot::Primary {
+                source.primary_color_channel()
+            } else {
+                ScaleChannel::PointColor
+            },
             None,
             channel,
         );

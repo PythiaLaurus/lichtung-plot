@@ -365,6 +365,9 @@ macro_rules! prepare_capability {
     (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip], $config => $body)
     };
+    (PathStroke, $native:expr, $config:ident => $body:expr) => {
+        prepare_kinds!($native,[Line,LinePath],$config => $body)
+    };
     (Markers, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Line, SummaryLine, Step, LinePath, Interaction], $config => $body)
     };
@@ -1775,6 +1778,8 @@ owner_api! {
         fn x_labels(labels: &Bound<'_, PyAny>): Heatmap => input::x_labels(config, roots, labels);
         fn y_labels(labels: &Bound<'_, PyAny>): Heatmap => input::y_labels(config, roots, labels);
 
+        fn line_color(segments:bool,value:&Bound<'_,PyAny>): PathStroke =>
+            input::line_color(config,roots,segments,value);
         fn markers_at(rule:&str,value:&Bound<'_,PyAny>,by_series:bool): Markers =>
             input::panel::markers_at(config,roots,rule,value,by_series);
         fn interval_selection(rule: &str, value: &Bound<'_, PyAny>, by_series: bool, drawn: bool): IntervalArms =>
@@ -3785,6 +3790,34 @@ owner_api! {
             Some(core::AnnotationValues::Text(native))=>Ok(Some(Py::new(py,values::data::PyTextValues{native})?.into_any())),
             _ => Err(PyTypeError::new_err("unsupported heatmap annotation source")),
         }
+    }
+
+    fn get_markers_at(&self,py:Python<'_>)->PyResult<Option<Py<PyAny>>>{
+        use core::elements::MarkerSelection;
+        let native=native_snapshot(self.native.as_ref())?;
+        let rule=match native.as_ref(){
+            NativePlot::Line(c)=>c.native.get_markers_at(),
+            NativePlot::LinePath(c)=>c.native.get_markers_at(),
+            NativePlot::Step(c)=>c.native.get_markers_at(),
+            NativePlot::Interaction(c)=>c.native.get_markers_at(),
+            NativePlot::SummaryLine(c)=>c.native.get_markers_at(),
+            _=>return Err(PyTypeError::new_err("plot has no primary marker rule")),
+        };
+        match rule{
+            Some(MarkerSelection::Distance(px))=>Ok(Some((*px).into_pyobject(py)?.into_any().unbind())),
+            Some(MarkerSelection::Slots(selection))=>Ok(Some(Py::new(py,values::intervals::PyIntervalSelection{native:selection.clone()})?.into_any())),
+            None=>Ok(None),
+        }
+    }
+
+    fn line_segments(&self)->PyResult<Vec<(usize,usize)>>{
+        let native=native_snapshot(self.native.as_ref())?;
+        let pairs=match native.as_ref(){
+            NativePlot::Line(c)=>c.native.line_segments(),
+            NativePlot::LinePath(c)=>c.native.line_segments(),
+            _=>return Err(PyTypeError::new_err("plot has no path stroke")),
+        }.map_err(crate::native_error)?;
+        Ok(pairs.into_iter().map(|[a,b]|(a,b)).collect())
     }
 
     fn get_interval_selection(&self) -> PyResult<Option<values::intervals::PyIntervalSelection>> {

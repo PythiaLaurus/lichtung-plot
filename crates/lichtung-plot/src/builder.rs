@@ -26,6 +26,7 @@ pub(crate) mod measurements;
 pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;
+mod path_color;
 mod scale_units;
 mod secondary_units;
 pub(crate) use scale_units::ScalePlan;

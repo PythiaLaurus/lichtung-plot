@@ -2305,6 +2305,14 @@ pub(in crate::values) fn payload_object(
         };
     }
     match value {
+        DataPayload::Colors(values) => Ok(PyTuple::new(
+            py,
+            values
+                .iter()
+                .map(|&native| crate::values::PyColor { native }),
+        )?
+        .into_any()
+        .unbind()),
         DataPayload::TextValues(native) => wrap!(PyTextValues, native),
         DataPayload::Numeric(native) => wrap!(PyNumericValues, native),
         DataPayload::Category(native) => wrap!(PyCategoryValues, native),
