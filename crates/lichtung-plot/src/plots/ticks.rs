@@ -118,9 +118,9 @@ pub(super) fn facet_levels(chart: &PlotDescription) -> Result<Option<Vec<String>
             super::eventplot::time_axis_index(*orientation),
             "eventplot time",
         ),
-        PlotInput::Rugplot { values, side } => (
+        PlotInput::Rugplot { values, .. } => (
             values,
-            super::rugplot::value_axis_index(*side),
+            super::rugplot::value_axis_index(super::rugplot::physical_side(chart)),
             "rugplot value",
         ),
         _ => return Ok(None),
@@ -153,7 +153,14 @@ fn coordinates(
         return Ok((Vec::new(), None));
     }
     if !matches!(values, AxisValues::Category(_) | AxisValues::Keys(_)) {
-        let column = if side == 0 {
+        // Rug inputs keep their logical column key when the hosting edge moves.
+        let logical = match chart.input_ref() {
+            crate::input::PlotInput::Rugplot { side, .. } => {
+                super::rugplot::value_axis_index(*side)
+            }
+            _ => side,
+        };
+        let column = if logical == 0 {
             chart.x_col()
         } else {
             chart.y_col()

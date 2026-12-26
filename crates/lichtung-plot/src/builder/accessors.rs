@@ -3755,6 +3755,11 @@ impl PlotDescription {
     fn axis_label_sources(&self, kind: PlotKind) -> [Option<(&str, bool)>; 2] {
         let x_name = self.payload.input.x_name().map(|name| (name, true));
         let y_name = self.payload.input.y_name().map(|name| (name, true));
+        if kind == PlotKind::Dotplot {
+            let mut names = [None, None];
+            names[self.dotplot_value_axis()] = x_name;
+            return names;
+        }
         let x = match kind {
             PlotKind::HorizontalBar
             | PlotKind::StackedHorizontalBar
@@ -4207,6 +4212,12 @@ impl PlotDescription {
 
     pub(crate) fn event_length_spec(&self) -> Option<&crate::theme::RelativeSpacing> {
         self.payload.event_length.as_ref()
+    }
+
+    /// Physical axis of the sample or supplied positions, including mounted strips.
+    pub(crate) fn dotplot_value_axis(&self) -> usize {
+        let logical = crate::plots::dotplot::value_axis_index(self.payload.dotplot.orientation);
+        self.payload.axis_order.pair([0, 1])[logical]
     }
 
     fn dotplot_axis_role(&self, side: usize) -> Option<crate::data::DataRole> {

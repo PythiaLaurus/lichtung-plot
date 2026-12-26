@@ -416,7 +416,8 @@ impl InteriorRoute {
                 !has_categories[usize::from(orient == crate::coordinates::Orientation::Vertical)]
             }
             Self::StandardCoordinate(StandardCoordinate::Rugplot) => {
-                !has_categories[1 - crate::plots::rugplot::value_axis_index(plot.rug_side_spec())]
+                let side = crate::plots::rugplot::physical_side(plot);
+                !has_categories[1 - crate::plots::rugplot::value_axis_index(side)]
             }
             // Both a categorical observation clock and keyed lanes are valid.
             Self::StandardCoordinate(StandardCoordinate::Eventplot) => true,

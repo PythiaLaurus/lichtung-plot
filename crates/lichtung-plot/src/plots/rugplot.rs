@@ -43,6 +43,16 @@ pub(crate) fn value_axis_index(side: AxisSide) -> usize {
     }
 }
 
+/// Exchange low edges with low edges and high edges with high edges.
+pub(crate) fn physical_side(chart: &PlotDescription) -> AxisSide {
+    let side = chart.rug_side_spec();
+    let edges = match side {
+        AxisSide::Bottom | AxisSide::Left => [AxisSide::Bottom, AxisSide::Left],
+        AxisSide::Top | AxisSide::Right => [AxisSide::Top, AxisSide::Right],
+    };
+    chart.payload.axis_order.pair(edges)[value_axis_index(side)]
+}
+
 pub(crate) fn validate_rug_length(
     length: Option<&crate::theme::RelativeSpacing>,
 ) -> Result<(), Error> {
@@ -70,10 +80,10 @@ impl PreparedRugplot {
         facet_conditions: Option<&[String]>,
     ) -> Result<PreparedRugplotResult, Error> {
         data.validate_row_source()?;
-        let PlotInput::Rugplot { values, side } = chart.input_ref() else {
+        let PlotInput::Rugplot { values, .. } = chart.input_ref() else {
             return Err(Error::Render("rugplot: mismatched plot input".into()));
         };
-        let side = *side;
+        let side = physical_side(chart);
         let baseline = chart.rug_baseline_spec();
         baseline.validate()?;
         validate_rug_length(chart.rug_length_spec())?;
