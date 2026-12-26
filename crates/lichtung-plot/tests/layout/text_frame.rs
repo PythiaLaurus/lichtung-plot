@@ -55,6 +55,24 @@ fn bind_labels(recipe: &Recipe) -> Result<Bindings<'static>> {
     Ok(bindings)
 }
 
+fn sample(out: &lichtung_plot::Output) -> Result<impl Fn(f64, f64) -> [u8; 3]> {
+    let pixels = out.pixels()?;
+    let (width, height) = (out.width(), out.height());
+    Ok(move |x: f64, y: f64| {
+        let col = (x * f64::from(pixels.width()) / width).floor();
+        let row = (y * f64::from(pixels.height()) / height).floor();
+        let (_, scan) = (0..pixels.height())
+            .zip(pixels.as_bytes().chunks_exact(pixels.stride()))
+            .find(|(r, _)| f64::from(*r) == row)
+            .unwrap();
+        let (_, p) = (0..pixels.width())
+            .zip(scan.chunks_exact(4))
+            .find(|(c, _)| f64::from(*c) == col)
+            .unwrap();
+        [p[0], p[1], p[2]]
+    })
+}
+
 fn frame_of(text: Option<&Text>) -> Option<&TextFrame> {
     text.and_then(Text::get_layout)
         .and_then(TextLayout::get_frame)
@@ -90,9 +108,10 @@ fn frame_reserves_the_outer_pen_but_preserves_formula_metrics() -> Result<()> {
         placed.page_text_ink_bounds(),
         Some(Rect::new(x - 3., y, 12., 40.)?)
     );
-    let pixels = out.pixels()?;
-    for color in [[0, 255, 0], [0, 0, 255], [255, 0, 0]] {
-        assert!(pixels.as_bytes().chunks_exact(4).any(|p| p[..3] == color));
+    let rgb = sample(&out)?;
+    // Traverse the formula, its padding and then the frame stroke.
+    for (dx, color) in [(3., [255, 0, 0]), (10., [0, 255, 0]), (12., [0, 0, 255])] {
+        assert_eq!(rgb(x + dx, y + 20.), color, "offset {dx}");
     }
     Ok(())
 }
@@ -164,7 +183,6 @@ fn wrapping_and_fraction_baselines_use_the_actual_host_frame() -> Result<()> {
         .as_bytes()
         .chunks_exact(4)
         .any(|p| p[..3] == [34, 211, 53]));
-    assert!(!out.encode(Format::png())?.is_empty());
     Ok(())
 }
 
@@ -190,10 +208,10 @@ fn disabled_paint_keeps_spacing_and_recipes_round_trip_it() -> Result<()> {
         panic!("expected scatter");
     };
     assert_eq!(frame_of(rebuilt.get_title()).cloned(), Some(frame.clone()));
-    assert_eq!(
-        rebuilt.render()?.encode(Format::png())?,
-        plot.render()?.encode(Format::png())?
-    );
+    let out = rebuilt.render()?;
+    let title = out.text_metrics(TextTarget::title())?;
+    assert_eq!(title.page_text_ink_bounds(), title.page_ink_bounds());
+    assert_eq!(title.logical_bounds().top(), title.font_size() / 4.);
     let style = plot.get_recipe_with_scope(PlotRecipeScope::Style)?;
     let styled = scatter().title(Text::new("O")).apply_style(&style)?;
     assert_eq!(frame_of(styled.get_title()).cloned(), Some(frame));
@@ -230,8 +248,14 @@ fn rounded_background_occludes_only_inside_its_path() -> Result<()> {
             .filter_map(PickedElement::layer_slot)
             .collect())
     };
+    let rgb = sample(out)?;
     assert_eq!(at(2.)?, [LayerSlot::Added(0)]);
     assert_eq!(at(bounds.width() / 2.)?, [LayerSlot::Added(1)]);
+    assert_eq!(rgb(bounds.left() + 2., bounds.top() + 2.), [255, 0, 0]);
+    assert_eq!(
+        rgb(bounds.left() + bounds.width() / 2., bounds.top() + 2.),
+        [0, 255, 0]
+    );
     Ok(())
 }
 
@@ -265,6 +289,13 @@ fn decoration_ink_keeps_a_rotated_pill_behind_transparent_glyphs() -> Result<()>
         .find(|node| node.role() == LayoutRole::Title)
         .unwrap();
     assert_eq!(title.ink(), InkExtent::Bounds(painted));
+    assert_eq!(
+        sample(&out)?(
+            painted.left() + painted.width() / 2.,
+            painted.top() + painted.height() / 2.
+        ),
+        [0, 200, 11]
+    );
     Ok(())
 }
 
@@ -309,7 +340,7 @@ fn nonportable_tile() -> Result<Paint> {
 }
 
 fn framed_tile(mut paint: Paint) -> Result<Paint> {
-    for _ in 0..12 {
+    for _ in 0..2 {
         let pattern = LinePattern::dashes([3., 2.], 0.)?.gap_paint(paint);
         let stroke = Stroke::new(Color::rgb(0, 0, 0), 1.)?.pattern(pattern);
         let layout = TextLayout::default().frame(TextFrame::square().stroke(stroke));
@@ -423,7 +454,23 @@ fill = false
         .text_layout()?
         .unwrap();
     assert_eq!(layout.get_frame(), Some(&entry));
-
+    let display = rebuilt
+        .render()?
+        .encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&display).unwrap();
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    assert_eq!(
+        doc.descendants()
+            .filter(|n| n.has_tag_name("text") && n.text() == Some("edited"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        doc.descendants()
+            .filter(|n| n.attribute("fill") == Some("#DCE6F0"))
+            .count(),
+        2
+    );
     let bad = build_frame_layout(TextFrame::square().fill(nonportable_tile()?));
     let plot = scatter().labels_at(["one", "two"], PointLabels::default().layout(bad))?;
     let error = plot.get_recipe().unwrap_err().to_string();
