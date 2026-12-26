@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date as _date, datetime as _datetime, time as _time, timedelta as _timedelta
 from decimal import Decimal as _Decimal
+from enum import Enum as _Enum
 from builtins import slice as _Slice
 from numbers import Integral
 from os import PathLike
@@ -6041,7 +6042,9 @@ class StageFunnel(
 
     def encoding(self, encoding: _StageFunnelEncodingInput) -> StageFunnel:
         """Select the geometric stage encoding (``'width'`` by default, or ``'area'``)."""
-        self._owner.stage_funnel_encoding(str(encoding.value if hasattr(encoding, "value") else encoding))
+        self._owner.stage_funnel_encoding(
+            str(encoding.value) if isinstance(encoding, _Enum) else encoding
+        )
         return self
 
     def get_encoding(self) -> Literal["width", "area"]:
@@ -8926,7 +8929,7 @@ def stage_funnel(
     horizontal width proportionality (``'width'``, default) or exact 2D polygon-area
     proportionality (``'area'``).
     """
-    enc = str(encoding.value if hasattr(encoding, "value") else encoding)
+    enc = str(encoding.value) if isinstance(encoding, _Enum) else encoding
     return StageFunnel._from_owner(
         _native._PlotOwner.stage_funnel(
             data,
