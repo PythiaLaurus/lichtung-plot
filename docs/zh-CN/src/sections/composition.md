@@ -1112,11 +1112,23 @@ Plot 生成的文字按图层名（无名时按默认图层位置）和声明路
 
 #### 给定盒界与中线的 Crossbar
 
-`Element::crossbar(x, lower, middle, upper)`（Python `Element.crossbar(...)`）
-作为普通二维图层元素直接绘制给定的盒界（`BoxBody`）与中线（`MiddleLine`），
-不估计中位数，也不生成箱须或离群点。可直接传入数组、在
-`area.add([Element.crossbar(x="x", lower="lo", middle="mid", upper="hi")], data=d)`
-或 ndarray／Polars 的 `LayerAdapter`（`x`／`lower`／`middle`／`upper`／`notches`）
-中选择列，或承接统计层的 `after_stat(...)` 输出。支持成对缺口（`.notches(nlo, nhi)`、
-`notch_width_ratio`、`notches_enabled`，禁用缺口时保留中线）、`body_width(MarkWidth)`、
-`Position::dodge()` 并排与水平横置（保持原单位与行键），完整支持配方往返、换源重校验及精确裁窗（中线越窗时不造假边）。
+`Element::crossbar(x, lower, middle, upper)` 直接绘制给定的盒界（`BoxBody`）
+与中线（`MiddleLine`），不估计中位数，也不生成箱须或离群点。可直接传入数值，
+也可像下面的 Python 示例一样选列：
+
+```python
+import pandas as pd
+from lichtung_plot import Drawing, Element
+
+d = pd.DataFrame({"x": [1, 2], "lo": [2, 4], "mid": [3, 6], "hi": [5, 7]})
+area = Drawing(axes=("x", "y"))
+area.add([Element.crossbar(x="x", lower="lo", middle="mid", upper="hi")], data=d)
+area.render()
+```
+
+ndarray 和 Polars 用 `LayerAdapter` 的 `x`、`lower`、`middle`、`upper` 和
+`notches` 方法选列，也可承接统计层的 `after_stat(...)` 输出。
+用 `.notches(nlo, nhi)` 添加成对缺口，用 `notch_width_ratio` 设置宽度比例。
+通过 `notches_enabled` 禁用缺口时仍保留中线。配方保留原单位、行键和
+`body_width(MarkWidth)`、`Position::dodge()` 并排、水平横置等设置。
+中线落在轴窗外时不绘制。

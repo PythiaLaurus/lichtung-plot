@@ -154,11 +154,16 @@ Line 的附加点层 `point_layer(data=None, *, x, y, ...)` 绑定独立的点�
 每组也只计入自身箱界内的观测。`get_bins()` 返回原函数。
 要保存完整配方，须先将函数替换为固定规则。
 
-为上面的样本直方图添加 `weights=[100., 1., 2., 1., 2., 100.]`，
+回到最初的左闭分箱 `[0, 1)` 和 `[1, 4]`，给上面六个样本加上
+`weights=[100., 1., 2., 1., 2., 100.]`。
 两箱质量变为 1 和 5。`.stat("density")` 给出高度 1/6 和 5/18，
 两箱面积之和为 1。`.stat("frequency")` 给出每单位测量值上的质量 1 和 5/3。
 用 `.stat("percent")` 可按百分数显示份额。`BinField.COUNT` 仍为 1 和 3，
 `BinField.MASS` 读回 1 和 5。
+
+两箱质量为 1 和 5 时，`.stat("density").cumulative("reverse")` 给出
+`[1., 5/6]`，最右箱包含自身的质量。改用 `.cumulative(True)`，高度为
+`[1/6, 1.]`。两个方向都按实际箱宽积分，`.cumulative(False)` 恢复密度高度。
 
 比较各处理组的贡献时，可用
 `histogram(data, samples="rain", hue="arm").stat("probability").normalization("within_panel")`。
@@ -189,10 +194,6 @@ probabilities = p.stat("probability").render()
 在各面板单独定箱。`.bin_scope(by=["site"]).normalization(by=["period"])`
 按站点共用箱界，按采样时段的总质量计算份额。两项设置相互独立。
 
-同一组权重下，`.stat("density").cumulative("reverse")` 给出
-`[1., 5/6]`，最右箱包含自身的质量。改用 `.cumulative(True)`，高度为
-`[1/6, 1.]`。两个方向都按实际箱宽积分，`.cumulative(False)` 恢复密度高度。
-
 用 `.bin_space("log10", reference=1.).bins(width=1., boundary=0.)`
 可按 10 的幂对正值分箱，参考值使用样本原单位。
 加上 `.stat("density").bin_measure("transformed")` 可得到每个数量级的概率密度。
@@ -207,15 +208,18 @@ probabilities = p.stat("probability").render()
 提供的辅助组件。
 
 用 `kde_overlay="match_area"` 或 `kde_overlay="expected_bin_mass"` 为直方图
-叠加同量纲的 KDE 曲线。样本直方图用入箱的正质量观测拟合内部 KDE；
-`composite="kde_and_rug"` 保留原有未缩放密度曲线的三联图。给定几何中的
-`kde_x`/`kde_y` 原样使用，不重新估计。`match_area` 对非累计曲线乘
+叠加同量纲的 KDE 曲线。样本直方图用入箱的正质量观测拟合内部 KDE。
+若要同时显示未缩放的密度曲线和边缘短线，省略叠层参数并调用
+`.stat("density").composite("kde_and_rug")`。给定的 `kde_x` 和 `kde_y`
+直接定义曲线。`match_area` 对非累计曲线乘
 `sum(height * width)`，累计曲线按最高累计值缩放；例如等宽 2、总数 10 的
-count 柱得到 `20 f(x)`。`expected_bin_mass` 对每箱积分后乘总体，因而在
-非等宽箱以及累计／反累计方向下仍给出逐箱期望质量。给定分段线性积分、期望箱
-缩放和面积匹配乘积保留精确运算直到最终显示值，而 `.kde_raw` 保持未缩放。
-`get_kde_overlay()`
-读回规则，`.kde_overlay(None)` 清除；结果提供 `.kde_overlay`、`.kde_scale`
+count 柱得到 `20 f(x)`。
+
+`expected_bin_mass` 对每箱内的 KDE 积分，再用总体量乘以所得概率。
+叠层沿用柱子的统计量、分母和单位。累计直方图按选定方向累加期望增量，
+包含当前箱。给定曲线的分段线性积分、期望箱值的缩放和面积匹配乘积
+保留精确运算直到最终显示值。`get_kde_overlay()` 读回规则，
+`.kde_overlay(None)` 清除规则。结果提供 `.kde_overlay`、`.kde_scale`
 和未缩放原密度 `.kde_raw`，`.geometry.get_kde()` 保存实际显示的叠层曲线。
 该结果几何是显示读回而非原始密度输入；直接作为 `geometry=...` 传入会被拒绝，
 不会再次缩放。需要再次套用规则时，由箱列和 `.kde_raw` 重建给定几何：
@@ -223,7 +227,11 @@ count 柱得到 `20 f(x)`。`expected_bin_mass` 对每箱积分后乘总体，�
 ```python
 import lichtung_plot as lp
 
+plot = lp.histogram(
+    samples=[0., 1., 2., 3.], kde_overlay="match_area",
+).bins(edges=[0., 1., 3.])
 result = plot.stat_result()
+assert result.kde_raw is not None
 bins = result.geometry.get_bins()
 x, raw_density = result.kde_raw
 raw_plot = lp.histogram(
@@ -237,6 +245,7 @@ raw_plot = lp.histogram(
     kde_y=raw_density,
     kde_overlay="match_area",
 )
+raw_plot.render()
 ```
 
 在 `histogram(...)` 中传入 `element="bars"`（默认）、`"step"` 或
@@ -315,21 +324,32 @@ output = profiles.render()
 所有时段的总质量为分母。用 `.get_grid_scope()` 和 `.get_normalization()` 读回
 规则。整个样本共用分母时，用 `.normalization("pooled")`。
 
+<a id="py-ecdf"></a>
+
 `ecdf(samples=v)` 绘制经验累计分布。相同值经稳定排序后合并为一次跳跃；
 `tail="at_or_below"`（默认）表示 `X <= x`，`tail="above"` 或
 `complementary=True` 表示 `X > x`，`tail="at_or_above"` 表示 `X >= x`。
 `stat="proportion"`（默认）、`"count"` 和 `"percent"` 选择纵轴统计量；
 无权时 `count` 保留精确整数。用 `.weights(w)` 提供非负质量，并用
 `.normalization("within_group" | "within_panel" | "pooled")` 明确选择分母。
-共享分母的互补值始终用本组总质量 `W` 和累计质量 `C` 计算 `(W - C) / D`，
-不能用 `1 - F` 从累计比例反推。`result.x`、`result.mass`、`result.values`、
+
+计算比例时，记本组总质量为 `W`，所选分母为 `D`，本组小于或等于 `x` 的质量为
+`C(x)`。上述三种尾部分别给出 `C(x) / D`、`(W - C(x)) / D` 和
+`(W - C(x⁻)) / D`，其中 `C(x⁻)` 只计严格小于 `x` 的质量。
+共用分母时，用 1 减去本组累计比例会把其他组也算进去。
+
+`result.x`、`result.mass`、`result.values`、
 `result.tail`、`result.stat`、`result.denominator`、`result.members(...)` 和
 `result.fields` 返回实际跳跃、来源成员与字段；`EcdfField` 提供 `X`、
 `MASS`、`VALUES`，分组和着色曲线还提供 `GROUP` 与 `HUE`。曲线使用原 x 单位并可转换显示目标；`y_unit` 与
 `y_target_unit` 按统计量使用质量或无量纲概率单位，目标转换只在最终 binary64
-值上对精确质量比舍入（包括严格尾基线和加权 count）。普通尾与严格反向尾右连续，
-`at_or_above` 左连续，不添加 jitter；`complementary` 与 `tail` 不能同时声明。
+值上对精确质量比舍入（包括严格尾基线和加权 count）。按原坐标升序，
+`at_or_below` 和 `above` 右连续，`at_or_above` 左连续。严格递减的单位换算
+会反转显示的跳点顺序并交换左右连续性，原比较关系和成员不变。
+曲线不添加抖动。`complementary` 与 `tail` 不能同时声明。
 非缺省分母范围会写入自动统计轴标题，显式 `y_label` 优先。
+
+<a id="py-rugplot"></a>
 
 `rugplot(data=None, *, value=..., side="bottom", length=None, baseline="edge", hue=None, group=None)`
 在每个原始观测位置（`DataRole.VALUE`）绘制一条边缘短线（`ElementRole.RUG`），
@@ -340,6 +360,8 @@ output = profiles.render()
 把 `lp.rugplot(value=x)` 叠加到散点图上，y 轴范围保持不变。短线在底边或顶边时，
 数值基线使用 y 轴的单位和刻度变换。
 可通过 `.get_side()`、`.get_length()` 与 `.get_baseline()` 读回配置。
+
+<a id="py-eventplot"></a>
 
 `eventplot(data=None, *, time=None, lane=None, event_sets=None, line_offsets=None, line_lengths=None, orientation="horizontal", length=None, hue=None, group=None)`
 按原始观测时刻绘制事件刻痕（`ElementRole.EVENT`），保留重复时刻、空轨、原始键与逐轨
@@ -357,8 +379,19 @@ output = profiles.render()
 不伪造边/中心/观测行，使用 `MemberKey.repeat(...)`），样本等概率分位点图
 （`value=..., quantiles=k`，与分箱选项互斥，复用既有无权 type-7 或加权质量广义逆，
 支持 `layout="stack" | "weave" | "swarm"` 与 `MemberKey.level(p)`），以及给定等概率
-中点集（`quantile_values=..., quantile_probabilities=...`）。`render_with_results()`
-返回 `DotplotResult` 或 `QuantileDotResult`。
+中点集（`quantile_values=..., quantile_probabilities=...`）。只有一个结果时，
+用 `p.render_with_results().results[0].value` 读取 `DotplotResult` 或
+`QuantileDotResult`。有多个条目时，先按 `panel` 和 `group` 选择，再读 `value`。
+
+```python
+import lichtung_plot as lp
+
+p = lp.dotplot(value=[0.2, 0.9, 1.1], bin_width=1.0)
+result = p.render_with_results().results[0].value
+assert list(result.counts) == [3]
+```
+
+<a id="py-timeline"></a>
 
 `timeline(data=None, *, start, end=None, duration=None, lane=None, lane_lower=None, lane_height=None, overlap="overlay", hue=None, group=None)`
 按互斥的 `end`（`DataRole.END`）或非负 `duration`（`DataRole.DURATION`，不捏造
@@ -370,7 +403,7 @@ output = profiles.render()
 纵向定位而非时间轴。
 
 <a id="set-diagrams"></a>
-`euler` 和 `upset` 采用相同的指标列、布尔阵、计数或质量输入。默认按互斥区域拟合面积。
+`euler` 和 `upset` 采用相同的指标列、布尔阵、计数或质量输入。`euler` 默认按互斥区域拟合面积。
 例如 B 的 20 个成员全在 A 内，只有 A 的区域计数为 10：
 
 ```python
@@ -394,6 +427,8 @@ p.boundaries(r.boundaries)
 `mode="venn"` 表示面积仅作示意，零量也有独立区域和标签。可选至多三个圆、
 四个椭圆，或给定覆盖全部组合的边界。用 `region_labels=False` 隐藏数值。
 
+<a id="py-upset"></a>
+
 `upset(data=None, *, membership=None, sets=None, set_keys=None, flags=None, intersections=None, intersection_mass=None, count_mode=None, unit=None, weights=None, source_rows=None)`
 基于 `SetMembership`、表选布尔指标列（`sets=cols[...]`）、直接二维布尔矩阵、精确
 任意精度整数计数或非负带单位质量，绘制包含交集柱、左侧边际集合柱、成员点阵与竖向
@@ -405,6 +440,8 @@ p.boundaries(r.boundaries)
 `s.category("intersection")` 与附加列；给定计数／质量拒绝展开为虚假个体，只接受独立
 `Plot`。
 
+<a id="py-ohlc"></a>
+
 `ohlc(data=None, *, time, open, high, low, close, style="candle", bar_width=None)`
 在真实连续数值或精确时刻（`DataRole.TIME`）上绘制蜡烛图（`style="candle"`，
 `ElementRole.WICK` 与 `ElementRole.CANDLE_BODY`）或传统刻线图（`style="ticks"`，
@@ -414,6 +451,8 @@ p.boundaries(r.boundaries)
 非有限值报原始行号；开收相等保留可见十字，窗裁切与断轴处不造端帽。可在返回的
 `Ohlc` 所有者上调用 `.style(...)`、`.get_style()`、`.clear_style()`、
 `.bar_width(px=...|duration=...|data=...)`、`.get_bar_width()` 与 `.clear_bar_width()`。
+
+<a id="py-calendar-heatmap"></a>
 
 `calendar_heatmap(data=None, *, dates, values, week_start="monday", month_borders=True, aggregate=None, timezone=None, locale=None, show_values=False)`
 按精确公历日期（`DateValues`／`datetime.date`）或带时区时刻（`TimeValues`／
@@ -427,7 +466,7 @@ p.boundaries(r.boundaries)
 当天只有缺测行时计数为零，没有观测行时没有值。色标单位在聚合后换算。
 切换周首时，单元格（`ElementRole.CELL`）与数值标签（`ElementRole.DATA_LABEL`）
 保持 `(year, date)` 原键，阶梯月界（`ElementRole.PATH`）沿新的格边绘制。
-通过 `render_with_results()` 或 `stat_result()` 读取 `CalendarResult`。
+用 `stat_result()` 读取 `CalendarResult`，或读取 `render_with_results().results` 中对应条目的 `value`。
 
 `stage_funnel(data=None, *, stage, value, series=None, encoding="width", connectors=False, show_values=False, percent_labels=None)`
 绘制独立的有序阶段留存／体量漏斗（`plots.StageFunnel`、`PlotKind.STAGE_FUNNEL`，
@@ -440,8 +479,10 @@ p.boundaries(r.boundaries)
 `.encoding(...)`、`.connectors(...)`、`.show_values(...)`、`.percent_labels(...)`
 （按同系列 `"initial"`、`"previous"`、`"total"` 计算，首段或前段为 0 时 `"previous"`
 缺值）、`.value_format(...)`（`"stage_value"`）与 `.percent_format(...)`
-（`"stage_percent"`），并通过 `.stat_result()` 或 `render_with_results()` 读取
-`StageFunnelResult`。
+（`"stage_percent"`）。用 `.stat_result()` 读取 `StageFunnelResult`，或读取
+`render_with_results().results` 中对应条目的 `value`。
+
+<a id="py-stem"></a>
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
@@ -452,18 +493,7 @@ p.boundaries(r.boundaries)
 而不生成 `ElementRole.STEM_HEAD`；`orientation="horizontal"` 交换显示轴方向。
 可通过 `.get_baseline()`、`.get_head()` 与 `.get_orientation()` 读回配置。
 
-`area(data=None, *, x=..., value=..., baseline=None, interpolate="linear", orientation="vertical", hue=None, group=None)`、
-`ribbon(data=None, *, x=..., lower=..., upper=..., where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
-与 `fill_between(data=None, *, x=..., first=..., second=..., condition=None, where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
-共享同一套原生填面准备与几何引擎，支持数值、时间与分类／原键 `x`。`area`
-在 `value` 与常量或逐行 `baseline` 之间填面（默认常量 `0.0`，对数等非线性值轴须
-显式指定域内基线），产出 `ElementRole.AREA`；`ribbon` 绘制无中心线的有序区间带
-（原单位下强制 `lower <= upper`，产出 `ElementRole.BAND`），可选布尔掩码 `where`
-决定相邻两端有效；`fill_between` 在两条可交叉曲线间填面（产出 `ElementRole.AREA`），
-默认全部填面，也可选互斥的 `condition="above"`／`"below"` 或 `where=...` 掩码。
-线性交点与 `step_mid` 中点均先在原量空间精确求值后再转换到显示单位与投影；
-`step_mid` 在分类轴报错，拒收 `±inf`，缺值分段不插值，提供 `.get_baseline()`、
-`.get_where()`、`.get_condition()`、`.get_interpolate()` 与 `.get_orientation()` 读回。
+<a id="py-errorbar"></a>
 
 `errorbar(data=None, *, x=..., y=..., arms=None, xerr=None, x_minus=None, x_plus=None, x_lower=None, x_upper=None, x_lower_only=None, x_upper_only=None, x_error_unit=None, yerr=None, y_minus=None, y_plus=None, y_lower=None, y_upper=None, y_lower_only=None, y_upper_only=None, y_error_unit=None, hue=None, group=None, center="point", caps="theme", arm_order="below_center", arm_color=None, arm_width=None, arm_pattern=None, cap_width=None)`
 绘制独立的二维直角坐标误差棒图，暴露 `DataRole.X`、`DataRole.Y` 与单个复合
@@ -479,47 +509,7 @@ p.boundaries(r.boundaries)
 共用的 `center` 或 `intersects` 范围只约束带误差臂的轴。配方换绑数据列时，
 各轴分别保留选择范围的原单位。
 
-`summary_line(data, x=..., value=...)` 复用 `Stat.summary` 的归约与区间引擎，
-在每个实际 `(group, hue, x)` 单元处汇总重复观测，不改变普通 `line` 的唯一 x
-契约。默认计算均值且不绘制区间带；传入
-`interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile")`（或
-`method="hdi"`）即可由样本直接推导多级区间带，按宽级在下、窄级在上的顺序绘制，
-保留非嵌套 HDI 的真实重叠，并可通过 `MemberKey.level(...)` 选定单个级别。
-可选的 `weights`（普通权重或 `weight_kind="frequency"` 精确整数频数）、
-`units`（独立抽样单位）、`missing` 与 `output_unit` 均沿用 `Stat.summary`；
-`stat_result()` 与 `render_with_results()` 直接返回中心域（`SummaryField`）和
-多级区间域（`IntervalField`）：
-
-```python
-from lichtung_plot import summary_line
-from lichtung_plot.stats import DisplayInterval
-
-plot = summary_line(
-    draws, x="day", value="pred", hue="arm",
-    statistic="median",
-    interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile"),
-)
-```
-
-已有多级区间时，将 `(0, 1]` 内互不重复的概率依次传给 `IntervalBands`。
-上下界矩阵的每一行对应一个概率，每一列对应一条原始观测。将一对端点
-同时设为 `None`，即可略去该区间。折线只在这一级断开，中心和其他级别仍保留。
-
-`line(...).band_levels(bands)` 和 `point_interval(..., intervals=bands)`
-先绘制概率较大的区间，保留非嵌套的真实边界。通过 `DataRole.INTERVALS`
-读回供值，用 `MemberKey.level(...)` 拾取或编辑指定级别：
-
-```python
-from lichtung_plot import IntervalBands, line, point_interval
-
-bands = IntervalBands(
-    [0.5, 0.95],
-    [[1.5, 2.4, 3.2], [1.0, 1.8, 2.5]],
-    [[2.5, 3.6, 4.8], [3.0, 4.2, 5.5]],
-)
-p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
-p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
-```
+<a id="py-strip"></a>
 
 `strip(data=None, *, category=..., value=..., position=None, orientation="vertical", native_scale=False, hue=None, group=None)`
 绘制分类轴或原尺度轴上的单个原始观测点，保留 `DataRole.CATEGORY`、`DataRole.VALUE`
@@ -529,6 +519,8 @@ p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], inter
 与拾取通道。`orientation="horizontal"` 仅交换显示的类别轴与量值轴，不改变数据含义；
 默认 jitter 与 dodge 沿类别轴位移。可用 `.get_position()`、`.get_orientation()`、
 `.get_native_scale()` 读回声明。
+
+<a id="py-ridgeline"></a>
 
 `ridgeline(category=..., value=...)` 沿 x 轴绘制各组的密度。
 设置 `native_scale=True` 后，剂量 2、4、10 对应的相邻基线间距之比为 1:3。
@@ -553,6 +545,90 @@ p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], inter
 配方用 `category_dimension` 保存原类别维度，用有序的 `group_columns` 保存
 其余维度及列类型。例如，`dimension="hue"` 指名为 hue 的变量，
 `dimension={role="hue"}` 指分组角色。
+
+<a id="step-and-stairs"></a>
+
+观测值用 `step`，区间高度用 `stairs`。`step` 默认采用 `where="post"`，
+首个读数 3 从时刻 0 保持到时刻 2，末次读数 4 位于时刻 5。
+`stairs` 的三个边界划出两个区间，高度分别为 3 和 7，默认 `fill=False`。
+
+```python
+import lichtung_plot as lp
+
+readings = lp.step(x=[0, 2, 5], y=[3, 7, 4])
+intervals = lp.stairs(edges=[0, 2, 5], values=[3, 7])
+readings.render()
+intervals.render()
+```
+
+<a id="py-filled-regions"></a>
+
+`area(data=None, *, x=..., value=..., baseline=None, interpolate="linear", orientation="vertical", hue=None, group=None)`、
+`ribbon(data=None, *, x=..., lower=..., upper=..., where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+与 `fill_between(data=None, *, x=..., first=..., second=..., condition=None, where=None, interpolate="linear", orientation="vertical", hue=None, group=None)`
+共享同一套原生填面准备与几何引擎，支持数值、时间与分类／原键 `x`。`area`
+在 `value` 与常量或逐行 `baseline` 之间填面（默认常量 `0.0`，对数等非线性值轴须
+显式指定域内基线），产出 `ElementRole.AREA`；`ribbon` 绘制无中心线的有序区间带
+（原单位下强制 `lower <= upper`，产出 `ElementRole.BAND`），可选布尔掩码 `where`
+决定相邻两端有效；`fill_between` 在两条可交叉曲线间填面（产出 `ElementRole.AREA`），
+默认全部填面，也可选互斥的 `condition="above"`／`"below"` 或 `where=...` 掩码。
+线性交点与 `step_mid` 中点均先在原量空间精确求值后再转换到显示单位与投影；
+`step_mid` 在分类轴报错，拒收 `±inf`，缺值分段不插值，提供 `.get_baseline()`、
+`.get_where()`、`.get_condition()`、`.get_interpolate()` 与 `.get_orientation()` 读回。
+
+<a id="py-summary-line"></a>
+
+`summary_line(data, x=..., value=...)` 复用 `Stat.summary` 的归约与区间引擎，
+在每个实际 `(group, hue, x)` 单元处汇总重复观测，不改变普通 `line` 的唯一 x
+契约。默认计算均值且不绘制区间带；传入
+`interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile")`（或
+`method="hdi"`）即可由样本直接推导多级区间带，按宽级在下、窄级在上的顺序绘制，
+保留非嵌套 HDI 的真实重叠，并可通过 `MemberKey.level(...)` 选定单个级别。
+可选的 `weights`（普通权重或 `weight_kind="frequency"` 精确整数频数）、
+`units`（独立抽样单位）、`missing` 与 `output_unit` 均沿用 `Stat.summary`。
+单组时，`plot.stat_result()` 返回的 `StatResult` 包含中心字段（`SummaryField`）
+和多级区间端点（`IntervalField`）。要读取图中实际使用的结果，可按面板和组
+选取本次渲染的条目，再读其 `value`：
+
+```python
+import pandas as pd
+from lichtung_plot import summary_line
+from lichtung_plot.stats import DisplayInterval, SummaryField
+
+draws = pd.DataFrame({
+    "day": [1, 1, 1, 2, 2, 2, 3, 3, 3],
+    "pred": [1., 2., 3., 2., 4., 6., 3., 5., 7.],
+    "arm": ["A"] * 9,
+})
+plot = summary_line(
+    draws, x="day", value="pred", hue="arm",
+    statistic="median",
+    interval=DisplayInterval.levels([0.5, 0.8, 0.95], method="quantile"),
+)
+run = plot.render_with_results()
+result = run.results[0].value
+assert list(result.values(SummaryField.ESTIMATE)) == [2., 4., 5.]
+```
+
+已有多级区间时，将 `(0, 1]` 内互不重复的概率依次传给 `IntervalBands`。
+上下界矩阵的每一行对应一个概率，每一列对应一条原始观测。将一对端点
+同时设为 `None`，即可略去该区间。折线只在这一级断开，中心和其他级别仍保留。
+
+`line(...).band_levels(bands)` 和 `point_interval(..., intervals=bands)`
+先绘制概率较大的区间，保留非嵌套的真实边界。通过 `DataRole.INTERVALS`
+读回供值，用 `MemberKey.level(...)` 拾取或编辑指定级别：
+
+```python
+from lichtung_plot import IntervalBands, line, point_interval
+
+bands = IntervalBands(
+    [0.5, 0.95],
+    [[1.5, 2.4, 3.2], [1.0, 1.8, 2.5]],
+    [[2.5, 3.6, 4.8], [3.0, 4.2, 5.5]],
+)
+p_line = line(x=[1.0, 2.0, 3.0], y=[2.0, 3.0, 4.0]).band_levels(bands)
+p_est = point_interval(category=["A", "B", "C"], estimate=[2.0, 3.0, 4.0], intervals=bands)
+```
 
 附着结果可用于 `Bar`、`HorizontalBar` 和 `Coefficient`；两两比较结果可用于
 `Bar`、`HorizontalBar`、`StackedBar`、`StackedHorizontalBar`、`Boxplot`、

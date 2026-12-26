@@ -5,54 +5,54 @@
 
 每张图都属于一个确定的图族，各有自己的构造函数和选项。
 [Plot API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.Plot.html)
-列出可用签名；不适用于某个图族的选项会被拒绝，而不会悄悄忽略。选图族时，先看手里
-的数据和要表达的比较，而不只看图元外形。
+列出已发布版本的签名。开发树的接口文档可在本地运行 `cargo doc -p lichtung-plot --no-deps`
+生成。请根据已有数据和要表达的比较选择图族。各图族会拒绝不支持的选项。
 
 下表列出全部 54 个图族及相应的示例和用法：
 
-| 构造函数 | 用途与必需输入 | 图形及源码讲解 |
+| 构造函数 | 用途与必需输入 | 示例与用法 |
 | --- | --- | --- |
 | `scatter` | 成对观测，坐标轴可用数值、时间或类别 | [酶反应](#first-plot) |
 | `histogram` | 原始样本或调用者给定的箱高 | [校准残差](#calibration) |
 | `density` | 平滑后的样本分布 | [分布诊断](#distribution-diagnostics) |
 | `ecdf` | 经验累计分布，可带权重与尾部方向 | [分布诊断](#distribution-diagnostics) |
-| `rugplot` | 在同一轴上按每条观测的位置绘制短线 | [边缘短线](#python) |
-| `eventplot` | 按原始观测时刻在单轨或多轨（含异长与空轨）绘制事件刻痕的事件栅图 | [时间响应](#time-response) |
-| `dotplot` | 堆叠点图（`dotdensity`／`histodot` 样本分箱、给定箱计数）与同族等概率分位点图（`quantiles(k)`、`stack`/`weave`/`swarm`） | [分布诊断](#distribution-diagnostics) |
-| `timeline` | 基于 `start`/`end` 或 `start`/`duration` 的水平时间区间图，支持单轨／分类多轨（`overlay`/`pack`）或成对逐段 `lane_lower`/`lane_height` 横道 | [时间响应](#time-response) |
-| `ohlc` | 在真实连续或精确时刻上绘制开高低收蜡烛图（`candle`）或传统刻线图（`ticks`），支持自动局部正间隔或显式 `px`/`data`/`duration` 宽度 | [时间响应](#time-response) |
+| `rugplot` | 在同一轴上按每条观测的位置绘制短线 | [Python](#py-rugplot) |
+| `eventplot` | 按原始观测时刻在单轨或多轨（含异长与空轨）绘制事件刻痕的事件栅图 | [Python](#py-eventplot) |
+| `dotplot` | 堆叠点图（`dotdensity`／`histodot` 样本分箱、给定箱计数）与同族等概率分位点图（`quantiles(k)`、`stack`/`weave`/`swarm`） | [每个点的含义](#dot-meaning) |
+| `timeline` | 基于 `start`/`end` 或 `start`/`duration` 的水平时间区间图，支持单轨／分类多轨（`overlay`/`pack`）或成对逐段 `lane_lower`/`lane_height` 横道 | [Python](#py-timeline) |
+| `ohlc` | 在真实连续或精确时刻上绘制开高低收蜡烛图（`candle`）或传统刻线图（`ticks`），支持自动局部正间隔或显式 `px`/`data`/`duration` 宽度 | [Python](#py-ohlc) |
 | `qq` | 样本分位数与正态参照的比较 | [分布诊断](#distribution-diagnostics) |
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
-| `errorbar` | 二维直角坐标误差棒图，支持水平、竖直或双轴 `ErrorArms`（对称／非对称偏移或显式端点）、单／双侧限界箭头与独立逐轴区间选择 | [Python](#python) |
+| `errorbar` | 二维直角坐标误差棒图，支持水平、竖直或双轴 `ErrorArms`（对称／非对称偏移或显式端点）、单／双侧限界箭头与独立逐轴区间选择 | [Python](#py-errorbar) |
 | `line` | 横轴可用数值、时间或类别的折线，可附带区间带 | [时间响应](#time-response) |
 | `horizon` | 将有符号偏差折叠成色带，每组一条窄板 | [读地平线图](#horizon) |
-| `area` | 序列与常量或逐行真实基线之间的填面区域（`linear`、`step_pre`、`step_post`、`step_mid`） | [Python](#python) |
-| `ribbon` | 有序填面区间带（`lower <= upper`，无中心线），支持可选布尔 `where` 掩码与方向 | [Python](#python) |
-| `fill_between` | 两条可交叉曲线之间的填面区域，支持全填、`above`、`below` 或 `where` 掩码 | [Python](#python) |
-| `step` | 有序观测阶跃系列（`pre`、`post` 或 `mid`） | [时间响应](#time-response) |
-| `stairs` | `n + 1` 单调边界上的分段常量阶梯，可选基线与填充 | [时间响应](#time-response) |
-| `summary_line` | 重复观测的分组汇总折线，支持单级与多级样本区间 | [Python](#python) |
+| `area` | 序列与常量或逐行真实基线之间的填面区域（`linear`、`step_pre`、`step_post`、`step_mid`） | [填面区域](#py-filled-regions) |
+| `ribbon` | 有序填面区间带（`lower <= upper`，无中心线），支持可选布尔 `where` 掩码与方向 | [填面区域](#py-filled-regions) |
+| `fill_between` | 两条可交叉曲线之间的填面区域，支持全填、`above`、`below` 或 `where` 掩码 | [填面区域](#py-filled-regions) |
+| `step` | 有序观测阶跃系列（`pre`、`post` 或 `mid`） | [阶跃与区间](#step-and-stairs) |
+| `stairs` | `n + 1` 单调边界上的分段常量阶梯，可选基线与填充 | [阶跃与区间](#step-and-stairs) |
+| `summary_line` | 重复观测的分组汇总折线，支持单级与多级样本区间 | [Python](#py-summary-line) |
 | `trajectory` | 按显式分组保持分离的重复轨迹 | [有序过程](#ordered-processes) |
 | `partial_dependence` | 给定的 ICE 个体曲线与外部或逐列计算的总体平均曲线 | [部分依赖](#partial-dependence) |
 | `stackplot` | 共同或独立采样的 x 轴上各系列的贡献量 | [叠面积](#stackplot) |
 | `line_path` | 按输入顺序连接的数值路径，可选沿路径法向的度量空间误差带 | [有序过程](#ordered-processes) |
-| `stem` | 从真实基线指向各观测值的二维针状／棒棒糖图，可选圆头与竖／横方向 | [有序过程](#ordered-processes) |
-| `strip` | 分类轴或原尺度轴上的单个原观测点带，默认 identity，支持稳定 jitter、组内 dodge 与竖／横方向 | [分布诊断](#distribution-diagnostics) |
+| `stem` | 从真实基线指向各观测值的二维针状／棒棒糖图，可选圆头与竖／横方向 | [Python](#py-stem) |
+| `strip` | 分类轴或原尺度轴上的单个原观测点带，默认 identity，支持稳定 jitter、组内 dodge 与竖／横方向 | [Python](#py-strip) |
 | `interaction` | 分类条件上的剖面，以及分组估计和边界 | [有序过程](#ordered-processes) |
 | `coefficient` | 具名加性对比或估计，可带可用性状态、详情和数值标签 | [估计比较](#estimate-comparisons) |
 | `forest` | 相对参照值的估计与区间，可按 Log10 显示 | [效应与区间](#effect-intervals) |
 | `dumbbell` | 用连接线配对的成对位置 | [估计比较](#estimate-comparisons) |
 | `confusion_matrix` | 真实与预测类别配对，或带标签的方阵 | [分类误差](#confusion-matrix) |
 | `heatmap` | 用连续数值着色的分类行列网格 | [响应热图](#expression-heatmap) |
-| `calendar_heatmap` | 基于公历日期或时刻与数值的年度周历热图，支持逐日聚合、阶梯月界、周首切换与跨年共享色尺 | [Python](#python) |
+| `calendar_heatmap` | 基于公历日期或时刻与数值的年度周历热图，支持逐日聚合、阶梯月界、周首切换与跨年共享色尺 | [Python](#py-calendar-heatmap) |
 | `bar` | 以纵柱表示样本汇总、给定估计值、计数或权重之和 | [估计比较](#estimate-comparisons) |
 | `horizontal_bar` | 以横柱表示样本汇总、给定估计值、计数或权重之和 | [估计比较](#estimate-comparisons) |
 | `stacked_bar` | 按类别与系列纵向堆叠原值或份额 | [组成剖面](#composition-profiles) |
 | `stacked_horizontal_bar` | 按类别与系列横向堆叠原值或份额 | [组成剖面](#composition-profiles) |
 | `boxplot` | 根据样本或供值摘要绘制四分位箱体与须端 | [分布诊断](#distribution-diagnostics) |
-| `boxenplot` | 根据样本或供值分位层绘制嵌套分位区间 | [深分位箱图](#data) |
+| `boxenplot` | 根据样本或供值分位层绘制嵌套分位区间 | [深分位箱图](#nested-quantiles) |
 | `violin` | 分组的镜像、单侧或 split 样本／供值曲线小提琴及真实内标 | [分布诊断](#distribution-diagnostics) |
-| `ridgeline` | 以水平测量 x、沿垂直类别基线叠排的样本或供值 `DensityProfiles` 山脊密度图，支持 `overlap`、`area`/`width`/`count` 归一与 `profile_scope`/`grid_scope` | [分布诊断](#distribution-diagnostics) |
+| `ridgeline` | 以水平测量 x、沿垂直类别基线叠排的样本或供值 `DensityProfiles` 山脊密度图，支持 `overlap`、`area`/`width`/`count` 归一与 `profile_scope`/`grid_scope` | [Python](#py-ridgeline) |
 | `raincloud` | 带密度、摘要和散点的分组样本，或完整给定的几何 | [不止于均值](#distributions) |
 | `data_ellipse` | 加权 t 或正态椭圆、数据定距圆 | [数据椭圆](#data-ellipse) |
 | `covariance_ellipse` | 配对样本或给定协方差的散布椭圆 | [协方差](#covariance-ellipse) |
@@ -64,8 +64,8 @@
 | `waffle` | 精确计数或对质量配额取整 | [整数格](#waffle) |
 | `waterfall` | 从显式起始总量开始累积的有序正负增量，或按系列分阶段的 `relative`/`absolute`/`total` 瀑布 | [有序过程](#ordered-processes) |
 | `euler` | 按互斥区域的量拟合面积、测量给定边界，或绘制 Venn 示意图 | [集合图](#set-diagrams) |
-| `upset` | 基于布尔指标矩阵／选列、精确整数计数或带单位质量的集合交集 UpSet 图，包含交集柱、边际集合柱、点阵连接线与对齐属性子板 | [Python](#python) |
-| `stage_funnel` | 按原顺序与原量展示阶段留存／体量的宽度（`width`）或真实二维面积（`area`）漏斗，支持离散系列堆叠、相邻连接与按系列分母的数值／百分比标签 | [有序过程](#ordered-processes) |
+| `upset` | 基于布尔指标矩阵／选列、精确整数计数或带单位质量的集合交集 UpSet 图，包含交集柱、边际集合柱、点阵连接线与对齐属性子板 | [Python](#py-upset) |
+| `stage_funnel` | 按原顺序与原量展示阶段留存／体量的宽度（`width`）或真实二维面积（`area`）漏斗，支持离散系列堆叠、相邻连接与按系列分母的数值／百分比标签 | [阶段漏斗](#stage-encoding) |
 
 如果已有点、线段、矩形、路径或多边形面，可用
 [`geometry` 在绘图板上绘制](#supplied-geometry)。
@@ -149,6 +149,8 @@ Rust 写法为 `Plot::waffle(WaffleInput::mass(categories, mass)).grid(2, 5)?`
 填写绑定路径以及 `category` 和 `mass` 的列名，发布前运行
 `lichtung-plot check chart.toml`。
 
+<a id="dot-meaning"></a>
+
 #### 点堆图中每个点的含义
 
 `Plot::dotplot(values).binning(DotplotBinning::dotdensity_width(1.0)?)`
@@ -194,6 +196,8 @@ plot = lp.waterfall(
 ).connectors(True).terminal_total(False)
 ```
 
+<a id="stage-encoding"></a>
+
 #### 阶段漏斗（`stage_funnel`）
 
 使用 `Plot::stage_funnel(stage, value)`（或 Python
@@ -203,8 +207,8 @@ plot = lp.waterfall(
 面积成比（`StageFunnelEncoding::Area`）。允许零值与回升，不按显示文本合并不同原键，
 也不虚构缺项；按需启用 `.connectors(true)`、`.show_values(true)` 与按同系列
 `Initial`/`Previous`/`Total` 计算的 `.percent_labels(...)`（前段为 0 或首段时
-`Previous` 缺值），并可通过 `stat_result()` 或 `render_with_results()` 读取
-`StageFunnelResult`。
+`Previous` 缺值）。Python 的 `stat_result()` 返回包含比例和几何的 `StageFunnelResult`。
+要查看渲染时使用的结果，可读 `render_with_results().results` 中对应条目的 `value`。
 
 ```rust
 use lichtung_plot::{
@@ -265,7 +269,8 @@ assert r.observations[1].thickness == (2.0, 2.0, 1.0)
 assert r.observations[4].deviation == -5.0
 ```
 
-时刻 1，两个站点都填满两层，第三层高度为 1。按颜色深浅读出完整层数，再加上余下的高度，就得到偏差幅度 5。
+时刻 1，按颜色深浅可读出两站都填满了两层。用完整层数乘以带宽，再加上第三层的高度，
+得到偏差幅度 `2 × 2 + 1 = 5`。
 颜色和方向表示正负。`negative="below"` 将负偏差画在零线下方，默认的 `"mirror"` 将正负两侧都向上折叠。
 参考值随时间变化时，`baseline` 可传入与原始行对齐的一列。
 
