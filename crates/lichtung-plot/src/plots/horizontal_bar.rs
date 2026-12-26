@@ -12,7 +12,7 @@ use crate::Error;
 
 use crate::builder::PlotDescription;
 use crate::layout::interior::MeasuredCoordinateMarks;
-use crate::layout::{Layout, PhysicalTextAlignment, PixelRect, Projection, ResolvedTextPlan};
+use crate::layout::{Layout, PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
 use crate::plots::bar_data::{self, BarMode, PreparedBarSignificance, PreparedBars};
 use crate::render::backend::{PlacedText, Point2D, TextAnchor};
 use crate::spec::PlotMeasureContext;
@@ -127,7 +127,7 @@ pub(crate) fn measure_marks(
     let mut payload = bar_data::BarPayload {
         clip: layout.projection.panel_box(),
         domain_expansions: [domain_expansion, None],
-        zero: None,
+        zero: Vec::new(),
         zero_style: theme
             .marks
             .get_strokes()
@@ -136,30 +136,43 @@ pub(crate) fn measure_marks(
             .backend_style(),
         members: prepared.pick_members(context)?,
         bars: Vec::new(),
+        paint: bar_data::Paint::default(),
         text: Vec::new(),
         points: Vec::new(),
     };
     crate::data::source::reserve_source(&mut payload.bars, prepared.bars.len())?;
     crate::data::source::reserve_source(&mut payload.text, prepared.significance.len())?;
     crate::data::source::reserve_source(&mut payload.points, prepared.points.len())?;
+    let projector = bar_data::BarProjector::new(
+        &layout.projection,
+        true,
+        theme
+            .marks
+            .get_extents()
+            .get_categories()
+            .get_uncertainty_cap_ratio()
+            .as_f64(),
+    )?;
     if chart.zero_line_visible() && base_x_range.0 <= 0.0 && base_x_range.1 >= 0.0 {
-        let panel = layout.projection.panel_box();
-        let (x, _) = layout.projection.project(0.0, 0.5);
-        payload.zero = Some([Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)]);
+        payload.zero = projector.zero_line(&layout.projection)?;
     }
     for (bar, entity) in prepared.bars.iter().zip(&entities) {
-        let (left, right, center) = (entity.left, entity.right, entity.center);
         let (color, slot) =
             bar_data::bar_color_and_slot(chart, categories, bar, &colors, &accents)?;
         let projection = layout.projection.for_mark_slot(bar.category_index);
-        let polygon = project_bar(
-            &projection,
-            left,
-            right,
-            entity.start,
-            entity.end,
-            entity.nonzero,
-        )?;
+        let fill = crate::alpha::marks::fill_style(
+            bar.fill_alpha,
+            bar_data::bar_fill_style(
+                chart,
+                theme,
+                &colors,
+                color,
+                slot,
+                theme.known_panel_background(),
+            )?,
+        );
+        let parts =
+            projector.project(&mut payload.paint, &projection, entity, fill.stroke_width)?;
         payload.bars.push(bar_data::BarShape {
             group: bar
                 .hue_key
@@ -167,7 +180,8 @@ pub(crate) fn measure_marks(
                 .map(|key| crate::data::GroupKey::single(key.raw_key().clone())),
             observation: bar.observation(chart, data),
             data_position: bar_data::bar_pick_data_position(chart, data, bar, entity.end),
-            polygon,
+            parts,
+            fill,
             interval_style: crate::alpha::marks::line_style(
                 bar.line_alpha,
                 theme
@@ -177,35 +191,6 @@ pub(crate) fn measure_marks(
                     .get_uncertainty()
                     .backend_style(),
             ),
-            fill: crate::alpha::marks::fill_style(
-                bar.fill_alpha,
-                bar_data::bar_fill_style(
-                    chart,
-                    theme,
-                    &colors,
-                    color,
-                    slot,
-                    theme.known_panel_background(),
-                )?,
-            ),
-            interval: entity
-                .interval
-                .map(|(lower, upper)| {
-                    project_error_bar(
-                        &projection,
-                        lower,
-                        upper,
-                        center,
-                        (polygon[2].y - polygon[0].y).abs(),
-                        theme
-                            .marks
-                            .get_extents()
-                            .get_categories()
-                            .get_uncertainty_cap_ratio()
-                            .as_f64(),
-                    )
-                })
-                .transpose()?,
         });
     }
     for (mark, text_plan) in prepared.significance.iter().zip(&attached_label_plans) {
@@ -218,10 +203,12 @@ pub(crate) fn measure_marks(
     }
     for point in &prepared.points {
         let y_center = centers.require(point.category_index, point.series_index)?;
-        let projected = layout
-            .projection
-            .for_mark_slot(point.category_index)
-            .project(point.value, y_center);
+        let projection = layout.projection.for_mark_slot(point.category_index);
+        let (x, y) = (point.value, y_center);
+        if projection.in_open_break(x, y)? {
+            continue;
+        }
+        let projected = projection.try_project(x, y)?;
         payload.points.push(bar_data::BarPointPayload {
             point: Point2D::new(projected.0, projected.1),
             style: point.style.clone(),
@@ -298,69 +285,4 @@ fn place_bar_significance(
         anchor,
         0.0,
     )
-}
-
-fn project_bar(
-    proj: &Projection,
-    lower: f64,
-    upper: f64,
-    start: f64,
-    end: f64,
-    nonzero: bool,
-) -> Result<[Point2D; 4], Error> {
-    let height = upper - lower;
-    let y = (lower, upper);
-    let (left, bottom) = proj.project(start, y.0);
-    let (right, top) = proj.project(end, y.1);
-    proj.validate_span(
-        crate::layout::AxisSide::Bottom,
-        (start, end),
-        (left, right),
-        nonzero,
-        "horizontal bar polygon width",
-    )?;
-    proj.validate_span(
-        crate::layout::AxisSide::Left,
-        y,
-        (bottom, top),
-        height > 0.0,
-        "horizontal bar polygon height",
-    )?;
-    Ok([
-        Point2D::new(left, bottom),
-        Point2D::new(right, bottom),
-        Point2D::new(right, top),
-        Point2D::new(left, top),
-    ])
-}
-
-fn project_error_bar(
-    proj: &Projection,
-    lower: f64,
-    upper: f64,
-    y_center: f64,
-    breadth_px: f64,
-    cap_ratio: f64,
-) -> Result<[[Point2D; 2]; 3], Error> {
-    let (x_left, y_px) = proj.project(lower, y_center);
-    let (x_right, _) = proj.project(upper, y_center);
-    proj.validate_span(
-        crate::layout::AxisSide::Bottom,
-        (lower, upper),
-        (x_left, x_right),
-        lower < upper,
-        "horizontal bar interval",
-    )?;
-    let cap_px = breadth_px * cap_ratio;
-    Ok([
-        [Point2D::new(x_left, y_px), Point2D::new(x_right, y_px)],
-        [
-            Point2D::new(x_left, y_px - cap_px),
-            Point2D::new(x_left, y_px + cap_px),
-        ],
-        [
-            Point2D::new(x_right, y_px - cap_px),
-            Point2D::new(x_right, y_px + cap_px),
-        ],
-    ])
 }

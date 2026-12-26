@@ -434,15 +434,12 @@ struct Axis<'a> {
 }
 
 impl Axis<'_> {
-    fn pitch(&self, bar: &bar_data::PreparedBar) -> Option<f64> {
-        let (projection, horizontal) = self.panel?;
+    fn pitch(&self, bar: &bar_data::PreparedBar) -> Result<Option<f64>> {
+        let Some((projection, horizontal)) = self.panel else {
+            return Ok(None);
+        };
         let local = projection.for_mark_slot(bar.category_index);
-        Some(px_per_slot(
-            &local,
-            bar.category_index as f64 + 0.5,
-            bar.start,
-            horizontal,
-        ))
+        px_per_slot(&local, bar.category_index as f64 + 0.5, horizontal).map(Some)
     }
 
     fn locate(
@@ -456,7 +453,7 @@ impl Axis<'_> {
             && (matches!(bar.width, Some(ResolvedWidth::Data(_)))
                 || matches!(bar.gap, Some(ResolvedGap::Data(_))))
         {
-            if let Some(pitch) = self.pitch(bar) {
+            if let Some(pitch) = self.pitch(bar)? {
                 slot.anchor = SlotAffine::fixed(slot.anchor.evaluate(pitch, "dodge", label)?);
             }
         }
@@ -887,22 +884,18 @@ fn center_packed(group: &[usize], geometries: &mut [Option<SlotBarGeometry>], ca
     }
 }
 
-fn px_per_slot(projection: &Projection, anchor: f64, start: f64, horizontal: bool) -> f64 {
-    let (x0, y0) = if horizontal {
-        projection.project(start, anchor)
+fn px_per_slot(projection: &Projection, anchor: f64, horizontal: bool) -> Result<f64> {
+    use crate::layout::AxisSide;
+    let side = if horizontal {
+        AxisSide::Left
     } else {
-        projection.project(anchor, start)
+        AxisSide::Bottom
     };
-    let (x1, y1) = if horizontal {
-        projection.project(start, anchor + 1.0)
-    } else {
-        projection.project(anchor + 1.0, start)
-    };
-    if horizontal {
-        (y1 - y0).abs()
-    } else {
-        (x1 - x0).abs()
-    }
+    // Width belongs to one slot; neither the baseline nor the visual
+    // gutter between retained pieces contributes to its pixel pitch.
+    let (a, _) = projection.connection_axis(side, anchor)?;
+    let (b, _) = projection.connection_axis(side, anchor + 1.)?;
+    Ok((b - a).abs())
 }
 
 pub(crate) fn prepare_entities(
@@ -930,8 +923,7 @@ pub(crate) fn prepare_entities(
             None => format!("category {token:?}"),
         };
         let projection = panel.for_mark_slot(bar.category_index);
-        let pixels_per_slot =
-            px_per_slot(&projection, slots.reference_anchor, bar.start, horizontal);
+        let pixels_per_slot = px_per_slot(&projection, slots.reference_anchor, horizontal)?;
         let width = slots.width.evaluate(pixels_per_slot, "width", &label)?;
         if !width.is_finite() || width <= 0.0 {
             return Err(error(format!(

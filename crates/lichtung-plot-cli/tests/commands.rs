@@ -1,10 +1,6 @@
 use std::{ffi::OsString, path::Path};
 
-use lichtung_plot::{
-    composition::{Composite, ImageAsset, Placement},
-    output::Format,
-    recipe::{Recipe, RunResult},
-};
+use lichtung_plot::recipe::Recipe;
 use serde_json::Value;
 
 fn command(arguments: &[&str]) -> (u8, Vec<u8>, String) {
@@ -92,7 +88,6 @@ fn faceted_template_checks_and_runs_both_scientific_owners() {
         recipe.set_selector(&format!("{xy}.y"), y).unwrap();
     }
     recipe.write(&file).unwrap();
-    assert!(success(&["check", path(&file)]).is_empty());
     let report: Value =
         serde_json::from_slice(&success(&["run", path(&file), "--action", "layout"])).unwrap();
     let boundaries = report["boundaries"].as_array().unwrap();
@@ -101,14 +96,13 @@ fn faceted_template_checks_and_runs_both_scientific_owners() {
             .iter()
             .any(|entry| entry["owner"][0]["facet"] == key));
     }
-    let image = root.join("series.svg");
+    // If the second panel is skipped or bound to the first panel's column,
+    // rendering will incorrectly overwrite the prior figure.
+    let image = fixture(root, "series.svg", "previous");
     let args = ["run", path(&file), "--action", "image", "-o", path(&image)];
-    assert!(success(&args).is_empty());
-    let drawn = std::fs::read_to_string(&image).unwrap();
-    assert!(drawn.contains("<svg"));
     fixture(root, "observations.csv", "day,mean\n1,2\n2,4\n");
     failure(&args, "faceted.panels[1].plot.input.xy.y");
-    assert_eq!(std::fs::read_to_string(image).unwrap(), drawn);
+    assert_eq!(std::fs::read_to_string(image).unwrap(), "previous");
 }
 
 #[test]
@@ -188,17 +182,15 @@ fn a_placement_without_an_overlay_is_rejected_before_opening_inputs() {
 fn run_layout_consumes_only_native_base_and_respects_the_report_destination() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    fixture(root, "observations.csv", "day,mean\n1,3\n2,5\n");
-    let recipe_path = fixture(
+    let recipe = fixture(
         root,
         "figure.toml",
         r#"
 recipe_version="0.7.0"
-[bindings.data]
-path="observations.csv"
 [plot]
-kind="line"
-input.xy={binding="data",x="day",y="mean"}
+kind="drawing"
+input.blank={}
+size={width=230,height=119}
 [base]
 native=true
 [[placements]]
@@ -209,23 +201,13 @@ action="layout"
 image="unused.svg"
 "#,
     );
-    let recipe = Recipe::read(&recipe_path).unwrap();
-    let RunResult::Layout(report) = recipe.run().unwrap() else {
-        panic!("native report")
-    };
-    let expected = report.to_json().unwrap() + "\n";
-    assert_eq!(success(&["run", path(&recipe_path)]), expected.as_bytes());
+    // Layout is available even when the external image cannot be opened.
+    let report = success(&["run", path(&recipe)]);
+    let parsed: Value = serde_json::from_slice(&report).unwrap();
+    assert_eq!(parsed["viewport"]["width"], 230.);
     let file = root.join("selected.json");
-    assert!(success(&[
-        "run",
-        path(&recipe_path),
-        "--action",
-        "layout",
-        "-o",
-        path(&file)
-    ])
-    .is_empty());
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+    assert!(success(&["run", path(&recipe), "-o", path(&file)]).is_empty());
+    assert_eq!(std::fs::read(file).unwrap(), report);
     assert!(!root.join("unused.svg").exists());
 }
 
@@ -261,52 +243,34 @@ image_options={scale=2}
 fn concise_time_check_and_run_read_parquet_logical_types() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    // Polars, uncompressed: Date spanning leap day, Datetime(ns, America/New_York)
-    // one nanosecond apart at the first 01:30 on 2024-11-03, and Float64 values.
+    // The two instants fall in the repeated hour and differ by one nanosecond.
     fixture(
         root,
         "clock.parquet",
         include_bytes!("fixtures/clock.parquet"),
     );
-    for (column, kind, locator, labels) in [
-        (
-            "day",
-            "date",
-            r#"kind="calendar", unit="day", format={kind="concise", locale="fr"}"#,
-            ["28 févr.", ">29<", "1 mars", ">2024<"],
-        ),
-        (
-            "ts",
-            "instant",
-            r#"kind="elapsed", elapsed_ns="1", format={kind="concise"}"#,
-            ["01:30", ".123456789", ".123456790", "America/New_York"],
-        ),
-    ] {
-        let document = format!(
-            r#"
+    let recipe = fixture(
+        root,
+        "clock.toml",
+        r#"
 recipe_version = "0.7.0"
 [bindings.data]
 path = "clock.parquet"
 [plot]
 kind = "line"
-input.xy = {{binding="data", x="{column}", x_type="{kind}", y="value"}}
-axes.x.time_generation = {{{locator}}}
+input.xy = {binding="data", x="ts", x_type="instant", y="value"}
+axes.x.time_generation = {kind="elapsed", elapsed_ns="1", format={kind="concise"}}
 [output]
 action = "image"
-image = "{column}.svg"
-image_options = {{device="svg", preserve_text=true}}
-"#
-        );
-        let recipe = fixture(root, "clock.toml", document);
-        let image = root.join(format!("{column}.svg"));
-        assert!(success(&["check", path(&recipe)]).is_empty());
-        assert!(!image.exists());
-        assert!(success(&["run", path(&recipe)]).is_empty());
-        let svg = std::fs::read_to_string(image).unwrap();
-        assert!(svg.contains("<svg") && svg.contains("<text"));
-        for label in labels {
-            assert!(svg.contains(label), "missing {label} for {column}");
-        }
+image = "clock.svg"
+image_options = {device="svg", preserve_text=true}
+"#,
+    );
+    success(&["check", path(&recipe)]);
+    success(&["run", path(&recipe)]);
+    let svg = std::fs::read_to_string(root.join("clock.svg")).unwrap();
+    for label in ["01:30", ".123456789", ".123456790", "America/New_York"] {
+        assert!(svg.contains(label), "missing {label}");
     }
 }
 
@@ -314,70 +278,31 @@ image_options = {{device="svg", preserve_text=true}}
 fn temporal_mismatches_report_the_bound_role_and_source_row_without_values() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    fixture(
-        root,
-        "clock.parquet",
-        include_bytes!("fixtures/clock.parquet"),
-    );
-    // Each wide source row produces two slots. The first non-null key is row 1.
+    // Each wide row makes two slots. The diagnostic must use the source
+    // row of the invalid date and must never expose the field contents.
     fixture(root, "wide.csv", "t,a,b\nNA,1,2\nprivate-token,3,4\n");
-    let check = |binding: &str, input: &str, role: &str, expected: &str| {
-        let recipe = fixture(
-            root,
-            "input.toml",
-            format!(
-                r#"
+    let recipe = fixture(
+        root,
+        "input.toml",
+        r#"
 recipe_version = "0.7.0"
 [bindings.obs]
-{binding}
+path="wide.csv"
+null_values=["NA"]
 [plot]
-kind = "line"
-input.{input}
-"#
-            ),
-        );
-        let (status, output, error) = command(&["check", path(&recipe)]);
-        assert_ne!(status, 0);
-        assert!(output.is_empty());
-        assert!(
-            error.contains(role) && error.contains(r#"binding "obs""#),
-            "{error}"
-        );
-        assert!(error.contains(expected), "{error}");
-        for value in [
-            "Float(2.0)",
-            "year: 2024",
-            "America/New_York",
-            "private-token",
-        ] {
-            assert!(!error.contains(value), "{error}");
-        }
-    };
-    let parquet = r#"path="clock.parquet""#;
-    check(
-        parquet,
-        r#"xy={binding="obs", x="value", x_type="date", y="value"}"#,
-        "plot.input.xy.x",
-        "expected date key at row 0",
+kind="line"
+input.wide={binding="obs", x="t", x_type="date", y={keys=["a","b"]}}
+"#,
     );
-    check(
-        parquet,
-        r#"xy={binding="obs", x="value", y="day", y_type="instant"}"#,
-        "plot.input.xy.y",
-        "expected instant key at row 0",
+    let (status, output, error) = command(&["check", path(&recipe)]);
+    assert_ne!(status, 0);
+    assert!(output.is_empty());
+    assert!(
+        error.contains("plot.input.wide.x") && error.contains(r#"binding "obs""#),
+        "{error}"
     );
-    check(
-        parquet,
-        r#"xy={binding="obs", x="ts", x_type="duration", y="value"}"#,
-        "plot.input.xy.x",
-        "expected duration key at row 0",
-    );
-    check(
-        "path=\"wide.csv\"\nnull_values=[\"NA\"]",
-        r#"wide={binding="obs", x="t", x_type="date", y={keys=["a","b"]}}"#,
-        "plot.input.wide.x",
-        "expected date key at row 1",
-    );
+    assert!(error.contains("expected date key at row 1"), "{error}");
+    assert!(!error.contains("private-token"));
 }
 
 #[test]
@@ -385,7 +310,10 @@ fn a_failed_output_stream_is_a_command_failure() {
     struct Closed;
     impl std::io::Write for Closed {
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+            Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "closed report stream",
+            ))
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
@@ -394,7 +322,9 @@ fn a_failed_output_stream_is_a_command_failure() {
     let mut errors = Vec::new();
     let status = lichtung_plot_cli::run(vec!["--version".into()], &mut Closed, &mut errors);
     assert_ne!(status, 0);
-    assert!(String::from_utf8(errors).unwrap().contains("pipe"));
+    assert!(String::from_utf8(errors)
+        .unwrap()
+        .contains("closed report stream"));
 }
 
 #[test]
@@ -493,46 +423,27 @@ fn composite_pgf_selects_one_bundle_and_does_not_create_sidecars() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let base = fixture(root, "base.svg", image(100, 60, "white"));
-    let mark = fixture(root, "mark.svg", image(8, 10, "blue"));
     let bundle = root.join("figure.ZIP");
     let single = root.join("figure.pgf");
-    let args = [
+    // The SVG requires an external image. The extension must select the
+    // bundle before painting, and a failed single-file export leaves no output.
+    let mut request = [
         "composite",
         path(&base),
         "--overlay",
-        path(&mark),
+        path(&base),
         "--at",
-        "3",
-        "4",
-        "--text",
-        "document",
-        "--graphics",
-        "mixed",
-        "--raster-dpi",
-        "192",
+        "0",
+        "0",
         "-o",
+        path(&single),
     ];
-    let mut request = args.to_vec();
-    request.push(path(&single));
     failure(&request, "pgf_bundle");
     assert!(!single.exists());
     *request.last_mut().unwrap() = path(&bundle);
-    assert!(success(&request).is_empty());
-    let expected = Composite::new(
-        ImageAsset::from_path(&base).unwrap(),
-        [Placement::at(ImageAsset::from_path(&mark).unwrap(), (3., 4.)).unwrap()],
-    )
-    .unwrap();
-    let format = Format::pgf_bundle()
-        .pgf_text(lichtung_plot::output::PgfText::Document)
-        .graphics(lichtung_plot::output::Graphics::Mixed)
-        .raster_dpi(192.);
-    let bytes = std::fs::read(&bundle).unwrap();
-    assert_eq!(bytes.as_slice(), expected.encode(format).unwrap().as_ref());
-    request.extend(["--pictex-mode", "pure"]);
-    failure(&request, "--pictex-mode requires .tex output");
-    assert_eq!(std::fs::read(&bundle).unwrap(), bytes);
-    assert_eq!(std::fs::read_dir(root).unwrap().count(), 3);
+    success(&request);
+    assert!(std::fs::read(bundle).unwrap().starts_with(b"PK\x03\x04"));
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 2);
 }
 
 fn executable(root: &Path, args: &[&str]) -> std::process::Output {

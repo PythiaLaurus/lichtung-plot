@@ -270,34 +270,6 @@ fn auto_axis_display(
     }
 }
 
-pub(crate) fn canvas_breaks(
-    projection: &Projection,
-) -> Result<(Vec<AxisInterval>, Vec<AxisInterval>), Error> {
-    let mut x_breaks = Vec::new();
-    let mut y_breaks = Vec::new();
-    crate::data::source::reserve_source(&mut x_breaks, projection.x_gap_fractions().len())?;
-    crate::data::source::reserve_source(&mut y_breaks, projection.y_gap_fractions().len())?;
-    for (side, breaks) in [
-        (AxisSide::Bottom, &mut x_breaks),
-        (AxisSide::Left, &mut y_breaks),
-    ] {
-        for (first, second) in projection.axis_scaled_gaps(side) {
-            crate::operation::check()?;
-            let first = projection.try_project_scaled_axis(side, first)?;
-            let second = projection.try_project_scaled_axis(side, second)?;
-            let lower = first.min(second);
-            let upper = first.max(second);
-            if lower < upper {
-                if breaks.len() == breaks.capacity() {
-                    crate::data::source::reserve_source(breaks, 1)?;
-                }
-                breaks.push(AxisInterval::open(lower, upper)?);
-            }
-        }
-    }
-    Ok((x_breaks, y_breaks))
-}
-
 fn split_segments(
     segments: impl IntoIterator<Item = (Point2D, Point2D)>,
     clip: PixelRect,
@@ -340,7 +312,7 @@ pub(super) fn measure_source_mark(
     crate::operation::check()?;
     let (parent_projection, PixelRect { x0, x1, y0, y1 }) =
         project_source_window(root, parent_plot, region, source_window, child_plot)?;
-    let (x_breaks, y_breaks) = canvas_breaks(parent_projection)?;
+    let (x_breaks, y_breaks) = parent_projection.canvas_breaks()?;
     let clip = parent_projection.panel_box();
     let frame = split_segments(
         [
