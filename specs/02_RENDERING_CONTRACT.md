@@ -4359,8 +4359,10 @@ original keys; supplied entries do not create observation rows.
   maximum error in the figure. Numerical uncertainty must always be
   smaller than tolerance.
 - `EulerMode::Venn` is explicitly schematic. Each subset must have a
-  distinguishable positive area even for zero targets. With no positive
-  target the fit diagnostics are undefined. Generated layouts support
+  distinguishable positive area even for zero targets. Both generated and
+  supplied layouts retain the original quantities without converting them
+  to shares. `region_error`, `stress` and `diag_error` are absent; `areas`
+  and `geometry_error` still describe the measured regions. Generated layouts support
   one to three sets and four with `EulerShape::Ellipse`. Other layouts
   require complete supplied boundaries. Both modes admit 1–10 sets.
 - `boundaries` associates each set with one unique typed key; only an
