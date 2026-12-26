@@ -1001,7 +1001,7 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             AxisDomainKind::Numeric,
             AxisDomainKind::Categorical { reversed: true },
         ],
-        PlotInput::Heatmap { .. } => [
+        PlotInput::Heatmap { .. } | PlotInput::CalendarHeatmap { .. } => [
             AxisDomainKind::Categorical { reversed: false },
             AxisDomainKind::Categorical { reversed: true },
         ],

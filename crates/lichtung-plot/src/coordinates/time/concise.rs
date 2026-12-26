@@ -175,7 +175,7 @@ fn invalid_pattern_error(pattern: &str) -> Error {
 /// Locale resolution must find Gregorian data in the installed bundle. ICU also
 /// succeeds for unknown languages by falling back to root, so compare against
 /// root's actual calendar names rather than guessing from a list of languages.
-pub(super) fn validate_bcp47_locale(tag: &str) -> Result<String> {
+pub(crate) fn validate_bcp47_locale(tag: &str) -> Result<String> {
     let unsupported =
         |reason: &str| Error::Data(format!("unsupported BCP 47 locale {tag:?}: {reason}").into());
     if tag.contains('_') {

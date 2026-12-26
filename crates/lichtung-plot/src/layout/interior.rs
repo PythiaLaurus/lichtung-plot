@@ -61,7 +61,7 @@ macro_rules! interior_routes {
 interior_routes! {
     StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
-    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
+    SpecializedGrid { Heatmap, CalendarHeatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
 
 impl InteriorRoute {
@@ -142,6 +142,9 @@ pub(crate) fn measure(
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Heatmap) => {
             crate::plots::heatmap::measure(source, context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::CalendarHeatmap) => {
+            crate::plots::calendar_heatmap::measure(source, context, request)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Beeswarm) => {
             crate::plots::beeswarm::measure(source, context, request)
@@ -330,7 +333,7 @@ impl PlotDescription {
         // intrinsics in the specialized mark minimum below.
         if matches!(
             self.kind(),
-            PlotKind::Drawing | PlotKind::Heatmap | PlotKind::Matrix
+            PlotKind::Drawing | PlotKind::Heatmap | PlotKind::CalendarHeatmap | PlotKind::Matrix
         ) {
             if let Some(registered) = registered {
                 return coordinate::title_minima(registered, theme);
@@ -339,6 +342,10 @@ impl PlotDescription {
         Ok((1.0 / 1024.0, 1.0 / 1024.0))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "closed exhaustive family intrinsic body minimum dispatch"
+    )]
     fn intrinsic_body_minimum(
         &self,
         registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
@@ -429,6 +436,9 @@ impl PlotDescription {
             PlotKind::Heatmap => Some(crate::plots::heatmap::intrinsic_body_minimum(
                 registered, intrinsic, operation, theme,
             )?),
+            PlotKind::CalendarHeatmap => Some(
+                crate::plots::calendar_heatmap::intrinsic_body_minimum(registered, theme),
+            ),
             PlotKind::Beeswarm => Some(crate::plots::beeswarm::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme,
             )?),
@@ -724,6 +734,7 @@ pub(crate) enum MarkPayload {
     Matrix(crate::plots::matrix::MatrixPayload),
     Marginal(crate::plots::marginal::MarginalPayload),
     Heatmap(crate::plots::heatmap::HeatmapPayload),
+    CalendarHeatmap(crate::plots::calendar_heatmap::CalendarHeatmapPayload),
     Interaction(crate::plots::interaction::InteractionPayload),
     Distribution(crate::plots::categorical_distribution::DistributionPayload),
     Bars(crate::plots::bar_data::BarPayload),
@@ -752,6 +763,7 @@ impl MarkPayload {
         match self {
             Self::Matrix(payload) => payload.legend_draw(),
             Self::Heatmap(payload) => payload.legend_draw(),
+            Self::CalendarHeatmap(payload) => payload.legend_draw(),
             Self::Beeswarm(payload) => payload.legend_draw(),
             _ => None,
         }
@@ -772,6 +784,7 @@ impl SelectedMarkPlan {
             MarkPayload::Marginal(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Beeswarm(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Heatmap(payload) => return payload.draw(owner, backend),
+            MarkPayload::CalendarHeatmap(payload) => return payload.draw(owner, backend),
             _ => {}
         }
         let combined = matches!(self.payload, MarkPayload::Bars(_))
@@ -819,7 +832,8 @@ impl SelectedMarkPlan {
             | MarkPayload::Matrix(_)
             | MarkPayload::Marginal(_)
             | MarkPayload::Beeswarm(_)
-            | MarkPayload::Heatmap(_) => {
+            | MarkPayload::Heatmap(_)
+            | MarkPayload::CalendarHeatmap(_) => {
                 unreachable!("individually captured mark batches")
             }
         }

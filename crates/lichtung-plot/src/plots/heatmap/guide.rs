@@ -5,7 +5,7 @@ use crate::layout::fit::{FitScope, PlanError};
 use crate::layout::PixelRect;
 use crate::Error;
 
-pub(super) fn measure(
+pub(crate) fn measure(
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
     panel: PixelRect,
     minimum: f64,
@@ -42,7 +42,7 @@ pub(super) fn measure(
     Ok((body, guide))
 }
 
-pub(super) fn select(guide: &Legend, body: PixelRect) -> Result<LegendDrawPlan, Error> {
+pub(crate) fn select(guide: &Legend, body: PixelRect) -> Result<LegendDrawPlan, Error> {
     let offset = if guide.metrics.heatmap_fraction().is_some() {
         guide
             .heatmap_ramp()?

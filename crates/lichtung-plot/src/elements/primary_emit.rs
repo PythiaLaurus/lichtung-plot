@@ -393,6 +393,60 @@ impl PrimaryMarkTag {
     }
 
     #[must_use]
+    pub(crate) fn calendar_cell(
+        role: ElementRole,
+        member_key: MemberKey,
+        row_slot: Option<usize>,
+        row_id: Option<usize>,
+        member_rows: Option<Arc<SourceRows>>,
+        source_members: Option<Arc<crate::data::SourceMembers>>,
+        data_pos: DataPosition,
+    ) -> Self {
+        Self {
+            role,
+            side: None,
+            axis: None,
+            label: role == ElementRole::DataLabel,
+            connector: None,
+            connection_members: None,
+            row_slot,
+            row_id,
+            member_rows,
+            source_members,
+            point_domain: None,
+            group_key: None,
+            member_key: Some(member_key),
+            data_pos: Some(data_pos),
+            panel_override: None,
+            auxiliary_layer: None,
+            is_chrome: false,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn role_only(role: ElementRole) -> Self {
+        Self {
+            role,
+            side: None,
+            axis: None,
+            label: false,
+            connector: None,
+            connection_members: None,
+            row_slot: None,
+            row_id: None,
+            member_rows: None,
+            source_members: None,
+            point_domain: None,
+            group_key: None,
+            member_key: None,
+            data_pos: None,
+            panel_override: None,
+            auxiliary_layer: None,
+            is_chrome: false,
+        }
+    }
+
+    #[must_use]
     pub(crate) const fn chrome() -> Self {
         Self {
             role: ElementRole::Layer,

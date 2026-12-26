@@ -557,6 +557,7 @@ pub(crate) fn guide_sources(
         | PlotKind::Coefficient
         | PlotKind::Forest
         | PlotKind::Heatmap
+        | PlotKind::CalendarHeatmap
         | PlotKind::Beeswarm
         | PlotKind::Drawing
         | PlotKind::Table => Ok(Vec::new()),
@@ -569,6 +570,10 @@ pub(crate) fn guide_sources(
 #[expect(
     clippy::too_many_arguments,
     reason = "one guide contribution borrows the occurrence's actual owners before publication"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single closed guide contribution planner across all plot families"
 )]
 pub(crate) fn prepare_guide_contribution(
     source: &crate::builder::PlotDescription,
@@ -635,7 +640,10 @@ pub(crate) fn prepare_guide_contribution(
             &mut keys,
         )?;
         let continuous = if let Some(mut descriptor) = shared_continuous.cloned() {
-            let channel = if source.kind() == PlotKind::Heatmap {
+            let channel = if matches!(
+                source.kind(),
+                PlotKind::Heatmap | PlotKind::CalendarHeatmap
+            ) {
                 crate::scales::ScaleChannel::FillColor
             } else {
                 crate::scales::ScaleChannel::PointColor
@@ -646,8 +654,11 @@ pub(crate) fn prepare_guide_contribution(
         } else {
             continuous_source(source, scope, family, appearance)?
         };
-        let facet_shared_alpha =
-            source.has_facets() && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm);
+        let facet_shared_alpha = source.has_facets()
+            && !matches!(
+                source.kind(),
+                PlotKind::Heatmap | PlotKind::CalendarHeatmap | PlotKind::Beeswarm
+            );
         let defer_local_alpha = policy.discrete_guide_use
             == crate::decorations::legend::discrete::scoped::GuideUse::Local
             && (content.is_replace() || (content.has_edits() && !facet_shared_alpha));
@@ -1000,7 +1011,10 @@ fn finalize_discrete_guides(
         .is_some_and(|panel| panel.policy.discrete_guide_use == GuideUse::SharedSuppressed);
     if facet_theme.is_some()
         && !shared
-        && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)
+        && matches!(
+            chart.kind(),
+            PlotKind::Heatmap | PlotKind::CalendarHeatmap | PlotKind::Beeswarm
+        )
     {
         // Native color bodies belong to each actual facet. Their domains,
         // missing blocks and alpha members are not a parent-wide union.
@@ -1110,6 +1124,13 @@ pub(crate) fn continuous_source(
             _ => None,
         })?
         .guide_descriptor(field, theme)?,
+        PlotKind::CalendarHeatmap => {
+            family_marks(family, scope, chart.kind(), |family| match family {
+                F::CalendarHeatmap(marks) => Some(marks),
+                _ => None,
+            })?
+            .guide_descriptor(field, theme)?
+        }
         PlotKind::Beeswarm => family_marks(family, scope, chart.kind(), |family| match family {
             F::Beeswarm(marks) => Some(marks),
             _ => None,
@@ -1142,6 +1163,10 @@ fn bind_continuous_source(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "closed exhaustive family alpha-guide dispatch"
+)]
 pub(crate) fn alpha_sources(
     chart: &crate::builder::PlotDescription,
     scope: &Scope,
@@ -1233,6 +1258,7 @@ pub(crate) fn alpha_sources(
         }
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),
         PlotKind::Heatmap => standard!(F::Heatmap(marks) => marks),
+        PlotKind::CalendarHeatmap => standard!(F::CalendarHeatmap(marks) => marks),
         PlotKind::Waterfall => standard!(F::Waterfall(marks) => marks),
         PlotKind::Stackplot | PlotKind::Drawing | PlotKind::Table => {}
         PlotKind::Marginal => match family {

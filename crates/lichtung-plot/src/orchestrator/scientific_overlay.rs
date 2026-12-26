@@ -1313,7 +1313,10 @@ pub(crate) fn prepare_panel_scientific_overlays(
             && !sci.from_read_element
             && !matches!(
                 panel.source.kind(),
-                PlotKind::Drawing | PlotKind::Table | PlotKind::Heatmap
+                PlotKind::Drawing
+                    | PlotKind::Table
+                    | PlotKind::Heatmap
+                    | PlotKind::CalendarHeatmap
             ))
         .then(|| panel.appearance.categorical_backgrounds())
         .flatten();
@@ -1322,8 +1325,10 @@ pub(crate) fn prepare_panel_scientific_overlays(
                 && crate::orchestrator::registration::channel_guides_visible(panel)
                 && !matches!(entry.content.layer_key(), crate::elements::LayerKey::Hidden)
                 && sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden;
-        let destination = (panel.source.kind() != PlotKind::Heatmap
-            && panel.source.payload.element_overrides.is_empty())
+        let destination = (!matches!(
+            panel.source.kind(),
+            PlotKind::Heatmap | PlotKind::CalendarHeatmap
+        ) && panel.source.payload.element_overrides.is_empty())
         .then_some(&panel.appearance);
         if sci.source.is_host_axis_function() {
             overlays.push(ScientificOverlaySlot::DeferredHostAxis {

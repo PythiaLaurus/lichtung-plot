@@ -21,9 +21,10 @@ use crate::{
         RecipeFigure,
     },
     spec::{
-        AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
-        HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
-        QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead, TimelineOverlap, ValueSort,
+        AxisScale, BarSpacing, CalendarAggregate, CategoryOrder, EcdfStat, EcdfTail,
+        HeatmapLayout, HistogramBins, HistogramStat, LegendComposition, LegendPolicy,
+        LegendPosition, LinePathStyle, PlotKind, QqLine, RawOverlay, RegressionBand, RugBaseline,
+        StemHead, TimelineOverlap, ValueSort, WeekStart,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -132,6 +133,25 @@ choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
 choice!(StemHead {Circle=>"circle",None=>"none"});
 choice!(TimelineOverlap {Overlay=>"overlay",Pack=>"pack"});
+choice!(WeekStart {Monday=>"monday",Sunday=>"sunday"});
+choice!(CalendarAggregate {Sum=>"sum",Mean=>"mean",Min=>"min",Max=>"max",Count=>"count"});
+
+fn parse_calendar_timezone(raw: &str) -> Result<crate::data::TimeZone> {
+    if raw.eq_ignore_ascii_case("UTC") || raw == "Z" {
+        return Ok(crate::data::TimeZone::utc());
+    }
+    if let Some(rest) = raw.strip_prefix('+').or_else(|| raw.strip_prefix('-')) {
+        let sign = if raw.starts_with('-') { -1_i32 } else { 1_i32 };
+        if let Some((hh, mm)) = rest.split_once(':') {
+            if let (Ok(h), Ok(m)) = (hh.parse::<i32>(), mm.parse::<i32>()) {
+                if (0..=23).contains(&h) && (0..=59).contains(&m) {
+                    return crate::data::TimeZone::fixed_offset(sign * (h * 3600 + m * 60));
+                }
+            }
+        }
+    }
+    crate::data::TimeZone::iana(raw)
+}
 choice!(crate::coordinates::AxisSide {Bottom=>"bottom",Top=>"top",Left=>"left",Right=>"right"});
 impl Encode for RugBaseline {
     fn encode(&self) -> Value {
@@ -818,6 +838,12 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<f64>("dot_size"),
     grammar::optional::<f64>("stack_ratio"),
     grammar::optional::<TimelineOverlap>("overlap"),
+    grammar::optional::<WeekStart>("week_start"),
+    grammar::optional::<bool>("month_borders"),
+    grammar::optional::<CalendarAggregate>("aggregate"),
+    grammar::optional::<String>("timezone"),
+    grammar::optional::<String>("locale"),
+    grammar::optional::<bool>("show_values"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
@@ -1229,6 +1255,21 @@ impl Blueprint {
         let dotplot_size: f64 = field(fields, "dot_size", Some(1.0))?;
         let dotplot_stack_ratio: f64 = field(fields, "stack_ratio", Some(1.0))?;
         let timeline_overlap = field(fields, "overlap", Some(TimelineOverlap::default()))?;
+        let calendar_week_start = field(fields, "week_start", Some(WeekStart::default()))?;
+        let calendar_month_borders: bool = field(fields, "month_borders", Some(true))?;
+        let calendar_aggregate: Option<CalendarAggregate> =
+            field(fields, "aggregate", Some(None))?;
+        let calendar_timezone: Option<crate::data::TimeZone> =
+            match field::<Option<String>>(fields, "timezone", Some(None))? {
+                None => None,
+                Some(raw) => Some(parse_calendar_timezone(&raw)?),
+            };
+        let calendar_locale: Option<String> =
+            match field::<Option<String>>(fields, "locale", Some(None))? {
+                None => None,
+                Some(raw) => Some(crate::coordinates::time::concise::validate_bcp47_locale(&raw)?),
+            };
+        let calendar_show_values: bool = field(fields, "show_values", Some(false))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
@@ -1851,6 +1892,14 @@ impl Blueprint {
                         timeline_overlap,
                     )?;
                     *overlap = timeline_overlap;
+                }
+                if kind == PlotKind::CalendarHeatmap {
+                    payload.calendar_week_start = calendar_week_start;
+                    payload.calendar_month_borders = calendar_month_borders;
+                    payload.calendar_aggregate = calendar_aggregate;
+                    payload.calendar_timezone = calendar_timezone;
+                    payload.calendar_locale = calendar_locale;
+                    payload.calendar_show_values = calendar_show_values;
                 }
                 payload.position = position;
                 payload.caption = caption;
@@ -3222,6 +3271,35 @@ impl PlotDescription {
                 "overlap",
                 &self.timeline_overlap_spec(),
                 &TimelineOverlap::default(),
+            );
+        }
+        if self.kind() == PlotKind::CalendarHeatmap {
+            authored(
+                &mut fields,
+                "week_start",
+                &self.calendar_week_start_spec(),
+                &WeekStart::default(),
+            );
+            authored(
+                &mut fields,
+                "month_borders",
+                &self.calendar_month_borders_spec(),
+                &true,
+            );
+            if let Some(agg) = self.calendar_aggregate_spec() {
+                fields.insert("aggregate", agg.encode());
+            }
+            if let Some(tz) = self.calendar_timezone_spec() {
+                fields.insert("timezone", Value::from(tz.to_string()));
+            }
+            if let Some(loc) = self.calendar_locale_spec() {
+                fields.insert("locale", Value::from(loc));
+            }
+            authored(
+                &mut fields,
+                "show_values",
+                &self.calendar_show_values_spec(),
+                &false,
             );
         }
         if !self.payload.position.steps().is_empty() {

@@ -42,6 +42,8 @@ pub enum AccessibilityStatistic {
     Dotplot,
     /// Equal-probability quantile dots.
     QuantileDots,
+    /// Gregorian calendar heatmap cells and bounds.
+    Calendar,
 }
 
 /// Shape of one independent member domain in a requested scientific result.
@@ -124,6 +126,7 @@ impl Tree {
                 R::Sample(v) => (S::Sample, v.domains()),
                 R::Dotplot(v) => (S::Dotplot, v.domains()),
                 R::QuantileDots(v) => (S::QuantileDots, v.domains()),
+                R::Calendar(_) => (S::Calendar, &[][..]),
             };
             for layer in entry.layers() {
                 let Some(slot) = layer.layer_slot() else {

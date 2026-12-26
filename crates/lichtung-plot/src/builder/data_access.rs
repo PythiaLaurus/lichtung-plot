@@ -1859,6 +1859,10 @@ impl<'a> RoleInventory<'a> {
                 self.category(Role::Y, y);
                 self.numeric(Role::Fill, fill);
             }
+            PlotInput::CalendarHeatmap { dates, values } => {
+                self.axis(Role::Time, dates);
+                self.numeric(Role::Value, values);
+            }
             PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
                 if let Some(matrix) = input.matrix() {
                     self.axis(Role::Category, &matrix.categories);

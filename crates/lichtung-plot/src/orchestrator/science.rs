@@ -341,6 +341,14 @@ pub(crate) fn collect_family_results(
                 )?;
             }
         }
+        PreparedFamily::CalendarHeatmap(marks) => {
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Calendar(marks.result().clone()),
+            )?;
+        }
         _ => {}
     }
     Ok(())

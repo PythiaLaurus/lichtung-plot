@@ -3273,4 +3273,4 @@ fn check_annotation_tracks(
     miss.map_or(Ok(()), |failure| Err(failure.into()))
 }
 
-mod guide;
+pub(crate) mod guide;

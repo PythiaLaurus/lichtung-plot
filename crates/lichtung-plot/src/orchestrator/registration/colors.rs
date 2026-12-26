@@ -910,7 +910,7 @@ fn authored_point_layer_alpha(
     };
     if matches!(
         host.kind(),
-        PlotKind::Heatmap | PlotKind::Drawing | PlotKind::Table
+        PlotKind::Heatmap | PlotKind::CalendarHeatmap | PlotKind::Drawing | PlotKind::Table
     ) || host.has_element_root()
         || crate::elements::ops::has_any_primary_overrides(host)
         || !matches!(element.kind(), crate::elements::ElementKind::Point { .. })
@@ -1209,6 +1209,7 @@ pub(crate) fn member_categorical_conditions(
                             | PlotKind::Drawing
                             | PlotKind::Table
                             | PlotKind::Heatmap
+                            | PlotKind::CalendarHeatmap
                     ) || host_plot.has_element_root()
                         || sci.from_read_element
                     {

@@ -1016,6 +1016,8 @@ pub enum ScientificResult {
     Dotplot(crate::plots::DotplotResult),
     /// Actual equal-probability quantile dots and member relations.
     QuantileDots(crate::plots::QuantileDotResult),
+    /// Actual Gregorian calendar heatmap cells, members, year bounds, and month borders.
+    Calendar(crate::plots::CalendarResult),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.

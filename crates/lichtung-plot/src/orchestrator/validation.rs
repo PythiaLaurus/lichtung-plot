@@ -1185,7 +1185,10 @@ impl PlotDescription {
             ).into()));
         }
 
-        let supports_color = matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm);
+        let supports_color = matches!(
+            kind,
+            PlotKind::Heatmap | PlotKind::CalendarHeatmap | PlotKind::Beeswarm
+        );
         if let Some(column) = self.color_col().filter(|_| !supports_color) {
             return Err(Error::Data(
                 format!("plot kind {kind:?}: continuous color column {column:?} is not supported")

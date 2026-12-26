@@ -264,6 +264,7 @@ impl PlotInput {
             | P::Matrix { .. }
             | P::Table(_)
             | P::Heatmap { .. }
+            | P::CalendarHeatmap { .. }
             | P::LineFunction(_)
             | P::LinePathFunction(_) => [None, None],
         }

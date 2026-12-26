@@ -243,6 +243,10 @@ pub(crate) enum AlphaRoleOwnership {
 impl PlotDescription {
     /// Classify which declaration owns `payload.alpha[target]` on this exact scientific family.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "closed exhaustive family alpha role ownership dispatch"
+    )]
     pub(crate) const fn alpha_role_ownership(&self, target: AlphaTarget) -> AlphaRoleOwnership {
         use crate::elements::ElementRole as R;
         use crate::spec::{PlotKind as K, RawOverlay};
@@ -285,6 +289,7 @@ impl PlotDescription {
                 | K::Timeline
                 | K::Stairs
                 | K::Heatmap
+                | K::CalendarHeatmap
                 | K::Bar
                 | K::HorizontalBar
                 | K::StackedBar
@@ -328,6 +333,7 @@ impl PlotDescription {
                 | K::Strip
                 | K::Dotplot
                 | K::Heatmap
+                | K::CalendarHeatmap
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Marginal
@@ -358,7 +364,7 @@ impl PlotDescription {
                 AlphaRoleOwnership::SingleRole(R::Band)
             }
             K::Stairs | K::Area | K::FillBetween => AlphaRoleOwnership::SingleRole(R::Area),
-            K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
+            K::Heatmap | K::CalendarHeatmap => AlphaRoleOwnership::SingleRole(R::Cell),
             K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
                 AlphaRoleOwnership::SingleRole(R::Bar)
             }
@@ -467,6 +473,7 @@ impl PlotDescription {
                 | K::Strip
                 | K::Dotplot
                 | K::Heatmap
+                | K::CalendarHeatmap
                 | K::StackedBar
                 | K::StackedHorizontalBar
                 | K::Marginal
@@ -483,7 +490,7 @@ impl PlotDescription {
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
                 K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
-                K::Heatmap | K::Waterfall | K::Timeline => {
+                K::Heatmap | K::CalendarHeatmap | K::Waterfall | K::Timeline => {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
                 K::Density

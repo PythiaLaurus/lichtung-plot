@@ -1547,7 +1547,9 @@ impl PlotDescription {
             HUE => Role::Hue,
             GROUP => Role::Group,
             SERIES => Role::Series,
-            COLOR if self.kind() == PlotKind::Heatmap => Role::Fill,
+            COLOR if matches!(self.kind(), PlotKind::Heatmap | PlotKind::CalendarHeatmap) => {
+                Role::Fill
+            }
             COLOR => Role::Color,
             HIGHLIGHT_CELLS => Role::HighlightCells,
             DISPLAY_MASK => Role::DisplayMask,
@@ -1663,6 +1665,7 @@ impl PlotDescription {
             PlotInput::Interaction { condition, .. } | PlotInput::Heatmap { x: condition, .. } => {
                 Some(DataColumn::Category(condition))
             }
+            PlotInput::CalendarHeatmap { dates, .. } => Self::axis_column(dates),
             PlotInput::Waterfall { input } => Some(DataColumn::Category(input.category())),
             PlotInput::Dumbbell {
                 category: condition,
@@ -1821,6 +1824,7 @@ impl PlotDescription {
                 bar_value_column(input)
             }
             PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
+            PlotInput::CalendarHeatmap { values, .. } => Some(DataColumn::Numeric(values)),
             PlotInput::DensityCurve { density, .. } => Some(DataColumn::Numeric(density)),
             PlotInput::Drawing
             | PlotInput::Table(_)
@@ -2177,6 +2181,14 @@ impl PlotDescription {
                 DataColumn::Category(y),
                 DataColumn::Numeric(fill),
             ],
+            PlotInput::CalendarHeatmap { dates, values } => {
+                let mut cols = Vec::with_capacity(2);
+                if let Some(col) = Self::axis_column(dates) {
+                    cols.push(col);
+                }
+                cols.push(DataColumn::Numeric(values));
+                cols
+            }
             PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
                 let mut columns = vec![Self::position_column(category)?];
                 if let Some(column) = bar_value_column(input) {
@@ -2328,6 +2340,7 @@ impl PlotDescription {
         use crate::theme::ContinuousColorScale;
         let family = match self.kind() {
             crate::plots::PlotKind::Heatmap => "heatmap",
+            crate::plots::PlotKind::CalendarHeatmap => "calendar_heatmap",
             crate::plots::PlotKind::Beeswarm => "beeswarm",
             crate::plots::PlotKind::Scatter => "scatter",
             crate::plots::PlotKind::Strip => "strip",
@@ -2348,7 +2361,10 @@ impl PlotDescription {
             default = ContinuousColorScale::sequential(None, None)?;
             &default
         };
-        let role = if self.kind() == crate::plots::PlotKind::Heatmap {
+        let role = if matches!(
+            self.kind(),
+            crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::CalendarHeatmap
+        ) {
             crate::theme::ContinuousColorRole::Area
         } else {
             crate::theme::ContinuousColorRole::Point
@@ -2360,6 +2376,36 @@ impl PlotDescription {
     #[must_use]
     pub(crate) fn heatmap_annotations_spec(&self) -> bool {
         self.payload.heatmap_annotations
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_week_start_spec(&self) -> crate::spec::WeekStart {
+        self.payload.calendar_week_start
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_month_borders_spec(&self) -> bool {
+        self.payload.calendar_month_borders
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_aggregate_spec(&self) -> Option<crate::spec::CalendarAggregate> {
+        self.payload.calendar_aggregate
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_timezone_spec(&self) -> Option<&crate::data::TimeZone> {
+        self.payload.calendar_timezone.as_ref()
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_locale_spec(&self) -> Option<&str> {
+        self.payload.calendar_locale.as_deref()
+    }
+
+    #[must_use]
+    pub(crate) fn calendar_show_values_spec(&self) -> bool {
+        self.payload.calendar_show_values
     }
 
     /// Caller-owned annotations for fully-null heatmap rows.
@@ -2450,7 +2496,10 @@ impl PlotDescription {
                         return Some(v.as_ref());
                     }
                 }
-                let primary_ch = if self.kind() == PlotKind::Heatmap {
+                let primary_ch = if matches!(
+                    self.kind(),
+                    PlotKind::Heatmap | PlotKind::CalendarHeatmap
+                ) {
                     crate::scales::ScaleChannel::FillColor
                 } else {
                     crate::scales::ScaleChannel::PointColor
@@ -4134,7 +4183,7 @@ impl PlotDescription {
                         })
                     }
                 };
-                if kind == Some(PlotKind::Heatmap) {
+                if matches!(kind, Some(PlotKind::Heatmap | PlotKind::CalendarHeatmap)) {
                     ScaleChannel::FillColor
                 } else {
                     ScaleChannel::PointColor
@@ -4162,7 +4211,10 @@ impl PlotDescription {
     ) {
         if panel.steps().is_empty() {
             if let Some(fmt) = &self.payload.color_label_format {
-                let primary_ch = if self.kind() == PlotKind::Heatmap {
+                let primary_ch = if matches!(
+                    self.kind(),
+                    PlotKind::Heatmap | PlotKind::CalendarHeatmap
+                ) {
                     crate::scales::ScaleChannel::FillColor
                 } else {
                     crate::scales::ScaleChannel::PointColor

@@ -973,6 +973,31 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::CalendarHeatmap, "observations") => {
+            let mut rows = group!()?;
+            let dates_type: String = field(rows.fields, "dates_type", Some("date".to_owned()))?;
+            if !matches!(dates_type.as_str(), "date" | "instant") {
+                return Err(invalid(format!(
+                    "calendar_heatmap dates_type must be \"date\" or \"instant\"; got {dates_type:?}"
+                )));
+            }
+            let dates_req = rows.required(
+                "dates",
+                axis_binding_type(&dates_type, false)?,
+            )?;
+            let values_req = rows.required("values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let dates = resolve_axis(
+                    &dates_req,
+                    &dates_type,
+                    crate::data::DurationUnit::Nanosecond,
+                    resolver,
+                )?;
+                let values = values_req.numeric(resolver)?;
+                crate::input::calendar::validate_calendar_heatmap_input(&dates, &values)?;
+                Ok(PlotInput::CalendarHeatmap { dates, values })
+            }))
+        }
         (
             PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
@@ -2078,6 +2103,14 @@ pub(crate) fn capture(
         }
         PlotInput::Heatmap { x, y, fill } => {
             group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
+        }
+        PlotInput::CalendarHeatmap { dates, values } => {
+            let mut fields = InlineTable::new();
+            let dates_path = format!("{path}.observations.dates");
+            capture_axis_at(dates, "dates", "dates_type", &dates_path, &mut fields, context)?;
+            let values_path = format!("{path}.observations.values");
+            fields.insert("values", context.numeric(values, "values", &values_path)?);
+            Ok(group_record("observations", fields))
         }
         PlotInput::StackedBar {
             category,

@@ -8,6 +8,10 @@ pub(crate) mod beeswarm;
 pub(crate) mod boxenplot;
 pub use boxenplot::{LetterLevel, LetterValueCenters, LetterValueLayers, LetterValues};
 pub(crate) mod boxplot;
+pub(crate) mod calendar_heatmap;
+pub use calendar_heatmap::{
+    CalendarCellState, CalendarMonthBorder, CalendarResult, CalendarYearBounds,
+};
 pub(crate) mod categorical_distribution;
 pub use categorical_distribution::result::BoxSummary;
 pub use violin::result::{
@@ -81,10 +85,11 @@ pub use crate::input::dotplot::{DotplotBinning, QuantileDotLayout, StackDirectio
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
     BarAlign, BarInput, BarSamples, BarSpacing, Baseline, BoxFliers, BoxMeanStyle, BoxNotch,
-    BoxWhiskers, BoxenWidthMethod, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail,
-    ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter, GapPolicy, GapUnit, HeatmapLayout,
+    BoxWhiskers, BoxenWidthMethod, CalendarAggregate, CoefficientInput, DumbbellEndpoints, EcdfStat,
+    EcdfTail, ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter, GapPolicy, GapUnit, HeatmapLayout,
     HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde, InteractionStyle,
     KDepth, KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, PlotKind, QqLine, QuartileMethod,
     RawOverlay, RugBaseline, Side, StemHead, StepWhere, TimelineOverlap, ViolinInner,
-    ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
+    ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WeekStart,
+    WidthUnit,
 };

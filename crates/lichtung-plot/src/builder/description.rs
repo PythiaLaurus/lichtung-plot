@@ -1892,6 +1892,12 @@ pub(crate) struct SharedPayload {
     pub(super) continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     pub(super) heatmap_layout: HeatmapLayout,
     pub(crate) heatmap_annotations: bool,
+    pub(super) calendar_week_start: crate::spec::WeekStart,
+    pub(crate) calendar_month_borders: bool,
+    pub(super) calendar_aggregate: Option<crate::spec::CalendarAggregate>,
+    pub(super) calendar_timezone: Option<crate::data::TimeZone>,
+    pub(super) calendar_locale: Option<String>,
+    pub(crate) calendar_show_values: bool,
     pub(super) cell_value_format: Option<Arc<NumericFormat>>,
     pub(crate) heatmap_null_row_annotations: Vec<HeatmapNullRowAnnotation>,
     pub(super) highlight_cells: Option<BooleanValues>,
@@ -2135,6 +2141,12 @@ impl PlotDescription {
             .clone_from(&src.continuous_color_scale);
         dst.heatmap_layout = src.heatmap_layout;
         dst.heatmap_annotations = src.heatmap_annotations;
+        dst.calendar_week_start = src.calendar_week_start;
+        dst.calendar_month_borders = src.calendar_month_borders;
+        dst.calendar_aggregate = src.calendar_aggregate;
+        dst.calendar_timezone.clone_from(&src.calendar_timezone);
+        dst.calendar_locale.clone_from(&src.calendar_locale);
+        dst.calendar_show_values = src.calendar_show_values;
         dst.cell_value_format.clone_from(&src.cell_value_format);
         dst.heatmap_null_row_annotations
             .clone_from(&src.heatmap_null_row_annotations);
@@ -2394,6 +2406,12 @@ impl PlotDescription {
                 continuous_color_scale: None,
                 heatmap_layout: HeatmapLayout::default(),
                 heatmap_annotations: false,
+                calendar_week_start: crate::spec::WeekStart::default(),
+                calendar_month_borders: true,
+                calendar_aggregate: None,
+                calendar_timezone: None,
+                calendar_locale: None,
+                calendar_show_values: false,
                 cell_value_format: None,
                 heatmap_null_row_annotations: Vec::new(),
                 highlight_cells: None,
@@ -3661,6 +3679,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Timeline
         | PlotKind::Stairs
         | PlotKind::Heatmap
+        | PlotKind::CalendarHeatmap
         | PlotKind::Bar
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar

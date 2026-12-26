@@ -50,6 +50,93 @@ pub use violin::{Side, ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine
 mod category_labels;
 pub use category_labels::{CategoryLabelSelection, LabelEndpoints};
 
+/// Starting day of the week for Gregorian calendar heatmaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum WeekStart {
+    /// Weeks begin on Monday (row 0 = Monday .. row 6 = Sunday).
+    #[default]
+    Monday,
+    /// Weeks begin on Sunday (row 0 = Sunday .. row 6 = Saturday).
+    Sunday,
+}
+
+impl WeekStart {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Monday => "monday",
+            Self::Sunday => "sunday",
+        }
+    }
+
+    /// Parse a canonical week-start spelling (`"monday"` or `"sunday"`).
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "monday" => Ok(Self::Monday),
+            "sunday" => Ok(Self::Sunday),
+            _ => Err(crate::Error::Data(
+                format!("unknown week_start {name:?}; expected \"monday\" or \"sunday\"").into(),
+            )),
+        }
+    }
+
+    /// Day offset relative to Monday (`0` for Monday, `6` for Sunday).
+    #[must_use]
+    pub const fn offset_from_monday(self) -> i64 {
+        match self {
+            Self::Monday => 0,
+            Self::Sunday => 6,
+        }
+    }
+}
+
+/// Daily aggregation rule when multiple observations share one calendar date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CalendarAggregate {
+    /// Sum finite observations on each date.
+    Sum,
+    /// Arithmetic mean of finite observations on each date.
+    Mean,
+    /// Minimum finite observation on each date.
+    Min,
+    /// Maximum finite observation on each date.
+    Max,
+    /// Count valid (finite) observations on each date (dimensionless).
+    Count,
+}
+
+impl CalendarAggregate {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sum => "sum",
+            Self::Mean => "mean",
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::Count => "count",
+        }
+    }
+
+    /// Parse a canonical daily aggregation spelling.
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "sum" => Ok(Self::Sum),
+            "mean" => Ok(Self::Mean),
+            "min" => Ok(Self::Min),
+            "max" => Ok(Self::Max),
+            "count" => Ok(Self::Count),
+            _ => Err(crate::Error::Data(
+                format!(
+                    "unknown calendar aggregate {name:?}; expected \"sum\", \"mean\", \"min\", \"max\", or \"count\""
+                )
+                .into(),
+            )),
+        }
+    }
+}
+
 /// Overlap placement policy for categorical timeline lanes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TimelineOverlap {
@@ -1402,6 +1489,7 @@ define_plot_kinds! {
     Forest => "Complete interval estimates with an explicit scientific null.",
     Dumbbell => "Horizontal paired endpoint estimates with optional replicate identity.",
     Heatmap => "Categorical grid with a continuous numeric fill.",
+    CalendarHeatmap => "Gregorian calendar grid organized by year, week column, and weekday row.",
     Bar => "Bar plot with CI error bars.",
     HorizontalBar => "Horizontal bar plot.",
     StackedBar => "Stacked vertical bar plot using one categorical series.",
@@ -1452,6 +1540,7 @@ impl PlotKind {
             Self::Forest => "forest",
             Self::Dumbbell => "dumbbell",
             Self::Heatmap => "heatmap",
+            Self::CalendarHeatmap => "calendar_heatmap",
             Self::Bar => "bar",
             Self::HorizontalBar => "horizontal_bar",
             Self::StackedBar => "stacked_bar",

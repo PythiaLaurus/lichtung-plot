@@ -310,6 +310,15 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::MissingRow, None, 0));
             }
         }
+        PlotKind::CalendarHeatmap => {
+            out.push((R::Cell, None, 0));
+            if p.calendar_show_values {
+                out.push((R::DataLabel, None, 0));
+            }
+            if p.calendar_month_borders {
+                out.push((R::Path, None, 0));
+            }
+        }
         PlotKind::Bar => {
             out.push((R::Bar, None, 0));
             let has_intervals = match p.input.as_ref() {
@@ -1004,7 +1013,10 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
     match (kind, role) {
         (PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween, R::Area)
         | (PlotKind::Ribbon, R::Band) => vec![M::Segment],
-        (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
+        (
+            PlotKind::Heatmap | PlotKind::CalendarHeatmap,
+            R::Cell | R::DataLabel | R::MissingMark,
+        ) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
         (PlotKind::Dotplot, R::Point) => vec![M::Repeat, M::Level, M::Index, M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) | (PlotKind::Violin, R::Quantile) => vec![M::Level],

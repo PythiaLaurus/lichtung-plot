@@ -578,6 +578,33 @@ pub(crate) fn prepare_plot_registration(
             )?);
             Ok(PreparedFamily::Heatmap(marks))
         }
+        PlotKind::CalendarHeatmap => {
+            let marks = crate::plots::calendar_heatmap::prepare(
+                source,
+                data,
+                continuous_selection(panel)?,
+                numeric,
+                panel.policy.continuous_materialization,
+            )?;
+            let max_weeks = marks
+                .result()
+                .year_bounds()
+                .iter()
+                .map(crate::plots::CalendarYearBounds::weeks)
+                .max()
+                .unwrap_or(53);
+            let num_years = marks.result().years().len().max(1);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "calendar year count is bounded by MAX_CALENDAR_YEARS"
+            )]
+            let ranges = [
+                Some((0.0, f64::from(max_weeks))),
+                Some((0.0, (num_years as f64) * 7.0)),
+            ];
+            panel.axes = Some(prepare_pair_axes(panel, ranges, [None, None])?);
+            Ok(PreparedFamily::CalendarHeatmap(Box::new(marks)))
+        }
         PlotKind::Interaction => {
             let (marks, conditions) = crate::plots::interaction::prepare(
                 source,
@@ -1657,6 +1684,35 @@ pub(crate) fn prepare_registered(
                     )?);
                     PreparedFamily::Heatmap(marks)
                 }
+                PlotKind::CalendarHeatmap => {
+                    let marks = crate::plots::calendar_heatmap::prepare(
+                        source,
+                        data,
+                        continuous_selection(panel)?,
+                        panel
+                            .scope
+                            .numeric_binding(source, &panel.row_source, resources)?,
+                        panel.policy.continuous_materialization,
+                    )?;
+                    let max_weeks = marks
+                        .result()
+                        .year_bounds()
+                        .iter()
+                        .map(crate::plots::CalendarYearBounds::weeks)
+                        .max()
+                        .unwrap_or(53);
+                    let num_years = marks.result().years().len().max(1);
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "calendar year count is bounded by MAX_CALENDAR_YEARS"
+                    )]
+                    let ranges = [
+                        Some((0.0, f64::from(max_weeks))),
+                        Some((0.0, (num_years as f64) * 7.0)),
+                    ];
+                    panel.axes = Some(prepare_pair_axes(panel, ranges, [None, None])?);
+                    PreparedFamily::CalendarHeatmap(Box::new(marks))
+                }
                 PlotKind::Beeswarm => {
                     let (marks, levels) = crate::plots::beeswarm::prepare(
                         source,
@@ -2477,6 +2533,7 @@ fn prepare(
             categories = [Some(x), Some(y)];
             ranges
         }
+        PlotKind::CalendarHeatmap => [(0.0, 54.0), (0.0, 7.0)],
         PlotKind::Matrix => {
             return Err(Error::Render(
                 "Matrix has no single panel axis owner".into(),

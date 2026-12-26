@@ -1169,6 +1169,18 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Heatmap { x, y, fill })
     }
 
+    /// Construct a Gregorian calendar heatmap from civil dates or exact instants and numeric values.
+    #[must_use]
+    pub fn calendar_heatmap(
+        dates: impl Into<AxisValues>,
+        values: NumericValues,
+    ) -> Plot<crate::kind::CalendarHeatmap> {
+        Self::new(PlotInput::CalendarHeatmap {
+            dates: dates.into(),
+            values,
+        })
+    }
+
     /// Construct a vertical bar plot.
     #[must_use]
     pub fn bar(

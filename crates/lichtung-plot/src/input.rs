@@ -1,5 +1,6 @@
 //! Closed semantic inputs for supported plot families.
 
+pub(crate) mod calendar;
 pub(crate) mod dotplot;
 pub(crate) mod events;
 pub(crate) mod paired;
@@ -707,6 +708,10 @@ pub(crate) enum PlotInput {
         y: CategoryValues,
         fill: NumericValues,
     },
+    CalendarHeatmap {
+        dates: AxisValues,
+        values: NumericValues,
+    },
     Bar {
         category: Positions,
         input: BarInput,
@@ -971,6 +976,7 @@ impl PlotInput {
             Self::Timeline { start, .. } => start.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
+            Self::CalendarHeatmap { dates, .. } => dates.len(),
             Self::Bar { category: x, .. }
             | Self::HorizontalBar { category: x, .. }
             | Self::StackedBar { category: x, .. }
@@ -1036,6 +1042,7 @@ impl PlotInput {
             Self::Interaction { condition, .. } | Self::Heatmap { x: condition, .. } => {
                 Some(condition.name())
             }
+            Self::CalendarHeatmap { dates, .. } => Some(dates.raw_name()),
             Self::Waterfall { input } => Some(input.category().name()),
             Self::Stem {
                 position,
@@ -1157,7 +1164,9 @@ impl PlotInput {
             Self::Eventplot { .. } => self.event_axis_name(1),
             Self::Timeline { .. } => self.timeline_axis_name(1),
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
-            Self::Stairs { values, .. } => Some(values.raw_name()),
+            Self::Stairs { values, .. } | Self::CalendarHeatmap { values, .. } => {
+                Some(values.raw_name())
+            }
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {
                 Some(category.values().raw_name())
             }
@@ -1232,6 +1241,7 @@ impl PlotInput {
     pub(crate) const fn continuous_color(&self) -> Option<&NumericValues> {
         match self {
             Self::Heatmap { fill, .. } => Some(fill),
+            Self::CalendarHeatmap { values, .. } => Some(values),
             Self::Beeswarm {
                 color: Some(ColorSource::Numeric(color)),
                 ..

@@ -127,6 +127,7 @@ markers! {
     Forest => "Forest-plot family marker.",
     Dumbbell => "Dumbbell-plot family marker.",
     Heatmap => "Heatmap family marker.",
+    CalendarHeatmap => "Gregorian calendar heatmap family marker.",
     Bar => "Vertical ordinary-bar family marker.",
     HorizontalBar => "Horizontal ordinary-bar family marker.",
     StackedBar => "Vertical stacked-bar family marker.",
@@ -177,7 +178,7 @@ macro_rules! capabilities {
 capabilities! {
     SourceRows, "Plots that accept aligned source-row identities." => [
         Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
-        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
+        Dumbbell, Heatmap, CalendarHeatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
         Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing, Table,
     ];
     Positioned, "Plots that support position adjustments on prepared marks." => [Scatter, Strip, Errorbar, Histogram, Density, Dotplot, Bar, HorizontalBar, Violin];
@@ -195,7 +196,7 @@ capabilities! {
         Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Waterfall,
     ];
     ContinuousColor, "Plots that configure a continuous color channel." => [
-        Heatmap, Beeswarm, Scatter, Strip, Drawing,
+        Heatmap, CalendarHeatmap, Beeswarm, Scatter, Strip, Drawing,
     ];
     NumericX, "Plots that can expose a numeric horizontal axis." => [
         Scatter, Strip, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Coefficient, Forest, Dumbbell,
@@ -251,7 +252,7 @@ capabilities! {
     ];
     TextAnnotation, "Plots with one standard panel that accept corner text." => [
         Scatter, Strip, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction, Coefficient, Forest,
-        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
+        Dumbbell, Heatmap, CalendarHeatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline,
         Raincloud, Regression, Marginal, Beeswarm, Waterfall, Drawing,
     ];
     PointOutline, "Point-rendering families with a configurable outline." => [
@@ -265,7 +266,7 @@ capabilities! {
     SeriesKey, "Families with a native whole-series legend symbol." => [Scatter, Strip, Errorbar, Line, SummaryLine, Step, Stem];
     Legend, "Plot families that can produce a configurable legend." => [
         Scatter, Strip, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Interaction,
-        Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar,
+        Coefficient, Forest, Dumbbell, Heatmap, CalendarHeatmap, Bar, HorizontalBar, StackedBar,
         StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Regression, Marginal, Matrix,
         Beeswarm, Waterfall, Drawing,
     ];
@@ -278,7 +279,7 @@ capabilities! {
         Coefficient, Forest, Dumbbell, Bar, HorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression, Drawing,
     ];
     FillAlpha, "Plots that accept explicit alpha for admitted area/body/cell fills, independently of outlines and supplemental layers." => [
-        Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
+        Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, CalendarHeatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
         Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Regression, Marginal, Matrix, Waterfall, Timeline, Drawing,
     ];
     RawOverlay, "Distribution plots that accept raw-observation overlays." => [

@@ -227,6 +227,14 @@ const TIMELINE_DURATIONS: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const CALENDAR_OBSERVATIONS: &[Field] = &[
+    scoped_role("dates", true).example(Example::Column("civil date or instant observation column")),
+    custom("dates_type", false, |_| {
+        grammar::choices(&["date", "instant"])
+    }),
+    optional::<crate::data::CfTimeReference>("dates_cf_time"),
+    numeric("values", true),
+];
 pub(super) const EVENTPLOT_LANE: &[Field] = &[
     SET_KEY,
     scoped_role("time", true).example(Example::Column("event times in this lane")),
@@ -1183,6 +1191,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("endpoints", TIMELINE_ENDPOINTS),
             group("durations", TIMELINE_DURATIONS),
         ],
+        K::CalendarHeatmap => vec![group("observations", CALENDAR_OBSERVATIONS)],
         K::Strip => vec![group("records", STRIP_RECORDS)],
         K::PointInterval => vec![
             group("intervals", POINT_INTERVAL),

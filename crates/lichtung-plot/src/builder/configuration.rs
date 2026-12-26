@@ -4794,6 +4794,131 @@ impl Plot<crate::kind::Dotplot> {
     }
 }
 
+impl Plot<crate::kind::CalendarHeatmap> {
+    /// Set the starting weekday for each year's Gregorian calendar grid (`Monday` or `Sunday`).
+    #[must_use]
+    pub fn week_start(mut self, week_start: crate::spec::WeekStart) -> Self {
+        self.description.payload_mut().calendar_week_start = week_start;
+        self
+    }
+
+    /// Borrow the configured starting weekday (default: `WeekStart::Monday`).
+    #[must_use]
+    pub fn get_week_start(&self) -> crate::spec::WeekStart {
+        self.description.calendar_week_start_spec()
+    }
+
+    /// Reset the starting weekday to `WeekStart::Monday`.
+    #[must_use]
+    pub fn clear_week_start(mut self) -> Self {
+        self.description.payload_mut().calendar_week_start = crate::spec::WeekStart::default();
+        self
+    }
+
+    /// Enable or disable stepped Gregorian month-boundary lines along cell edges (default: `true`).
+    #[must_use]
+    pub fn month_borders(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().calendar_month_borders = enabled;
+        self
+    }
+
+    /// Whether stepped month borders are enabled.
+    #[must_use]
+    pub fn get_month_borders(&self) -> bool {
+        self.description.calendar_month_borders_spec()
+    }
+
+    /// Reset month borders to the default (`true`).
+    #[must_use]
+    pub fn clear_month_borders(mut self) -> Self {
+        self.description.payload_mut().calendar_month_borders = true;
+        self
+    }
+
+    /// Set the daily aggregation rule when multiple observations fall on the same date.
+    ///
+    /// Without an explicit rule, duplicate dates fail with `Error::Data`.
+    #[must_use]
+    pub fn aggregate(mut self, aggregate: crate::spec::CalendarAggregate) -> Self {
+        self.description.payload_mut().calendar_aggregate = Some(aggregate);
+        self
+    }
+
+    /// Borrow the configured daily aggregation rule.
+    #[must_use]
+    pub fn get_aggregate(&self) -> Option<crate::spec::CalendarAggregate> {
+        self.description.calendar_aggregate_spec()
+    }
+
+    /// Clear daily aggregation so duplicate dates are rejected.
+    #[must_use]
+    pub fn clear_aggregate(mut self) -> Self {
+        self.description.payload_mut().calendar_aggregate = None;
+        self
+    }
+
+    /// Set the timezone used to resolve `TimeValues` (instants) into local Gregorian calendar dates.
+    #[must_use]
+    pub fn timezone(mut self, timezone: crate::data::TimeZone) -> Self {
+        self.description.payload_mut().calendar_timezone = Some(timezone);
+        self
+    }
+
+    /// Borrow the configured timezone override.
+    #[must_use]
+    pub fn get_timezone(&self) -> Option<&crate::data::TimeZone> {
+        self.description.calendar_timezone_spec()
+    }
+
+    /// Clear the timezone override (falls back to `TimeValues::default_display_zone()`).
+    #[must_use]
+    pub fn clear_timezone(mut self) -> Self {
+        self.description.payload_mut().calendar_timezone = None;
+        self
+    }
+
+    /// Set the BCP-47 locale used to format localized Gregorian month and weekday labels.
+    pub fn locale(mut self, locale: impl Into<String>) -> crate::Result<Self> {
+        let locale = locale.into();
+        let normalized = crate::coordinates::time::concise::validate_bcp47_locale(&locale)?;
+        self.description.payload_mut().calendar_locale = Some(normalized);
+        Ok(self)
+    }
+
+    /// Borrow the configured BCP-47 locale tag, if any.
+    #[must_use]
+    pub fn get_locale(&self) -> Option<&str> {
+        self.description.calendar_locale_spec()
+    }
+
+    /// Clear the locale override (reverts to default English Gregorian labels).
+    #[must_use]
+    pub fn clear_locale(mut self) -> Self {
+        self.description.payload_mut().calendar_locale = None;
+        self
+    }
+
+    /// Enable or disable per-cell numeric value labels (`ElementRole::DataLabel`, default: `false`).
+    #[must_use]
+    pub fn show_values(mut self, enabled: bool) -> Self {
+        self.description.payload_mut().calendar_show_values = enabled;
+        self
+    }
+
+    /// Whether per-cell numeric value labels are enabled.
+    #[must_use]
+    pub fn get_show_values(&self) -> bool {
+        self.description.calendar_show_values_spec()
+    }
+
+    /// Reset per-cell numeric value labels to the default (`false`).
+    #[must_use]
+    pub fn clear_show_values(mut self) -> Self {
+        self.description.payload_mut().calendar_show_values = false;
+        self
+    }
+}
+
 impl Plot<crate::kind::Timeline> {
     /// Bind categorical lane identities (`DataRole::Lane`), mutually exclusive with `lane_extent`.
     pub fn lane(mut self, lanes: CategoryValues) -> crate::Result<Self> {
