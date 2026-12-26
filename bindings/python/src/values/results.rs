@@ -2,8 +2,8 @@
 
 use lichtung_plot::{
     plots::{
-        DensityResult, DotplotResult, EcdfResult, HistogramResult, ProbabilityPlotResult,
-        QuantileDotResult,
+        CalendarMonthBorder, CalendarResult, CalendarYearBounds, DensityResult, DotplotResult,
+        EcdfResult, HistogramResult, ProbabilityPlotResult, QuantileDotResult,
     },
     stats::{
         BinField, CountPointsField, DensityField, EcdfField, Fit, FitCoefficients, FitDiagnostics,
@@ -16,7 +16,8 @@ use lichtung_plot::{
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
 use super::data::{
-    access::PyAxisValues, key_object, PyBooleanValues, PyBounds, PyIntegerValues, PyNumericValues,
+    access::PyAxisValues, date_object, key_object, PyBooleanValues, PyBounds, PyIntegerValues,
+    PyNumericValues, PyTimeZone,
 };
 use super::{
     data::{
@@ -1002,6 +1003,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Profiles(native) => wrap!(PyDensityProfiles, native),
         ScientificResult::Raincloud(native) => wrap!(PyRaincloudGeometry, native),
         ScientificResult::Sample(native) => wrap!(PySampleResult, native),
+        ScientificResult::Calendar(native) => wrap!(PyCalendarResult, native),
         _ => Err(PyTypeError::new_err("unsupported scientific result")),
     }
 }
@@ -1991,6 +1993,9 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyStackObservation>()?;
     module.add_class::<PyStackNode>()?;
     module.add_class::<PyStackSpan>()?;
+    module.add_class::<PyCalendarResult>()?;
+    module.add_class::<PyCalendarMonthBorder>()?;
+    module.add_class::<PyCalendarYearBounds>()?;
     module.add_class::<PyProbabilityPlotResult>()?;
     module.add_class::<PyFit>()?;
     module.add_class::<PyFitResult>()?;
@@ -2190,5 +2195,179 @@ impl PyStackSpan {
         PyStackNode {
             native: self.native.right.clone(),
         }
+    }
+}
+
+record!(
+    PyCalendarMonthBorder,
+    "CalendarMonthBorder",
+    "lichtung_plot.plots",
+    CalendarMonthBorder
+);
+#[pymethods]
+impl PyCalendarMonthBorder {
+    #[getter]
+    fn year(&self) -> i32 {
+        self.native.year()
+    }
+
+    #[getter]
+    fn month(&self) -> u8 {
+        self.native.month()
+    }
+
+    #[getter]
+    fn points<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.points().iter().copied())
+    }
+}
+
+record!(
+    PyCalendarYearBounds,
+    "CalendarYearBounds",
+    "lichtung_plot.plots",
+    CalendarYearBounds
+);
+#[pymethods]
+impl PyCalendarYearBounds {
+    #[getter]
+    fn year(&self) -> i32 {
+        self.native.year()
+    }
+
+    #[getter]
+    fn weeks(&self) -> u8 {
+        self.native.weeks()
+    }
+
+    #[getter]
+    fn first_date(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        date_object(py, self.native.first_date())
+    }
+
+    #[getter]
+    fn last_date(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        date_object(py, self.native.last_date())
+    }
+
+    #[getter]
+    fn observed_days(&self) -> usize {
+        self.native.observed_days()
+    }
+
+    #[getter]
+    fn missing_days(&self) -> usize {
+        self.native.missing_days()
+    }
+}
+
+record!(
+    PyCalendarResult,
+    "CalendarResult",
+    "lichtung_plot.plots",
+    CalendarResult
+);
+#[pymethods]
+impl PyCalendarResult {
+    #[getter]
+    fn dates<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let items = self
+            .native
+            .dates()
+            .iter()
+            .map(|&d| date_object(py, d))
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, items)
+    }
+
+    #[getter]
+    fn year<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.year().iter().copied())
+    }
+
+    #[getter]
+    fn week<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.week().iter().copied())
+    }
+
+    #[getter]
+    fn weekday<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.weekday().iter().copied())
+    }
+
+    #[getter]
+    fn values<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.values().iter().copied())
+    }
+
+    #[getter]
+    fn states<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.states().iter().map(|s| s.as_str()))
+    }
+
+    #[getter]
+    fn years<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.years().iter().copied())
+    }
+
+    #[getter]
+    fn empty_years<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.empty_years().iter().copied())
+    }
+
+    #[getter]
+    fn year_bounds<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .year_bounds()
+                .iter()
+                .copied()
+                .map(|native| PyCalendarYearBounds { native }),
+        )
+    }
+
+    #[getter]
+    fn month_borders<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .month_borders()
+                .iter()
+                .cloned()
+                .map(|native| PyCalendarMonthBorder { native }),
+        )
+    }
+
+    #[getter]
+    fn week_start(&self) -> &'static str {
+        self.native.week_start().as_str()
+    }
+
+    #[getter]
+    fn aggregate(&self) -> Option<&'static str> {
+        self.native
+            .aggregate()
+            .map(lichtung_plot::plots::CalendarAggregate::as_str)
+    }
+
+    #[getter]
+    fn timezone(&self) -> Option<PyTimeZone> {
+        self.native
+            .timezone()
+            .cloned()
+            .map(|native| PyTimeZone { native })
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<PyUnit> {
+        self.native.unit().cloned().map(PyUnit)
+    }
+
+    fn members(&self, index: usize) -> Option<PySourceMembers> {
+        self.native
+            .members(index)
+            .cloned()
+            .map(|native| PySourceMembers { native })
     }
 }

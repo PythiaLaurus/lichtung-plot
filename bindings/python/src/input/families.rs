@@ -205,6 +205,17 @@ arguments!(HeatmapArgs {
     y: &'a Bound<'py, PyAny>, fill: &'a Bound<'py, PyAny>,
     unset: &'a Bound<'py, PyAny>,
 });
+#[derive(Clone, Copy)]
+pub(crate) struct CalendarHeatmapArgs<'a, 'py> {
+    pub(crate) dates: &'a Bound<'py, PyAny>,
+    pub(crate) values: &'a Bound<'py, PyAny>,
+    pub(crate) week_start: core::plots::WeekStart,
+    pub(crate) month_borders: bool,
+    pub(crate) aggregate: Option<core::plots::CalendarAggregate>,
+    pub(crate) timezone: Option<&'a Bound<'py, PyAny>>,
+    pub(crate) locale: Option<&'a str>,
+    pub(crate) show_values: bool,
+}
 arguments!(BarArgs {
     category: &'a Bound<'py, PyAny>, samples: &'a Bound<'py, PyAny>,
     estimate: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -1063,6 +1074,92 @@ pub(crate) fn timeline(
         &mut inputs.aliases,
         group,
     )?;
+    if let Some(source) = table {
+        source.verify()?;
+    }
+    inputs.finish(config, roots)
+}
+
+pub(crate) fn parse_calendar_timezone(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::data::TimeZone> {
+    if let Ok(tz) = value.cast::<crate::values::data::PyTimeZone>() {
+        return Ok(tz.get().native.clone());
+    }
+    if let Ok(raw) = value.extract::<String>() {
+        return super::columns::parse_tz_name(&raw);
+    }
+    if let Ok(key) = value.getattr("key").and_then(|k| k.extract::<String>()) {
+        return super::columns::parse_tz_name(&key);
+    }
+    if let Ok(offset) = value.call_method1("utcoffset", (value.py().None(),)) {
+        if !offset.is_none() {
+            let secs: f64 = offset.call_method0("total_seconds")?.extract()?;
+            if secs.is_finite() && secs.fract() == 0.0 {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "validated integral finite UTC offset in seconds"
+                )]
+                let whole = secs as i32;
+                return core::data::TimeZone::fixed_offset(whole).map_err(crate::native_error);
+            }
+        }
+    }
+    Err(PyTypeError::new_err(
+        "timezone must be a TimeZone, IANA/offset string, ZoneInfo, or fixed-offset tzinfo",
+    ))
+}
+
+pub(crate) fn calendar_heatmap(
+    data: Option<&Bound<'_, PyAny>>,
+    args: CalendarHeatmapArgs<'_, '_>,
+) -> PyResult<Prepared<kind::CalendarHeatmap>> {
+    let CalendarHeatmapArgs {
+        dates,
+        values,
+        week_start,
+        month_borders,
+        aggregate,
+        timezone,
+        locale,
+        show_values,
+    } = args;
+    required(&[("dates", dates), ("values", values)])?;
+    let mut inputs = KeyedBindings::default();
+    let (table, mut roots) = context(data)?;
+    let dates_col = bind_role!(
+        table.as_ref(),
+        dates,
+        &mut roots,
+        &mut inputs.aliases,
+        dates,
+        axis
+    )?;
+    let values_col = bind_role!(
+        table.as_ref(),
+        values,
+        &mut roots,
+        &mut inputs.aliases,
+        values,
+        numeric
+    )?;
+    let mut native = Plot::calendar_heatmap(dates_col, values_col)
+        .week_start(week_start)
+        .month_borders(month_borders)
+        .show_values(show_values);
+    if let Some(agg) = aggregate {
+        native = native.aggregate(agg);
+    }
+    if let Some(tz) = timezone {
+        native = native.timezone(parse_calendar_timezone(tz)?);
+    }
+    if let Some(loc) = locale {
+        native = native.locale(loc).map_err(crate::native_error)?;
+    }
+    let config = Config {
+        native,
+        origin: Origin::Core,
+    };
     if let Some(source) = table {
         source.verify()?;
     }

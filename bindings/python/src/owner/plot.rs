@@ -4138,6 +4138,50 @@ owner_api! {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (data=None, *, dates, values, week_start="monday", month_borders=true, aggregate=None, timezone=None, locale=None, show_values=false))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Python calendar_heatmap constructor exposes dates, values, and calendar layout/aggregation keywords"
+    )]
+    fn calendar_heatmap(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        dates: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        week_start: &str,
+        month_borders: bool,
+        aggregate: Option<&str>,
+        timezone: Option<&Bound<'_, PyAny>>,
+        locale: Option<&str>,
+        show_values: bool,
+    ) -> PyResult<Self> {
+        let week_start = core::plots::WeekStart::parse(week_start)
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        let aggregate = aggregate
+            .map(core::plots::CalendarAggregate::parse)
+            .transpose()
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        let default_theme = PyTheme::capture_default(py)?;
+        let prepared = input::calendar_heatmap(
+            data,
+            input::CalendarHeatmapArgs {
+                dates,
+                values,
+                week_start,
+                month_borders,
+                aggregate,
+                timezone,
+                locale,
+                show_values,
+            },
+        )?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::CalendarHeatmap),
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (data=None, *, value=None, centers=None, edges=None, counts=None, quantile_values=None, quantile_probabilities=None, hue=None, group=None))]
     #[expect(
         clippy::too_many_arguments,
@@ -8751,6 +8795,7 @@ owner_api! {
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Ecdf),
                 NativePlot::Stackplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stackplot),
+                NativePlot::CalendarHeatmap(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Calendar),
                 NativePlot::SummaryLine(config) => match group {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
@@ -9981,6 +10026,173 @@ owner_api! {
             return Err(PyTypeError::new_err("overlap requires a Timeline"));
         };
         Ok(config.native.get_overlap().as_str())
+    }
+
+    fn calendar_week_start(slf: &Bound<'_, Self>, week_start: Option<&str>) -> PyResult<()> {
+        let parsed = week_start
+            .map(core::plots::WeekStart::parse)
+            .transpose()
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        Self::update(slf, |native| {
+            let NativePlot::CalendarHeatmap(mut config) = native else {
+                return Err(PyTypeError::new_err(
+                    "week_start requires a CalendarHeatmap",
+                ));
+            };
+            config.native = match parsed {
+                Some(ws) => config.native.week_start(ws),
+                None => config.native.clear_week_start(),
+            };
+            Ok(NativePlot::CalendarHeatmap(config))
+        })
+    }
+
+    fn get_calendar_week_start(&self) -> PyResult<&'static str> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::CalendarHeatmap(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "week_start requires a CalendarHeatmap",
+            ));
+        };
+        Ok(config.native.get_week_start().as_str())
+    }
+
+    fn calendar_month_borders(slf: &Bound<'_, Self>, month_borders: Option<bool>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::CalendarHeatmap(mut config) = native else {
+                return Err(PyTypeError::new_err(
+                    "month_borders requires a CalendarHeatmap",
+                ));
+            };
+            config.native = match month_borders {
+                Some(v) => config.native.month_borders(v),
+                None => config.native.clear_month_borders(),
+            };
+            Ok(NativePlot::CalendarHeatmap(config))
+        })
+    }
+
+    fn get_calendar_month_borders(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::CalendarHeatmap(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "month_borders requires a CalendarHeatmap",
+            ));
+        };
+        Ok(config.native.get_month_borders())
+    }
+
+    fn calendar_aggregate(slf: &Bound<'_, Self>, aggregate: Option<&str>) -> PyResult<()> {
+        let parsed = aggregate
+            .map(core::plots::CalendarAggregate::parse)
+            .transpose()
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+        Self::update(slf, |native| {
+            let NativePlot::CalendarHeatmap(mut config) = native else {
+                return Err(PyTypeError::new_err(
+                    "aggregate requires a CalendarHeatmap",
+                ));
+            };
+            config.native = match parsed {
+                Some(agg) => config.native.aggregate(agg),
+                None => config.native.clear_aggregate(),
+            };
+            Ok(NativePlot::CalendarHeatmap(config))
+        })
+    }
+
+    fn get_calendar_aggregate(&self) -> PyResult<Option<&'static str>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::CalendarHeatmap(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "aggregate requires a CalendarHeatmap",
+            ));
+        };
+        Ok(config
+            .native
+            .get_aggregate()
+            .map(core::plots::CalendarAggregate::as_str))
+    }
+
+    fn calendar_timezone(
+        slf: &Bound<'_, Self>,
+        timezone: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let parsed = timezone
+            .map(input::parse_calendar_timezone)
+            .transpose()?;
+        Self::update(slf, |native| {
+            let NativePlot::CalendarHeatmap(mut config) = native else {
+                return Err(PyTypeError::new_err(
+                    "timezone requires a CalendarHeatmap",
+                ));
+            };
+            config.native = match parsed {
+                Some(tz) => config.native.timezone(tz),
+                None => config.native.clear_timezone(),
+            };
+            Ok(NativePlot::CalendarHeatmap(config))
+        })
+    }
+
+    fn get_calendar_timezone(&self) -> PyResult<Option<values::data::PyTimeZone>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::CalendarHeatmap(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "timezone requires a CalendarHeatmap",
+            ));
+        };
+        Ok(config
+            .native
+            .get_timezone()
+            .cloned()
+            .map(|native| values::data::PyTimeZone { native }))
+    }
+
+    fn calendar_locale(slf: &Bound<'_, Self>, locale: Option<&str>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::CalendarHeatmap(mut config) = native else {
+                return Err(PyTypeError::new_err("locale requires a CalendarHeatmap"));
+            };
+            config.native = match locale {
+                Some(loc) => config.native.locale(loc).map_err(crate::native_error)?,
+                None => config.native.clear_locale(),
+            };
+            Ok(NativePlot::CalendarHeatmap(config))
+        })
+    }
+
+    fn get_calendar_locale(&self) -> PyResult<Option<String>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::CalendarHeatmap(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("locale requires a CalendarHeatmap"));
+        };
+        Ok(config.native.get_locale().map(str::to_owned))
+    }
+
+    fn calendar_show_values(slf: &Bound<'_, Self>, show_values: Option<bool>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let NativePlot::CalendarHeatmap(mut config) = native else {
+                return Err(PyTypeError::new_err(
+                    "show_values requires a CalendarHeatmap",
+                ));
+            };
+            config.native = match show_values {
+                Some(v) => config.native.show_values(v),
+                None => config.native.clear_show_values(),
+            };
+            Ok(NativePlot::CalendarHeatmap(config))
+        })
+    }
+
+    fn get_calendar_show_values(&self) -> PyResult<bool> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::CalendarHeatmap(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "show_values requires a CalendarHeatmap",
+            ));
+        };
+        Ok(config.native.get_show_values())
     }
 
     fn bar_align(slf: &Bound<'_, Self>, align: &str) -> PyResult<()> {

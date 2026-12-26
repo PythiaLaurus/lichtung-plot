@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date as _date, datetime as _datetime, time as _time, timedelta as _timedelta
+from datetime import date as _date, datetime as _datetime, time as _time, timedelta as _timedelta, tzinfo as _tzinfo
 from decimal import Decimal as _Decimal
 from builtins import slice as _Slice
 from numbers import Integral
@@ -121,6 +121,7 @@ from ._native import (
     DensityResult,
     EcdfResult,
     StackplotResult,
+    CalendarResult,
     ProbabilityPlotResult,
     FitResult,
     StatResult,
@@ -7454,6 +7455,131 @@ def heatmap(
     return Heatmap._from_owner(_native._PlotOwner.heatmap(
         data, grid=grid, x=x, y=y, fill=fill, unset=_UNSET,
     ))
+
+
+class CalendarHeatmap(_Annotations, _ContinuousColor, _FillAlpha, Plot):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def week_start(self, week_start: Literal["monday", "sunday"]) -> CalendarHeatmap:
+        """Select the Gregorian week start day (`"monday"` or `"sunday"`)."""
+        self._owner.calendar_week_start(week_start)
+        return self
+
+    def get_week_start(self) -> Literal["monday", "sunday"]:
+        """Read the authored week start day."""
+        return self._owner.get_calendar_week_start()
+
+    def clear_week_start(self) -> CalendarHeatmap:
+        """Reset week start day to `"monday"`."""
+        self._owner.calendar_week_start(None)
+        return self
+
+    def month_borders(self, visible: bool) -> CalendarHeatmap:
+        """Show or hide stepped Gregorian month-boundary paths."""
+        self._owner.calendar_month_borders(visible)
+        return self
+
+    def get_month_borders(self) -> bool:
+        """Read whether stepped month-boundary paths are enabled."""
+        return self._owner.get_calendar_month_borders()
+
+    def clear_month_borders(self) -> CalendarHeatmap:
+        """Reset month-boundary visibility to the default (`True`)."""
+        self._owner.calendar_month_borders(None)
+        return self
+
+    def aggregate(
+        self, aggregate: Literal["sum", "mean", "min", "max", "count"]
+    ) -> CalendarHeatmap:
+        """Select daily aggregation for duplicate civil dates."""
+        self._owner.calendar_aggregate(aggregate)
+        return self
+
+    def get_aggregate(self) -> Literal["sum", "mean", "min", "max", "count"] | None:
+        """Read the authored daily aggregation policy, or `None` when duplicates are rejected."""
+        return self._owner.get_calendar_aggregate()
+
+    def clear_aggregate(self) -> CalendarHeatmap:
+        """Clear daily aggregation so duplicate civil dates are rejected."""
+        self._owner.calendar_aggregate(None)
+        return self
+
+    def timezone(self, timezone: _native.TimeZone | str | _tzinfo) -> CalendarHeatmap:
+        """Set the timezone used to map `TimeValues` instants to local Gregorian dates."""
+        self._owner.calendar_timezone(timezone)
+        return self
+
+    def get_timezone(self) -> _native.TimeZone | None:
+        """Read the authored timezone override, if any."""
+        return self._owner.get_calendar_timezone()
+
+    def clear_timezone(self) -> CalendarHeatmap:
+        """Clear any explicit timezone override."""
+        self._owner.calendar_timezone(None)
+        return self
+
+    def locale(self, locale: str) -> CalendarHeatmap:
+        """Set the BCP 47 locale tag for Gregorian month and weekday labels."""
+        self._owner.calendar_locale(locale)
+        return self
+
+    def get_locale(self) -> str | None:
+        """Read the authored BCP 47 locale tag, if any."""
+        return self._owner.get_calendar_locale()
+
+    def clear_locale(self) -> CalendarHeatmap:
+        """Clear any explicit locale override."""
+        self._owner.calendar_locale(None)
+        return self
+
+    def show_values(self, visible: bool) -> CalendarHeatmap:
+        """Show or hide per-cell numeric value labels."""
+        self._owner.calendar_show_values(visible)
+        return self
+
+    def get_show_values(self) -> bool:
+        """Read whether per-cell value labels are enabled."""
+        return self._owner.get_calendar_show_values()
+
+    def clear_show_values(self) -> CalendarHeatmap:
+        """Reset per-cell value label visibility to `False`."""
+        self._owner.calendar_show_values(None)
+        return self
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None
+    ) -> CalendarResult:
+        """Compute the calendar heatmap scientific result without rendering."""
+        return cast(CalendarResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+
+def calendar_heatmap(
+    data: _DataSource | None = None,
+    *,
+    dates: _NumericInput,
+    values: _NumericInput,
+    week_start: Literal["monday", "sunday"] = "monday",
+    month_borders: bool = True,
+    aggregate: Literal["sum", "mean", "min", "max", "count"] | None = None,
+    timezone: _native.TimeZone | str | _tzinfo | None = None,
+    locale: str | None = None,
+    show_values: bool = False,
+) -> CalendarHeatmap:
+    """Construct a Gregorian calendar heatmap from exact civil dates or instants and values."""
+    return CalendarHeatmap._from_owner(
+        _native._PlotOwner.calendar_heatmap(
+            data,
+            dates=dates,
+            values=values,
+            week_start=week_start,
+            month_borders=month_borders,
+            aggregate=aggregate,
+            timezone=timezone,
+            locale=locale,
+            show_values=show_values,
+        )
+    )
 
 
 def _construct_bar(

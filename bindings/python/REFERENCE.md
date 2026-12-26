@@ -597,6 +597,27 @@ positioning rather than the horizontal time axis. Use `.lane(...)`,
 `.clear_lane_extent()`, `.overlap(...)`, `.get_overlap()`, and
 `.clear_overlap()` on the returned `Timeline` owner.
 
+### Calendar heatmaps (`calendar_heatmap`)
+
+`calendar_heatmap(data=None, *, dates, values, week_start="monday", month_borders=True, aggregate=None, timezone=None, locale=None, show_values=False)`
+draws exact proleptic Gregorian year-by-week calendar heatmaps (`PlotKind.CALENDAR_HEATMAP`)
+from civil dates (`DateValues` / `datetime.date`) or instants (`TimeValues` /
+timezone-aware `datetime.datetime`, resolved into local Gregorian civil dates via
+explicit `timezone` or the source's display zone) paired with numeric `values`
+(`DataRole.TIME`, `DataRole.VALUE`). Each spanned Gregorian year occupies its own
+row panel anchored to the nearest `week_start` (`"monday"` or `"sunday"`) on or
+before January 1, separating partial-week inactive padding, unobserved in-year
+days, observed-missing (`None`) days, true zero values, and empty intermediate
+years. Duplicate local dates are rejected by default; pass
+`aggregate="sum" | "mean" | "min" | "max" | "count"` to aggregate daily duplicates
+(`"count"` drops any measurement unit). Cell identity uses `(year, date)` and
+remains invariant under `week_start` changes. Call `render_with_results()` or
+`stat_result()` for a `CalendarResult` carrying `dates`, `year`, `week`, `weekday`,
+`values`, `states`, `years`, `empty_years`, `year_bounds`, `month_borders`, and
+`members(index)`. Use `.week_start(...)`, `.month_borders(...)`, `.aggregate(...)`,
+`.timezone(...)`, `.locale(...)`, `.show_values(...)` (and matching `get_*`/`clear_*`
+methods) on the returned `CalendarHeatmap` owner.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal

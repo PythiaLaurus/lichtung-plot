@@ -509,15 +509,40 @@ fn compute_month_borders_for_year(
     Ok(borders)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "single audited Gregorian calendar preparation validating timezone, aggregation, units, year bounds, month borders, and shared color scale"
-)]
 pub(crate) fn prepare(
     chart: &PlotDescription,
     data: PlotData<'_, '_>,
     selection: ContinuousColorScale,
     numeric: crate::numeric::source::NumericBinding<'_>,
+    materialization: crate::orchestrator::registration::ContinuousMaterialization,
+) -> Result<PreparedCalendarHeatmap> {
+    prepare_internal(chart, data, selection, Some(numeric), materialization)
+}
+
+fn prepare_result(chart: &PlotDescription, data: PlotData<'_, '_>) -> Result<CalendarResult> {
+    let selection = match chart.continuous_color_scale_spec() {
+        Some(scale) => scale.clone(),
+        None => ContinuousColorScale::sequential(None, None)?,
+    };
+    let prepared = prepare_internal(
+        chart,
+        data,
+        selection,
+        None,
+        crate::orchestrator::registration::ContinuousMaterialization::Suppressed,
+    )?;
+    Ok(prepared.result)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "single audited Gregorian calendar preparation validating timezone, aggregation, units, year bounds, month borders, and shared color scale"
+)]
+fn prepare_internal(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    selection: ContinuousColorScale,
+    numeric: Option<crate::numeric::source::NumericBinding<'_>>,
     materialization: crate::orchestrator::registration::ContinuousMaterialization,
 ) -> Result<PreparedCalendarHeatmap> {
     let PlotInput::CalendarHeatmap {
@@ -984,18 +1009,24 @@ pub(crate) fn prepare(
         )
         .cloned()
         .or_else(|| chart.color_label_format_spec().cloned());
-    numeric.check_data(data)?;
+    if let Some(numeric) = numeric {
+        numeric.check_data(data)?;
+    }
     let origin = if selection.get_domain().is_some() {
         crate::formatting::NumericRangeOrigin::Explicit
     } else {
         crate::formatting::NumericRangeOrigin::Automatic
     };
-    let pending_colorbar = defer_colorbar
-        .then(|| {
-            crate::decorations::legend::descriptor::PendingContinuous::local(numeric, origin)
-                .map(Arc::new)
-        })
-        .transpose()?;
+    let pending_colorbar = if defer_colorbar {
+        numeric
+            .map(|numeric| {
+                crate::decorations::legend::descriptor::PendingContinuous::local(numeric, origin)
+                    .map(Arc::new)
+            })
+            .transpose()?
+    } else {
+        None
+    };
     let colorbar_values = if local_colorbar {
         if suppress_colorbar {
             None
@@ -1009,7 +1040,8 @@ pub(crate) fn prepare(
                     Some(&selection),
                     color_format
                         .as_deref()
-                        .map(|format| (format, numeric, origin)),
+                        .zip(numeric)
+                        .map(|(format, numeric)| (format, numeric, origin)),
                 )?,
             )
         }
@@ -1531,3 +1563,9 @@ pub(crate) fn measure(
     )?);
     Ok(result)
 }
+
+crate::orchestrator::science::stat_result_api!(
+    CalendarHeatmap,
+    CalendarResult,
+    |source, data, _layer| { prepare_result(source, data) }
+);

@@ -33,6 +33,9 @@ from ._native import (
     StackObservation,
     StackNode,
     StackSpan,
+    CalendarResult,
+    CalendarMonthBorder,
+    CalendarYearBounds,
     ProbabilityPlotResult,
     HistogramGeometry,
     HistogramKde,
@@ -60,6 +63,7 @@ from ._owners import (
     FillBetween,
     Forest,
     Heatmap,
+    CalendarHeatmap,
     Histogram,
     HorizontalBar,
     Interaction,
@@ -146,6 +150,7 @@ class PlotKind(_Enum):
     FOREST = "forest"
     DUMBBELL = "dumbbell"
     HEATMAP = "heatmap"
+    CALENDAR_HEATMAP = "calendar_heatmap"
     BAR = "bar"
     HORIZONTAL_BAR = "horizontal_bar"
     STACKED_BAR = "stacked_bar"
@@ -208,6 +213,10 @@ __all__ = [
     "FillBetween",
     "Forest",
     "Heatmap",
+    "CalendarHeatmap",
+    "CalendarResult",
+    "CalendarMonthBorder",
+    "CalendarYearBounds",
     "Histogram",
     "HistogramBinsData",
     "HistogramResult",

@@ -165,6 +165,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Forest => "forest",
         core::plots::PlotKind::Dumbbell => "dumbbell",
         core::plots::PlotKind::Heatmap => "heatmap",
+        core::plots::PlotKind::CalendarHeatmap => "calendar_heatmap",
         core::plots::PlotKind::Bar => "bar",
         core::plots::PlotKind::HorizontalBar => "horizontal_bar",
         core::plots::PlotKind::StackedBar => "stacked_bar",

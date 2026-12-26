@@ -1018,7 +1018,7 @@ pub(super) fn temporal_selected_scoped(
     Ok(Some(retained))
 }
 
-pub(super) fn parse_tz_name(raw: &str) -> PyResult<lichtung_plot::data::TimeZone> {
+pub(crate) fn parse_tz_name(raw: &str) -> PyResult<lichtung_plot::data::TimeZone> {
     use lichtung_plot::data::TimeZone;
     if raw == "UTC" || raw == "Etc/UTC" {
         return Ok(TimeZone::Iana(raw.to_owned()));

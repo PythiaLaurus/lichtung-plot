@@ -108,7 +108,7 @@ macro_rules! facet_kinds {
 
 macro_rules! continuous_color {
     ($consumer:ident, $native:expr, $($args:tt)*) => {
-        $consumer!($native, [Heatmap, Beeswarm, Scatter, Strip, Drawing], $($args)*)
+        $consumer!($native, [Heatmap, CalendarHeatmap, Beeswarm, Scatter, Strip, Drawing], $($args)*)
     };
 }
 
@@ -215,7 +215,7 @@ macro_rules! map_capability {
             Boxplot, Boxenplot, Violin, Raincloud, Regression, Drawing], $plot => $body)
     };
     (FillAlpha, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
+        map_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, CalendarHeatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline, Drawing], $plot => $body)
     };
@@ -256,7 +256,7 @@ macro_rules! try_map_capability {
     (TextAnnotation, $native:expr, $plot:ident => $body:expr) => {
         try_map_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Qq, PointInterval, Errorbar, Line, SummaryLine, Step, Stairs,
             Trajectory, LinePath, Stem, Interaction, Coefficient, Forest, Dumbbell,
-            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,Boxenplot,
+            Heatmap, CalendarHeatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,Boxenplot,
             Violin, Ridgeline, Raincloud, Regression, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing], $plot => $body)
     };
 }
