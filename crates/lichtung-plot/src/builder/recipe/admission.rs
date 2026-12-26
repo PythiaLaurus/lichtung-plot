@@ -376,7 +376,14 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     permissions.extend([
         (
             bars,
-            &["bar_spacing", "bar_width", "bar_align", "bar_point_layers"][..],
+            &[
+                "bar_spacing",
+                "bar_width",
+                "bar_align",
+                "bar_labels",
+                "bar_label_format",
+                "bar_point_layers",
+            ][..],
         ),
         (
             bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem | PlotKind::Area),
