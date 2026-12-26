@@ -176,6 +176,7 @@ families!(
     Line,
     Step,
     Stairs,
+    PartialDependence,
     SummaryLine,
     Trajectory,
     LinePath,

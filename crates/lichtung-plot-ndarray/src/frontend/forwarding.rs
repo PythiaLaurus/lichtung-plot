@@ -3070,6 +3070,7 @@ stat_result!(Drawing, crate::stats::StatResult);
 stat_result!(Histogram, crate::plots::HistogramResult);
 stat_result!(Density, crate::plots::DensityResult);
 stat_result!(Ecdf, crate::plots::EcdfResult);
+stat_result!(PartialDependence, crate::plots::DependenceResult);
 stat_result!(SummaryLine, lichtung_plot::stats::StatResult);
 stat_result!(Qq, crate::plots::ProbabilityPlotResult);
 stat_result!(Regression, crate::stats::FitResult);

@@ -1481,3 +1481,166 @@ impl<'source> PlotAdapter<'source, kind::Errorbar> {
         ))
     }
 }
+
+impl<'source> PlotAdapter<'source, kind::PartialDependence> {
+    /// Supply ordered ICE columns or a direct matrix.
+    pub fn individual(
+        grid: impl AxisInput,
+        ice: impl ColumnsInput,
+        ids: impl AxisInput,
+    ) -> BindingResult<Self> {
+        Self::ice_input(None, ids, ice, grid)
+    }
+    /// Bind row identities and explicit ICE columns, in grid order.
+    pub fn individual_from_data(
+        source: impl ArraySource + 'source,
+        ids: impl AxisInput,
+        columns: impl ColumnsInput,
+        grid: impl AxisInput,
+    ) -> BindingResult<Self> {
+        Self::ice_input(context(source)?, ids, columns, grid)
+    }
+    fn ice_input(
+        source: Context<'source>,
+        ids: impl AxisInput,
+        columns: impl ColumnsInput,
+        grid: impl AxisInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let ids = capture.bind(ids, 1, |i, s| i.bind_key_axis(s, "individual_ids", true))?;
+        let grid = capture.bind(grid, 1, |i, s| i.bind_axis(s, "grid"))?;
+        let axis = matrix_axis(&capture, columns)?;
+        let (columns, _) = MatrixPairBuilder::new().axis_values(axis, source.as_deref())?;
+        let reference = capture.reference();
+        let n = grid.len();
+        let input = crate::plots::DependenceInput::individual_columns(grid, columns, ids)?;
+        Ok(Self::bound(
+            Plot::partial_dependence(input),
+            source,
+            Some(n),
+            reference,
+        ))
+    }
+    /// Bind a supplied mean and grid without individual records.
+    pub fn average_from_data(
+        source: impl ArraySource + 'source,
+        grid: impl AxisInput,
+        mean: impl NumericInput,
+    ) -> BindingResult<Self> {
+        Self::mean_input(context(source)?, grid, mean)
+    }
+    /// Direct population-only response.
+    pub fn average(grid: impl AxisInput, mean: impl NumericInput) -> BindingResult<Self> {
+        Self::mean_input(None, grid, mean)
+    }
+    fn mean_input(
+        source: Context<'source>,
+        grid: impl AxisInput,
+        mean: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let capture = Capture::new(source.as_deref());
+        let grid = capture.bind(grid, 1, |i, s| i.bind_axis(s, "grid"))?;
+        let values = capture.bind(mean, 1, |i, s| i.bind_numeric(s, "average"))?;
+        let reference = capture.reference();
+        let n = grid.len();
+        let input = crate::plots::DependenceInput::average(grid, values)?;
+        Ok(Self::bound(
+            Plot::partial_dependence(input),
+            source,
+            Some(n),
+            reference,
+        ))
+    }
+    /// Attach a separate supplied response to an individual plot.
+    pub fn with_average(mut self, values: impl NumericInput) -> BindingResult<Self> {
+        let values = self
+            .capture()
+            .bind(values, 1, |i, s| i.bind_numeric(s, "average"))?;
+        self.plot = self.plot.average(values)?;
+        Ok(self)
+    }
+    /// Attach a population response from a separate table.
+    pub fn with_average_from_data(
+        mut self,
+        source: impl ArraySource,
+        values: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let source = context(source)?;
+        let values =
+            Capture::new(source.as_deref()).bind(values, 1, |i, s| i.bind_numeric(s, "average"))?;
+        self.plot = self.plot.average(values)?;
+        Ok(self)
+    }
+    /// Attach observed feature values from a separate table.
+    pub fn rug_values_from_data(
+        mut self,
+        source: impl ArraySource,
+        values: impl AxisInput,
+    ) -> BindingResult<Self> {
+        let source = context(source)?;
+        let values =
+            Capture::new(source.as_deref()).bind(values, 1, |i, s| i.bind_axis(s, "rug_values"))?;
+        self.plot = self.plot.rug_values(values);
+        Ok(self)
+    }
+    /// Attach independent feature samples.
+    pub fn rug_values(mut self, values: impl AxisInput) -> BindingResult<Self> {
+        let values = self
+            .capture()
+            .bind(values, 1, |i, s| i.bind_axis(s, "rug_values"))?;
+        self.plot = self.plot.rug_values(values);
+        Ok(self)
+    }
+    /// Bind raw nonnegative individual masses.
+    pub fn weights(mut self, values: impl NumericInput) -> BindingResult<Self> {
+        let values = self
+            .capture()
+            .bind(values, 1, |i, s| i.bind_numeric(s, "weights"))?;
+        self.plot = self.plot.weights(values)?;
+        Ok(self)
+    }
+    /// Set the native `centered` option.
+    pub fn centered(mut self, value: bool) -> BindingResult<Self> {
+        self.plot = self.plot.centered(value)?;
+        Ok(self)
+    }
+    /// Set the native `average_from_individual` option.
+    pub fn average_from_individual(mut self, value: bool) -> BindingResult<Self> {
+        self.plot = self.plot.average_from_individual(value)?;
+        Ok(self)
+    }
+    /// Set the native `display_mode` option.
+    #[must_use]
+    pub fn display_mode(mut self, value: crate::plots::DependenceDisplay) -> Self {
+        self.plot = self.plot.display_mode(value);
+        self
+    }
+    /// Set the native `omit_null` option.
+    #[must_use]
+    pub fn omit_null(mut self, value: bool) -> Self {
+        self.plot = self.plot.omit_null(value);
+        self
+    }
+    /// Set the native `reference` option.
+    pub fn reference(mut self, value: usize) -> BindingResult<Self> {
+        self.plot = self.plot.reference(value)?;
+        Ok(self)
+    }
+    /// Set the native `rug_quantiles` option.
+    pub fn rug_quantiles(mut self, value: impl IntoIterator<Item = f64>) -> BindingResult<Self> {
+        self.plot = self.plot.rug_quantiles(value)?;
+        Ok(self)
+    }
+    /// Set the native `average_name` option.
+    #[must_use]
+    pub fn average_name(mut self, value: impl Into<String>) -> Self {
+        self.plot = self.plot.average_name(value);
+        self
+    }
+    /// Set the native `individual_name` option.
+    #[must_use]
+    pub fn individual_name(mut self, value: impl Into<String>) -> Self {
+        self.plot = self.plot.individual_name(value);
+        self
+    }
+}
