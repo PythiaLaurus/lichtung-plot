@@ -108,6 +108,24 @@ fn original_keys_override_position_and_only_new_members_run() -> Result<()> {
 }
 
 #[test]
+fn natural_width_reserves_diagonal_axes_along_shared_columns() -> Result<()> {
+    let plot = Plot::matrix(vec![
+        N::new("Column 1", [0., 1., 2., 3., 4.]),
+        N::new("Column 2", [1., 3., 2., 4., 1.]),
+    ])
+    .diagonal(|s: &PanelData| Ok(Plot::ecdf(s.value()?)))?;
+    let frame = plot.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    for (x, y) in [("Column 1", "Column 2"), ("Column 2", "Column 1")] {
+        let diagonal = report.rect(&RectRef::plot_area(cell(x, x)))?;
+        let pair = report.rect(&RectRef::plot_area(cell(x, y)))?;
+        assert!((diagonal.left() - pair.left()).abs() < 0.001);
+        assert!((diagonal.width() - pair.width()).abs() < 0.001);
+    }
+    Ok(())
+}
+
+#[test]
 fn histogram_owns_counts_and_ids_while_pairs_share_variable_spans() -> Result<()> {
     let t = N::new("t", [0., 1., 3., 4.]);
     let v = N::new("v", [2.; 4]);
