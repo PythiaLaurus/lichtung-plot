@@ -85,7 +85,7 @@ fn round_ties_even(r: &BigRational) -> BigInt {
 /// Convert an exact `BigRational` to the nearest IEEE-754 `f64` via `signed_ratio`.
 fn rational_to_f64(r: &BigRational, context: &str) -> Result<f64> {
     signed_ratio(r.numer().clone(), r.denom().magnitude().clone())
-        .map_err(|_| Error::Data(context.to_owned().into()))
+        .map_err(|error| error.with_prefix(context))
 }
 
 fn bigint_to_bounded_usize(value: &BigInt, context: &str) -> Result<usize> {
@@ -478,6 +478,7 @@ impl PreparedWaffle {
         let mut entries = Vec::new();
         crate::data::source::reserve_source(&mut entries, self.categories.len())?;
         for cat in &self.categories {
+            crate::operation::check()?;
             let rgb = colors.color_key(&cat.key)?;
             let fill = body.backend_style(rgb);
             let identity = crate::decorations::legend::GuideEntryIdentity::category(
@@ -566,10 +567,7 @@ pub(crate) fn measure(
         crate::operation::check()?;
         if current != Some(*i) {
             current = Some(*i);
-            members = sources
-                .as_ref()
-                .map(|s| s.members([*i]).and_then(crate::data::source::source_arc))
-                .transpose()?;
+            members = sources.as_ref().map(|s| s.shared([*i])).transpose()?;
         }
         let key = GroupKey::single(cell.category().clone());
         let base = MemberKey::aggregate(key)?;

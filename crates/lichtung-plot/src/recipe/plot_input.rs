@@ -1442,10 +1442,10 @@ pub(crate) fn read(
         }
         (PlotKind::Waffle, "counts") => {
             let mut group = group!()?;
-            let category = group.required("category", Category)?;
+            let category = group.required("category", BindingValueType::Key)?;
             let count = group.required("count", BindingValueType::Frequency)?;
             Ok(Box::new(move |resolver| {
-                let c = category.category(resolver)?;
+                let c = category.discrete_keys(resolver)?;
                 let n = resolver
                     .integer(&count.reference)
                     .map_err(|e| count.context(e))?;
@@ -1454,11 +1454,11 @@ pub(crate) fn read(
         }
         (PlotKind::Waffle, "mass") => {
             let mut group = group!()?;
-            let category = group.required("category", Category)?;
+            let category = group.required("category", BindingValueType::Key)?;
             let mass = group.required("mass", Numeric)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Waffle(crate::plots::WaffleInput::mass(
-                    category.category(resolver)?,
+                    category.discrete_keys(resolver)?,
                     mass.numeric(resolver)?,
                 )))
             }))

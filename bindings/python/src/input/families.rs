@@ -843,14 +843,15 @@ pub(crate) fn waffle(
     let (source, mut roots) = context(data)?;
     let mut aliases = Vec::new();
     let source = source.as_ref();
-    let category = bind_role!(
+    let category = Scalar::prepare(
         source,
         category,
+        super::array::Role::DiscreteKey,
+        "category",
         &mut roots,
         &mut aliases,
-        category,
-        category
-    )?;
+    )?
+    .discrete_key("category")?;
     let input = match (count, mass) {
         (Some(n), None) => core::plots::WaffleInput::counts(
             category,

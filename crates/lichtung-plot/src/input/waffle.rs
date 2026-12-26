@@ -269,15 +269,16 @@ impl Default for WaffleSpec {
 impl WaffleSpec {
     /// Validate configuration invariants against the supplied waffle input.
     pub(crate) fn validate(&self, input: &WaffleInput) -> Result<()> {
+        input
+            .categories()
+            .validate_discrete_keys("waffle category")?;
         if !self.gap.is_finite() || !(0.0..1.0).contains(&self.gap) {
             return Err(Error::Data(
                 format!("waffle: gap must be finite and in [0, 1); got {}", self.gap).into(),
             ));
         }
-        if self.rows == Some(0) || self.columns == Some(0) {
-            return Err(Error::Data(
-                "waffle: grid dimensions must be positive".into(),
-            ));
+        for dimension in [self.rows, self.columns].into_iter().flatten() {
+            check_dimension(dimension)?;
         }
         if self.rows.is_none() && self.columns.is_none() {
             return Err(Error::Data(

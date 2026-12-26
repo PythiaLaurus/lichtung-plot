@@ -41,7 +41,7 @@ macro_rules! all_families {
         all_families! { @with [MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
-        all_families!(@axes [Waffle $(,$additional)*] $consumer, $($args)*)
+        all_families! { @axes [Waffle $(,$additional)*] $consumer, $($args)* }
     };
     (@axes [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {

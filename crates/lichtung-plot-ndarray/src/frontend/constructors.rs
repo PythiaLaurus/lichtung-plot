@@ -5,8 +5,8 @@ use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{
-        ArraySource, AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, MeasureInput,
-        NumericInput,
+        ArraySource, AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, DiscreteKeyInput,
+        MeasureInput, NumericInput,
     },
     data::{AxisValues, Bounds, DataSourceInfo, RawKey},
     kind,
@@ -201,11 +201,16 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
     }
 }
 records!(Waterfall,new,from_data,deltas_input,(category:CategoryInput=>bind_category,delta:NumericInput=>bind_numeric),(base:f64),Plot::waterfall(category,delta,base));
-records!(Waffle,mass,mass_from_data,mass_input,(category:CategoryInput=>bind_category,mass:NumericInput=>bind_numeric),(),Plot::waffle(crate::plots::WaffleInput::mass(category,mass)));
+records!(
+    Waffle, mass, mass_from_data, mass_input,
+    (category: DiscreteKeyInput => bind_discrete_key, mass: NumericInput => bind_numeric),
+    (),
+    Plot::waffle(crate::plots::WaffleInput::mass(category, mass))
+);
 impl<'source> PlotAdapter<'source, kind::Waffle> {
     /// Construct a waffle from supplied category keys and exact integer counts.
     pub fn counts(
-        category: impl CategoryInput,
+        category: impl DiscreteKeyInput,
         counts: impl super::weights::WeightInput,
     ) -> BindingResult<Self> {
         Self::counts_input(None, category, counts)
@@ -214,7 +219,7 @@ impl<'source> PlotAdapter<'source, kind::Waffle> {
     /// Construct a waffle from category keys and exact integer counts selected from `source`.
     pub fn counts_from_data(
         source: impl ArraySource + 'source,
-        category: impl CategoryInput,
+        category: impl DiscreteKeyInput,
         counts: impl super::weights::WeightInput,
     ) -> BindingResult<Self> {
         Self::counts_input(context(source)?, category, counts)
@@ -222,12 +227,12 @@ impl<'source> PlotAdapter<'source, kind::Waffle> {
 
     fn counts_input(
         source: Context<'source>,
-        category: impl CategoryInput,
+        category: impl DiscreteKeyInput,
         counts: impl super::weights::WeightInput,
     ) -> BindingResult<Self> {
         let capture = Capture::new(source.as_deref());
         let category = capture.bind(category, 1, |input, src| {
-            input.bind_category(src, "category")
+            input.bind_discrete_key(src, "category")
         })?;
         let counts = capture.bind(counts, 1, super::weights::WeightInput::frequency)?;
         length("counts", counts.name(), category.len(), counts.len())?;
