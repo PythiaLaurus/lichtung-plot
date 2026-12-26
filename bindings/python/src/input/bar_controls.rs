@@ -182,7 +182,9 @@ fn capture_width(
         return Err(PyTypeError::new_err("expected MarkWidth"));
     }
     let allow_source = unit == "data"
-        || (matches!(unit, "duration" | "px") && value.is_instance_of::<pyo3::types::PyString>());
+        || (matches!(unit, "duration" | "px")
+            && (value.is_instance_of::<pyo3::types::PyString>()
+                || super::selectors::description(value)?.is_some()));
     let quantity = capture_quantity(
         value,
         "bar_width",
@@ -265,7 +267,9 @@ fn capture_spacing(
         return Err(PyTypeError::new_err("expected BarSpacing"));
     }
     let allow_source = unit == "data"
-        || (matches!(unit, "duration" | "px") && value.is_instance_of::<pyo3::types::PyString>());
+        || (matches!(unit, "duration" | "px")
+            && (value.is_instance_of::<pyo3::types::PyString>()
+                || super::selectors::description(value)?.is_some()));
     let quantity = capture_quantity(
         value,
         "bar_spacing",
@@ -351,13 +355,7 @@ pub(crate) fn from_roots_width(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<(core::plots::MarkWidth, InputRoots)> {
     with_source(roots, py, |source, roots, aliases| {
-        capture_width(
-            unit,
-            value,
-            source.filter(|_| unit == "data"),
-            roots,
-            aliases,
-        )
+        capture_width(unit, value, source, roots, aliases)
     })
 }
 

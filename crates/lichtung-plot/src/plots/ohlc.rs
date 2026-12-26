@@ -1942,7 +1942,7 @@ pub(crate) fn measure_marks(
 
     let projection = &layout.projection;
     let clip = projection.panel_box();
-    let x_reversed = projection.x_range().0 > projection.x_range().1;
+    let x_reversed = projection.x_reversed();
     let mut polygons = Vec::new();
     let mut segments = Vec::new();
     let mut items = Vec::new();

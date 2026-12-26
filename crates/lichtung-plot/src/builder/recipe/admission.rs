@@ -374,10 +374,8 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             | PlotKind::StackedHorizontalBar
     );
     permissions.extend([
-        (
-            bars,
-            &["bar_spacing", "bar_width", "bar_align", "bar_point_layers"][..],
-        ),
+        (bars, &["bar_spacing", "bar_align", "bar_point_layers"][..]),
+        (bars || kind == PlotKind::Ohlc, &["bar_width"]),
         (
             bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem | PlotKind::Area),
             &["baseline"],
@@ -427,7 +425,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::Eventplot, &["event_length"]),
         (kind == PlotKind::Dotplot, DOTPLOT_FIELDS),
         (kind == PlotKind::Timeline, &["overlap"]),
-        (kind == PlotKind::Ohlc, &["style", "bar_width"]),
+        (kind == PlotKind::Ohlc, &["style"]),
         (
             matches!(kind, PlotKind::Line | PlotKind::LinePath),
             &["connection"],
