@@ -448,6 +448,20 @@ vertical extent to `[lower, lower + height]` (`DataRole.LANE_LOWER`,
 `DataRole.LANE_HEIGHT`). These columns determine the Y-axis units and
 exclude `lane` and `overlap="pack"`.
 
+`calendar_heatmap(data=None, *, dates, values, week_start="monday", month_borders=True, aggregate=None, timezone=None, locale=None, show_values=False)`
+draws a proleptic Gregorian year-by-week calendar heatmap
+(`PlotKind.CALENDAR_HEATMAP`) from civil dates (`DateValues` / `datetime.date`)
+or instants (`TimeValues` / timezone-aware `datetime.datetime`) and numeric
+`values` (`DataRole.TIME`, `DataRole.VALUE`). Each spanned year occupies its own
+row panel anchored to the nearest `week_start` on or before January 1, keeping
+partial-week inactive slots, unobserved days, observed-missing (`None`) days,
+true zero values, and empty intermediate years distinct. Duplicate local dates
+are rejected by default; pass `aggregate="sum" | "mean" | "min" | "max" | "count"`
+to reduce daily duplicates (`"count"` drops any measurement unit). Cells
+(`ElementRole.CELL`), value labels (`ElementRole.DATA_LABEL`), and stepped month
+borders (`ElementRole.PATH`) preserve `(year, date)` identity across `week_start`
+changes; `render_with_results()` and `stat_result()` return `CalendarResult`.
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
 `DataRole.VALUE`, and optional per-observation `DataRole.BASELINE` roles.

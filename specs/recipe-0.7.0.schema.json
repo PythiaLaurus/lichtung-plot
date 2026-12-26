@@ -1999,6 +1999,7 @@
                     "forest",
                     "dumbbell",
                     "heatmap",
+                    "calendar_heatmap",
                     "bar",
                     "horizontal_bar",
                     "stacked_bar",
@@ -2143,6 +2144,7 @@
                     "forest",
                     "dumbbell",
                     "heatmap",
+                    "calendar_heatmap",
                     "bar",
                     "horizontal_bar",
                     "stacked_bar",
@@ -2204,6 +2206,7 @@
                     "forest",
                     "dumbbell",
                     "heatmap",
+                    "calendar_heatmap",
                     "bar",
                     "horizontal_bar",
                     "stacked_bar",
@@ -2267,6 +2270,7 @@
                     "forest",
                     "dumbbell",
                     "heatmap",
+                    "calendar_heatmap",
                     "bar",
                     "horizontal_bar",
                     "stacked_bar",
@@ -2329,6 +2333,7 @@
                     "forest",
                     "dumbbell",
                     "heatmap",
+                    "calendar_heatmap",
                     "bar",
                     "horizontal_bar",
                     "stacked_bar",
@@ -2392,6 +2397,7 @@
                     "coefficient",
                     "forest",
                     "dumbbell",
+                    "calendar_heatmap",
                     "bar",
                     "horizontal_bar",
                     "stacked_bar",
@@ -2455,6 +2461,7 @@
                     "forest",
                     "dumbbell",
                     "heatmap",
+                    "calendar_heatmap",
                     "bar",
                     "horizontal_bar",
                     "stacked_bar",
@@ -2722,6 +2729,7 @@
               "forest",
               "dumbbell",
               "heatmap",
+              "calendar_heatmap",
               "bar",
               "horizontal_bar",
               "stacked_bar",
@@ -4839,6 +4847,15 @@
       "enum": [
         "left",
         "right"
+      ]
+    },
+    "CalendarAggregate": {
+      "enum": [
+        "sum",
+        "mean",
+        "min",
+        "max",
+        "count"
       ]
     },
     "Canvas": {
@@ -35280,6 +35297,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -36720,6 +36743,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -38081,6 +38110,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -39358,6 +39393,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -40597,6 +40638,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -41864,6 +41911,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -43290,6 +43343,12 @@
                         "rug_baseline",
                         "event_length",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -44628,6 +44687,12 @@
                         "stack_direction",
                         "dot_size",
                         "stack_ratio",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -46088,6 +46153,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -47323,6 +47394,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -48768,6 +48845,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -50058,6 +50141,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -51365,6 +51454,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -52664,6 +52759,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -54222,6 +54323,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "step_where",
                         "interpolate",
@@ -56595,6 +56702,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "step_where",
                         "interpolate",
                         "condition",
@@ -58119,6 +58232,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "interpolate",
@@ -59398,6 +59517,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -60702,6 +60827,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -62000,6 +62131,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "step_where",
                         "interpolate",
@@ -63329,6 +63466,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "step_where",
                         "interpolate",
                         "condition",
@@ -64886,6 +65029,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -66151,6 +66300,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -67455,6 +67610,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -68233,6 +68394,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -69026,6 +69193,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -69800,6 +69973,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -71118,6 +71297,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -71430,6 +71615,297 @@
                         "table",
                         "marginal",
                         "matrix",
+                        "panel_themes",
+                        "raincloud_hue_label",
+                        "hue",
+                        "series",
+                        "series_key",
+                        "labels_at",
+                        "group",
+                        "highlight_cells",
+                        "keyed_display_mask",
+                        "keyed_annotation_values",
+                        "display_mask",
+                        "annotation_values",
+                        "annotation_kind",
+                        "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "histogram_bin_space",
+                        "histogram_bin_measure",
+                        "histogram_bin_closure",
+                        "histogram_cumulative",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
+                        "density_support",
+                        "density_boundary",
+                        "density_support_norm",
+                        "density_grid_scope",
+                        "histogram_bin_scope",
+                        "histogram_normalization",
+                        "density_normalization",
+                        "ecdf_normalization",
+                        "ecdf_complementary",
+                        "ecdf_tail",
+                        "ecdf_stat",
+                        "summary_statistic",
+                        "summary_interval",
+                        "summary_omit_null",
+                        "summary_output_unit",
+                        "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "alignment",
+                        "normalization",
+                        "stack_baseline",
+                        "line_path_style",
+                        "stem_head",
+                        "orientation",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "overlap",
+                        "connection",
+                        "gaps",
+                        "step_where",
+                        "interpolate",
+                        "condition",
+                        "position",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interaction_connectors",
+                        "point_outline_visible",
+                        "heatmap_layout",
+                        "native_scale",
+                        "category_order",
+                        "x_order",
+                        "y_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "drawing_axes",
+                        "band",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "matrix_units",
+                        "categorical_color_scale",
+                        "significance_layout",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "guides",
+                        "facet",
+                        "histogram_composite",
+                        "histogram_kde_overlay",
+                        "histogram_element",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "interval_selection",
+                        "x_interval_selection",
+                        "y_interval_selection",
+                        "errorbar_center",
+                        "errorbar_caps",
+                        "errorbar_arm_order",
+                        "errorbar_arm_color",
+                        "errorbar_arm_width",
+                        "errorbar_arm_pattern",
+                        "errorbar_cap_width",
+                        "point_alpha",
+                        "line_alpha",
+                        "significance",
+                        "point_size_label",
+                        "line_width_label"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "observations": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "dates": {
+                              "$ref": "#/$defs/DataReference"
+                            },
+                            "dates_cf_time": {
+                              "$ref": "#/$defs/CfTimeReference"
+                            },
+                            "dates_type": {
+                              "enum": [
+                                "date",
+                                "instant"
+                              ]
+                            },
+                            "values": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "dates",
+                            "values"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "observations"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "calendar_heatmap"
+                },
+                "labels": {
+                  "$ref": "#/$defs/NonGridLabels"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "marginal",
+                        "matrix",
                         "color_label",
                         "raincloud_hue_label",
                         "hue",
@@ -71505,6 +71981,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -73576,6 +74058,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -75646,6 +76134,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -76946,6 +77440,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -78247,6 +78747,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -79973,6 +80479,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -81975,6 +82487,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -84379,6 +84897,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -86644,6 +87168,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -88427,6 +88957,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -89664,6 +90200,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -90913,6 +91455,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -91211,6 +91759,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -92535,6 +93089,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -93324,6 +93884,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -94571,6 +95137,12 @@
                         "dot_size",
                         "stack_ratio",
                         "overlap",
+                        "week_start",
+                        "month_borders",
+                        "aggregate",
+                        "timezone",
+                        "locale",
+                        "show_values",
                         "connection",
                         "gaps",
                         "step_where",
@@ -95809,6 +96381,9 @@
             ]
           },
           "type": "array"
+        },
+        "aggregate": {
+          "$ref": "#/$defs/CalendarAggregate"
         },
         "alignment": {
           "$ref": "#/$defs/StackAlignment"
@@ -100270,6 +100845,7 @@
             "forest",
             "dumbbell",
             "heatmap",
+            "calendar_heatmap",
             "bar",
             "horizontal_bar",
             "stacked_bar",
@@ -101013,6 +101589,9 @@
           },
           "type": "array"
         },
+        "locale": {
+          "$ref": "#/$defs/String"
+        },
         "marginal": {
           "additionalProperties": false,
           "allOf": [
@@ -101501,6 +102080,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "month_borders": {
+          "$ref": "#/$defs/bool"
         },
         "native_scale": {
           "$ref": "#/$defs/bool"
@@ -102868,6 +103450,9 @@
         "series_key": {
           "$ref": "#/$defs/LayerKey"
         },
+        "show_values": {
+          "$ref": "#/$defs/bool"
+        },
         "significance": {
           "type": "array"
         },
@@ -103353,6 +103938,9 @@
         "theme": {
           "$ref": "#/$defs/Theme"
         },
+        "timezone": {
+          "$ref": "#/$defs/String"
+        },
         "title": {
           "$ref": "#/$defs/Text"
         },
@@ -103406,6 +103994,9 @@
         },
         "waterfall_terminal_total": {
           "$ref": "#/$defs/bool"
+        },
+        "week_start": {
+          "$ref": "#/$defs/WeekStart"
         },
         "x_interval_selection": {
           "additionalProperties": false,
@@ -108154,6 +108745,146 @@
                       "enum": [
                         "cells",
                         "table",
+                        "panel_themes",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "calendar_heatmap"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -111521,6 +112252,7 @@
             "forest",
             "dumbbell",
             "heatmap",
+            "calendar_heatmap",
             "bar",
             "horizontal_bar",
             "stacked_bar",
@@ -116527,6 +117259,146 @@
                       "enum": [
                         "cells",
                         "table",
+                        "panel_themes",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "calendar_heatmap"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -119894,6 +120766,7 @@
             "forest",
             "dumbbell",
             "heatmap",
+            "calendar_heatmap",
             "bar",
             "horizontal_bar",
             "stacked_bar",
@@ -129583,6 +130456,12 @@
         "terminal"
       ],
       "type": "object"
+    },
+    "WeekStart": {
+      "enum": [
+        "monday",
+        "sunday"
+      ]
     },
     "ZoomRegion": {
       "additionalProperties": false,

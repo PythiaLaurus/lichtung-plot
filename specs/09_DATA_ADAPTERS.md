@@ -148,6 +148,7 @@ from lengths or a similar upstream plotting signature.
 | Forest | term, estimate, lower, upper, reference | Required bounds and literal scientific reference. |
 | Dumbbell | category, left, right, endpoints | Native DumbbellEndpoints policy. |
 | Heatmap | grid / selected columns | Rectangle; records(x, y, fill) explicitly binds categorical cell records. |
+| CalendarHeatmap | dates, values | Exact proleptic Gregorian year-by-week calendar heatmap (`DataRole::Time` as `DateValues`/`TimeValues`, `DataRole::Value`), with `week_start` (`monday`/`sunday`), `month_borders`, `aggregate` (`sum`/`mean`/`min`/`max`/`count`), `timezone`, `locale`, and `show_values`. |
 | Bar | category, samples | Native raw-sample summary statistic/default error-bar policy; explicit modes below, including `heights`, `spans`, matrix and extent controls. |
 | HorizontalBar | category, samples | Same sample/estimate distinctions, sample statistics and native sign/reference capabilities. |
 | StackedBar | category, value, series | Required positioned-series values and native sums. |

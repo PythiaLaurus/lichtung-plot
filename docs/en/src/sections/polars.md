@@ -91,6 +91,7 @@ current row positions rather than guessing original IDs.
 | `Boxplot::columns_from_data(&frame, ["a", "b"])`, with equivalent Violin/Raincloud methods | Column label is the category and cells are samples. `numeric_columns_from_data` explicitly discovers numeric columns. |
 | `Bar::heights_from_data(&frame, "x", "h")?.baseline("b")?.bar_width((WidthUnit::Data, "w"))?` | Bind signed heights/spans, baselines and width/gap controls by DataFrame field; `heights_matrix_from_data(&frame, "cat", ["u", "v"])` and `estimates_matrix_from_data` bind ordered matrix columns. |
 | `Heatmap::from_data(&frame, ["a", "b"])?.row_labels("sample")?` | Rectangle with separate row display labels; `records_from_data` binds categorical cell records instead. |
+| `CalendarHeatmap::from_data(&frame, "date", "value")?.week_start(WeekStart::Monday)` | Bind Polars `Date` or timezone-aware `Datetime` and numeric `value` columns into a Gregorian calendar heatmap, forwarding `.week_start(...)`, `.month_borders(...)`, `.aggregate(...)`, `.timezone(...)`, `.locale(...)`, and `.show_values(...)`. |
 | `Matrix::from_data(&frame, ["b", "a"])?.column_labels(["B", "A"])?` | Ordered scatter-matrix variables with independent display labels, not heatmap inference. |
 
 `Line::connection` and `LinePath::connection` forward the shared

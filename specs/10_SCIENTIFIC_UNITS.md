@@ -528,6 +528,14 @@ solely from vertical positioning (`lane_lower` as point, `lane_height` as
 positive difference or `DurationValues`), never from the X time axis, following
 the same source-endpoint-first conversion rule before Y projection.
 
+## Calendar heatmap value units
+
+`Plot::calendar_heatmap(dates, values)` preserves the measurement unit of
+`values` on `CalendarResult::unit()` and across daily `Sum`, `Mean`, `Min`, and
+`Max` aggregations. When `CalendarAggregate::Count` is selected, daily cell
+values represent observation counts and `CalendarResult::unit()` becomes `None`
+rather than inheriting the raw measurement unit.
+
 ## Function curve source-quantity evaluation and display units
 
 Univariate function lines (`Plot::line_function`) and 2D parametric curves

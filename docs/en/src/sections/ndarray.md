@@ -69,6 +69,7 @@ one another, while `.labels(...)` replaces the complete label policy.
 | `Boxplot::columns(view2)` and equivalent Violin/Raincloud methods | Column names are the categories and cells are samples; ordinary category/many-y constructors use positioned series instead. |
 | `Bar::heights_from_data(view, 0usize, 1usize)?.baseline(2usize)?.bar_width((WidthUnit::Data, 3usize))?` | Bind signed height/span records, baselines and width/gap controls by logical column. Also `heights_from_data`, `spans_from_data`, error/offset variants, and `heights_matrix`/`estimates_matrix`. |
 | `Heatmap::new(view2)` or `records(x, y, fill)` | Explicit rectangle or categorical cell records; no implicit binning. |
+| `CalendarHeatmap::new(dates, values.view())` / `CalendarHeatmap::from_data(a.view(), dates, 0usize)` | Bind exact civil `DateValues` or `TimeValues` with numeric `values`, forwarding `.week_start(...)`, `.month_borders(...)`, `.aggregate(...)`, `.timezone(...)`, `.locale(...)`, and `.show_values(...)`. |
 | `Matrix::new(view2)` | Columns are scatter-matrix variables, not heatmap cells; `column_labels` changes display metadata only. |
 
 `Line::connection` and `LinePath::connection` forward the shared

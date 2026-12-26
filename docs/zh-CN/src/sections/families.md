@@ -40,6 +40,7 @@
 | `forest` | 相对参照值的估计与区间，可按 Log10 显示 | [效应与区间](#effect-intervals) |
 | `dumbbell` | 用连接线配对的成对位置 | [估计比较](#estimate-comparisons) |
 | `heatmap` | 用连续数值着色的分类行列网格 | [响应热图](#expression-heatmap) |
+| `calendar_heatmap` | 基于公历日期或时刻与数值的年度周历热图，支持逐日聚合、阶梯月界、周首切换与跨年共享色尺 | [Python](#python) |
 | `bar` | 竖向样本或给定估计 | [估计比较](#estimate-comparisons) |
 | `horizontal_bar` | 横向样本或给定估计 | [估计比较](#estimate-comparisons) |
 | `stacked_bar` | 带显式类别与系列／组成标签的竖向堆叠 | [组成剖面](#composition-profiles) |

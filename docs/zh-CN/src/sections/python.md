@@ -369,6 +369,18 @@ output = profiles.render()
 按实际纵域 `[lo, lo + ht]` 绘制横道，与分类 `lane` 及 `pack` 互斥，其纵轴单位来自
 纵向定位而非时间轴。
 
+`calendar_heatmap(data=None, *, dates, values, week_start="monday", month_borders=True, aggregate=None, timezone=None, locale=None, show_values=False)`
+按精确公历日期（`DateValues`／`datetime.date`）或带时区时刻（`TimeValues`／
+`datetime.datetime`，按显式 `timezone` 或原默认显示时区换算本地公历日期）与数值
+`values`（`DataRole.TIME`、`DataRole.VALUE`）绘制年度周历热图
+（`PlotKind.CALENDAR_HEATMAP`）。各年分板以 1 月 1 日之前含当天的最近周首为格原点，
+明确区分非活动补位格、年内未观测日、观测缺测（`None`）、真零值与空年。默认拒绝
+重复本地日期，显式指定 `aggregate="sum" | "mean" | "min" | "max" | "count"`
+在原量域逐日聚合（`count` 不沿用测量单位）。单元格（`ElementRole.CELL`）、数值标签
+（`ElementRole.DATA_LABEL`）与阶梯月界（`ElementRole.PATH`）以 `(year, date)`
+为稳定身份，不随周首切换改变；`render_with_results()` 与 `stat_result()` 返回
+`CalendarResult`。
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
 逐点 `DataRole.BASELINE` 数据角色。`position` 接受分类、原键、数值、日期、时刻

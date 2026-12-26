@@ -4140,6 +4140,41 @@ vertical instantaneous strokes.
   scientific overlays, Canvas/freezing, all output devices, and recipe
   capture/rebind (`endpoints` and `durations` input modes, `overlap`).
 
+### Calendar Heatmap (`Plot::calendar_heatmap`)
+
+`Plot::calendar_heatmap(dates, values)` (`DataRole::Time`, `DataRole::Value`)
+draws an exact proleptic Gregorian year-by-week calendar heatmap
+(`PlotKind::CalendarHeatmap`). `dates` accepts exact civil `DateValues` or
+timezone-aware `TimeValues` instants (never numeric, duration, or categorical
+values). For `TimeValues`, local civil dates are computed using the explicit
+`.timezone(...)` or the source's default display zone via civil-zone conversion
+rather than UTC day truncation; `.timezone(...)` on `DateValues` is rejected.
+
+- **Exact Gregorian Year Panels & Partial-Week Separation.** Each spanned
+  Gregorian year occupies its own row panel anchored to the nearest
+  `WeekStart` (`Monday` default, or `Sunday`) on or before January 1 (`53` or
+  `54` week columns, e.g. leap year 2012 with Monday start spans 54 columns with
+  `2012-12-31` at column 53, row 0). Partial-week inactive slots outside the
+  year are neither painted nor emitted into `CalendarResult`. Within each year,
+  observed finite values (including true `0.0`), observed-missing (`None`),
+  unobserved calendar days, and empty intermediate years remain distinct states.
+- **Duplicate Aggregation & Units.** Duplicate local civil dates are rejected by
+  default with the conflicting date and source rows. Explicit
+  `.aggregate(CalendarAggregate::{Sum, Mean, Min, Max, Count})` reduces
+  duplicates per local date in raw units; `Count` drops any measurement unit.
+- **Month Borders, Localization, Color Scale & Element Identity.** Stepped
+  month-boundary polylines (`ElementRole::Path`, enabled by default via
+  `.month_borders(true)`) follow actual cell edges between adjacent months.
+  Month and weekday labels are formatted via bundled ICU4X data for the authored
+  BCP 47 `.locale(...)`. All spanned years share one global continuous color
+  scale and right-hand colorbar guide. Each active cell (`ElementRole::Cell`)
+  and optional value label (`ElementRole::DataLabel`) is keyed by
+  `MemberKey::cell(year, RawKey::Date(date))` (invariant under `week_start`
+  changes) and retains exact `SourceMembers` without fabricating `source_rows`.
+  `CalendarResult` is returned by `render_with_results()` and `stat_result()`.
+  Excessive year spans (`> 100` years), integer/date overflows, and cancellation
+  tokens are guarded.
+
 ### Density results and group selection
 
 Density results retain each actual group's evaluation grid, values, bandwidth,

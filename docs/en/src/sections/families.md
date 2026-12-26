@@ -41,6 +41,7 @@ The table lists all 42 families with links to examples and usage notes:
 | `forest` | Estimates and intervals around a reference, optionally on a Log10 display | [Effects and intervals](#effect-intervals) |
 | `dumbbell` | Paired positions joined by connectors | [Estimate comparisons](#estimate-comparisons) |
 | `heatmap` | Categorical rows and columns filled by a continuous value | [Response heatmap](#expression-heatmap) |
+| `calendar_heatmap` | Proleptic Gregorian year-by-week calendar heatmap from civil dates or instants and numeric values with daily aggregation, stepped month borders, and shared color scale | [Python](#python) |
 | `bar` | Vertical samples or supplied estimates | [Estimate comparisons](#estimate-comparisons) |
 | `horizontal_bar` | Horizontal samples or supplied estimates | [Estimate comparisons](#estimate-comparisons) |
 | `stacked_bar` | Vertical stacks with explicit category and series/component labels | [Composition profiles](#composition-profiles) |

@@ -61,6 +61,7 @@
 | `Boxplot::columns(view2)` 及 Violin、Raincloud 对应方法 | 列名是类别，单元格是样本；普通的类别／多 y 构造器则把各列当作定位系列。 |
 | `Bar::heights_from_data(view, 0usize, 1usize)?.baseline(2usize)?.bar_width((WidthUnit::Data, 3usize))?` | 按逻辑列绑定有符号高度／跨度记录、基线和宽／间隙控制；另有 `heights_from_data`、`spans_from_data`、误差／偏移形式以及 `heights_matrix`／`estimates_matrix`。 |
 | `Heatmap::new(view2)` 或 `records(x, y, fill)` | 明确表示矩形或分类坐标的单元格记录，不隐式分箱。 |
+| `CalendarHeatmap::new(dates, values.view())` / `CalendarHeatmap::from_data(a.view(), dates, 0usize)` | 绑定精确公历 `DateValues` 或 `TimeValues` 与数值 `values`，转发 `.week_start(...)`、`.month_borders(...)`、`.aggregate(...)`、`.timezone(...)`、`.locale(...)` 与 `.show_values(...)`。 |
 | `Matrix::new(view2)` | 列是散点矩阵变量，不是热图单元；`column_labels` 只改变显示文字。 |
 
 `Line::connection` 与 `LinePath::connection` 转发核心共用的
