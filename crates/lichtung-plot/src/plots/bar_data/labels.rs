@@ -462,14 +462,14 @@ fn format_temporal_label(bar: &PreparedBar, mode: BarLabelValue) -> Option<Strin
 fn compute_anchor_and_direction(
     bar: &PreparedBar,
     anchor_kind: BarLabelAnchor,
-    log_value_axis: bool,
+    value_scale: &crate::coordinates::AxisScale,
 ) -> (f64, f64) {
     let outward_data = if bar.end > bar.start {
         1.0
     } else if bar.end < bar.start {
         -1.0
     } else if let Some((lo, hi)) = bar.drawn_interval() {
-        if (hi - bar.end) >= (bar.end - lo) {
+        if f64::midpoint(lo, hi) >= bar.end {
             1.0
         } else {
             -1.0
@@ -479,10 +479,20 @@ fn compute_anchor_and_direction(
     };
     let anchor_data = match anchor_kind {
         BarLabelAnchor::Center => {
-            if log_value_axis && bar.start > 0.0 && bar.end > 0.0 {
-                10.0_f64.powf(0.5 * (bar.start.log10() + bar.end.log10()))
+            if value_scale.is_nonlinear() {
+                if let (Ok(s0), Ok(s1)) =
+                    (value_scale.forward(bar.start), value_scale.forward(bar.end))
+                {
+                    let mid = f64::midpoint(s0, s1);
+                    match value_scale.inverse(mid) {
+                        Ok(inv) if inv.is_finite() => inv,
+                        _ => f64::midpoint(bar.start, bar.end),
+                    }
+                } else {
+                    f64::midpoint(bar.start, bar.end)
+                }
             } else {
-                0.5 * (bar.start + bar.end)
+                f64::midpoint(bar.start, bar.end)
             }
         }
         BarLabelAnchor::Edge => bar.end,
@@ -542,7 +552,6 @@ pub(crate) fn prepare(
     } else {
         &chart.y_axis_spec().scale
     };
-    let log_value_axis = value_scale.is_log10();
 
     let mut labels = Vec::new();
     crate::data::source::reserve_source(&mut labels, prepared.bars.len())?;
@@ -566,7 +575,7 @@ pub(crate) fn prepare(
                 continue;
             };
             let (anchor_data, outward_data) =
-                compute_anchor_and_direction(bar, spec.get_anchor(), log_value_axis);
+                compute_anchor_and_direction(bar, spec.get_anchor(), value_scale);
             labels.push(PreparedBarLabel {
                 bar_index,
                 text,
@@ -598,7 +607,7 @@ pub(crate) fn prepare(
             let text_str =
                 format_temporal_label(bar, value_mode).expect("checked temporal bar label");
             let (anchor_data, outward_data) =
-                compute_anchor_and_direction(bar, spec.get_anchor(), log_value_axis);
+                compute_anchor_and_direction(bar, spec.get_anchor(), value_scale);
             labels.push(PreparedBarLabel {
                 bar_index,
                 text: Text::new(text_str),
@@ -624,6 +633,11 @@ pub(crate) fn prepare(
                     BarLabelValue::Endpoint => bar.end,
                     BarLabelValue::Segment => bar.segment,
                 };
+                if !raw.is_finite() {
+                    return Err(error(
+                        "bar label numeric value must be finite in the display unit",
+                    ));
+                }
                 let category =
                     crate::data::source::copy_source_string(&categories[bar.category_index])?;
                 let series_name = bar
@@ -653,14 +667,20 @@ pub(crate) fn prepare(
         )?;
         (texts, Some(presentation))
     } else {
-        let raw_values: Vec<f64> = prepared
-            .bars
-            .iter()
-            .map(|bar| match value_mode {
+        let mut raw_values = Vec::new();
+        crate::data::source::reserve_source(&mut raw_values, prepared.bars.len())?;
+        for bar in &prepared.bars {
+            let raw = match value_mode {
                 BarLabelValue::Endpoint => bar.end,
                 BarLabelValue::Segment => bar.segment,
-            })
-            .collect();
+            };
+            if !raw.is_finite() {
+                return Err(error(
+                    "bar label numeric value must be finite in the display unit",
+                ));
+            }
+            raw_values.push(raw);
+        }
         let texts = crate::numeric::profiles::format_automatic_values(&raw_values)?;
         (texts, None)
     };
@@ -673,7 +693,7 @@ pub(crate) fn prepare(
         .enumerate()
     {
         let (anchor_data, outward_data) =
-            compute_anchor_and_direction(bar, spec.get_anchor(), log_value_axis);
+            compute_anchor_and_direction(bar, spec.get_anchor(), value_scale);
         labels.push(PreparedBarLabel {
             bar_index,
             text: Text::new(formatted),
@@ -1031,14 +1051,25 @@ pub(crate) fn measure_bar_labels(
             continue;
         }
         let projection = layout.projection.for_mark_slot(bar.category_index);
-        let projected = if horizontal {
-            projection.try_project(label.anchor_data, entity.center)
+        let (x_val, y_val) = if horizontal {
+            (label.anchor_data, entity.center)
         } else {
-            projection.try_project(entity.center, label.anchor_data)
+            (entity.center, label.anchor_data)
         };
-        let Ok((px, py)) = projected else {
+        let phys_x = projection.remap_axis_value(0, x_val)?;
+        let phys_y = projection.remap_axis_value(1, y_val)?;
+        let in_break = projection
+            .x_breaks()
+            .iter()
+            .any(|b| b.contains_open(phys_x))
+            || projection
+                .y_breaks()
+                .iter()
+                .any(|b| b.contains_open(phys_y));
+        if in_break {
             continue;
-        };
+        }
+        let (px, py) = projection.try_project(x_val, y_val)?;
         let outward_screen = label.outward_data * axis_screen_dir;
         let anchor_point = if horizontal {
             Point2D::new(px + outward_screen * label.padding_px, py)

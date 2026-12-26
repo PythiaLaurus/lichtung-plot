@@ -1235,25 +1235,52 @@ fn finalize_spans(
                     false,
                     target_unit.as_ref(),
                 )?;
-                let segment = if let (Some(src_start), Some(src_end)) = (
-                    chart.payload.bar_source_span_start.as_ref(),
-                    chart.payload.bar_source_span_end.as_ref(),
-                ) {
-                    if let (Some(Some(s0)), Some(Some(e0))) =
-                        (src_start.get(original), src_end.get(original))
-                    {
-                        let from_unit = src_start
-                            .get_unit()
-                            .or_else(|| src_end.get_unit())
-                            .or_else(|| chart.source_unit(value_side));
-                        if let (Some(from), Some(to)) = (from_unit, target_unit.as_ref()) {
-                            if let (Ok(fd), Ok(td)) = (from.difference(), to.difference()) {
-                                if let Ok(conv) = fd.converter_to(&td) {
-                                    conv.convert(e0 - s0)?
+                let needs_segment = chart.bar_labels_spec().is_some_and(|spec| {
+                    spec.get_text().is_none()
+                        && spec.get_value() == Some(crate::spec::BarLabelValue::Segment)
+                });
+                let segment = if needs_segment {
+                    if let (Some(src_start), Some(src_end)) = (
+                        chart.payload.bar_source_span_start.as_ref(),
+                        chart.payload.bar_source_span_end.as_ref(),
+                    ) {
+                        if let (Some(Some(s0)), Some(Some(e0))) =
+                            (src_start.get(original), src_end.get(original))
+                        {
+                            let s_unit = src_start
+                                .get_unit()
+                                .or_else(|| chart.source_unit(value_side));
+                            let e_unit =
+                                src_end.get_unit().or_else(|| chart.source_unit(value_side));
+                            let same_source = match (s_unit, e_unit) {
+                                (Some(a), Some(b)) => a.same_representation(b),
+                                (None, None) => true,
+                                _ => false,
+                            };
+                            if same_source {
+                                let raw_delta = e0 - s0;
+                                if let (Some(from), Some(to)) = (s_unit, target_unit.as_ref()) {
+                                    if raw_delta.is_finite() {
+                                        if let (Ok(fd), Ok(td)) =
+                                            (from.difference(), to.difference())
+                                        {
+                                            if let Ok(conv) = fd.converter_to(&td) {
+                                                conv.convert(raw_delta)?
+                                            } else {
+                                                end_value - start_value
+                                            }
+                                        } else {
+                                            end_value - start_value
+                                        }
+                                    } else {
+                                        end_value - start_value
+                                    }
                                 } else {
                                     end_value - start_value
                                 }
                             } else {
+                                // Endpoints have different source representations: subtract only
+                                // after both have been converted to the shared target unit.
                                 end_value - start_value
                             }
                         } else {

@@ -12,12 +12,21 @@ pub(super) fn value_axis(chart: &PlotDescription) -> usize {
     ))
 }
 
+fn needs_segment_value(chart: &PlotDescription) -> bool {
+    chart.bar_labels_spec().is_some_and(|spec| {
+        spec.get_text().is_none() && spec.get_value() == Some(crate::spec::BarLabelValue::Segment)
+    })
+}
+
 fn convert_segment_delta(
     chart: &PlotDescription,
     value_side: usize,
     raw_delta: f64,
     fallback: f64,
 ) -> Result<f64> {
+    if !needs_segment_value(chart) || !raw_delta.is_finite() {
+        return Ok(fallback);
+    }
     let source = chart.source_unit(value_side);
     let target = chart.estimate_unit(value_side);
     let (Some(from), Some(to)) = (source, target) else {
@@ -70,14 +79,27 @@ impl PreparedBars {
                         bar.segment = if let (Some(src_values), Some(row)) =
                             (chart.payload.bar_source_values.as_ref(), bar.first_row)
                         {
+                            let val_unit = src_values
+                                .get_unit()
+                                .or_else(|| chart.source_unit(value_side));
+                            let base_unit = chart.source_unit(value_side);
+                            let same_source = match (val_unit, base_unit) {
+                                (Some(a), Some(b)) => a.same_representation(b),
+                                (None, None) => true,
+                                _ => false,
+                            };
                             let slot = data.row_index(row);
-                            if let Some(Some(src_end)) = src_values.get(slot) {
-                                convert_segment_delta(
-                                    chart,
-                                    value_side,
-                                    src_end - base_source,
-                                    fallback,
-                                )?
+                            if same_source {
+                                if let Some(Some(src_end)) = src_values.get(slot) {
+                                    convert_segment_delta(
+                                        chart,
+                                        value_side,
+                                        src_end - base_source,
+                                        fallback,
+                                    )?
+                                } else {
+                                    fallback
+                                }
                             } else {
                                 fallback
                             }
