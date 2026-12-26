@@ -21,6 +21,7 @@ pub(crate) mod guide;
 pub(crate) mod interval_bands;
 pub(crate) mod keys;
 mod measurements;
+pub(crate) mod normal_band;
 mod occurrences;
 pub(crate) mod panel;
 pub(crate) mod panel_codec;

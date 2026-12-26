@@ -854,6 +854,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("labels", false, labels_schema),
     grammar::custom("band", false, |ctx| grammar::group(ctx, BAND_FIELDS)),
     grammar::custom("band_levels", false, band_levels_schema),
+    grammar::custom("normal_band", false, crate::recipe::normal_band::schema),
     grammar::custom("axes", false, axes_schema),
     grammar::optional::<crate::text::roles::TextRoles>("text_layouts"),
     grammar::optional::<Vec<crate::spec::PlotTextAnnotation>>("panel_text_annotations"),
@@ -1662,6 +1663,18 @@ impl Blueprint {
         } else {
             None
         };
+        let normal_band = if let Some(nb) = fields.get("normal_band") {
+            Some(crate::recipe::normal_band::parse(
+                nb,
+                &format!("{path}.normal_band"),
+                &domain,
+                fallback,
+                rectangular,
+                requirements,
+            )?)
+        } else {
+            None
+        };
         let text_layouts = field(
             fields,
             "text_layouts",
@@ -1993,6 +2006,10 @@ impl Blueprint {
                     let bands = band_levels.resolve(resolver, &center_keys)?;
                     description.payload_mut().line_band =
                         Some(crate::input::SuppliedIntervals::Levels(bands));
+                }
+                if let Some(normal_band) = normal_band {
+                    let resolved = normal_band.resolve(resolver)?;
+                    description.payload_mut().normal_band = Some(resolved);
                 }
                 for (side, key) in ["x", "y"].into_iter().enumerate() {
                     if description.payload.axes[side].units.is_some() {
@@ -3045,6 +3062,16 @@ impl PlotDescription {
                     );
                 }
             }
+        }
+        if let Some(normal_band) = &payload.normal_band {
+            fields.insert(
+                "normal_band",
+                crate::recipe::normal_band::capture(
+                    normal_band,
+                    &format!("{path}.normal_band"),
+                    context,
+                )?,
+            );
         }
         authored(
             &mut fields,

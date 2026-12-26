@@ -63358,7 +63358,6 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
-                        "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "matrix_units",
                         "continuous_color_scale",
@@ -63381,7 +63380,6 @@
                         "errorbar_arm_width",
                         "errorbar_arm_pattern",
                         "errorbar_cap_width",
-                        "fill_alpha",
                         "significance",
                         "point_size_label",
                         "line_width_label"
@@ -94601,6 +94599,7 @@
                         "labels",
                         "band",
                         "band_levels",
+                        "normal_band",
                         "axes",
                         "panel_text_annotations",
                         "heatmap_null_row_annotations",
@@ -101505,6 +101504,53 @@
         "native_scale": {
           "$ref": "#/$defs/bool"
         },
+        "normal_band": {
+          "additionalProperties": false,
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "error": {
+              "$ref": "#/$defs/DataReference"
+            },
+            "metric": {
+              "oneOf": [
+                {
+                  "const": "isotropic"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "scaled"
+                    },
+                    "x": {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    "y": {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "x",
+                    "y"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "normals": {
+              "$ref": "#/$defs/DataReference"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        },
         "normalization": {
           "$ref": "#/$defs/StackNorm"
         },
@@ -107027,7 +107073,6 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
-                        "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -107037,7 +107082,6 @@
                         "bar_point_layers",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
-                        "fill_alpha",
                         "endpoints",
                         "fixed_color",
                         "point_color",
@@ -115400,7 +115444,6 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
-                        "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -115410,7 +115453,6 @@
                         "bar_point_layers",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
-                        "fill_alpha",
                         "endpoints",
                         "fixed_color",
                         "point_color",
