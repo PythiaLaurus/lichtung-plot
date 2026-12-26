@@ -1,5 +1,5 @@
 //! Explicit statistical calibration and Euclidean distance in data units.
-use super::{invalid, Matrix, Sample, Shape};
+use super::{dyadic, invalid, BigUint, DisplayMaps, Matrix, Sample, Shape};
 use crate::{data::GroupKey, units::Unit, Result};
 
 /// Statistical or metric interpretation of a data ellipse.
@@ -207,12 +207,13 @@ pub(super) fn fit(
     mode: &EllipseMode,
     source: [Option<&Unit>; 2],
     effective: &[Option<Unit>; 2],
+    maps: DisplayMaps<'_>,
 ) -> Result<Contour> {
     let EllipseMode::Data(spec) = mode else {
         let EllipseMode::Scatter(k) = mode else {
             unreachable!()
         };
-        return Ok(Contour::Scatter(sample.moments(group)?, *k));
+        return Ok(Contour::Scatter(sample.moments(group)?.display(maps)?, *k));
     };
     let mut fit = DataFit {
         spec: spec.clone(),
@@ -227,9 +228,9 @@ pub(super) fn fit(
         center,
     } = &spec.0
     {
-        let mut position = match center {
-            Some(value) => *value,
-            None => sample.mean(group)?,
+        let position = match center {
+            Some(value) => maps.point(*value)?,
+            None => sample.mean(group, maps)?,
         };
         let metric = if let Some(unit) = unit {
             Some(unit.clone())
@@ -249,11 +250,6 @@ pub(super) fn fit(
                         return Err(invalid("radius requires a common linear distance unit"));
                     }
                     radii[i] = positive(conversion.convert(*radius)?, "converted radius")?;
-                    if center.is_some() {
-                        if let Some(input) = source[i] {
-                            position[i] = input.converter_to(axis)?.convert(position[i])?;
-                        }
-                    }
                 }
                 _ => return Err(invalid("euclid requires compatible units on both axes")),
             }
@@ -267,15 +263,18 @@ pub(super) fn fit(
             "group {group:?}: expected at least four valid pairs; got {n}"
         )));
     }
-    let mut shape = sample.moments(group)?;
-    if shape.relative_det <= 0. {
+    let moments = sample.moments(group)?;
+    if moments.relative_det <= 0. {
         return Err(rank_error(group));
     }
-    if let Some((nu, tolerance, limit)) = spec.solver() {
-        let (robust, iterations) = sample.student(group, shape.center, nu, tolerance, limit)?;
-        shape = robust;
+    let shape = if let Some(solver) = spec.solver() {
+        let origin = DisplayMaps::default().center(moments.first, &moments.mass)?;
+        let (robust, iterations) = sample.student(group, origin, solver, maps)?;
         fit.iterations = Some(iterations);
-    }
+        robust
+    } else {
+        moments.display(maps)?
+    };
     let level = spec.level().expect("statistical method");
     let d = (n - 1) as f64;
     let factor = positive(
@@ -288,8 +287,8 @@ pub(super) fn fit(
 }
 
 impl Sample {
-    fn mean(&self, group: Option<&GroupKey>) -> Result<[f64; 2]> {
-        use crate::numeric::binary::{signed_ratio, units};
+    fn mean(&self, group: Option<&GroupKey>, maps: DisplayMaps<'_>) -> Result<[f64; 2]> {
+        use crate::numeric::binary::units;
         use num_bigint::BigInt;
         let [mut total, mut first, mut second] = [const { BigInt::ZERO }; 3];
         for (i, point) in self.pairs.iter().enumerate() {
@@ -304,8 +303,7 @@ impl Sample {
         if total == BigInt::ZERO {
             return Err(invalid(&format!("group {group:?}: no positive mass")));
         }
-        let mean = |v| signed_ratio(v, total.magnitude() << 1074_usize);
-        Ok([mean(first)?, mean(second)?])
+        maps.center([first, second], &(total.magnitude() << 1074_usize))
     }
     // Normalize each coordinate independently. The triangular residual
     // decomposition avoids forming inverse matrices and raw squared distances.
@@ -314,9 +312,8 @@ impl Sample {
         &self,
         group: Option<&GroupKey>,
         origin: [f64; 2],
-        nu: f64,
-        tol: f64,
-        limit: usize,
+        (nu, tol, limit): (f64, f64, usize),
+        display: DisplayMaps<'_>,
     ) -> Result<(Shape, usize)> {
         use crate::data::source::collect_source;
         let n = self.pairs.len() as f64;
@@ -382,18 +379,27 @@ impl Sample {
             }
             center = next.map(|v| v / sum);
             if change <= tol {
-                let (mut matrix, _) = scatter(&points, center)?;
-                for i in 0..2 {
-                    center[i] = scale[i].mul_add(center[i], origin[i]);
-                    for j in i..2 {
-                        matrix[i][j] = matrix[i][j] / n * scale[i] * scale[j];
-                        matrix[j][i] = matrix[i][j];
-                    }
-                }
-                let fitted = Shape::supplied(center, matrix).map_err(|_| rank_error(group))?;
+                let (matrix, _) = scatter(&points, center)?;
+                let mut fitted = Shape::supplied(center, matrix).map_err(|_| rank_error(group))?;
                 if fitted.relative_det == 0. {
                     return Err(rank_error(group));
                 }
+                // Restore the original coordinate scales together with the
+                // requested units. The iteration and rank test stay normalized.
+                let position = |i: usize| -> Result<_> {
+                    Ok(dyadic(scale[i])? * dyadic(center[i])? + (dyadic(origin[i])? << 1074_usize))
+                };
+                let entry = |i: usize, j: usize| -> Result<_> {
+                    Ok(dyadic(matrix[i][j])? * dyadic(scale[i])? * dyadic(scale[j])?)
+                };
+                fitted.center = display.center(
+                    [position(0)?, position(1)?],
+                    &(BigUint::from(1u8) << 2148_usize),
+                )?;
+                fitted.matrix = display.covariance(
+                    [entry(0, 0)?, entry(0, 1)?, entry(1, 1)?],
+                    BigUint::from(self.pairs.len()) << 3222_usize,
+                )?;
                 return Ok((fitted, iteration));
             }
         }

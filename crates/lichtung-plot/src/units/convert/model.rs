@@ -138,6 +138,24 @@ impl Converter {
         math::certify(|bits| Ok(calculus::times(factor(Some(self), bits)?, &q)))
     }
 
+    /// Map a covariance by both coordinate slopes before rounding. Offsets
+    /// affect the center alone, even when one axis is a temperature.
+    pub(crate) fn covariance(
+        x: Option<&Self>,
+        y: Option<&Self>,
+        numerator: BigInt,
+        denominator: BigUint,
+    ) -> Result<f64> {
+        if x.is_none() && y.is_none() {
+            return crate::numeric::binary::signed_ratio(numerator, denominator);
+        }
+        let value = Q::new(numerator, denominator.into());
+        math::certify(|bits| {
+            let product = calculus::multiply_positive(factor(x, bits)?, factor(y, bits)?);
+            Ok(calculus::times(product, &value))
+        })
+    }
+
     pub(crate) fn squared_difference(&self, q: &Q) -> Result<f64> {
         math::certify(|bits| {
             let (lo, hi) = factor(Some(self), bits)?;

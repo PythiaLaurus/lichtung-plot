@@ -1531,10 +1531,7 @@ impl PlotInput {
                     Self::retain_samples(value, source);
                 }
             }
-            Self::EllipseSamples { x, y, .. } => {
-                convert(if side == 0 { x } else { y }, source, target, relation)?;
-            }
-            Self::Regression { x, y } => {
+            Self::EllipseSamples { x, y, .. } | Self::Regression { x, y } => {
                 Self::retain_observations(if side == 0 { x } else { y }, source, target, relation)?;
             }
             Self::Qq { values } => {

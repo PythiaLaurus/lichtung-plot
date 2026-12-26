@@ -688,13 +688,21 @@ indicator-mode `member_counts` remain exact observation counts. Unit-bearing
 weights and supplied mass preserve their units across display filtering,
 `UpsetResult` readback, and recipe capture/rebinding.
 
-### Paired scatter
+## Paired scatter
 
-The center uses axis point units. Matrix entries use difference products
-(xx, xy, yy). For an affine unit change with diagonal scale A and shift b,
-the center becomes Aμ+b and the covariance becomes A S Aᵀ. Supplied
-matrices require affine conversions. Principal radii are numerical lengths
-in the declared coordinate basis; unequal dimensions have no shared length.
+Fit covariance and data ellipses in the original observation coordinates.
+Apply a display unit change to the finished center and retained pairs. For
+an affine change with diagonal scale A and shift b, the center becomes
+Aμ+b and the covariance becomes A S Aᵀ. Matrix entries use difference
+products (xx, xy, yy); translation leaves scatter, rank and the robust
+stopping criterion unchanged. Scale the original moments before rounding
+each result to its display unit. Principal radii are numerical lengths in
+the declared coordinate basis; unequal dimensions have no shared length.
+
+A nonlinear unit change cannot preserve the ellipse model. Reject it for
+both samples and supplied matrices. To model a different quantity, convert
+the observations explicitly before fitting. Axis scales still apply to the
+resulting contour at projection.
 
 A Euclidean radius uses the specified difference unit or the original
 horizontal difference unit. Both axes must admit that common distance
