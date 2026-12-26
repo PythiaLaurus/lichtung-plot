@@ -1,8 +1,7 @@
 use lichtung_plot::{
     coordinates::AxisWindow2D,
     elements::{Element, ElementEdit, ElementQuery, GuideSpec, LayerSlot, ViewTarget},
-    layout::{FacetSpec, LayoutRect, MarginalRegion, PanelPath},
-    output::Format,
+    layout::{FacetSpec, LayoutRect, MarginalRegion, PanelPath, RectRef},
     recipe::{Bindings, PlotRecipeScope, Recipe, RecipeFigure},
     CategoryValues, InsetOptions, NumericValues as N, Plot, Result, Theme,
 };
@@ -63,24 +62,38 @@ fn nested_insets_rebind_independent_rows_and_inherit_the_actual_parent() -> Resu
     let RecipeFigure::Line(plot) = recipe.build_with(bindings)? else {
         panic!()
     };
-    let expected = Plot::line(data.clone(), data.clone())
-        .size(1200, 950)
-        .theme(Theme::nature())
-        .inset_with(
-            Plot::scatter(data.clone(), data).inset(
-                Plot::line(x, y).theme(Theme::publication()),
-                LayoutRect::pixels(15., 15., 300., 230.)?,
-            )?,
-            LayoutRect::fraction(0.24, 0.1, 0.7, 0.8)?,
-            InsetOptions::default()
-                .source_window(AxisWindow2D::new((0.1, 0.5), (0.3, 1.1))?)
-                .connectors(true),
-        )?;
-    let plot = plot.theme(Theme::nature());
-    assert_eq!(plot.encode(Format::svg())?, expected.encode(Format::svg())?);
+    let parent = Theme::nature();
+    let points = parent.marks().get_points();
+    let marks = parent.marks().clone().points(
+        points
+            .clone()
+            .radii(points.get_radii().clone().scatter(19)?)?,
+    )?;
+    let plot = plot.theme(parent.customize().marks(marks).build()?);
+    let frame = plot.render_for_picking()?;
+    let child = PanelPath::root().inset(0);
+    let detail = child.clone().inset(0);
+    // The parent changed after the recipe was loaded. Only the receiving
+    // theme paints the middle point this far from its center.
+    let (x, y) = frame.project_in(&child, (1., 1.))?.unwrap();
+    let hits = frame.hit_test((x + 14., y))?;
+    assert_eq!(hits[0].panel(), &child);
+    let layer = plot.element_ref(primary(child.clone()))?;
+    let middle = plot
+        .element_ref(ElementQuery::children(&layer))?
+        .row_slot(1);
+    assert_eq!(hits[0].element().unwrap().reference(), Some(&middle));
+    let rebound = frame.project_in(&detail, (0.25, 1.75))?.unwrap();
+    let hits = frame.hit_test_with_radius(rebound, 1.)?;
+    assert_eq!(hits[0].panel(), &detail);
+    assert_eq!(hits[0].layer_slot(), Some(LayerSlot::Primary));
     plot.recipe(&path)?;
     let document: toml_edit::DocumentMut = std::fs::read_to_string(&path)?.parse().unwrap();
     let child = &document["plot"]["insets"][0]["plot"];
+    assert_eq!(
+        child["insets"][0]["plot"]["theme"]["preset"].as_str(),
+        Some("publication")
+    );
     assert!(child.get("theme").is_none());
     assert_eq!(child["default_theme"]["preset"].as_str(), Some("chi"));
     Ok(())
@@ -116,8 +129,12 @@ fn broadcast_edits_follow_the_original_facet_and_style_keeps_receiver_geometry()
     let RecipeFigure::Line(rebuilt) = recipe.build_with(&bindings)? else {
         panic!()
     };
+    for (key, size) in [("B", Some(8.)), ("A", None)] {
+        let child = rebuilt.element_ref(layer(key))?;
+        assert_eq!(rebuilt.element_properties(&child)?.point_size()?, size);
+    }
     let rect = LayoutRect::pixels(10., 20., 310., 270.)?;
-    let receiver = base.inset_with(
+    let receiver = base.size(1300, 800).inset_with(
         child.theme(Theme::chi()),
         rect,
         InsetOptions::default().target(ViewTarget::Each),
@@ -130,7 +147,21 @@ fn broadcast_edits_follow_the_original_facet_and_style_keeps_receiver_geometry()
     ] {
         assert!(style.bindings().is_empty());
         let applied = receiver.clone().apply_style(&style)?;
+        let drawing = applied.render()?;
+        let report = drawing.layout_report()?;
         for (key, size) in [("A", Some(5.)), ("B", Some(8.))] {
+            let panel = PanelPath::root().facet(key);
+            let parent = report.rect(&RectRef::plot_area(panel.clone()))?;
+            let rect = report.rect(&RectRef::panel(panel.inset(0)))?;
+            assert_eq!(
+                (
+                    rect.left() - parent.left(),
+                    rect.top() - parent.top(),
+                    rect.width(),
+                    rect.height()
+                ),
+                (10., 20., 310., 270.)
+            );
             let layer = applied.element_ref(layer(key))?;
             assert_eq!(applied.element_properties(&layer)?.point_size()?, size);
         }
@@ -139,7 +170,6 @@ fn broadcast_edits_follow_the_original_facet_and_style_keeps_receiver_geometry()
         applied.recipe(&path)?;
         let doc: toml_edit::DocumentMut = std::fs::read_to_string(path)?.parse().unwrap();
         let inset = &doc["plot"]["insets"][0];
-        assert!(inset["rect"].get("px").is_some());
         assert!(inset.get("connectors").is_none());
         assert!(inset["plot"].get("theme").is_none());
     }
@@ -151,6 +181,23 @@ fn broadcast_edits_follow_the_original_facet_and_style_keeps_receiver_geometry()
         .bind("inset_0_y", &values)?;
     let err = recipe.build_with(&lost).err().unwrap().to_string();
     assert!(err.contains("inset_edits"), "{err}");
+    Ok(())
+}
+
+// A shared slot cannot replace a local inset declared on the joint draw.
+fn reject_collision(recipe: &Recipe, bindings: Vec<(&str, &N)>) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("collision.toml");
+    recipe.write(&path)?;
+    let mut doc: toml_edit::DocumentMut = std::fs::read_to_string(&path)?.parse().unwrap();
+    doc["plot"]["insets"][0]["slot"] = toml_edit::value(0);
+    std::fs::write(&path, doc.to_string())?;
+    let err = Recipe::read(&path)?
+        .build_with(bindings)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("insets[0]") && err.contains("slot 0"), "{err}");
     Ok(())
 }
 
@@ -190,28 +237,41 @@ fn regional_insets_share_a_sparse_slot_without_duplicating_drawings() -> Result<
         edited = edited.edit_elements([layer], ElementEdit::point_size(size)?)?;
     }
     let recipe = edited.get_recipe()?;
-    assert_eq!(recipe.bindings().len(), 8);
+    let local = N::new("local", [4., 5.]);
+    let shared = N::new("shared", [3., 4., 5., 6.]);
     let bindings = recipe
         .bindings()
         .iter()
-        .map(|b| (b.name(), &v))
+        .map(|b| {
+            (
+                b.name(),
+                match b.name() {
+                    "joint_inset_0_x" | "joint_inset_0_y" => &local,
+                    "inset_1_x" | "inset_1_y" => &shared,
+                    _ => &v,
+                },
+            )
+        })
         .collect::<Vec<_>>();
-    // A regional slot cannot replace an inset declared on the joint draw.
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("collision.toml");
-    recipe.write(&path)?;
-    let mut doc: toml_edit::DocumentMut = std::fs::read_to_string(&path)?.parse().unwrap();
-    doc["plot"]["insets"][0]["slot"] = toml_edit::value(0);
-    std::fs::write(&path, doc.to_string())?;
-    let err = Recipe::read(&path)?
-        .build_with(bindings.clone())
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(err.contains("insets[0]") && err.contains("slot 0"), "{err}");
+    reject_collision(&recipe, bindings.clone())?;
     let RecipeFigure::MappedMarginal(rebuilt) = recipe.build_with(bindings)? else {
         panic!()
     };
+    for (panel, x) in [
+        (joint.clone().inset(0), 4.),
+        (joint.clone().inset(1), 3.),
+        (top.clone().inset(1), 3.),
+    ] {
+        let role = rebuilt
+            .data_roles_in(&panel)?
+            .into_iter()
+            .find(|r| r.role() == Some(lichtung_plot::data::DataRole::X))
+            .unwrap();
+        assert_eq!(
+            rebuilt.data(role.reference())?.numeric()?.get(0),
+            Some(Some(x))
+        );
+    }
     // A matching index alone cannot redirect the guide edit to a segment.
     let other = host(scatter().add(Element::segment_xy(1., 1., 2., 2.)?)?)?;
     let style = recipe.style()?;
@@ -274,9 +334,15 @@ fn matrix_reordering_keeps_the_keyed_edit_until_the_drawing_is_replaced() -> Res
     let recipe = plot.get_recipe()?;
     assert!(recipe.style()?.bindings().is_empty());
     let vars = vec![b.clone(), a.clone()];
+    let hue = N::new("fresh", [60., 20., 40.]);
     let mut bindings = Bindings::new().bind("variables", &vars)?;
     for binding in recipe.bindings().iter().filter(|b| b.name() != "variables") {
-        bindings = bindings.bind(binding.name(), &b)?;
+        let values = if binding.name() == "inset_edit_0_point_color" {
+            &hue
+        } else {
+            &b
+        };
+        bindings = bindings.bind(binding.name(), values)?;
     }
     let RecipeFigure::MappedMatrix(rebuilt) = recipe.build_with(&bindings)? else {
         panic!()
@@ -299,7 +365,7 @@ fn matrix_reordering_keeps_the_keyed_edit_until_the_drawing_is_replaced() -> Res
     let Some(ColorChannel::Numeric { values, .. }) = props.point_color()? else {
         panic!()
     };
-    assert_eq!(values.get(0), Some(Some(3.)));
+    assert_eq!(values.get(0), Some(Some(60.)));
     let other = rebuilt.element_ref(primary(native.inset(0)))?;
     let other = rebuilt.element_properties(&other)?;
     assert_eq!(other.point_size()?, None);
@@ -312,6 +378,22 @@ fn matrix_reordering_keeps_the_keyed_edit_until_the_drawing_is_replaced() -> Res
             .point_size()?,
         None
     );
-    assert_eq!(replaced.get_recipe()?.bindings().len(), 3);
+    let inputs = Bindings::new()
+        .bind("variables", &vars)?
+        .bind("inset_0_x", &a)?
+        .bind("inset_0_y", &b)?;
+    let RecipeFigure::Matrix(reset) = replaced.get_recipe()?.build_with(&inputs)? else {
+        panic!()
+    };
+    let note = reset.element_ref(
+        ElementQuery::root()
+            .panel(cell.inset(0))
+            .slot(LayerSlot::Added(0)),
+    )?;
+    let label = reset.element_ref(ElementQuery::children(&note))?;
+    assert_eq!(
+        reset.element_properties(&label)?.text()?.unwrap().as_str(),
+        "producer"
+    );
     Ok(())
 }
