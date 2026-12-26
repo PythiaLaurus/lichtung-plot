@@ -3720,21 +3720,34 @@ impl GuideColumnCursor {
     }
 }
 
-#[derive(Clone, PartialEq)]
-struct EmittedFullGuide {
+// Explicit samples belong to the source for the entire panel pass. Compare
+// them in place; a large sample list must not generate a second string key.
+#[derive(PartialEq)]
+enum FullMapping<'a> {
+    Signature(String),
+    Size(crate::scales::SizeScale, Option<&'a [f64]>),
+}
+
+impl From<String> for FullMapping<'_> {
+    fn from(signature: String) -> Self {
+        Self::Signature(signature)
+    }
+}
+
+struct EmittedFullGuide<'a> {
     group_id: usize,
     kind: &'static str,
-    mapping_sig: String,
+    mapping: FullMapping<'a>,
     domains: Vec<(f64, f64)>,
     titles: Vec<crate::Text>,
     formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
 }
 
-fn should_dedup_full(
-    seen: &mut Vec<EmittedFullGuide>,
+fn should_dedup_full<'a>(
+    seen: &mut Vec<EmittedFullGuide<'a>>,
     group_id: Option<usize>,
     kind: &'static str,
-    mapping_sig: String,
+    mapping: impl Into<FullMapping<'a>>,
     domains: Vec<(f64, f64)>,
     titles: Vec<crate::Text>,
     formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
@@ -3745,7 +3758,7 @@ fn should_dedup_full(
     let candidate = EmittedFullGuide {
         group_id: gid,
         kind,
-        mapping_sig,
+        mapping: mapping.into(),
         domains,
         titles,
         formats,
@@ -3753,7 +3766,7 @@ fn should_dedup_full(
     if seen.iter().any(|existing| {
         existing.group_id == candidate.group_id
             && existing.kind == candidate.kind
-            && existing.mapping_sig == candidate.mapping_sig
+            && existing.mapping == candidate.mapping
             && existing.domains.len() == candidate.domains.len()
             && existing
                 .domains
@@ -3938,13 +3951,13 @@ fn emit_channel_guides(
     clippy::too_many_lines,
     reason = "emits bubble size, line width, numeric/categorical/component color guides for one PlotDescription owner"
 )]
-fn emit_plot_source_channel_guides(
-    source: &PlotDescription,
+fn emit_plot_source_channel_guides<'a>(
+    source: &'a PlotDescription,
     scales: &crate::orchestrator::registration::EffectiveScaleOverrides,
     include_native_color: bool,
     root_height: f64,
     layout_cursor: &mut GuideColumnCursor,
-    seen_full: &mut Vec<EmittedFullGuide>,
+    seen_full: &mut Vec<EmittedFullGuide<'a>>,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -3968,18 +3981,11 @@ fn emit_plot_source_channel_guides(
                 .map(|f| f.try_copy().map(std::sync::Arc::new))
                 .transpose()?;
             let explicit_samples = source.point_size_legend_values_spec();
-            let mapping_sig = match explicit_samples {
-                Some(samples) => {
-                    let bits: Vec<u64> = samples.iter().map(|v| v.to_bits()).collect();
-                    format!("{size_scale:?}|samples:{bits:?}")
-                }
-                None => format!("{size_scale:?}|samples:auto"),
-            };
             if !should_dedup_full(
                 seen_full,
                 scales.full_group(primary, ScaleChannel::PointSize, None),
                 "size",
-                mapping_sig,
+                FullMapping::Size(size_scale.clone(), explicit_samples),
                 vec![domain],
                 vec![title.try_copy()?],
                 vec![fmt],
@@ -4237,7 +4243,7 @@ fn emit_authored_layer_channel_guides(
     guides: crate::orchestrator::scientific_overlay::stat::GuideViews<'_>,
     root_height: f64,
     layout_cursor: &mut GuideColumnCursor,
-    seen_full: &mut Vec<EmittedFullGuide>,
+    seen_full: &mut Vec<EmittedFullGuide<'_>>,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -4256,7 +4262,7 @@ fn emit_authored_layer_channel_guides(
             seen_full,
             host_scales.full_group(slot, ScaleChannel::PointSize, None),
             "size",
-            format!("{size_scale:?}|samples:auto"),
+            FullMapping::Size(size_scale.clone(), None),
             vec![domain],
             vec![title.try_copy()?],
             vec![None],
@@ -4490,7 +4496,7 @@ fn emit_prepared_paint_guide(
     slot: crate::elements::LayerSlot,
     guide: &PreparedPaintGuide,
     layout_cursor: &mut GuideColumnCursor,
-    seen_full: &mut Vec<EmittedFullGuide>,
+    seen_full: &mut Vec<EmittedFullGuide<'_>>,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
