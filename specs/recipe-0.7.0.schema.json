@@ -1999,6 +1999,7 @@
                     "coefficient",
                     "forest",
                     "dumbbell",
+                    "confusion_matrix",
                     "heatmap",
                     "bar",
                     "horizontal_bar",
@@ -2145,6 +2146,7 @@
                     "coefficient",
                     "forest",
                     "dumbbell",
+                    "confusion_matrix",
                     "heatmap",
                     "bar",
                     "horizontal_bar",
@@ -2207,6 +2209,7 @@
                     "coefficient",
                     "forest",
                     "dumbbell",
+                    "confusion_matrix",
                     "heatmap",
                     "bar",
                     "horizontal_bar",
@@ -2271,6 +2274,7 @@
                     "coefficient",
                     "forest",
                     "dumbbell",
+                    "confusion_matrix",
                     "heatmap",
                     "bar",
                     "horizontal_bar",
@@ -2334,6 +2338,7 @@
                     "coefficient",
                     "forest",
                     "dumbbell",
+                    "confusion_matrix",
                     "heatmap",
                     "bar",
                     "horizontal_bar",
@@ -2399,6 +2404,7 @@
                     "coefficient",
                     "forest",
                     "dumbbell",
+                    "confusion_matrix",
                     "bar",
                     "horizontal_bar",
                     "stacked_bar",
@@ -2462,6 +2468,7 @@
                     "coefficient",
                     "forest",
                     "dumbbell",
+                    "confusion_matrix",
                     "heatmap",
                     "bar",
                     "horizontal_bar",
@@ -2730,6 +2737,7 @@
               "coefficient",
               "forest",
               "dumbbell",
+              "confusion_matrix",
               "heatmap",
               "bar",
               "horizontal_bar",
@@ -8779,6 +8787,15 @@
       },
       "required": [],
       "type": "object"
+    },
+    "ConfusionAnnotation": {
+      "enum": [
+        "none",
+        "count",
+        "mass",
+        "proportion",
+        "both"
+      ]
     },
     "ConnectionTemplate": {
       "oneOf": [
@@ -35327,6 +35344,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
@@ -36621,12 +36639,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -36770,6 +36788,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
@@ -37981,12 +38000,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -38131,6 +38150,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
@@ -39254,12 +39274,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -39411,6 +39431,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "fill_alpha_label_format",
@@ -40493,12 +40514,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -40651,6 +40672,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "fill_alpha_label_format",
@@ -41760,12 +41782,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -41919,6 +41941,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "fill_alpha_label_format",
@@ -43193,12 +43216,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -43344,6 +43367,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
@@ -44525,12 +44549,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -44685,6 +44709,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
@@ -45984,12 +46009,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -46145,6 +46170,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
@@ -47262,12 +47288,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -47423,6 +47449,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -48501,12 +48528,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -48660,6 +48687,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
@@ -49947,12 +49975,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -50105,6 +50133,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
@@ -51237,12 +51266,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -51396,6 +51425,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
@@ -52545,12 +52575,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -52703,6 +52733,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
@@ -53842,12 +53873,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -54001,6 +54032,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -55409,12 +55441,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -55561,6 +55593,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -57778,12 +57811,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -57933,6 +57966,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "matrix_tick_formats",
                         "matrix_units",
@@ -59303,12 +59337,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -59460,6 +59494,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -60587,12 +60622,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -60741,6 +60776,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "matrix_tick_formats",
                         "matrix_units",
@@ -61885,12 +61921,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -62045,6 +62081,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
@@ -63185,12 +63222,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -63345,6 +63382,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -64516,12 +64554,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -64673,6 +64711,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -66078,12 +66117,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -66233,6 +66272,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -67344,12 +67384,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -67497,6 +67537,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
@@ -68644,12 +68685,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -68803,6 +68844,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -69422,12 +69464,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -69581,6 +69623,7 @@
                         "color_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -70226,12 +70269,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -70378,6 +70421,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -70997,12 +71041,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -71152,6 +71196,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -72317,7 +72362,537 @@
                         "anyOf": [
                           {
                             "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
                               "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "marginal",
+                        "matrix",
+                        "panel_themes",
+                        "raincloud_hue_label",
+                        "hue",
+                        "series",
+                        "series_key",
+                        "labels_at",
+                        "group",
+                        "keyed_annotation_values",
+                        "annotation_values",
+                        "annotation_kind",
+                        "bar_spacing",
+                        "bar_width",
+                        "baseline",
+                        "bar_align",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "histogram_bin_space",
+                        "histogram_bin_measure",
+                        "histogram_bin_closure",
+                        "histogram_cumulative",
+                        "density_kernel",
+                        "density_bandwidth",
+                        "density_adjust",
+                        "density_support",
+                        "density_boundary",
+                        "density_support_norm",
+                        "density_grid_scope",
+                        "histogram_bin_scope",
+                        "histogram_normalization",
+                        "density_normalization",
+                        "ecdf_normalization",
+                        "ecdf_complementary",
+                        "ecdf_tail",
+                        "ecdf_stat",
+                        "summary_statistic",
+                        "summary_interval",
+                        "summary_omit_null",
+                        "summary_output_unit",
+                        "density_cumulative",
+                        "violin_side",
+                        "violin_inner",
+                        "violin_normalization",
+                        "violin_profile_scope",
+                        "violin_grid_scope",
+                        "violin_gap",
+                        "violin_orientation",
+                        "violin_series_order",
+                        "violin_show_means",
+                        "violin_show_extrema",
+                        "violin_show_medians",
+                        "violin_quantiles",
+                        "ridgeline_overlap",
+                        "ridgeline_normalization",
+                        "ridgeline_profile_scope",
+                        "ridgeline_grid_scope",
+                        "ridgeline_series_order",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "alignment",
+                        "normalization",
+                        "stack_baseline",
+                        "line_path_style",
+                        "stem_head",
+                        "orientation",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "binning",
+                        "bin_scope",
+                        "quantiles",
+                        "layout",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "overlap",
+                        "style",
+                        "connection",
+                        "gaps",
+                        "step_where",
+                        "interpolate",
+                        "condition",
+                        "position",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interaction_connectors",
+                        "point_outline_visible",
+                        "heatmap_layout",
+                        "native_scale",
+                        "category_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "drawing_axes",
+                        "band",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "matrix_units",
+                        "categorical_color_scale",
+                        "significance_layout",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "guides",
+                        "facet",
+                        "histogram_composite",
+                        "histogram_kde_overlay",
+                        "histogram_element",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "interval_selection",
+                        "x_interval_selection",
+                        "y_interval_selection",
+                        "errorbar_center",
+                        "errorbar_caps",
+                        "errorbar_arm_order",
+                        "errorbar_arm_color",
+                        "errorbar_arm_width",
+                        "errorbar_arm_pattern",
+                        "errorbar_cap_width",
+                        "point_alpha",
+                        "line_alpha",
+                        "significance",
+                        "point_size_label",
+                        "line_width_label"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "allOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "required": [
+                                "annotation_values"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "keyed_annotation_values"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "not": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "annotation_values"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "keyed_annotation_values"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "required": [
+                                "display_mask"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "keyed_display_mask"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "not": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "display_mask"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "keyed_display_mask"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "dependentSchemas": {
+                    "annotation_kind": {
+                      "oneOf": [
+                        {
+                          "required": [
+                            "annotation_values"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "keyed_annotation_values"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "if": {
+                    "properties": {
+                      "input": {
+                        "not": {
+                          "required": [
+                            "grid"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "labels": {
+                        "$ref": "#/$defs/NonGridLabels"
+                      }
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "category_labels": {
+                          "$ref": "#/$defs/CategoryLabelSelection"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "analysis_unit": {
+                          "$ref": "#/$defs/ScientificUnit"
+                        },
+                        "category_labels": {
+                          "$ref": "#/$defs/CategoryLabelSelection"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "predictions": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "annotation": {
+                              "$ref": "#/$defs/ConfusionAnnotation"
+                            },
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "highlight_diagonal": {
+                              "$ref": "#/$defs/bool"
+                            },
+                            "labels": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "normalize": {
+                              "enum": [
+                                "true",
+                                "pred",
+                                "all",
+                                "none"
+                              ]
+                            },
+                            "predicted_labels": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "true_labels": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "weights": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "true_labels",
+                            "predicted_labels"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "predictions"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "counts": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "annotation": {
+                              "$ref": "#/$defs/ConfusionAnnotation"
+                            },
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "counts": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "highlight_diagonal": {
+                              "$ref": "#/$defs/bool"
+                            },
+                            "labels": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "normalize": {
+                              "enum": [
+                                "true",
+                                "pred",
+                                "all",
+                                "none"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "labels",
+                            "counts"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "counts"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "mass": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "annotation": {
+                              "$ref": "#/$defs/ConfusionAnnotation"
+                            },
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "highlight_diagonal": {
+                              "$ref": "#/$defs/bool"
+                            },
+                            "labels": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "mass": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "mass_unit": {
+                              "$ref": "#/$defs/ScientificUnit"
+                            },
+                            "normalize": {
+                              "enum": [
+                                "true",
+                                "pred",
+                                "all",
+                                "none"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "labels",
+                            "mass"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "mass"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "proportions": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "annotation": {
+                              "$ref": "#/$defs/ConfusionAnnotation"
+                            },
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "highlight_diagonal": {
+                              "$ref": "#/$defs/bool"
+                            },
+                            "labels": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "normalized_by": {
+                              "enum": [
+                                "true",
+                                "pred",
+                                "all"
+                              ]
+                            },
+                            "proportions": {
+                              "$ref": "#/$defs/CollectionReference"
+                            }
+                          },
+                          "required": [
+                            "labels",
+                            "proportions",
+                            "normalized_by"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "proportions"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "confusion_matrix"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
                             ]
                           },
                           {
@@ -72467,6 +73042,7 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -72858,6 +73434,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
@@ -74780,12 +75357,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -74928,6 +75505,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
@@ -76850,12 +77428,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -77002,6 +77580,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
@@ -78151,12 +78730,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -78302,6 +78881,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
@@ -79451,12 +80031,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -79605,6 +80185,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "matrix_tick_formats",
                         "matrix_units",
@@ -81177,12 +81758,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -81332,6 +81913,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "matrix_tick_formats",
                         "matrix_units",
@@ -83196,12 +83778,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -83334,6 +83916,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "matrix_tick_formats",
                         "matrix_units",
@@ -85593,12 +86176,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -85741,6 +86324,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
@@ -87850,12 +88434,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -88006,6 +88590,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "matrix_tick_formats",
                         "matrix_units",
@@ -89635,12 +90220,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -89791,6 +90376,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "matrix_tick_formats",
                         "matrix_units",
@@ -90871,12 +91457,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -91029,6 +91615,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -92121,12 +92708,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -92280,6 +92867,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "line_alpha_label_format",
                         "continuous_color_scale",
@@ -92427,12 +93015,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -92575,6 +93163,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
@@ -93742,12 +94331,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -93899,6 +94488,7 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
@@ -94539,12 +95129,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -94691,6 +95281,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "matrix_tick_formats",
                         "matrix_units",
@@ -95762,12 +96353,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -95952,6 +96543,7 @@
                         "estimate_label_format",
                         "total_format",
                         "heatmap_annotations",
+                        "proportion_format",
                         "cell_value_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
@@ -96232,12 +96824,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -101615,6 +102207,7 @@
             "coefficient",
             "forest",
             "dumbbell",
+            "confusion_matrix",
             "heatmap",
             "bar",
             "horizontal_bar",
@@ -103014,6 +103607,9 @@
         },
         "primary_visible": {
           "$ref": "#/$defs/bool"
+        },
+        "proportion_format": {
+          "$ref": "#/$defs/NumericFormat"
         },
         "qq_line": {
           "$ref": "#/$defs/QqLine"
@@ -105186,6 +105782,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -105269,12 +105866,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -105358,6 +105955,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -105418,12 +106016,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -105507,6 +106105,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -105567,12 +106166,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -105657,6 +106256,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -105719,12 +106319,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -105806,6 +106406,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -105868,12 +106469,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -105957,6 +106558,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -106019,12 +106621,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -106104,6 +106706,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -106166,12 +106769,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -106255,6 +106858,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -106315,12 +106919,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -106403,6 +107007,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -106464,12 +107069,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -106553,6 +107158,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -106614,12 +107220,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -106704,6 +107310,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
@@ -106792,12 +107399,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -106881,6 +107488,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -106967,12 +107575,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -107056,6 +107664,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -107142,12 +107751,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -107231,6 +107840,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -107317,12 +107927,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -107405,6 +108015,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -107490,12 +108101,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -107573,6 +108184,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -107633,12 +108245,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -107718,6 +108330,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -107798,12 +108411,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -107884,6 +108497,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -107968,12 +108582,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -108055,6 +108669,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -108137,12 +108752,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -108225,6 +108840,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -108296,12 +108912,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -108385,6 +109001,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -108469,12 +109086,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -108555,6 +109172,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -108639,12 +109257,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -108726,6 +109344,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -108786,12 +109405,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -108870,6 +109489,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -108953,12 +109573,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -109040,6 +109660,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -109089,12 +109710,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -109176,6 +109797,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -109226,12 +109848,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -109305,6 +109927,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -109356,12 +109979,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -109440,6 +110063,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -109524,7 +110148,142 @@
                         "anyOf": [
                           {
                             "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
                               "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "panel_themes",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "style",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "confusion_matrix"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
                             ]
                           },
                           {
@@ -109610,6 +110369,7 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -109728,6 +110488,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -109809,12 +110570,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -109889,6 +110650,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -109970,12 +110732,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -110052,6 +110814,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -110135,12 +110898,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -110216,6 +110979,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -110299,12 +111063,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -110382,6 +111146,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -110462,12 +111227,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -110546,6 +111311,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -110626,12 +111392,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -110709,6 +111475,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -110789,12 +111556,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -110874,6 +111641,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -110960,12 +111728,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -111048,6 +111816,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -111128,12 +111897,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -111212,6 +111981,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
                         "continuous_color_scale",
@@ -111271,12 +112041,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -111361,6 +112131,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -111431,12 +112202,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -111521,6 +112292,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -111572,12 +112344,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -111648,6 +112420,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -111733,12 +112506,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -111819,6 +112592,7 @@
                         "estimate_label_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -111870,12 +112644,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -111952,6 +112726,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "significance_mark_style",
                         "significance_layout",
@@ -112033,12 +112808,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -112134,6 +112909,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
@@ -112221,12 +112997,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -113075,6 +113851,7 @@
             "coefficient",
             "forest",
             "dumbbell",
+            "confusion_matrix",
             "heatmap",
             "bar",
             "horizontal_bar",
@@ -113375,6 +114152,9 @@
         },
         "primary_visible": {
           "$ref": "#/$defs/bool"
+        },
+        "proportion_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
         },
         "raincloud_hue_label": {
           "$ref": "#/$defs/ProseStyle"
@@ -113759,6 +114539,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -113842,12 +114623,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -113931,6 +114712,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -113991,12 +114773,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -114080,6 +114862,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -114140,12 +114923,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -114230,6 +115013,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -114292,12 +115076,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -114379,6 +115163,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -114441,12 +115226,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -114530,6 +115315,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -114592,12 +115378,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -114677,6 +115463,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -114739,12 +115526,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -114828,6 +115615,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -114888,12 +115676,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -114976,6 +115764,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -115037,12 +115826,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -115126,6 +115915,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -115187,12 +115977,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -115277,6 +116067,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
@@ -115365,12 +116156,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -115454,6 +116245,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -115540,12 +116332,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -115629,6 +116421,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -115715,12 +116508,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -115804,6 +116597,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -115890,12 +116684,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -115978,6 +116772,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -116063,12 +116858,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -116146,6 +116941,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -116206,12 +117002,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -116291,6 +117087,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -116371,12 +117168,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -116457,6 +117254,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -116541,12 +117339,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -116628,6 +117426,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -116710,12 +117509,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -116798,6 +117597,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -116869,12 +117669,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -116958,6 +117758,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -117042,12 +117843,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -117128,6 +117929,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -117212,12 +118014,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -117299,6 +118101,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -117359,12 +118162,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -117443,6 +118246,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -117526,12 +118330,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -117613,6 +118417,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -117662,12 +118467,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -117749,6 +118554,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -117799,12 +118605,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -117878,6 +118684,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -117929,12 +118736,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -118013,6 +118820,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
@@ -118097,7 +118905,142 @@
                         "anyOf": [
                           {
                             "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
                               "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "cells",
+                        "table",
+                        "panel_themes",
+                        "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
+                        "raw_overlay",
+                        "line_path_style",
+                        "connection",
+                        "step_where",
+                        "stairs_orientation",
+                        "stairs_fill",
+                        "stairs_close_chord",
+                        "interpolate",
+                        "rug_side",
+                        "rug_length",
+                        "rug_baseline",
+                        "event_length",
+                        "stack_direction",
+                        "dot_size",
+                        "stack_ratio",
+                        "layout",
+                        "overlap",
+                        "style",
+                        "interaction_connectors",
+                        "waterfall_connectors",
+                        "waterfall_terminal_total",
+                        "waterfall_direction_cues",
+                        "bar_spacing",
+                        "histogram_element",
+                        "bar_width",
+                        "bar_align",
+                        "point_outline_visible",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
+                        "matrix_tick_formats",
+                        "categorical_color_scale",
+                        "significance_mark_style",
+                        "significance_layout",
+                        "interaction_styles",
+                        "guides",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "point_alpha",
+                        "line_alpha",
+                        "endpoints",
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "confusion_matrix"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/VisualTextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "facet_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "facet_column"
                             ]
                           },
                           {
@@ -118183,6 +119126,7 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -118301,6 +119245,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -118382,12 +119327,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -118462,6 +119407,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -118543,12 +119489,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -118625,6 +119571,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -118708,12 +119655,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -118789,6 +119736,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -118872,12 +119820,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -118955,6 +119903,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -119035,12 +119984,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -119119,6 +120068,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -119199,12 +120149,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -119282,6 +120232,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -119362,12 +120313,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -119447,6 +120398,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -119533,12 +120485,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -119621,6 +120573,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -119701,12 +120654,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -119785,6 +120738,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "categorical_color_scale",
                         "continuous_color_scale",
@@ -119844,12 +120798,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -119934,6 +120888,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
                         "continuous_color_scale",
@@ -120004,12 +120959,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -120094,6 +121049,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -120145,12 +121101,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -120221,6 +121177,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
@@ -120306,12 +121263,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -120392,6 +121349,7 @@
                         "estimate_label_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "matrix_tick_formats",
@@ -120443,12 +121401,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -120525,6 +121483,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "matrix_tick_formats",
                         "significance_mark_style",
                         "significance_layout",
@@ -120606,12 +121565,12 @@
                         "anyOf": [
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -120707,6 +121666,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "proportion_format",
                         "point_alpha_label_format",
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
@@ -120794,12 +121754,12 @@
                           },
                           {
                             "required": [
-                              "value"
+                              "null_row"
                             ]
                           },
                           {
                             "required": [
-                              "null_row"
+                              "value"
                             ]
                           },
                           {
@@ -121648,6 +122608,7 @@
             "coefficient",
             "forest",
             "dumbbell",
+            "confusion_matrix",
             "heatmap",
             "bar",
             "horizontal_bar",
@@ -121948,6 +122909,9 @@
         },
         "primary_visible": {
           "$ref": "#/$defs/bool"
+        },
+        "proportion_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
         },
         "raincloud_hue_label": {
           "$ref": "#/$defs/ProseStyle"

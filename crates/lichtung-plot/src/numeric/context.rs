@@ -121,9 +121,9 @@ pub enum NumericIdentity<'a> {
     /// Raw cell keys.
     HeatmapCell {
         /// Raw row level.
-        row: &'a str,
+        row: &'a crate::data::RawKey,
         /// Raw column level.
-        column: &'a str,
+        column: &'a crate::data::RawKey,
     },
     /// Original address of a numeric table body cell.
     TableCell {
@@ -230,7 +230,7 @@ impl<'a> NumericOwner<'a> {
 pub(crate) enum Identity {
     Tick(AxisRef, usize),
     GuideTick(usize),
-    Heatmap(String, String),
+    Heatmap(crate::data::RawKey, crate::data::RawKey),
     Table(usize, Option<usize>, crate::data::RawKey),
     Estimate(String),
     Base,

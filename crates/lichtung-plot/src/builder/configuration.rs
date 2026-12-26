@@ -376,7 +376,12 @@ impl<K: crate::kind::SourceRows> Plot<K> {
             payload.panel_rows = Some(panel.with_ids(&source_rows));
         }
         payload.source_rows = Some(source_rows);
-        self.description.renew_domain(DomainSlot::Observations);
+        let domain = if self.description.input_ref().confusion().is_some() {
+            DomainSlot::Cells(crate::data::DataRole::TrueLabels)
+        } else {
+            DomainSlot::Observations
+        };
+        self.description.renew_domain(domain);
         self
     }
 }

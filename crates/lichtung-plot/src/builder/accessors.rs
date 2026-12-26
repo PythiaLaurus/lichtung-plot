@@ -300,7 +300,16 @@ impl PlotDescription {
         Ok(theme)
     }
 
+    /// A confusion grid is indexed by cells. Prediction IDs belong to
+    /// the original pairs, even when both domains have the same length.
     pub(crate) fn source_row_map(&self) -> Option<&crate::data::SourceRows> {
+        if self.input_ref().confusion().is_some() {
+            return None;
+        }
+        self.bound_row_ids()
+    }
+
+    pub(crate) fn bound_row_ids(&self) -> Option<&crate::data::SourceRows> {
         self.payload
             .source_rows
             .as_ref()
@@ -324,6 +333,22 @@ impl PlotDescription {
     }
 
     pub(crate) fn configured_source_rows(&self) -> Result<Option<&crate::data::SourceRows>, Error> {
+        if let (Some(input), Some(rows)) = (self.input_ref().confusion(), self.bound_row_ids()) {
+            let pairs = input.pairs.as_ref().ok_or_else(|| {
+                Error::Data("confusion_matrix: source rows require prediction records".into())
+            })?;
+            if pairs.actual.len() != rows.len() {
+                return Err(Error::Data(
+                    format!(
+                        "confusion_matrix: {} row IDs for {} predictions",
+                        rows.len(),
+                        pairs.actual.len()
+                    )
+                    .into(),
+                ));
+            }
+            return Ok(None);
+        }
         if let Some(rows) = self.source_row_map() {
             if rows.len() != self.row_count() {
                 return Err(Error::Data(

@@ -35,8 +35,11 @@ impl<'source> PlotAdapter<'source, kind::ConfusionMatrix> {
         let b = capture.bind(predicted, 1, |v, s| {
             v.bind_discrete_key(s, "predicted_labels")
         })?;
+        let records = a.len();
         let input = ConfusionInput::predictions(a, b)?;
-        Ok(Self::from_confusion(input, capture.reference(), source))
+        let mut adapter = Self::from_confusion(input, capture.reference(), source);
+        adapter.bindings.len = Some(records);
+        Ok(adapter)
     }
     fn from_confusion(
         input: ConfusionInput,
@@ -45,7 +48,10 @@ impl<'source> PlotAdapter<'source, kind::ConfusionMatrix> {
     ) -> Self {
         let plot = Plot::confusion_matrix(input);
         let k = plot.confusion_result().labels().len();
-        Self::bound(plot, source, Some(k * k), reference)
+        // Source rows identify predictions, while opacity is defined on the class grid.
+        let mut adapter = Self::bound(plot, source, Some(0), reference);
+        adapter.bindings.alpha_slots = Some(k * k);
+        adapter
     }
     /// Bind actual mass per prediction, preserving its measurement unit.
     pub fn weights(mut self, weights: impl NumericInput) -> BindingResult<Self> {
@@ -62,7 +68,7 @@ impl<'source> PlotAdapter<'source, kind::ConfusionMatrix> {
             .bind(labels, 1, |v, s| v.bind_discrete_key(s, "labels"))?;
         self.plot = self.plot.class_labels(values)?;
         let k = self.plot.confusion_result().labels().len();
-        self.bindings.len = Some(k * k);
+        self.bindings.alpha_slots = Some(k * k);
         Ok(self)
     }
     /// Normalize from the retained original counts or mass.

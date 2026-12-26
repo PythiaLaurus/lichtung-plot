@@ -89,8 +89,8 @@ pub(super) struct OwnedIdentity {
     kind: &'static str,
     axis: Option<String>,
     source_index: Option<usize>,
-    row: Option<String>,
-    column: Option<String>,
+    row: Option<core::data::RawKey>,
+    column: Option<core::data::RawKey>,
     category: Option<String>,
     index: Option<usize>,
     row_slot: Option<usize>,
@@ -274,8 +274,8 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
         }
         core::formatting::NumericIdentity::HeatmapCell { row, column } => {
             owned.kind = "heatmap_cell";
-            owned.row = Some((*row).to_owned());
-            owned.column = Some((*column).to_owned());
+            owned.row = Some((*row).clone());
+            owned.column = Some((*column).clone());
         }
         core::formatting::NumericIdentity::TableCell {
             row_slot,
@@ -897,13 +897,21 @@ impl PyNumericIdentity {
     }
 
     #[getter]
-    fn row(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        Ok(self.snapshot(py)?.row)
+    fn row(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .row
+            .as_ref()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
     }
 
     #[getter]
-    fn column(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        Ok(self.snapshot(py)?.column)
+    fn column(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .column
+            .as_ref()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
     }
 
     #[getter]

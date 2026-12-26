@@ -1,9 +1,9 @@
 //! Class-by-class scientific reduction, independent of visual filtering.
 use std::{collections::HashMap, sync::Arc};
 
-use num_bigint::BigInt;
-use num_rational::BigRational;
-use num_traits::{ToPrimitive, Zero};
+use crate::numeric::binary::{signed_ratio, units, BinarySum};
+use num_bigint::{BigInt, BigUint};
+use num_traits::{Signed, ToPrimitive, Zero};
 
 use crate::{
     data::{
@@ -186,45 +186,45 @@ fn mass_value(v: Option<f64>) -> Result<f64> {
         .ok_or_else(|| invalid("mass must be finite, present and nonnegative"))
 }
 
-// Scale before adding and compensate rounding in each group. The ratio is
-// evaluated before rescaling, including when a whole margin exceeds f64.
-#[derive(Default, Clone, Copy)]
-struct Sum {
-    scale: f64,
-    total: f64,
-    correction: f64,
+// A cell can round to a different mass than the one contributing to its
+// margin. Keep the original weights available for every normalization.
+fn weight_units(weights: &NumericValues, members: &[usize]) -> Result<BigInt> {
+    let value = |slot| mass_value(weights.get(slot).flatten());
+    match members {
+        [] => Ok(BigInt::ZERO),
+        &[slot] => units(value(slot)?),
+        many => {
+            let mut sum = BinarySum::new();
+            for &slot in many {
+                crate::operation::check()?;
+                sum.add_value(value(slot)?);
+            }
+            Ok(sum.finish())
+        }
+    }
 }
-impl Sum {
-    fn add(&mut self, x: f64) {
-        if x == 0. {
-            return;
-        }
-        if x > self.scale {
-            let ratio = self.scale / x;
-            self.total *= ratio;
-            self.correction *= ratio;
-            self.scale = x;
-        }
-        let y = x / self.scale - self.correction;
-        let next = self.total + y;
-        self.correction = (next - self.total) - y;
-        self.total = next;
+
+fn rounded_mass(total: BigInt) -> Result<f64> {
+    signed_ratio(total, BigUint::from(1u8) << 1074)
+}
+
+fn denominator(total: &BigInt, count: bool) -> Result<Option<ConfusionDenominator>> {
+    if total.is_zero() {
+        return Ok(None);
     }
-    fn value(self) -> f64 {
-        self.scale * self.total
+    if count {
+        return Ok(Some(ConfusionDenominator::Count(ExactInteger::from_parts(
+            false,
+            &total.to_bytes_be().1,
+        )?)));
     }
-    fn denominator(self) -> Option<ConfusionDenominator> {
-        if self.scale == 0. {
-            None
-        } else if self.value().is_finite() {
-            Some(ConfusionDenominator::Mass(self.value()))
-        } else {
-            Some(ConfusionDenominator::ScaledMass {
-                scale: self.scale,
-                multiple: self.total,
-            })
-        }
+    if let Ok(mass) = rounded_mass(total.clone()) {
+        return Ok(Some(ConfusionDenominator::Mass(mass)));
     }
+    // The total may overflow even though every cell can be represented.
+    let scale = f64::MAX;
+    let multiple = signed_ratio(total.clone(), units(scale)?.into_parts().1)?;
+    Ok(Some(ConfusionDenominator::ScaledMass { scale, multiple }))
 }
 
 impl ConfusionNormalization {
@@ -303,12 +303,11 @@ impl ConfusionInput {
         let mut result = ConfusionResult::empty(keys)?;
         if let Some(w) = &weights {
             let values = collect_source(members.iter().map(|cell| {
-                let mut sum = Sum::default();
-                for &slot in cell {
-                    crate::operation::check()?;
-                    sum.add(mass_value(w.get(slot).flatten())?);
+                if cell.is_empty() {
+                    return Ok(0.);
                 }
-                mass_value(Some(sum.value()))
+                rounded_mass(weight_units(w, cell)?)
+                    .map_err(|_| invalid("cell mass exceeds the finite range"))
             }))?;
             result.mass = Some(NdArray::new([k, k], values)?);
             result.unit = w.get_unit().cloned();
@@ -387,7 +386,7 @@ impl ConfusionInput {
             ));
         }
         let groups = by.groups(k);
-        let mut sums = vec![Sum::default(); groups];
+        let mut sums = vec![BigInt::ZERO; groups];
         let mut present = vec![0usize; groups];
         for (i, v) in values.iter().enumerate() {
             crate::operation::check()?;
@@ -396,12 +395,14 @@ impl ConfusionInput {
                     return Err(invalid("proportions must be finite fractions in [0,1]"));
                 }
                 let g = by.group(i, k);
-                sums[g].add(v);
+                sums[g] += units(v)?;
                 present[g] += 1;
             }
         }
+        let one = units(1.)?;
+        let tolerance = units(1e-12)?;
         for (sum, n) in sums.iter().zip(present) {
-            if n != 0 && (n != values.len() / groups || (sum.value() - 1.).abs() > 1e-12) {
+            if n != 0 && (n != values.len() / groups || (sum - &one).abs() > tolerance) {
                 return Err(invalid(
                     "each normalized group must be entirely missing or complete and sum to one",
                 ));
@@ -426,16 +427,16 @@ impl ConfusionInput {
             let base = crate::data::source::normalize_source_string(
                 &crate::labels::format_raw_key_display(key),
             )?;
-            let mut token = base.clone();
-            let mut suffix = slot + 1;
-            while token.is_empty() || !used.insert(token.clone()) {
+            if !base.is_empty() && used.insert(base.clone()) {
+                return Ok(base);
+            }
+            // Keep generated identifiers private to the categorical grid.
+            let mut suffix = slot;
+            let mut token = format!("__lichtung_matrix_class_{suffix}");
+            while !used.insert(token.clone()) {
                 crate::operation::check()?;
-                token = if base.is_empty() {
-                    format!("#{suffix}")
-                } else {
-                    format!("{base} #{suffix}")
-                };
                 suffix += 1;
+                token = format!("__lichtung_matrix_class_{suffix}");
             }
             Ok(token)
         }))?;
@@ -464,13 +465,37 @@ impl ConfusionInput {
         Ok(input)
     }
 
-    fn check_unit(&self) -> Result<()> {
-        if self
-            .result
-            .unit
-            .as_ref()
-            .is_some_and(|u| u.is_log_position() || u.may_be_temperature_point())
+    // Explicit orders use strings. If several class identities have the
+    // same spelling, accept the disambiguated axis labels instead of tokens.
+    pub(crate) fn order_labels(
+        &self,
+        labels: &crate::formatting::Labels,
+    ) -> Result<Option<Vec<String>>> {
+        let classes = self.result.labels();
+        let tokens = self.x.levels();
+        if !tokens
+            .iter()
+            .any(|token| crate::labels::Labels::is_internal_token(token))
         {
+            return Ok(None);
+        }
+        let entries = collect_source(
+            tokens
+                .iter()
+                .zip(classes)
+                .map(|(name, key)| Ok((name.as_str(), key, None, true))),
+        )?;
+        let display = labels.resolve_key_domain("confusion matrix class order", &entries)?;
+        collect_source(
+            display
+                .iter()
+                .map(|label| crate::data::source::normalize_source_string(label)),
+        )
+        .map(Some)
+    }
+
+    fn check_unit(&self) -> Result<()> {
+        if self.result.unit.as_ref().is_some_and(|u| !u.is_additive()) {
             return Err(invalid("mass requires an additive unit"));
         }
         Ok(())
@@ -508,11 +533,12 @@ impl ConfusionInput {
             .max()
             .expect("nonempty counts")
             .to_bigint();
-        let relative = collect_source(counts.iter().flatten().map(|n| {
-            BigRational::new(n.to_bigint(), max.clone())
-                .to_f64()
-                .ok_or_else(|| invalid("relative color out of range"))
-        }))?;
+        let relative = collect_source(
+            counts
+                .iter()
+                .flatten()
+                .map(|n| signed_ratio(n.to_bigint(), max.magnitude().clone())),
+        )?;
         Ok(NumericValues::new("Count / maximum count", relative))
     }
 
@@ -526,43 +552,53 @@ impl ConfusionInput {
         if n == 0 {
             result.denominators = Arc::default();
             result.proportions = None;
-        } else if let Some(counts) = &result.counts {
-            let mut totals = vec![BigInt::zero(); n];
-            for (i, v) in counts.iter().flatten().enumerate() {
+        } else {
+            let weights = self.pairs.as_ref().and_then(|pairs| pairs.weights.as_ref());
+            let cell = |i: usize| -> Result<BigInt> {
+                let at = [i / k, i % k];
+                if let Some(counts) = &result.counts {
+                    return Ok(counts
+                        .get(at)
+                        .flatten()
+                        .expect("validated count")
+                        .to_bigint());
+                }
+                if let Some(w) = weights {
+                    return weight_units(w, &result.members.as_ref().expect("prediction slots")[i]);
+                }
+                units(
+                    *result
+                        .mass
+                        .as_ref()
+                        .and_then(|m| m.get(at))
+                        .flatten()
+                        .expect("validated mass"),
+                )
+            };
+            // Accumulate at most one exact total per class. Revisit original
+            // cells for the quotient instead of storing a square of big integers.
+            let mut totals = vec![BigInt::ZERO; n];
+            for i in 0..k * k {
                 crate::operation::check()?;
-                totals[by.group(i, k)] += v.to_bigint();
+                totals[by.group(i, k)] += cell(i)?;
             }
-            result.denominators = source_arc(collect_source(totals.iter().map(|t| {
-                if t.is_zero() {
+            let denominators = collect_source(
+                totals
+                    .iter()
+                    .map(|t| denominator(t, result.counts.is_some())),
+            )?;
+            let fractions = collect_source((0..k * k).map(|i| {
+                let total = &totals[by.group(i, k)];
+                if total.is_zero() {
                     return Ok(None);
                 }
-                Ok(Some(ConfusionDenominator::Count(ExactInteger::from_parts(
-                    false,
-                    &t.to_bytes_be().1,
-                )?)))
-            }))?)?;
-            let fractions = collect_source(counts.iter().flatten().enumerate().map(|(i, v)| {
-                let d = &totals[by.group(i, k)];
-                if d.is_zero() {
-                    return Ok(None);
+                let numerator = cell(i)?;
+                if numerator.is_zero() {
+                    return Ok(Some(0.));
                 }
-                BigRational::new(v.to_bigint(), d.clone())
-                    .to_f64()
-                    .map(Some)
-                    .ok_or_else(|| invalid("fraction out of range"))
+                signed_ratio(numerator, total.magnitude().clone()).map(Some)
             }))?;
-            result.proportions = Some(NdArray::nullable([k, k], fractions)?);
-        } else if let Some(mass) = &result.mass {
-            let mut sums = vec![Sum::default(); n];
-            for (i, &v) in mass.iter().flatten().enumerate() {
-                crate::operation::check()?;
-                sums[by.group(i, k)].add(v);
-            }
-            result.denominators = source_arc(sums.iter().map(|s| s.denominator()).collect())?;
-            let fractions = collect_source(mass.iter().flatten().enumerate().map(|(i, &v)| {
-                let sum = sums[by.group(i, k)];
-                Ok((sum.scale > 0.).then(|| (v / sum.scale) / sum.total))
-            }))?;
+            result.denominators = source_arc(denominators)?;
             result.proportions = Some(NdArray::nullable([k, k], fractions)?);
         }
         result.normalized_by = by;

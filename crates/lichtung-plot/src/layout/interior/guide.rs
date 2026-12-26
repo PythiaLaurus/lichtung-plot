@@ -648,11 +648,7 @@ pub(crate) fn prepare_guide_contribution(
         } else {
             continuous_source(source, scope, family, appearance)?
         };
-        let facet_shared_alpha = source.has_facets()
-            && !matches!(
-                source.kind(),
-                PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
-            );
+        let facet_shared_alpha = source.has_facets() && !has_colorbar_track(source.kind());
         let defer_local_alpha = policy.discrete_guide_use
             == crate::decorations::legend::discrete::scoped::GuideUse::Local
             && (content.is_replace() || (content.has_edits() && !facet_shared_alpha));
@@ -1003,13 +999,7 @@ fn finalize_discrete_guides(
     let shared = registered
         .first()
         .is_some_and(|panel| panel.policy.discrete_guide_use == GuideUse::SharedSuppressed);
-    if facet_theme.is_some()
-        && !shared
-        && matches!(
-            chart.kind(),
-            PlotKind::Heatmap | PlotKind::ConfusionMatrix | PlotKind::Beeswarm
-        )
-    {
+    if facet_theme.is_some() && !shared && has_colorbar_track(chart.kind()) {
         // Native color bodies belong to each actual facet. Their domains,
         // missing blocks and alpha members are not a parent-wide union.
         if !content.is_auto() {
@@ -1349,4 +1339,8 @@ fn parent_guide_order(
         }
     }
     Ok(order)
+}
+
+fn has_colorbar_track(kind: PlotKind) -> bool {
+    kind.uses_heatmap() || kind == PlotKind::Beeswarm
 }

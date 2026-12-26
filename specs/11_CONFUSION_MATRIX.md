@@ -21,13 +21,18 @@ take first occurrence in the true column followed by unseen predicted keys, or
 use the complete explicit `labels` (unused classes allowed). Reject missing keys,
 uncovered observations, incompatible shapes and non-additive weights. Equality
 uses the original key type and value. Distinct keys with identical display text
-keep separate slots. The grid has at most 1,000,000 cells. True rows start at
+keep separate slots. Use an explicit label alias to disambiguate identical
+tick text. For a domain with colliding spellings, explicit axis orders use
+the disambiguated tick labels. The original keys are also the row and column identities passed
+to both annotation formatters, regardless of display order. The grid has at most 1,000,000 cells. True rows start at
 the top, predicted columns at the left. Matrix indices are zero-based in that
 original order. Reordering an axis operates on display positions.
 
 Unweighted records contribute one exact count. Weighted records contribute
 only mass, including zero. Record membership retains original slots for each
-cell. Supplied matrices have no individual membership. Data roles expose
+cell. `source_rows` assigns IDs to the original prediction records; it
+does not label the derived square grid. Supplied matrices have no individual
+membership and reject observation IDs. Data roles expose
 `TrueLabels`, `PredictedLabels` and optional `Weights`, or the supplied `Count`,
 `Mass` or `Probability` array, plus explicit `Labels` where present.
 
@@ -37,9 +42,11 @@ cell. Supplied matrices have no individual membership. Data roles expose
 unit, fractions, effective normalization, denominators, validity and membership.
 `normalize` is absent for raw values; `true`, `pred` and `all` divide by the
 corresponding row, column or whole matrix. Counts and their sums use arbitrary
-precision. Mass sums use scaled compensated addition; an unrepresentable cell
-mass is rejected. A positive margin exceeding binary64 is returned as
-`ScaledMass { scale, multiple }` (a Python pair denoting the product). An empty
+precision. Accumulate original masses exactly in units of the smallest positive
+binary64 number. Compute margins and fractions from those inputs, rounding
+each reported value once. Reject a cell mass outside the finite range. A positive margin exceeding binary64 is returned as
+`ScaledMass { scale, multiple }` (a Python pair denoting the product, with
+`scale` the maximum finite binary64 value). An empty
 group has no denominator and all its fractions are missing. Supplied fractions
 require `normalized_by` from the same three choices. Each group must be wholly
 absent or complete with absolute sum error at most 1e-12. Its denominator is

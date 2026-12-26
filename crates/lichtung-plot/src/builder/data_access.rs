@@ -827,6 +827,8 @@ impl<'a> RoleInventory<'a> {
             }
             if slot == DomainSlot::Observations {
                 rows = description.source_row_map();
+            } else if slot == DomainSlot::Cells(Role::TrueLabels) {
+                rows = description.bound_row_ids();
             }
         } else if slot == DomainSlot::Observations {
             rows = self.explicit_rows.as_ref();

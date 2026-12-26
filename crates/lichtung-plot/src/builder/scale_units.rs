@@ -10,7 +10,6 @@ use crate::{
     scales::{
         AlphaTarget, ColorChannel, ColorSource, PhysicalDomain, ScaleChannel as Channel, ScaleRef,
     },
-    spec::PlotKind,
     units::{Equivalency, IntoUnit, IntoUnitTarget, Unit, UnitTarget},
     Error, NumericValues, Result,
 };

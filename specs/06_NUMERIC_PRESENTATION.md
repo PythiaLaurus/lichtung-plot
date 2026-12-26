@@ -342,6 +342,9 @@ Exact ticks suppress replaced numeric conversion and text admission in either or
 without suppressing actual-axis semantic validation.
 
 Heatmap and Coefficient annotation visibility is independent of numeric format.
+`NumericIdentity::HeatmapCell` carries the original row and column `RawKey`
+values, including after axis reordering or triangular transposition. Python
+`NumericIdentity.row` and `.column` expose the corresponding typed keys.
 Hiding retains the declared format, but does not execute it or consume its font
 requirements. Showing without an override formats the complete actual value set
 with the native automatic magnitude profile, permitting repeated labels as with

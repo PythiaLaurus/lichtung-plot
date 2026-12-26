@@ -2919,7 +2919,7 @@ impl PlotDescription {
                 theme.encode_field(writer.as_deref_mut(), "plot.default_theme")?,
             );
         }
-        if let Some(rows) = self.source_row_map() {
+        if let Some(rows) = self.bound_row_ids() {
             fields.insert(
                 "source_rows",
                 context.rows(rows, "source_rows", &format!("{path}.source_rows"))?,
