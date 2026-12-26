@@ -37,8 +37,9 @@ fn an_independent_time_note_is_picked_on_its_own_axis() -> Result<()> {
     assert!(hits
         .iter()
         .filter_map(|hit| hit.element())
-        .flat_map(lichtung_plot::elements::PickedElement::parts)
-        .any(|part| part.axis() == Some(&axis)));
+        .any(|e| e.role() == lichtung_plot::elements::ElementRole::Text
+            && e.ink_bounds() == Some(ink)
+            && e.parts().iter().any(|part| part.axis() == Some(&axis))));
     Ok(())
 }
 
@@ -70,7 +71,19 @@ fn reversed_month_ticks_use_elapsed_days_instead_of_equal_slots() -> Result<()> 
             .unwrap()[0]
             .1)
     };
-    assert!((baseline(1)? - baseline(0)? - area.height() * 31. / 60.).abs() < 1.);
+    for (index, days) in [(1, 31.), (2, 60.)] {
+        assert!((baseline(index)? - baseline(0)? - area.height() * days / 60.).abs() < 1.);
+    }
+    let display = out.encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&display).unwrap()).unwrap();
+    for (index, label) in ["01", "02", "03"].into_iter().enumerate() {
+        let node = doc
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(label))
+            .unwrap();
+        let y = node.attribute("y").unwrap().parse::<f64>().unwrap();
+        assert_eq!(baseline(index)?.to_bits(), y.to_bits());
+    }
     Ok(())
 }
 
@@ -85,9 +98,24 @@ fn an_explicit_daily_step_cannot_silently_drop_a_wide_label() -> Result<()> {
     .x_limits(first, last)
     .size(470, 320);
     let format = TimeFormat::pattern("Reading%Y%m%d")?;
-    plot.clone()
+    let automatic = plot
+        .clone()
         .x_tick_generation(TimeTicks::automatic().format(format.clone()))
-        .preflight()?;
+        .render()?;
+    let svg = automatic.encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let days = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .filter_map(|n| n.text())
+        .filter(|t| t.starts_with("Reading"))
+        .collect::<Vec<_>>();
+    assert!((2..4).contains(&days.len()));
+    assert!(days.iter().all(|t| matches!(
+        *t,
+        "Reading20240101" | "Reading20240102" | "Reading20240103" | "Reading20240104"
+    )));
+    assert!(days.windows(2).all(|w| w[0] < w[1]));
     let err = plot
         .x_tick_generation(TimeTicks::calendar(CalendarUnit::Day).format(format))
         .preflight()

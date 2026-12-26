@@ -159,6 +159,14 @@ fn fitted_title_reports_the_size_of_the_published_run() -> Result<()> {
         .parse::<f64>()
         .unwrap();
     assert!(size < 12.);
+    assert!(title.width() <= 80.);
+    let small = runs.iter().find(|n| n.text() == Some("A")).unwrap();
+    let small_size = small
+        .attribute("font-size")
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert_eq!(small_size.to_bits(), 12_f64.to_bits());
     assert_eq!(title.font_size().to_bits(), size.to_bits());
     Ok(())
 }
@@ -390,5 +398,12 @@ fn axis_floating_title_clears_the_nearby_ticks_on_a_curved_spine() -> Result<()>
         y("CENTER").to_bits()
     );
     assert!(y("CENTER") < y("T") && y("T") < y("LEFT").min(y("RIGHT")));
+    let text = out.text_metrics(TextTarget::axis_title(AxisRef::floating("arc")))?;
+    let bounds = text.page_ink_bounds().unwrap();
+    let center = tick(2)?.page_ink_bounds().unwrap();
+    assert!(
+        bounds.top() > center.top() + center.height(),
+        "{bounds:?} and {center:?}"
+    );
     Ok(())
 }
