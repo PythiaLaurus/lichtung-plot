@@ -69,6 +69,9 @@ choice!(crate::units::Equivalency {
     Spectral=>"spectral", PeriodFrequency=>"period_frequency",
     FrequencyAngularFrequency=>"frequency_angular_frequency", MassEnergy=>"mass_energy"
 });
+choice!(crate::plots::WaffleRounding{LargestRemainder=>"largest_remainder",Nearest=>"nearest",Floor=>"floor",Ceil=>"ceil"});
+choice!(crate::plots::WaffleOrder{RowMajor=>"row_major",ColumnMajor=>"column_major"});
+choice!(crate::plots::WaffleStart{TopLeft=>"top_left",TopRight=>"top_right",BottomLeft=>"bottom_left",BottomRight=>"bottom_right"});
 choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
 impl Encode for BarSpacing {
     fn encode(&self) -> Value {
@@ -633,6 +636,57 @@ impl Codec for RootRequest {
     }
 }
 
+impl crate::input::waffle::WaffleSpec {
+    fn read(fields: &dyn toml_edit::TableLike) -> Result<Self> {
+        let unit = fields
+            .get("unit_value_unit")
+            .map(crate::recipe::units::decode_unit)
+            .transpose()?;
+        let unit_value = optional_at::<f64>(fields, "plot", "unit_value")?;
+        if unit.is_some() && unit_value.is_none() {
+            return Err(invalid("unit_value_unit requires unit_value"));
+        }
+        Ok(Self {
+            rows: optional_at(fields, "plot", "rows")?,
+            columns: optional_at(fields, "plot", "columns")?,
+            unit_value,
+            unit,
+            rounding: field(
+                fields,
+                "rounding",
+                Some(crate::plots::WaffleRounding::default()),
+            )?,
+            explicit_rounding: fields.get("rounding").is_some(),
+            order: field(fields, "order", Some(crate::plots::WaffleOrder::default()))?,
+            start: field(fields, "start", Some(crate::plots::WaffleStart::default()))?,
+            gap: field(fields, "gap", Some(Self::default().gap))?,
+        })
+    }
+    fn capture_layout(&self, fields: &mut InlineTable) {
+        fields.insert("order", self.order.encode());
+        fields.insert("start", self.start.encode());
+        fields.insert("gap", self.gap.encode());
+    }
+    fn capture(&self, fields: &mut InlineTable) -> Result<()> {
+        self.capture_layout(fields);
+        if let Some(v) = self.rows {
+            fields.insert("rows", v.encode());
+        }
+        if let Some(v) = self.columns {
+            fields.insert("columns", v.encode());
+        }
+        if let Some(v) = self.unit_value {
+            fields.insert("unit_value", v.encode());
+        }
+        if let Some(u) = &self.unit {
+            fields.insert("unit_value_unit", crate::recipe::units::encode_unit(u)?);
+        }
+        if self.explicit_rounding {
+            fields.insert("rounding", self.rounding.encode());
+        }
+        Ok(())
+    }
+}
 impl crate::spec::WaterfallDisplayOptions {
     fn read(fields: &dyn toml_edit::TableLike) -> crate::Result<Self> {
         let read = |name: &str| {
@@ -861,6 +915,14 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::text::roles::TextRoles>("text_layouts"),
     grammar::optional::<Vec<crate::spec::PlotTextAnnotation>>("panel_text_annotations"),
     grammar::optional::<Vec<crate::spec::HeatmapNullRowAnnotation>>("heatmap_null_row_annotations"),
+    grammar::optional::<usize>("rows"),
+    grammar::optional::<usize>("columns"),
+    grammar::optional::<f64>("unit_value"),
+    grammar::custom("unit_value_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::plots::WaffleRounding>("rounding"),
+    grammar::optional::<crate::plots::WaffleOrder>("order"),
+    grammar::optional::<crate::plots::WaffleStart>("start"),
+    grammar::optional::<f64>("gap"),
     grammar::optional::<Option<crate::spec::WaterfallLabels>>("waterfall_labels"),
     grammar::optional::<bool>("waterfall_connectors"),
     grammar::optional::<bool>("waterfall_terminal_total"),
@@ -1681,6 +1743,7 @@ impl Blueprint {
         let panel_text_annotations = field(fields, "panel_text_annotations", Some(Vec::new()))?;
         let heatmap_null_row_annotations =
             field(fields, "heatmap_null_row_annotations", Some(Vec::new()))?;
+        let waffle = crate::input::waffle::WaffleSpec::read(fields)?;
         let waterfall_labels = field(fields, "waterfall_labels", Some(None))?;
         let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
         let color_label_format =
@@ -1979,6 +2042,16 @@ impl Blueprint {
                 }
                 payload.text_layouts = text_layouts;
                 payload.heatmap_null_row_annotations = heatmap_null_row_annotations;
+                payload.waffle = waffle;
+                if let crate::input::PlotInput::Waffle(input) = payload.input.as_ref() {
+                    if payload.waffle.unit_value.is_some() && payload.waffle.unit.is_none() {
+                        payload.waffle.unit = input
+                            .mass_values()
+                            .and_then(crate::NumericValues::get_unit)
+                            .cloned();
+                    }
+                    payload.waffle.validate(input)?;
+                }
                 payload.waterfall_labels = waterfall_labels;
                 payload.waterfall_display = waterfall_display;
                 payload.color_label_format = color_label_format;
@@ -3741,6 +3814,9 @@ impl PlotDescription {
                 "waterfall_labels",
                 value.encode_field(writer.as_deref_mut(), "waterfall_labels")?,
             );
+        }
+        if self.kind == PlotKind::Waffle {
+            payload.waffle.capture(&mut fields)?;
         }
         payload.waterfall_display.capture(&mut fields);
         for (name, value) in [

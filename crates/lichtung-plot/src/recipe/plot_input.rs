@@ -1440,6 +1440,29 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Waffle, "counts") => {
+            let mut group = group!()?;
+            let category = group.required("category", Category)?;
+            let count = group.required("count", BindingValueType::Frequency)?;
+            Ok(Box::new(move |resolver| {
+                let c = category.category(resolver)?;
+                let n = resolver
+                    .integer(&count.reference)
+                    .map_err(|e| count.context(e))?;
+                Ok(PlotInput::Waffle(crate::plots::WaffleInput::counts(c, n)))
+            }))
+        }
+        (PlotKind::Waffle, "mass") => {
+            let mut group = group!()?;
+            let category = group.required("category", Category)?;
+            let mass = group.required("mass", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Waffle(crate::plots::WaffleInput::mass(
+                    category.category(resolver)?,
+                    mass.numeric(resolver)?,
+                )))
+            }))
+        }
         (PlotKind::Waterfall, "deltas") => {
             let mut group = group!()?;
             let labels = group.required("labels", Category)?;
@@ -2736,6 +2759,18 @@ pub(crate) fn capture(
             }
             Ok(group_record("samples", fields))
         }
+        PlotInput::Waffle(input) => match input {
+            crate::plots::WaffleInput::Counts { categories, counts } => {
+                put!("counts", "category", categories, category);
+                put!("counts", "count", counts, integer);
+                Ok(group_record("counts", fields))
+            }
+            crate::plots::WaffleInput::Mass { categories, mass } => {
+                put!("mass", "category", categories, category);
+                put!("mass", "mass", mass, numeric);
+                Ok(group_record("mass", fields))
+            }
+        },
         PlotInput::Waterfall { input } => match input {
             crate::input::WaterfallInput::Deltas {
                 labels,

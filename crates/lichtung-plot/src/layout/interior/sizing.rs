@@ -209,6 +209,9 @@ pub(crate) fn body_preference(
 ) -> Result<(f64, f64), Error> {
     use super::{InteriorRoute, SpecializedGrid};
     let preference = match InteriorRoute::classify(plot.kind()) {
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Waffle) => {
+            Ok((hard.0.max(300.), hard.1.max(300.)))
+        }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Table) => {
             return Err(Error::Data("Table owns its grid preferences".into()))
         }
@@ -1089,6 +1092,16 @@ impl PlotDescription {
                 width,
                 ranges.map(|ranges| ranges[0]),
             ),
+            PlotKind::Waffle => {
+                let Some(crate::orchestrator::registration::PreparedFamily::Waffle(m)) =
+                    registered.map(|r| &r.family)
+                else {
+                    return Err(Error::Render("waffle grid missing".into()));
+                };
+                #[allow(clippy::cast_precision_loss)]
+                let h = width * m.rows as f64 / m.columns as f64;
+                Ok(h.min(width * 2.).max(hard.1))
+            }
             PlotKind::Waterfall => crate::plots::waterfall::natural_body_height(
                 self, registered, intrinsic, operation, theme, width, ranges,
             ),

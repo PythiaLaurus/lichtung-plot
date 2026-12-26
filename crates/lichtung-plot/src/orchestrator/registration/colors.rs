@@ -126,6 +126,7 @@ impl CategoricalBinding {
                 | PlotKind::Raincloud
                 | PlotKind::Interaction
                 | PlotKind::Marginal
+                | PlotKind::Waffle
                 | PlotKind::Matrix
         ) || (source.kind() == PlotKind::Waterfall
             && source.series_values().is_some());
@@ -1049,8 +1050,9 @@ fn desc_hue_usage(
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
         | PlotKind::StackedHorizontalBar
+        | PlotKind::Waffle
         | PlotKind::Waterfall)
-            if chart.hue_col().is_some() =>
+            if kind == PlotKind::Waffle || chart.hue_col().is_some() =>
         {
             let body = if kind == PlotKind::Waterfall {
                 theme.marks.get_fills().get_bodies().get_waterfall_bar()

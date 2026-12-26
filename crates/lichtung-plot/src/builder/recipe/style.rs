@@ -85,6 +85,9 @@ const FIELDS: &[&str] = &[
     "overlap",
     "style",
     "interaction_connectors",
+    "order",
+    "start",
+    "gap",
     "waterfall_connectors",
     "waterfall_terminal_total",
     "waterfall_direction_cues",
@@ -434,6 +437,9 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
     capture_paths(description, fields);
     if let Some(value) = description.interaction_connectors {
         fields.insert("interaction_connectors", value.encode());
+    }
+    if description.kind() == PlotKind::Waffle {
+        payload.waffle.capture_layout(fields);
     }
     payload.waterfall_display.capture(fields);
     authored(
@@ -920,6 +926,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .get("interaction_connectors")
         .map(|item| bool::decode(item, None))
         .transpose()?;
+    let waffle = crate::input::waffle::WaffleSpec::read(fields)?;
     let waterfall_display = crate::spec::WaterfallDisplayOptions::read(fields)?;
     let legend_composition = field(
         fields,
@@ -979,6 +986,9 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         description.legend_composition = legend_composition;
         description.significance_mark_style = significance;
         let payload = description.payload_mut();
+        payload.waffle.order = waffle.order;
+        payload.waffle.start = waffle.start;
+        payload.waffle.gap = waffle.gap;
         waterfall_display.apply(&mut payload.waterfall_display);
         payload.legend_policy = legend;
         if let Some(style) = content {
@@ -1335,6 +1345,9 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "stack_ratio",
             "layout",
             "interaction_connectors",
+            "order",
+            "start",
+            "gap",
             "waterfall_connectors",
             "waterfall_terminal_total",
             "waterfall_direction_cues",

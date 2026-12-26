@@ -43,6 +43,13 @@ impl GuideSectionIdentity {
             };
             return crate::data::source::source_arc(resolved);
         }
+        if plot.kind() == crate::plots::PlotKind::Waffle
+            && matches!(self, Self::Combined(_) | Self::HueColor(_))
+        {
+            return crate::data::source::source_arc(crate::Text::from(
+                crate::plots::waffle::legend_title(plot)?,
+            ));
+        }
         let source = match self {
             Self::Combined(primary) => primary.resolved_text(labels),
             Self::GroupStyle(field) | Self::Joint(field) | Self::HueColor(field) => {

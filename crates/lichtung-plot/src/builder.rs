@@ -1482,6 +1482,11 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct an integer grid from exact counts or a mass distribution.
+    #[must_use]
+    pub fn waffle(input: crate::plots::WaffleInput) -> Plot<crate::kind::Waffle> {
+        Self::new(PlotInput::Waffle(input))
+    }
     /// Construct a cumulative signed-delta waterfall plot.
     #[must_use]
     pub fn waterfall(

@@ -2499,6 +2499,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Band, None, 0),
         ],
         K::Marginal | K::Matrix => &[(R::Point, None, 0), (R::DensityFill, None, 0)],
+        K::Waffle => &[(R::Cell, None, 0)],
         K::Waterfall => &[
             (R::Bar, None, 0),
             (R::Connector, None, 0),

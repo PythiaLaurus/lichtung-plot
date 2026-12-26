@@ -301,6 +301,7 @@ impl PlotDescription {
                 | K::Ribbon
                 | K::FillBetween
                 | K::Ridgeline
+                | K::Waffle
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Line => match self.kind {
@@ -346,6 +347,7 @@ impl PlotDescription {
                 | K::Ribbon
                 | K::FillBetween
                 | K::Ridgeline
+                | K::Waffle
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Fill => self.fill_role_ownership(),
@@ -392,6 +394,7 @@ impl PlotDescription {
             | K::Beeswarm
             | K::Drawing
             | K::Stackplot
+            | K::Waffle
             | K::Table => AlphaRoleOwnership::None,
         }
     }
@@ -486,6 +489,7 @@ impl PlotDescription {
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
+                | K::Waffle
                 | K::Table => None,
             },
             AlphaTarget::Fill => match self.kind {
@@ -531,6 +535,7 @@ impl PlotDescription {
                 | K::Beeswarm
                 | K::Drawing
                 | K::Stackplot
+                | K::Waffle
                 | K::Table => None,
             },
         }

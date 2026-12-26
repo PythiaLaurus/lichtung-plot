@@ -153,6 +153,7 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
             | PreparedFamily::Regression(_)
             | PreparedFamily::Bars { .. }
             | PreparedFamily::Interaction(_)
+            | PreparedFamily::Waffle(_)
             | PreparedFamily::Waterfall(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
@@ -259,6 +260,12 @@ pub(crate) fn collect_family_results(
             let value = marks.scientific_result(registered.source, layer, conditions)?;
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
         }
+        PreparedFamily::Waffle(marks) => push_result(
+            results,
+            layer.clone(),
+            None,
+            ScientificResult::Waffle(marks.build_result(registered.source, layer)?),
+        )?,
         PreparedFamily::Waterfall(marks) => {
             let value = marks.scientific_result(registered.source, layer)?;
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;

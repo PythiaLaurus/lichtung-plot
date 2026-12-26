@@ -517,6 +517,15 @@ pub(crate) fn prepare_plot_registration(
             )?;
             Ok(PreparedFamily::Drawing(marks))
         }
+        PlotKind::Waffle => {
+            let marks = crate::plots::waffle::prepare(source)?;
+            panel
+                .categorical
+                .as_mut()
+                .expect("waffle categorical binding")
+                .set_local_hues(marks.categories.iter().map(|c| c.token.clone()).collect())?;
+            Ok(PreparedFamily::Waffle(Box::new(marks)))
+        }
         PlotKind::Waterfall => {
             let (axes, family) = waterfall_pair(panel, data, None)?;
             if let PreparedFamily::Waterfall(ref marks) = family {
@@ -1029,6 +1038,7 @@ pub(crate) fn prepare_single_plot_axes(
         kind,
         PlotKind::Histogram
             | PlotKind::Matrix
+            | PlotKind::Waffle
             | PlotKind::Waterfall
             | PlotKind::Beeswarm
             | PlotKind::Heatmap
@@ -1780,6 +1790,9 @@ pub(crate) fn prepare_registered(
                         marks,
                     }
                 }
+                PlotKind::Waffle => {
+                    return Err(Error::Data("waffle requires one grid per panel".into()))
+                }
                 PlotKind::Matrix | PlotKind::Marginal => {
                     panel.axes = Some(prepare(
                         source,
@@ -2450,6 +2463,10 @@ fn prepare(
                 )?,
                 slots,
             ]
+        }
+        PlotKind::Waffle => {
+            let marks = marks!(reference, PreparedFamily::Waffle(marks) => marks, "waffle requires retained grid");
+            [(0.0, marks.columns as f64), (0.0, marks.rows as f64)]
         }
         PlotKind::Waterfall => {
             let marks = marks!(reference, PreparedFamily::Waterfall(marks) => marks, "waterfall axes require retained semantics");

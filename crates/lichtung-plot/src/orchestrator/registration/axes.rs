@@ -125,6 +125,9 @@ impl super::PlotRegistration<'_> {
 
     pub(crate) fn component_axis_declared(&self, side: usize) -> bool {
         use crate::coordinates::AxisRef;
+        if self.kind() == crate::plots::PlotKind::Waffle {
+            return false;
+        }
         self.kind() != crate::plots::PlotKind::Drawing
             || self
                 .source
@@ -135,6 +138,9 @@ impl super::PlotRegistration<'_> {
     /// A Marginal supplies the measurement projection even to an axisless
     /// Drawing. Its other dimension still needs its own scientific domain.
     pub(crate) fn primary_has_domain(&self, side: usize) -> bool {
+        if self.kind() == crate::plots::PlotKind::Waffle {
+            return false;
+        }
         let super::FamilyRef::Drawing(prepared) = self.family.as_ref() else {
             return true;
         };
@@ -164,7 +170,8 @@ impl super::PlotRegistration<'_> {
     pub(crate) fn component_axis_visible(&self, side: usize) -> bool {
         !matches!(
             self.kind(),
-            crate::plots::PlotKind::Waterfall
+            crate::plots::PlotKind::Waffle
+                | crate::plots::PlotKind::Waterfall
                 | crate::plots::PlotKind::Beeswarm
                 | crate::plots::PlotKind::Drawing
         ) || (self.component_axis_declared(side) && self.local_ticks(side).1)

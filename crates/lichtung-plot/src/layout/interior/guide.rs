@@ -262,6 +262,11 @@ pub(crate) fn observed_color_levels(
                     include(value)?;
                 }
             }
+            F::Waffle(marks) => {
+                for value in marks.observed_hue_levels() {
+                    include(value)?;
+                }
+            }
             F::Waterfall(marks) => {
                 if let Some(binding) = registered.categorical.as_ref() {
                     for value in marks.observed_hue_levels(binding.local_values()) {
@@ -540,6 +545,18 @@ pub(crate) fn guide_sources(
                 _ => None,
             })?;
             crate::plots::dumbbell::DumbbellData::guide_entries(chart, theme)
+        }
+        PlotKind::Waffle => {
+            let marks = family_marks(family, scope, kind, |family| match family {
+                F::Waffle(marks) => Some(marks),
+                _ => None,
+            })?;
+            marks.guide_entries(
+                chart,
+                categorical.expect("waffle color binding"),
+                theme,
+                operation,
+            )
         }
         PlotKind::Waterfall => {
             let Some(binding) = categorical else {
@@ -1240,7 +1257,7 @@ pub(crate) fn alpha_sources(
         PlotKind::Beeswarm => standard!(F::Beeswarm(marks) => marks),
         PlotKind::Heatmap => standard!(F::Heatmap(marks) => marks),
         PlotKind::Waterfall => standard!(F::Waterfall(marks) => marks),
-        PlotKind::Stackplot | PlotKind::Drawing | PlotKind::Table => {}
+        PlotKind::Waffle | PlotKind::Stackplot | PlotKind::Drawing | PlotKind::Table => {}
         PlotKind::Marginal => match family {
             F::Marginal(marks) => Some(marks),
             _ => None,

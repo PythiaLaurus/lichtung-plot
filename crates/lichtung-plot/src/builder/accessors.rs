@@ -1729,6 +1729,7 @@ impl PlotDescription {
                 .map(DataColumn::Category),
             PlotInput::Beeswarm { value, .. } => Some(DataColumn::Numeric(value)),
             PlotInput::Drawing
+            | PlotInput::Waffle(_)
             | PlotInput::Table(_)
             | PlotInput::Matrix { .. }
             | PlotInput::LineFunction(_)
@@ -1828,6 +1829,7 @@ impl PlotDescription {
             PlotInput::Heatmap { y, .. } => Some(DataColumn::Category(y)),
             PlotInput::DensityCurve { density, .. } => Some(DataColumn::Numeric(density)),
             PlotInput::Drawing
+            | PlotInput::Waffle(_)
             | PlotInput::Table(_)
             | PlotInput::Histogram { .. }
             | PlotInput::Density { .. }
@@ -2254,6 +2256,13 @@ impl PlotDescription {
             },
             PlotInput::Matrix { variables } => {
                 variables.columns().map(DataColumn::Numeric).collect()
+            }
+            PlotInput::Waffle(input) => {
+                let mut cols = vec![DataColumn::Category(input.categories())];
+                if let Some(m) = input.mass_values() {
+                    cols.push(DataColumn::Numeric(m));
+                }
+                cols
             }
             PlotInput::Waterfall { input } => {
                 let mut cols = vec![
@@ -3694,6 +3703,9 @@ impl PlotDescription {
     }
 
     pub(crate) fn legend_hue_values(&self) -> Option<&crate::CategoryValues> {
+        if let PlotInput::Waffle(input) = self.input_ref() {
+            return Some(input.categories());
+        }
         if let Some(input) = self.raincloud_geometry_input() {
             return input.data.hue.as_ref();
         }
@@ -3799,6 +3811,9 @@ impl PlotDescription {
     }
 
     pub(crate) fn hue_dimension_key(&self) -> Option<&str> {
+        if let PlotInput::Waffle(input) = self.input_ref() {
+            return Some(input.categories().name());
+        }
         self.hue_name()
             .or_else(|| {
                 self.raincloud_geometry_input()
@@ -3854,6 +3869,9 @@ impl PlotDescription {
     }
 
     pub(crate) fn categorical_field(&self) -> Option<crate::data::category::RawField> {
+        if let PlotInput::Waffle(input) = self.input_ref() {
+            return Some(input.categories().raw_field());
+        }
         self.hue_field()
             .or_else(|| {
                 self.raincloud_geometry_input()

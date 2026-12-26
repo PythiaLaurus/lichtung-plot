@@ -1625,7 +1625,7 @@ impl PlotInput {
             | Self::ViolinCurves { .. }
             | Self::Ridgeline { .. }
             | Self::RidgelineCurves { .. } => {}
-            Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {
+            Self::Waffle(_) | Self::Matrix { .. } | Self::Table(_) | Self::Heatmap { .. } => {
                 if !source.same_representation(target) {
                     return Err(Error::Data(
                         "this producer requires a conversion of its computed geometry".into(),

@@ -146,6 +146,12 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
         kind.name()
     )
     .expect("write to String");
+    if kind == PlotKind::Waffle {
+        text.push_str("rows = 10\n");
+        if mode.name == "mass" {
+            text.push_str("columns = 10\nrounding = \"largest_remainder\"\n");
+        }
+    }
     let input = format!("{owner}.input.{}", mode.name);
     if mode.name == "sample_sets"
         || matches!(kind, PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series"

@@ -8,6 +8,7 @@ mod position;
 pub(crate) mod samples;
 pub(crate) mod series;
 pub(crate) mod timeline;
+pub(crate) mod waffle;
 pub(crate) use position::PositionLookup;
 pub(crate) use position::Positions;
 
@@ -791,6 +792,7 @@ pub(crate) enum PlotInput {
         category: Positions,
         color: Option<ColorSource>,
     },
+    Waffle(crate::input::waffle::WaffleInput),
     Waterfall {
         input: WaterfallInput,
     },
@@ -996,6 +998,7 @@ impl PlotInput {
             Self::Matrix { variables } => variables
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
+            Self::Waffle(input) => input.len(),
             Self::Waterfall { input } => input.category().len(),
             Self::ViolinCurves { profiles, .. } | Self::RidgelineCurves { profiles, .. } => {
                 profiles.groups().len()
@@ -1130,7 +1133,7 @@ impl PlotInput {
                 .map(NumericValues::raw_name)
                 .or(Some("x")),
             Self::LinePathFunction(_) => Some("x"),
-            Self::Matrix { .. } | Self::Drawing | Self::Table(_) => None,
+            Self::Matrix { .. } | Self::Drawing | Self::Waffle(_) | Self::Table(_) => None,
         }
     }
 
@@ -1218,6 +1221,7 @@ impl PlotInput {
             | Self::Qq { .. }
             | Self::Matrix { .. }
             | Self::Drawing
+            | Self::Waffle(_)
             | Self::Table(_) => None,
         }
     }

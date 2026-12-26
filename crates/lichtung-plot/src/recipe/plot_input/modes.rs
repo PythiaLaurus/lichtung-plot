@@ -708,6 +708,16 @@ const BEESWARM: &[Field] = &[
     numeric("color", false),
     optional::<Option<Color>>("fixed_color").example(Example::Literal(r##""#426B9E""##)),
 ];
+const WAFFLE_COUNTS: &[Field] = &[
+    category("category", true),
+    custom(
+        "count",
+        true,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::Column("exact nonnegative counts")),
+];
+const WAFFLE_MASS: &[Field] = &[category("category", true), numeric("mass", true)];
 const WATERFALL: &[Field] = &[
     category("labels", true),
     numeric("deltas", true),
@@ -1227,6 +1237,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         ],
         K::Matrix => vec![group("columns", MATRIX), group("pairs", MATRIX_PAIRS)],
         K::Beeswarm => vec![group("samples", BEESWARM)],
+        K::Waffle => vec![group("counts", WAFFLE_COUNTS), group("mass", WAFFLE_MASS)],
         K::Waterfall => vec![
             group("deltas", WATERFALL),
             group("stages", WATERFALL_STAGES),

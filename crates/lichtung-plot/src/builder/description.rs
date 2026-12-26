@@ -1953,6 +1953,7 @@ pub(crate) struct SharedPayload {
     pub(super) facet: Option<FacetSpec>,
     pub(super) interaction_styles: Option<Vec<crate::plots::InteractionStyle>>,
     pub(super) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
+    pub(crate) waffle: crate::input::waffle::WaffleSpec,
     pub(crate) waterfall_labels: Option<WaterfallLabels>,
     pub(crate) waterfall_display: crate::spec::WaterfallDisplayOptions,
     pub(crate) waterfall_invalid_base_column: bool,
@@ -2178,6 +2179,7 @@ impl PlotDescription {
         dst.interaction_styles.clone_from(&src.interaction_styles);
         dst.categorical_color_scale
             .clone_from(&src.categorical_color_scale);
+        dst.waffle.clone_from(&src.waffle);
         dst.inherit_waterfall_settings(src);
         dst.series_key.clone_from(&src.series_key);
         dst.position.clone_from(&src.position);
@@ -2455,6 +2457,7 @@ impl PlotDescription {
                 facet: None,
                 interaction_styles: None,
                 categorical_color_scale: None,
+                waffle: crate::input::waffle::WaffleSpec::default(),
                 waterfall_labels: None,
                 waterfall_display: crate::spec::WaterfallDisplayOptions::default(),
                 waterfall_invalid_base_column: false,
@@ -3698,6 +3701,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Ribbon
         | PlotKind::FillBetween
         | PlotKind::StackedHorizontalBar
+        | PlotKind::Waffle
         | PlotKind::Waterfall
         | PlotKind::Ridgeline
         | PlotKind::Drawing

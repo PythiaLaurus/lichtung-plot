@@ -285,6 +285,7 @@ impl PlotInput {
             P::Raincloud { input } => [None, Some(input.measurement())],
             P::Drawing
             | P::Matrix { .. }
+            | P::Waffle(_)
             | P::Table(_)
             | P::Heatmap { .. }
             | P::LineFunction(_)

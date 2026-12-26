@@ -988,6 +988,8 @@ impl StatResult {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ScientificResult {
+    /// Supplied values and integer grid allocation.
+    Waffle(crate::plots::WaffleResult),
     /// Actual prepared histogram bins and optional auxiliary geometry.
     Histogram(crate::plots::HistogramResult),
     /// Actual evaluated one-dimensional density.

@@ -517,6 +517,7 @@ pub(crate) fn active_primary_children_in(
                 }
             }
         },
+        PlotKind::Waffle => out.push((R::Cell, None, 0)),
         PlotKind::Waterfall => {
             out.push((R::Bar, None, 0));
             if desc.row_count() > 1 {
@@ -1056,14 +1057,23 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
     }
 }
 
-pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec<MemberKind> {
+pub(crate) fn member_kinds_for_primary(
+    desc: &PlotDescription,
+    role: ElementRole,
+) -> Vec<MemberKind> {
     use ElementRole as R;
     use MemberKind as M;
-    match (kind, role) {
+    match (desc.kind(), role) {
         (PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween, R::Area)
         | (PlotKind::Ribbon, R::Band) => vec![M::Segment],
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
         (PlotKind::Histogram, R::Bin) => vec![M::Bin],
+        (PlotKind::Waffle, R::Cell) => match desc.input_ref() {
+            PlotInput::Waffle(crate::plots::WaffleInput::Counts { .. }) => {
+                vec![M::Aggregate, M::Repeat]
+            }
+            _ => vec![M::Aggregate],
+        },
         (PlotKind::Dotplot, R::Point) => vec![M::Repeat, M::Level, M::Index, M::Bin],
         (PlotKind::Boxenplot, R::BoxBody) | (PlotKind::Violin, R::Quantile) => vec![M::Level],
         (PlotKind::Boxplot, R::Mean)
@@ -1469,6 +1479,16 @@ fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
+            if let Some(PlotInput::Waffle(input)) = subject.map(PlotDescription::input_ref) {
+                if gk.get_single().is_some_and(|key| {
+                    (0..input.len()).any(|i| input.categories().key_at(i).as_ref() == Some(key))
+                }) {
+                    return Ok(());
+                }
+                return Err(Error::Data(
+                    format!("waffle: unknown category {gk:?}").into(),
+                ));
+            }
             let known = if let Some(source) = subject.filter(|s| {
                 matches!(
                     s.input_ref(),
@@ -1725,6 +1745,25 @@ fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
+            if let Some(PlotInput::Waffle(input)) = src_desc.map(PlotDescription::input_ref) {
+                let key = match base {
+                    crate::elements::RepeatBase::Member(m) if m.group_key().is_none() => {
+                        match m.value() {
+                            V::Aggregate(g) => g.get_single(),
+                            _ => None,
+                        }
+                    }
+                    crate::elements::RepeatBase::RowId(_)
+                    | crate::elements::RepeatBase::Member(_) => None,
+                };
+                if key
+                    .and_then(|k| input.exact_count_for_key(k))
+                    .transpose()?
+                    .is_none_or(|n| *ordinal >= n)
+                {
+                    return Err(Error::Data(format!("waffle: repeat {ordinal} requires a supplied count and an in-range category ordinal").into()));
+                }
+            }
             if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Dotplot) {
                 validate_dotplot_repeat_key(src, base, *ordinal)?;
             }
@@ -3846,7 +3885,7 @@ pub(crate) fn validate_selection(
             desc.row_count(),
             primary_obs_revision(desc, placement),
             primary_group_keys(desc).1,
-            member_kinds_for_primary(desc.kind, *role),
+            member_kinds_for_primary(desc, *role),
         ),
         ResolvedTarget::PointLayer { vec_index, .. } => {
             let l = &desc.payload.point_layers[*vec_index];
@@ -3932,7 +3971,7 @@ pub(crate) fn validate_selection(
                 sci.source.row_count(),
                 primary_obs_revision(&sci.source, &sci.source.identity),
                 primary_group_keys(&sci.source).1,
-                member_kinds_for_primary(sci.source.kind, *role),
+                member_kinds_for_primary(&sci.source, *role),
             )
         }
     };
@@ -4167,7 +4206,7 @@ pub(crate) fn element_info(
                 child_vis,
                 dims,
                 keys,
-                member_kinds_for_primary(desc.kind, *role),
+                member_kinds_for_primary(desc, *role),
                 roles,
             )
         }
@@ -4349,7 +4388,7 @@ pub(crate) fn element_info(
                 child_vis,
                 dims,
                 keys,
-                member_kinds_for_primary(sci.source.kind, *role),
+                member_kinds_for_primary(&sci.source, *role),
                 roles,
             )
         }
@@ -9235,6 +9274,19 @@ pub(crate) fn resolve_primary_mark_override_on(
         }
     }
     // 3. Explicit MemberKey selection.
+    if desc.kind == PlotKind::Waffle {
+        if let Some(crate::elements::MemberKeyValue::Repeat(
+            crate::elements::RepeatBase::Member(base),
+            _,
+        )) = member_key.map(crate::elements::MemberKey::value)
+        {
+            let sel = ElementSelection::Member((**base).clone());
+            apply_layer(&mut merged, None, Some(sel.clone()));
+            if let Some(occ) = facet_panel {
+                apply_layer(&mut merged, Some(occ), Some(sel));
+            }
+        }
+    }
     if let Some(mk) = member_key {
         let sel = ElementSelection::Member(mk.clone());
         apply_layer(&mut merged, None, Some(sel.clone()));

@@ -72,6 +72,9 @@ pub use table::{
     Cell, CellEdit, CellSide, CellStyle, CellValue, TableColumn, TableField, TimeOfDay,
 };
 pub(crate) mod violin;
+pub(crate) mod waffle;
+pub use crate::input::waffle::{WaffleInput, WaffleOrder, WaffleRounding, WaffleStart};
+pub use waffle::{WaffleCell, WaffleResult};
 pub(crate) mod waterfall;
 
 pub use crate::data::{BooleanBinding, ErrorArms, IntervalBands, IntoBooleanBinding, RangeErrors};

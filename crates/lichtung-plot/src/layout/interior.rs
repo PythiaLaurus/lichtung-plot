@@ -61,7 +61,7 @@ macro_rules! interior_routes {
 interior_routes! {
     StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
-    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
+    SpecializedGrid { Waffle, Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
 
 impl InteriorRoute {
@@ -133,6 +133,9 @@ pub(crate) fn measure(
     match InteriorRoute::classify(source.kind()) {
         route @ (InteriorRoute::StandardCoordinate(_) | InteriorRoute::OneCategoricalAxis(_)) => {
             route.measure(source, context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Waffle) => {
+            crate::plots::waffle::measure(context, request)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Matrix) => {
             crate::plots::matrix::measure(source, context, request)
@@ -265,7 +268,7 @@ pub(crate) fn measure_for_test(
 pub(crate) fn validate_facet_child(plot: &crate::builder::PlotDescription) -> Result<(), Error> {
     if matches!(
         plot.kind(),
-        PlotKind::Matrix | PlotKind::Marginal | PlotKind::Table
+        PlotKind::Waffle | PlotKind::Matrix | PlotKind::Marginal | PlotKind::Table
     ) {
         return Err(Error::Render(
             format!(
@@ -354,6 +357,7 @@ impl PlotDescription {
     ) -> Result<(f64, f64), Error> {
         let minimum = self.intrinsic_axes_minimum(registered, intrinsic, operation, theme)?;
         let mark = match self.kind() {
+            PlotKind::Waffle => Some((48., 48.)),
             PlotKind::Table => return Err(Error::Data("Table has no scientific marks".into())),
             PlotKind::Scatter | PlotKind::Strip => Some(
                 crate::plots::scatter::intrinsic_body_minimum(self, registered, theme)?,
@@ -727,6 +731,7 @@ pub(crate) struct SelectedMarkPlan {
 #[derive(Debug)]
 pub(crate) enum MarkPayload {
     Drawing(crate::plots::drawing::DrawingPayload),
+    Waffle(crate::plots::waffle::WafflePayload),
     Waterfall(crate::plots::waterfall::WaterfallPayload),
     Beeswarm(crate::plots::beeswarm::BeeswarmPayload),
     Matrix(crate::plots::matrix::MatrixPayload),
@@ -803,6 +808,7 @@ impl SelectedMarkPlan {
     ) -> Result<(), Error> {
         match &self.payload {
             MarkPayload::Drawing(payload) => payload.draw(backend),
+            MarkPayload::Waffle(payload) => payload.draw(backend),
             MarkPayload::Waterfall(payload) => payload.draw(source, backend),
             MarkPayload::Interaction(payload) => payload.draw(backend),
             MarkPayload::Distribution(payload) => payload.draw(backend),

@@ -2007,6 +2007,18 @@ impl<'a> RoleInventory<'a> {
                     self.numeric(Role::Color, values);
                 }
             }
+            PlotInput::Waffle(input) => {
+                self.category(Role::Category, input.categories());
+                match input {
+                    crate::plots::WaffleInput::Counts { counts, .. } => self.simple(
+                        Role::Count,
+                        DataPayload::Integer(counts.clone()),
+                        DataComponentInfo::integer(vec![], counts),
+                        counts.len(),
+                    ),
+                    crate::plots::WaffleInput::Mass { mass, .. } => self.numeric(Role::Mass, mass),
+                }
+            }
             PlotInput::Waterfall { input } => match input {
                 crate::input::WaterfallInput::Deltas { labels, deltas, .. } => {
                     self.category(Role::Category, labels);

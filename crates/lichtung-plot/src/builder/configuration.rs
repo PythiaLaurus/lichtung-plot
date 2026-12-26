@@ -5076,6 +5076,73 @@ impl Plot<crate::kind::Interaction> {
     }
 }
 
+impl Plot<crate::kind::Waffle> {
+    /// Set the number of grid rows.
+    pub fn rows(mut self, rows: usize) -> crate::Result<Self> {
+        crate::input::waffle::check_dimension(rows)?;
+        self.description.payload_mut().waffle.rows = Some(rows);
+        Ok(self)
+    }
+    /// Set the number of grid columns.
+    pub fn columns(mut self, columns: usize) -> crate::Result<Self> {
+        crate::input::waffle::check_dimension(columns)?;
+        self.description.payload_mut().waffle.columns = Some(columns);
+        Ok(self)
+    }
+    /// Supply a fixed grid. Without a unit value, mass fills this capacity.
+    pub fn grid(self, rows: usize, columns: usize) -> crate::Result<Self> {
+        crate::input::waffle::capacity(rows, columns)?;
+        self.rows(rows)?.columns(columns)
+    }
+    /// Declare mass per block in the supplied mass column's unit.
+    pub fn unit_value(mut self, value: f64) -> crate::Result<Self> {
+        if !value.is_finite() || value <= 0. {
+            return Err(crate::Error::Data(
+                "waffle: unit_value must be finite and positive".into(),
+            ));
+        }
+        let crate::input::PlotInput::Waffle(crate::plots::WaffleInput::Mass { mass, .. }) =
+            self.description.input_ref()
+        else {
+            return Err(crate::Error::Data(
+                "waffle: unit_value requires mass".into(),
+            ));
+        };
+        let unit = mass.get_unit().cloned();
+        let spec = &mut self.description.payload_mut().waffle;
+        spec.unit_value = Some(value);
+        spec.unit = unit;
+        Ok(self)
+    }
+    /// Select mass apportionment policy.
+    #[must_use]
+    pub fn rounding(mut self, rule: crate::plots::WaffleRounding) -> Self {
+        let spec = &mut self.description.payload_mut().waffle;
+        spec.rounding = rule;
+        spec.explicit_rounding = true;
+        self
+    }
+    /// Select traversal order.
+    #[must_use]
+    pub fn order(mut self, order: crate::plots::WaffleOrder) -> Self {
+        self.description.payload_mut().waffle.order = order;
+        self
+    }
+    /// Select the first corner.
+    #[must_use]
+    pub fn start(mut self, start: crate::plots::WaffleStart) -> Self {
+        self.description.payload_mut().waffle.start = start;
+        self
+    }
+    /// Fraction of the grid pitch reserved for space between cells.
+    pub fn gap(mut self, gap: f64) -> crate::Result<Self> {
+        if !(0.0..1.0).contains(&gap) {
+            return Err(crate::Error::Data("waffle: gap must be in [0,1)".into()));
+        }
+        self.description.payload_mut().waffle.gap = gap;
+        Ok(self)
+    }
+}
 impl Plot<crate::kind::Waterfall> {
     /// Set a uniform scalar baseline for all waterfall groups.
     #[must_use]

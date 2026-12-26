@@ -1199,7 +1199,11 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Strip(marks));
         }
-        PlotKind::Table | PlotKind::Marginal | PlotKind::Matrix | PlotKind::Drawing => {
+        PlotKind::Waffle
+        | PlotKind::Table
+        | PlotKind::Marginal
+        | PlotKind::Matrix
+        | PlotKind::Drawing => {
             return Err(Error::Data(
                 format!(
                     "scientific overlay layer expected a single-panel scientific family, got {}",
