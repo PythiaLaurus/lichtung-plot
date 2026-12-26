@@ -12,6 +12,7 @@
 
 | 构造函数 | 用途与必需输入 | 图形及源码讲解 |
 | --- | --- | --- |
+| `geometry` | 已有的点、线段、矩形、路径或多边形面 | [分段测线](#supplied-geometry) |
 | `scatter` | 在 x、y 上成对出现的数值观测 | [酶反应](#first-plot) |
 | `histogram` | 原始样本或调用者给定的箱高 | [校准残差](#calibration) |
 | `density` | 平滑后的样本分布 | [分布诊断](#distribution-diagnostics) |
@@ -158,3 +159,67 @@ ndarray 与 Polars 适配器提供 `Stackplot::new`、`from_data`、`series`、
 按百分比显示份额。贡献量为 1 kg 和 3 kg 时，两层厚度为 25 和 75，
 结果中的 `value` 仍以千克计。插值和过零点按原 x 坐标计算，
 把波长换算成频率后，结果仍按原波长顺序保留两端。
+
+<a id="supplied-geometry"></a>
+### 绘制已有的二维几何
+
+[English](../en/index.html#supplied-geometry)
+
+两段测线之间有一段未测区域。为每段测线单独建立一个 `Path2D`，第一段的终点和
+第二段的起点就不会相连。再把测站作为另一层加入，方便分别编辑。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import ElementRole, Geometry2D, Path2D
+
+west = Path2D([(0., 1.), (1., 2.)])
+east = Path2D([(3., 1.), (5., 2.)])
+p = lp.geometry(Geometry2D.paths([west, east]))
+p.add(Geometry2D.points([0., 5.], [1., 2.]))
+tracks = p.element_ref(parent=p.element_ref(0), role=ElementRole.PATH)
+original = p.read_element(tracks).values(DataRole.GEOMETRY).value
+assert isinstance(original, Geometry2D)
+assert original.get_paths() == [west, east]
+p.edit_elements(tracks.row_slot(1), line_width=2.0)
+p.render()
+```
+
+Rust 中，`Plot::geometry(shapes)?` 返回带两条可见坐标轴的 `Plot<kind::Drawing>`。
+第一层位于 `LayerSlot::Added(0)`，画布没有主观测层。用 `add` 追加几何对象，
+或用 `overlay` 叠加一幅完整绘图中的图层。
+
+```rust
+use lichtung_plot::{elements::Geometry2D, NumericValues, Plot, Result};
+
+fn survey() -> Result<()> {
+    let shapes = Geometry2D::segments(
+        NumericValues::new("east_start", [0., 3.]),
+        NumericValues::new("north_start", [1., 1.]),
+        NumericValues::new("east_end", [1., 5.]),
+        NumericValues::new("north_end", [2., 2.]),
+    )?;
+    Plot::geometry(shapes)?.render()?;
+    Ok(())
+}
+```
+
+- `points(x, y)` 接收坐标对，`segments(x0, y0, x1, y1)` 接收两个端点，
+  `rects(x0, x1, y0, y1)` 接收四条边的绝对坐标。每列保留自己的单位，例如
+  横轴的距离和纵轴的时间可以分别设置显示单位。Python 可用
+  `Geometry2D.points("east", "north", data=table)` 选列。在 ndarray 和
+  Polars 适配器中使用 `Geometry::points_from_data`，分别传列索引和列名。
+- `paths` 保留移动、曲线、有向圆弧和闭合命令。开放路径默认描边，闭合路径
+  默认填充。`polygons(mp)` 按输入顺序逐面绘制 `MultiPolygon`。每个 `Polygon`
+  分别声明外环和孔，集合的填充规则逐面生效。需要一个复合区域时，使用
+  `Geometry2D.multi_polygon(mp)`。
+- `lp.Layer.geometry(shapes, source_rows=[91, 12])` 为两条记录指定原始 ID。
+  隐藏第一条后，`row_id(12)` 仍指向第二条。孔和曲线命令都不占用额外的行。
+  `DataClip.path` 接收单个区域；列式几何或多条独立路径无法转换为一条裁剪路径。
+
+从 CSV 绘制矩形时，先运行
+`lichtung-plot template geometry --input-mode rects -o boxes.toml`，
+在 `[bindings.data]` 下设置 `path = "data.csv"`，提供 `x0,x1,y0,y1` 四列。
+依次运行 `lichtung-plot check boxes.toml` 和
+`lichtung-plot run boxes.toml --action image -o boxes.svg`。`points` 和
+`segments` 模板也支持选列；`paths` 和 `polygons` 模板直接提供可编辑的内联坐标。

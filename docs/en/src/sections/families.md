@@ -13,6 +13,7 @@ The table lists all 43 families with links to examples and usage notes:
 
 | Constructor | Use and required input | Figure and code walkthrough |
 | --- | --- | --- |
+| `geometry` | Supplied points, segments, rectangles, paths or polygon faces | [Survey tracks](#supplied-geometry) |
 | `scatter` | Paired numeric observations at x and y | [Enzyme response](#first-plot) |
 | `histogram` | Raw samples or caller-supplied bin heights | [Calibration residuals](#calibration) |
 | `density` | Smoothed sample distribution | [Distribution diagnostics](#distribution-diagnostics) |
@@ -174,3 +175,74 @@ kilograms for the input and displays shares as percentages. Contributions
 of 1 kg and 3 kg give thicknesses of 25 and 75. The result keeps `value`
 in kilograms. Interpolation and zero crossings use the original x coordinate,
 so converting wavelength to frequency preserves the source endpoint order.
+
+<a id="supplied-geometry"></a>
+### Drawing supplied geometry
+
+[简体中文](../zh-CN/index.html#supplied-geometry)
+
+Suppose a survey records two tracks with a gap between them. Start a separate
+`Path2D` for each track. The final point of the first track and the first
+point of the second then remain unconnected. Add survey stations as a second
+layer so they can be edited independently.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import ElementRole, Geometry2D, Path2D
+
+west = Path2D([(0., 1.), (1., 2.)])
+east = Path2D([(3., 1.), (5., 2.)])
+p = lp.geometry(Geometry2D.paths([west, east]))
+p.add(Geometry2D.points([0., 5.], [1., 2.]))
+tracks = p.element_ref(parent=p.element_ref(0), role=ElementRole.PATH)
+original = p.read_element(tracks).values(DataRole.GEOMETRY).value
+assert isinstance(original, Geometry2D)
+assert original.get_paths() == [west, east]
+p.edit_elements(tracks.row_slot(1), line_width=2.0)
+p.render()
+```
+
+In Rust, `Plot::geometry(shapes)?` returns a `Plot<kind::Drawing>` with
+two visible axes. The first layer is `LayerSlot::Added(0)`; the drawing has
+no primary observations. Use `add` for another shape or `overlay` for the
+layers of a complete drawing.
+
+```rust
+use lichtung_plot::{elements::Geometry2D, NumericValues, Plot, Result};
+
+fn survey() -> Result<()> {
+    let shapes = Geometry2D::segments(
+        NumericValues::new("east_start", [0., 3.]),
+        NumericValues::new("north_start", [1., 1.]),
+        NumericValues::new("east_end", [1., 5.]),
+        NumericValues::new("north_end", [2., 2.]),
+    )?;
+    Plot::geometry(shapes)?.render()?;
+    Ok(())
+}
+```
+
+- `points(x, y)` takes pairs, `segments(x0, y0, x1, y1)` takes two endpoints
+  and `rects(x0, x1, y0, y1)` takes absolute edges. Keep each column in its
+  own unit. An x distance and a y time can use different display units.
+  In Python, `Geometry2D.points("east", "north", data=table)` selects columns.
+  In the ndarray and Polars crates use `Geometry::points_from_data` with
+  column indices and column names respectively.
+- `paths` keeps each move, curve, directed arc and close command. Open tracks
+  start with a stroke; closed paths start with a fill. `polygons(mp)` draws
+  the faces of a `MultiPolygon` separately in input order. Give each
+  `Polygon` its exterior and holes. The collection's fill rule applies to
+  each face. Use `Geometry2D.multi_polygon(mp)` for one compound region.
+- `lp.Layer.geometry(shapes, source_rows=[91, 12])` assigns explicit IDs
+  to two records. `row_id(12)` addresses the second record even when the
+  first is hidden. A hole or an extra curve command never consumes a row.
+  Use `DataClip.path` with a single region; columns and multiple independent
+  paths cannot be converted to one clip.
+
+For CSV input, run `lichtung-plot template geometry --input-mode rects -o boxes.toml`.
+Set `path = "data.csv"` under `[bindings.data]` and supply columns
+`x0,x1,y0,y1`. Run `lichtung-plot check boxes.toml` followed by
+`lichtung-plot run boxes.toml --action image -o boxes.svg`. The `points`
+and `segments` templates also select columns. `paths` and `polygons`
+provide editable inline coordinates.
