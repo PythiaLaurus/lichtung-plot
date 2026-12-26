@@ -384,14 +384,22 @@ impl PyBarSpacing {
 pub(crate) fn parse_bar_label_value(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<core::plots::BarLabelValue> {
-    let name = enum_value(value, "lichtung_plot.plots", "BarLabelValue")?;
+    let name = if value.is_instance_of::<pyo3::types::PyString>() {
+        value.extract::<String>()?
+    } else {
+        enum_value(value, "lichtung_plot.plots", "BarLabelValue")?
+    };
     core::plots::BarLabelValue::parse(&name).map_err(native_error)
 }
 
 pub(crate) fn parse_bar_label_anchor(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<core::plots::BarLabelAnchor> {
-    let name = enum_value(value, "lichtung_plot.plots", "BarLabelAnchor")?;
+    let name = if value.is_instance_of::<pyo3::types::PyString>() {
+        value.extract::<String>()?
+    } else {
+        enum_value(value, "lichtung_plot.plots", "BarLabelAnchor")?
+    };
     core::plots::BarLabelAnchor::parse(&name).map_err(native_error)
 }
 
