@@ -18,11 +18,11 @@ pub(crate) mod ridgeline;
 pub(crate) mod ticks;
 mod violin;
 
-pub(crate) use bar::{BarErrorSpec, BarMatrix, BarSource, ConfidenceIntervalAlgorithm};
 pub use bar::{
-    BarInput, BarSamples, Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind,
+    BarCounts, BarInput, BarSamples, Bootstrap, ConfidenceInterval, ErrorBar, ErrorBarKind,
     PercentileInterval, StandardDeviation, StandardError,
 };
+pub(crate) use bar::{BarErrorSpec, BarMatrix, BarSource, ConfidenceIntervalAlgorithm};
 pub use bar_extent::{BarAlign, Baseline, GapUnit, MarkWidth, WidthUnit};
 pub use bar_labels::{
     BarLabelAnchor, BarLabelPaddingValues, BarLabelText, BarLabelValue, BarLabels,

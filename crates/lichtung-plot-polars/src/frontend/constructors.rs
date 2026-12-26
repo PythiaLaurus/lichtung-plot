@@ -343,6 +343,12 @@ macro_rules! bar_modes {
             (category: AxisInput => bind_axis, estimate: NumericInput => bind_numeric,
                 lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
             Plot::$native(category, BarInput::estimates_with_intervals(estimate, lower, upper)));
+        records!($kind, counts, counts_from_data, counts_input,
+            (category: AxisInput => bind_axis), (),
+            Plot::$native(category, BarInput::counts()));
+        records!($kind, counts_weighted, counts_weighted_from_data, counts_weighted_input,
+            (category: AxisInput => bind_axis, weights: NumericInput => bind_numeric), (),
+            Plot::$native(category, BarInput::counts().weights(weights)));
         records!($kind, heights, heights_from_data, heights_input,
             (category: AxisInput => bind_axis, height: AxisInput => bind_axis), (),
             Plot::$native(category, BarInput::heights(height)));

@@ -158,6 +158,41 @@ ndarray 与 Polars 适配器提供 `Stackplot::new`、`from_data`、`series`、
 结果中的 `value` 仍以千克计。插值和过零点按原 x 坐标计算，
 把波长换算成频率后，结果仍按原波长顺序保留两端。
 
+<a id="bar-counts"></a>
+### 普通柱与横置柱的显式计数与加权质量
+
+`Bar` 与 `HorizontalBar` 支持显式计数输入（Rust `BarInput::counts()`，Python
+`count=True`），按类别（及可选的系列与分面单元）直接统计真实行数，而不构造全 1
+伪样本；附带 `.weights(...)`（或 `weights=...`）时按单元累加非负可加权重质量，
+保持原物理单位与目标单位换算，并在统计结果中同时保留精确行数（`SummaryField::N`）
+与原始观测溯源。
+
+```rust
+use lichtung_plot::{
+    plots::BarInput,
+    CategoryValues, NumericValues, Plot,
+};
+
+let counts = Plot::bar(
+    CategoryValues::new("group", ["A", "A", "B"])?,
+    BarInput::counts().weights(
+        NumericValues::new("mass", [250.0, 500.0, 125.0]).unit("g")?,
+    ),
+)
+.y_target_unit("kg")?;
+```
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+
+p = lp.bar(
+    category=["A", "A", "B"],
+    count=True,
+    weights=NumericValues.measured([250.0, 500.0, 125.0], "g"),
+).y_target_unit("kg")
+```
+
 <a id="bar-labels"></a>
 ### 普通柱、横置柱与堆叠柱的柱标签
 

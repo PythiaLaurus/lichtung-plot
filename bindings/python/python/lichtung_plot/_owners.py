@@ -7565,6 +7565,7 @@ def _construct_bar(
     *,
     category: _PositionColumn | None,
     categories: _PositionColumn | None,
+    count: bool,
     samples: object,
     estimate: object,
     height: object,
@@ -7599,8 +7600,13 @@ def _construct_bar(
         if weights is not None or weight_kind != "case":
             raise TypeError(f"weights are sample-only; {mode} does not accept them")
 
+    if not isinstance(count, bool):
+        raise TypeError("count must be a bool")
+
     matrix = heights is not _UNSET or estimates is not _UNSET
     if matrix:
+        if count:
+            raise TypeError("matrix bar does not accept count=True")
         if horizontal:
             raise TypeError("matrix bar input is only supported by bar")
         if heights is not _UNSET and estimates is not _UNSET:
@@ -7644,16 +7650,29 @@ def _construct_bar(
     if has_spans and (start is _UNSET or end is _UNSET):
         raise TypeError("start and end must be supplied together")
     modes = sum([
+        count,
         samples is not _UNSET,
         estimate is not _UNSET,
         height is not _UNSET,
         has_spans,
     ])
     if modes != 1:
-        raise TypeError("supply exactly one of samples, estimate, height or start/end")
+        raise TypeError("supply exactly one of count=True, samples, estimate, height or start/end")
 
     native = _native._PlotOwner
-    if samples is not _UNSET:
+    if count:
+        reject_supplied(
+            ("lower", "upper", "minus", "plus", "interval", "error_bar", "statistic"),
+            (lower, upper, minus, plus, interval, error_bar, statistic),
+            "count bars",
+        )
+        if weight_kind != "case":
+            raise TypeError("count bars accept additive numeric weights, not frequency weights")
+        name = "horizontal_bar_counts" if horizontal else "bar_counts"
+        owner = getattr(native, name)(
+            data, category=category, weights=weights, series=series,
+        )
+    elif samples is not _UNSET:
         reject_supplied(
             ("lower", "upper", "minus", "plus", "interval"),
             (lower, upper, minus, plus, interval),
@@ -7701,6 +7720,17 @@ def _construct_bar(
     if baseline is not _UNSET and baseline is not None:
         plot.baseline(baseline)
     return plot.native_scale(native_scale)
+
+
+@overload
+def bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    count: Literal[True],
+    weights: _NumericColumnInput | None = None,
+    series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> Bar: ...
 
 
 @overload
@@ -7800,6 +7830,7 @@ def bar(
     data: _DataSource | None = None, *,
     category: _PositionColumn | None = None,
     categories: _PositionColumn | None = None,
+    count: bool = False,
     samples: _NumericInput = _NO_BAR_VALUE,
     estimate: _NumericInput = _NO_BAR_VALUE,
     height: _NumericInput = _NO_BAR_VALUE,
@@ -7823,13 +7854,24 @@ def bar(
 ) -> Bar:
     return cast(Bar, _construct_bar(
         Bar, False, data,
-        category=category, categories=categories, samples=samples, estimate=estimate,
+        category=category, categories=categories, count=count, samples=samples, estimate=estimate,
         height=height, start=start, end=end, lower=lower, upper=upper, minus=minus,
         plus=plus, interval=interval,
         error_bar=error_bar, statistic=statistic, weights=weights, weight_kind=weight_kind,
         series=series, series_keys=series_keys, heights=heights, estimates=estimates,
         baseline=baseline, native_scale=native_scale,
     ))
+
+
+@overload
+def horizontal_bar(
+    data: _DataSource | None = None, *, category: _PositionColumn,
+    count: Literal[True],
+    weights: _NumericColumnInput | None = None,
+    series: _CategoryInput | None = None,
+    baseline: _BarBaselineInput = ...,
+    native_scale: bool = False,
+) -> HorizontalBar: ...
 
 
 @overload
@@ -7913,6 +7955,7 @@ def horizontal_bar(
     data: _DataSource | None = None, *,
     category: _PositionColumn | None = None,
     categories: _PositionColumn | None = None,
+    count: bool = False,
     samples: _NumericInput = _NO_BAR_VALUE,
     estimate: _NumericInput = _NO_BAR_VALUE,
     height: _NumericInput = _NO_BAR_VALUE,
@@ -7933,7 +7976,7 @@ def horizontal_bar(
 ) -> HorizontalBar:
     return cast(HorizontalBar, _construct_bar(
         HorizontalBar, True, data,
-        category=category, categories=categories, samples=samples, estimate=estimate,
+        category=category, categories=categories, count=count, samples=samples, estimate=estimate,
         height=height, start=start, end=end, lower=lower, upper=upper, minus=minus,
         plus=plus, interval=interval,
         error_bar=error_bar, statistic=statistic, weights=weights, weight_kind=weight_kind,

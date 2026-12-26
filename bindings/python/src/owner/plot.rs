@@ -1621,6 +1621,16 @@ owner_api! {
         ) => HorizontalBar, HorizontalBarArgs {
             category, samples, estimate, lower, upper, interval, error_bar, statistic, series, unset
         };
+        #[pyo3(signature = (data=None, *, category, weights=None, series=None))]
+        fn bar_counts(
+            category: &Bound<'_, PyAny>, weights: Option<&Bound<'_, PyAny>>,
+            series: Option<&Bound<'_, PyAny>>,
+        ) => Bar, BarCountsArgs { category, weights, series };
+        #[pyo3(signature = (data=None, *, category, weights=None, series=None))]
+        fn horizontal_bar_counts(
+            category: &Bound<'_, PyAny>, weights: Option<&Bound<'_, PyAny>>,
+            series: Option<&Bound<'_, PyAny>>,
+        ) => HorizontalBar, BarCountsArgs { category, weights, series };
         #[pyo3(signature = (data=None, *, category, height, lower, upper, minus, plus, series=None, unset))]
         #[allow(clippy::too_many_arguments, reason = "complete height-bar alternatives")]
         fn bar_heights(

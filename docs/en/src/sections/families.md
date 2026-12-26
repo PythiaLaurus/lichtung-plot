@@ -174,6 +174,42 @@ of 1 kg and 3 kg give thicknesses of 25 and 75. The result keeps `value`
 in kilograms. Interpolation and zero crossings use the original x coordinate,
 so converting wavelength to frequency preserves the source endpoint order.
 
+<a id="bar-counts"></a>
+### Explicit cell counts and weighted mass on ordinary bars
+
+`Bar` and `HorizontalBar` accept explicit count input (`BarInput::counts()` in
+Rust, `count=True` in Python) to count rows per category (and optional series
+or facet cell) without supplying synthetic value observations. Adding
+`.weights(...)` (or `weights=...`) sums non-negative additive weights in their
+declared physical unit and supports target unit conversion while retaining
+exact observation counts (`SummaryField::N`) and member provenance.
+
+```rust
+use lichtung_plot::{
+    plots::BarInput,
+    CategoryValues, NumericValues, Plot,
+};
+
+let counts = Plot::bar(
+    CategoryValues::new("group", ["A", "A", "B"])?,
+    BarInput::counts().weights(
+        NumericValues::new("mass", [250.0, 500.0, 125.0]).unit("g")?,
+    ),
+)
+.y_target_unit("kg")?;
+```
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.data import NumericValues
+
+p = lp.bar(
+    category=["A", "A", "B"],
+    count=True,
+    weights=NumericValues.measured([250.0, 500.0, 125.0], "g"),
+).y_target_unit("kg")
+```
+
 <a id="bar-labels"></a>
 ### Bar labels across ordinary, horizontal, and stacked bars
 

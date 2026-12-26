@@ -931,7 +931,8 @@ impl PlotInput {
                     BarSource::Estimates { .. }
                     | BarSource::Intervals { .. }
                     | BarSource::Heights { .. }
-                    | BarSource::Spans { .. } => None,
+                    | BarSource::Spans { .. }
+                    | BarSource::Counts { .. } => None,
                 }
             }
             _ => None,

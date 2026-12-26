@@ -115,7 +115,7 @@ impl PreparedBars {
                     self.value_range = super::value_range(&self.bars)?;
                     return Ok(());
                 }
-                BarSource::Samples { .. } => {}
+                BarSource::Samples { .. } | BarSource::Counts { .. } => {}
             }
         }
         if mode == BarMode::Stacked && chart.bar_input().is_none() {

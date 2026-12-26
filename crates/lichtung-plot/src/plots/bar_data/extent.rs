@@ -1550,7 +1550,8 @@ pub(crate) fn resolve(ctx: &ExtentContext<'_, '_>, prepared: &mut PreparedBars) 
             }
             BarSource::Samples { .. }
             | BarSource::Estimates { .. }
-            | BarSource::Intervals { .. } => {}
+            | BarSource::Intervals { .. }
+            | BarSource::Counts { .. } => {}
         }
     }
     Ok(())

@@ -219,6 +219,11 @@ arguments!(HorizontalBarArgs {
     statistic: &'a Bound<'py, PyAny>, series: Option<&'a Bound<'py, PyAny>>,
     unset: &'a Bound<'py, PyAny>,
 });
+arguments!(BarCountsArgs {
+    category: &'a Bound<'py, PyAny>,
+    weights: Option<&'a Bound<'py, PyAny>>,
+    series: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(BarHeightsArgs {
     category: &'a Bound<'py, PyAny>, height: &'a Bound<'py, PyAny>,
     lower: &'a Bound<'py, PyAny>, upper: &'a Bound<'py, PyAny>,
@@ -2900,6 +2905,91 @@ macro_rules! extent_bar {
         }
     };
 }
+macro_rules! counts_bar {
+    ($fn_name:ident, $kind:ident, $native:ident) => {
+        pub(crate) fn $fn_name(
+            data: Option<&Bound<'_, PyAny>>,
+            args: BarCountsArgs<'_, '_>,
+        ) -> PyResult<super::InitialPlot<kind::$kind>> {
+            required(&[("category", args.category)])?;
+            let mut inputs = vec![args.category];
+            if let Some(weights) = args.weights {
+                inputs.push(weights);
+            }
+            if let Some(series) = args.series {
+                inputs.push(series);
+            }
+            let native = native_call(data, &inputs)?;
+            let (source, mut roots) = context(data)?;
+            let polars = columns::polars_route(source.as_ref(), &inputs)?;
+            let mut aliases = Vec::new();
+            // Count cells are partitioned by the original category. Only
+            // floating columns infer a continuous position, as in bar matrices.
+            let category = columns::key_axis(
+                source.as_ref(),
+                args.category,
+                "category",
+                true,
+                &mut roots,
+                &mut aliases,
+            )?;
+            let weights = args
+                .weights
+                .map(|weights| {
+                    Scalar::prepare(
+                        source.as_ref(),
+                        weights,
+                        super::array::Role::Numeric,
+                        "weights",
+                        &mut roots,
+                        &mut aliases,
+                    )?
+                    .numeric("weights")
+                })
+                .transpose()?;
+            let config = if native {
+                let mut counts = core::plots::BarInput::counts();
+                if let Some(weights) = weights {
+                    counts = counts.weights(weights);
+                }
+                Config {
+                    native: Plot::$native(category, counts),
+                    origin: Origin::Core,
+                }
+            } else if polars {
+                let adapted = if let Some(weights) = weights {
+                    pl::$kind::counts_weighted(category, weights)
+                } else {
+                    pl::$kind::counts(category)
+                }
+                .map_err(super::pl_error)?;
+                from_pl(adapted)
+            } else {
+                let adapted = if let Some(weights) = weights {
+                    nd::$kind::counts_weighted(category, weights)
+                } else {
+                    nd::$kind::counts(category)
+                }
+                .map_err(super::nd_error)?;
+                from_nd(adapted)
+            };
+            let config = super::channels::initial_series(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                args.series,
+            )?;
+            if let Some(source) = &source {
+                source.verify()?;
+            }
+            Ok(super::InitialPlot::from(finish(config, roots, aliases)))
+        }
+    };
+}
+counts_bar!(bar_counts, Bar, bar);
+counts_bar!(horizontal_bar_counts, HorizontalBar, horizontal_bar);
+
 extent_bar!(bar_heights, bar_spans, Bar, bar);
 extent_bar!(
     horizontal_bar_heights,

@@ -1580,6 +1580,11 @@ impl PlotInput {
                             convert_delta(plus, source, target, relation, rows)?;
                         }
                     }
+                    BarSource::Counts { weights } => {
+                        if let Some(crate::stats::FitWeights::Numeric(weights)) = weights {
+                            Self::retain_addends(weights, source, target, relation)?;
+                        }
+                    }
                 }
             }
             Self::Coefficient { input, .. } => {

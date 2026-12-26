@@ -1227,6 +1227,24 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Bar | PlotKind::HorizontalBar, "counts") => {
+            let mut group = group!()?;
+            let category = Position::read(&mut group, false)?;
+            let weights = group.optional("weights", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let mut counts = BarInput::counts();
+                if let Some(weights) = weights {
+                    counts = counts.weights(weights.numeric(resolver)?);
+                }
+                let input: BarInput = counts.into();
+                let category = Positions::new(category.resolve(resolver)?);
+                Ok(if kind == PlotKind::Bar {
+                    PlotInput::Bar { category, input }
+                } else {
+                    PlotInput::HorizontalBar { category, input }
+                })
+            }))
+        }
         (
             PlotKind::Bar | PlotKind::HorizontalBar,
             "samples" | "estimates" | "estimates_with_intervals",
@@ -2569,6 +2587,8 @@ pub(crate) fn capture(
             }
             let mode = if input.is_samples() {
                 "samples"
+            } else if input.is_counts() {
+                "counts"
             } else if input.has_independent_intervals() {
                 "estimates_with_intervals"
             } else if input.is_heights() {
@@ -2580,6 +2600,11 @@ pub(crate) fn capture(
             };
             put_position!(mode, category);
             match &input.source {
+                crate::spec::BarSource::Counts { .. } => {
+                    if let Some(weights) = input.count_weights() {
+                        put!(mode, "weights", weights, numeric);
+                    }
+                }
                 crate::spec::BarSource::Heights { values, error } => {
                     put_axis!(mode, "height", values);
                     match error {

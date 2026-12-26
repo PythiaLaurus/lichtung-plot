@@ -566,6 +566,13 @@ const SUMMARY_LINE: &[Field] = &[
     .example(Example::Literal(r#""case""#)),
     category("sampling_units", false),
 ];
+const BAR_COUNTS: &[Field] = &[
+    category("category", true),
+    POSITION_TYPE,
+    POSITION_CF,
+    POSITION_DURATION,
+    numeric("weights", false),
+];
 const BAR_SAMPLES: &[Field] = &[
     category("category", true),
     POSITION_TYPE,
@@ -1196,6 +1203,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Interaction => vec![group("intervals", INTERACTION)],
         K::Dumbbell => vec![group("endpoints", DUMBBELL)],
         K::Bar | K::HorizontalBar => vec![
+            group("counts", BAR_COUNTS),
             group("samples", BAR_SAMPLES),
             group("estimates", BAR_ESTIMATES),
             group("estimates_with_intervals", BAR_INTERVALS),

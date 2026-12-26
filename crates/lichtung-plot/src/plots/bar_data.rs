@@ -40,7 +40,10 @@ pub(crate) enum BarMode {
 }
 
 fn reduces_rows(chart: &PlotDescription) -> bool {
-    mode(chart) == BarMode::Stacked || chart.bar_input().is_some_and(BarInput::is_samples)
+    mode(chart) == BarMode::Stacked
+        || chart
+            .bar_input()
+            .is_some_and(|input| input.is_samples() || input.is_counts())
 }
 
 pub(crate) struct BarSignificance {
@@ -356,7 +359,8 @@ impl PreparedBar {
         data: PlotData<'_, '_>,
     ) -> Option<(usize, Option<usize>)> {
         let row = self.first_row?;
-        if chart.bar_input()?.is_samples() {
+        let input = chart.bar_input()?;
+        if input.is_samples() || input.is_counts() {
             return None;
         }
         let slot = data.row_index(row);
@@ -1511,18 +1515,19 @@ fn prepare_core(
     let direct = chart
         .bar_input()
         .is_some_and(|input| input.is_direct_records() || input.matrix().is_some());
+    let counts = chart.bar_input().is_some_and(BarInput::is_counts);
     if let Some(matrix) = chart.bar_input().and_then(crate::spec::BarInput::matrix) {
         matrix
             .categories
             .validate_unique_keys("categories (category)")?;
         matrix.series.validate_unique_keys("series_keys (series)")?;
     }
-    let values = if direct {
+    let values = if direct || counts {
         Vec::new()
     } else {
         crate::data::strict_finite_f64(data, y_col, "bar")?
     };
-    let sample_range = if direct {
+    let sample_range = if direct || counts {
         None
     } else {
         sample_range(chart, data, mode, &values)?
@@ -1584,6 +1589,16 @@ fn prepare_core(
             hue_order,
             &facet_identity,
             capture,
+        )?
+    } else if counts {
+        prepare_counts(
+            data,
+            categories,
+            channels.groups,
+            hues,
+            group_order,
+            hue_order,
+            summary()?,
         )?
     } else {
         match mode {
@@ -2154,13 +2169,23 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
         .bar_input()
         .ok_or_else(|| Error::Data("ordinary bar input is not configured".into()))?;
     let direct = input.is_direct_records() || input.matrix().is_some();
+    let counts = input.is_counts();
     let categories = strings(x_col, "bar")?;
-    let values = if direct {
+    let values = if direct || counts {
         Vec::new()
     } else {
         numbers(y_col, "bar")?
     };
     let row_count = categories.len();
+    if counts {
+        if let Some(weights) = input.declared_weights() {
+            weights.validate_rows(
+                crate::stats::WeightKind::Case,
+                row_count,
+                chart.source_row_map(),
+            )?;
+        }
+    }
     if let Some(matrix) = input.matrix() {
         let expected = [matrix.categories.len(), matrix.series.len()];
         if matrix.values.shape() != expected {
@@ -2222,7 +2247,7 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
         })
         .collect::<Vec<_>>();
     let channels = crate::data::source_collective_channels(chart, Some(&mark_cells), "bar")?;
-    if (!direct && categories.len() != values.len())
+    if (!direct && !counts && categories.len() != values.len())
         || channels
             .groups
             .as_ref()
@@ -2271,9 +2296,14 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
         validate_sample_statistic(statistic, error_bar.kind())?;
     }
     if let Some(units_column) = chart.bar_units_col() {
+        if counts {
+            return Err(Error::Data(
+                "bar sampling units are sample-only and cannot be used with explicit counts".into(),
+            ));
+        }
         strings(units_column, "bar sampling units")?;
     }
-    if !direct {
+    if !direct && !counts {
         if let Some((lower_column, upper_column)) = chart.bar_bound_cols() {
             let lower = numbers(lower_column, "bar estimate bounds")?;
             let upper = numbers(upper_column, "bar estimate bounds")?;
@@ -2294,7 +2324,7 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
             labels.push(format!("series {series_name}={}", key[category_index + 1]));
         }
         let cell = labels.join(", ");
-        if !direct && !input.is_samples() && rows != 1 {
+        if !direct && !counts && !input.is_samples() && rows != 1 {
             return Err(Error::Data(
                 format!(
                 "bar estimate cell `{cell}` has {rows} finite observations; exactly one is required"
@@ -2968,6 +2998,129 @@ fn prepare_stacked(
     Ok((bars, category_levels, series_levels, hue_levels))
 }
 
+#[expect(
+    clippy::type_complexity,
+    reason = "same prepared data and category, series and hue orders as the other bar inputs"
+)]
+fn prepare_counts(
+    data: PlotData<'_, '_>,
+    categories: Vec<String>,
+    series: Option<Vec<String>>,
+    hues: Option<(&crate::CategoryValues, &[String])>,
+    mut series_levels: Vec<String>,
+    mut hue_levels: Vec<String>,
+    summary: BarSummaryInput<'_>,
+) -> Result<(Vec<PreparedBar>, Vec<String>, Vec<String>, Vec<String>), Error> {
+    use crate::data::source::{push_source, reserve_source, source_position};
+
+    struct Cell {
+        category: usize,
+        series: Option<usize>,
+        hue: Option<CategoryKey>,
+        rows: Vec<usize>,
+    }
+    if series.as_ref().is_some_and(|v| v.len() != categories.len()) {
+        return Err(Error::Data("bar: category/series length mismatch".into()));
+    }
+    let mut categories_order = Vec::new();
+    let mut cells: Vec<Cell> = Vec::new();
+    let mut series = series.map(Vec::into_iter);
+    for (row, category) in categories.into_iter().enumerate() {
+        crate::operation::check()?;
+        let category = level_index(&mut categories_order, category)?;
+        let series = series
+            .as_mut()
+            .and_then(Iterator::next)
+            .map(|key| level_index(&mut series_levels, key))
+            .transpose()?;
+        let hue = prepare_hue_key(
+            hues,
+            row,
+            &mut hue_levels,
+            cells.iter().filter_map(|cell| cell.hue.as_ref()),
+        )?;
+        let index = if let Some(index) = source_position(&cells, |cell| {
+            cell.category == category && cell.series == series
+        }) {
+            index
+        } else {
+            let index = cells.len();
+            push_source(
+                &mut cells,
+                Cell {
+                    category,
+                    series,
+                    hue,
+                    rows: Vec::new(),
+                },
+            )?;
+            index
+        };
+        push_source(&mut cells[index].rows, row)?;
+    }
+    if cells.is_empty() {
+        return Err(Error::Data("bar: no groups".into()));
+    }
+    let mut bars = Vec::new();
+    reserve_source(&mut bars, cells.len())?;
+    for cell in cells {
+        let total = count_mass(data, &cell.rows, summary.input.count_weights())?;
+        bars.push(PreparedBar {
+            first_row: cell.rows.first().copied(),
+            scientific: summary.capture.then(|| BarScientific {
+                value: total,
+                slots: cell.rows.into(),
+                endpoint: None,
+            }),
+            category_index: cell.category,
+            series_index: cell.series,
+            hue_key: cell.hue,
+            start: 0.0,
+            end: total,
+            segment: total,
+            temporal_segment: None,
+            temporal_endpoints: None,
+            entity_slot: bars.len(),
+            nonzero: total != 0.0,
+            interval: None,
+            draw_interval: false,
+            line_alpha: None,
+            fill_alpha: None,
+            width: None,
+            gap: None,
+            baseline: None,
+        });
+    }
+    Ok((bars, categories_order, series_levels, hue_levels))
+}
+
+fn count_mass(
+    data: PlotData<'_, '_>,
+    rows: &[usize],
+    weights: Option<&crate::NumericValues>,
+) -> crate::Result<f64> {
+    let Some(weights) = weights else {
+        return Ok(rows.len() as f64);
+    };
+    let mut sum = crate::numeric::binary::BinarySum::new();
+    for &row in rows {
+        crate::operation::check()?;
+        let slot = data.row_index(row);
+        let weight = weights
+            .get(slot)
+            .flatten()
+            .filter(|w| w.is_finite() && *w >= 0.)
+            .ok_or_else(|| {
+                Error::Data(
+                    format!("bar counts require a finite nonnegative weight at slot {slot}").into(),
+                )
+            })?;
+        sum.add_value(weight);
+    }
+    crate::numeric::binary::signed_ratio(sum.finish(), num_bigint::BigUint::from(1_u8) << 1074)
+        .map_err(|_| Error::Data("bar count weight sum exceeds finite range".into()))
+}
+
 fn prepare_hue_key<'a>(
     hues: Option<(&crate::CategoryValues, &[String])>,
     row: usize,
@@ -3073,13 +3226,15 @@ fn summarize(
                 .into(),
             )),
         },
-        BarSource::Heights { .. } | BarSource::Spans { .. } => Err(Error::Data(
-            format!(
-                "bar: {} supplied heights/spans do not use cell summaries",
-                context()
-            )
-            .into(),
-        )),
+        BarSource::Heights { .. } | BarSource::Spans { .. } | BarSource::Counts { .. } => {
+            Err(Error::Data(
+                format!(
+                    "bar: {} supplied heights/spans/counts do not use cell summaries",
+                    context()
+                )
+                .into(),
+            ))
+        }
     }
 }
 

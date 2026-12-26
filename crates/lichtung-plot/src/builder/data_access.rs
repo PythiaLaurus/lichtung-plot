@@ -1957,6 +1957,7 @@ impl<'a> RoleInventory<'a> {
                             self.axis(Role::Start, start);
                             self.axis(Role::End, end);
                         }
+                        crate::spec::BarSource::Counts { .. } => {}
                         _ => self.numeric(
                             if input.is_samples() {
                                 Role::Samples
@@ -1970,7 +1971,7 @@ impl<'a> RoleInventory<'a> {
                         self.bounds(bounds);
                     }
                 }
-                if let Some(weights) = input.weights() {
+                if let Some(weights) = input.declared_weights() {
                     match weights {
                         crate::stats::FitWeights::Numeric(v) => self.numeric(Role::Weights, v),
                         crate::stats::FitWeights::Frequency(v) => self.simple(

@@ -14142,6 +14142,12 @@ class _PlotOwner:
         series: object = None, unset: object,
     ) -> _PlotOwner: ...
     @staticmethod
+    def bar_counts(
+        data: object = None, *, category: _PositionColumn,
+        weights: _NumericColumnInput | None = None,
+        series: _CategoryInput | None = None,
+    ) -> _PlotOwner: ...
+    @staticmethod
     def bar_heights(
         data: object = None, *, category: _PositionColumn, height: _PositionColumn,
         lower: object, upper: object, minus: object, plus: object,
@@ -14163,6 +14169,12 @@ class _PlotOwner:
         data: object = None, *, category: object, samples: object, estimate: object,
         lower: object, upper: object, interval: object, error_bar: object, statistic: object,
         series: object = None, unset: object,
+    ) -> _PlotOwner: ...
+    @staticmethod
+    def horizontal_bar_counts(
+        data: object = None, *, category: _PositionColumn,
+        weights: _NumericColumnInput | None = None,
+        series: _CategoryInput | None = None,
     ) -> _PlotOwner: ...
     @staticmethod
     def horizontal_bar_heights(

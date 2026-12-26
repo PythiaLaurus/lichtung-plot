@@ -118,8 +118,17 @@ custom path. Each edit validates the complete style.
 
 ### Summaries And Closed Sources
 
-Ordinary bars consume one BarInput: samples, one estimate per cell, estimates
+Ordinary bars consume one BarInput: explicit cell counts (`BarInput::counts()`,
+optionally `.weights(values)`), raw samples, one estimate per cell, estimates
 with enclosing error bars, or estimates with independent supplied intervals.
+`BarInput::counts()` counts actual observations per category (and optional
+series/facet cell) without fabricating synthetic sample values; `DataRole::Category`
+and optional `DataRole::Series` are the only bound roles unless `.weights(values)`
+is supplied, which adds `DataRole::Weights` and sums non-negative finite
+additive weights in their declared physical unit while preserving exact row
+counts (`SummaryField::N`) and contributing row provenance. Sample-only policies
+(`statistic`, `error_bar`, sampling units, frequency weights) are rejected on
+count inputs. Recipe `input.counts` stores `category` and optional `weights`.
 `BarInput::estimates_with_error_bars` keeps the Bounds containment rule.
 `BarInput::estimates_with_intervals(value, lower, upper)` requires one aligned
 finite triplet per cell and `lower <= upper` in a common physical unit. A

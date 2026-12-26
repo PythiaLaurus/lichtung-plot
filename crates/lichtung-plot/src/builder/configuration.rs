@@ -2960,7 +2960,7 @@ macro_rules! sample_weights {
             /// Borrow the original weights without computing an estimate.
             #[must_use]
             pub fn get_weights(&self) -> Option<&crate::stats::FitWeights> {
-                self.description.bar_input()?.weights()
+                self.description.bar_input()?.declared_weights()
             }
             /// Interpretation of the sample weights, if present.
             #[must_use]
@@ -2994,7 +2994,8 @@ fn bar_sample_policies(
                 crate::spec::BarSource::Estimates { .. }
                 | crate::spec::BarSource::Intervals { .. }
                 | crate::spec::BarSource::Heights { .. }
-                | crate::spec::BarSource::Spans { .. } => Err(crate::Error::Data(
+                | crate::spec::BarSource::Spans { .. }
+                | crate::spec::BarSource::Counts { .. } => Err(crate::Error::Data(
                     "bar statistic and error_bar are sample-only; supplied values retain their supplied endpoints".into(),
                 )),
             }

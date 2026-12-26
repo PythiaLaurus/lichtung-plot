@@ -263,6 +263,8 @@ impl<'source> PlotAdapter<'source, kind::Waterfall> {
 }
 macro_rules! bar_modes {
     ($family:ident,$native:ident) => {
+        records!($family,counts,counts_from_data,counts_input,(category:AxisInput=>bind_axis),(),Plot::$native(category,BarInput::counts()));
+        records!($family,counts_weighted,counts_weighted_from_data,counts_weighted_input,(category:AxisInput=>bind_axis,weights:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::counts().weights(weights)));
         records!($family,new,from_data,samples_input,(category:AxisInput=>bind_axis,samples:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::samples(samples)));
         records!($family,with_error_bar,with_error_bar_from_data,configured_samples_input,(category:AxisInput=>bind_axis,samples:NumericInput=>bind_numeric),(policy:impl Into<ErrorBar>),Plot::$native(category,BarInput::samples(samples).error_bar(policy)));
         records!($family,estimates,estimates_from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric),(),Plot::$native(category,BarInput::estimates(estimate)));

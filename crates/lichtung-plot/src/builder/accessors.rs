@@ -1507,7 +1507,11 @@ impl PlotDescription {
                 PlotKind::Interaction => Role::Estimate,
                 PlotKind::Dumbbell => Role::Left,
                 PlotKind::Bar | PlotKind::HorizontalBar => {
-                    if self.bar_input()?.is_samples() {
+                    let input = self.bar_input()?;
+                    if input.is_counts() {
+                        input.count_weights()?;
+                        Role::Weights
+                    } else if input.is_samples() {
                         Role::Samples
                     } else {
                         Role::Estimate
@@ -2181,6 +2185,9 @@ impl PlotDescription {
                 let mut columns = vec![Self::position_column(category)?];
                 if let Some(column) = bar_value_column(input) {
                     columns.push(column);
+                }
+                if let Some(weights) = input.count_weights() {
+                    columns.push(DataColumn::Numeric(weights));
                 }
                 if let Some(bounds) = input.bounds() {
                     columns.push(DataColumn::Numeric(bounds.lower()));
