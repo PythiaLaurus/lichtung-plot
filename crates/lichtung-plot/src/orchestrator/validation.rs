@@ -1129,7 +1129,7 @@ impl PlotDescription {
                     .into(),
             ));
         }
-        if let Some(group) = &self.payload.group {
+        if let Some(group) = self.group_values() {
             group.validate_discrete_keys("group")?;
         }
         if matches!(

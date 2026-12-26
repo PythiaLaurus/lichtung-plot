@@ -5,8 +5,8 @@ use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{
-        ArraySource, AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, MeasureInput,
-        NumericInput,
+        ArraySource, AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, DiscreteKeyInput,
+        MeasureInput, NumericInput,
     },
     data::{AxisValues, Bounds, DataSourceInfo, RawKey},
     kind,
@@ -75,9 +75,9 @@ records!(Qq,new,from_data,samples_input,(value:NumericInput=>bind_numeric),(),Pl
 records!(PointInterval,new,from_data,estimates_input,(category:AxisInput=>bind_axis,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::point_interval(category,estimate,Bounds::new(lower,upper)));
 records!(Step,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:NumericInput=>bind_numeric),(),Plot::step(x,y));
 records!(SummaryLine,new,from_data,summary_line_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::summary_line(x,value));
-records!(Trajectory,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis,group:CategoryInput=>bind_category),(),Plot::trajectory(x,y,group));
-records!(Trajectory,new_numeric_x,from_data_numeric_x,numeric_coordinates,(x:NumericInput=>bind_numeric,y:NumericInput=>bind_numeric,group:CategoryInput=>bind_category),(),Plot::trajectory(x,y,group));
-records!(Trajectory,new_categorical_x,from_data_categorical_x,category_coordinates,(x:CategoryInput=>bind_category,y:NumericInput=>bind_numeric,group:CategoryInput=>bind_category),(),Plot::trajectory(x,y,group));
+records!(Trajectory,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis,group:DiscreteKeyInput=>bind_discrete_key),(),Plot::trajectory(x,y,group));
+records!(Trajectory,new_numeric_x,from_data_numeric_x,numeric_coordinates,(x:NumericInput=>bind_numeric,y:NumericInput=>bind_numeric,group:DiscreteKeyInput=>bind_discrete_key),(),Plot::trajectory(x,y,group));
+records!(Trajectory,new_categorical_x,from_data_categorical_x,category_coordinates,(x:CategoryInput=>bind_category,y:NumericInput=>bind_numeric,group:DiscreteKeyInput=>bind_discrete_key),(),Plot::trajectory(x,y,group));
 records!(LinePath,new,from_data,bind_xy_coords,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis),(),Plot::line_path(x,y));
 
 impl<'source> PlotAdapter<'source, kind::Stairs> {
@@ -142,11 +142,11 @@ impl<'source> PlotAdapter<'source, kind::Stairs> {
         ))
     }
 }
-records!(LinePath,grouped,grouped_from_data,grouped_coordinates,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis,group:CategoryInput=>bind_category),(),Plot::line_path_grouped(x,y,group));
+records!(LinePath,grouped,grouped_from_data,grouped_coordinates,(x:AxisInput=>bind_axis,y:AxisInput=>bind_axis,group:DiscreteKeyInput=>bind_discrete_key),(),Plot::line_path_grouped(x,y,group));
 records!(Stem,new,from_data,stem_input,(position:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::stem(position,value));
 records!(Strip,new,from_data,strip_input,(category:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::strip(category,value));
 records!(Ridgeline,new,from_data,ridgeline_input,(category:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::ridgeline(category,value));
-records!(Interaction,new,from_data,estimates_input,(condition:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,group:CategoryInput=>bind_category,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::interaction(condition,estimate,group,Bounds::new(lower,upper)));
+records!(Interaction,new,from_data,estimates_input,(condition:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,group:DiscreteKeyInput=>bind_discrete_key,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::interaction(condition,estimate,group,Bounds::new(lower,upper)));
 records!(Coefficient,new,from_data,estimates_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric),(),Plot::coefficient(term,CoefficientInput::estimates(estimate)));
 records!(Coefficient,with_intervals,with_intervals_from_data,interval_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::coefficient(term,CoefficientInput::estimates_with_intervals(estimate,Bounds::new(lower,upper))));
 records!(Forest,new,from_data,estimates_input,(term:CategoryInput=>bind_category,estimate:NumericInput=>bind_numeric,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(reference:f64),Plot::forest(term,estimate,Bounds::new(lower,upper),reference));

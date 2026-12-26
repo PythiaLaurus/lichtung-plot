@@ -415,7 +415,7 @@ pub(crate) fn read(
                     PlotInput::Trajectory {
                         x,
                         y,
-                        group: group.category(resolver)?,
+                        group: group.discrete_keys(resolver)?,
                     }
                 } else {
                     PlotInput::Line { x, y }
@@ -642,7 +642,7 @@ pub(crate) fn read(
                     y: resolve_axis(&y, &y_type, y_dur, resolver)?,
                     group: group
                         .as_ref()
-                        .map(|value| value.category(resolver))
+                        .map(|value| value.discrete_keys(resolver))
                         .transpose()?,
                 })
             }))
@@ -1051,7 +1051,7 @@ pub(crate) fn read(
                         condition: category,
                         estimate,
                         bounds: bounds.expect("required bounds"),
-                        group: groups.expect("required group").category(resolver)?,
+                        group: groups.expect("required group").discrete_keys(resolver)?,
                     },
                     _ => unreachable!("interval kind"),
                 })

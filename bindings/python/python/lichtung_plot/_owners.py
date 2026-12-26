@@ -7444,7 +7444,7 @@ def summary_line(
 
 def trajectory(
     data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
-    y: _NumericInput, group: _CategoryInput, hue: _DiscreteKeyInput | None = None,
+    y: _NumericInput, group: _DiscreteKeyInput, hue: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
 ) -> Trajectory:
     return Trajectory._from_owner(_native._PlotOwner.trajectory(
@@ -7455,7 +7455,7 @@ def trajectory(
 @overload
 def line_path(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-    group: _CategoryInput | None = None, hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None, hue: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
 
@@ -7527,7 +7527,7 @@ def line_path(
     data: _DataSource | None = None, *, x: _NumericInput | None = None, y: _NumericInput | None = None,
     x_columns: _NumericRectangle | _NumericColumnInput | None = None,
     y_columns: _NumericRectangle | _NumericColumnInput | None = None,
-    series: object = None, group: _CategoryInput | None = None, hue: _DiscreteKeyInput | None = None,
+    series: object = None, group: _DiscreteKeyInput | None = None, hue: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
     function: ParametricFunction
     | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
@@ -7592,7 +7592,7 @@ def line_path(
 
 def interaction(
     data: _DataSource | None = None, *, condition: _CategoryInput,
-    estimate: _NumericInput, group: _CategoryInput,
+    estimate: _NumericInput, group: _DiscreteKeyInput,
     lower: _NumericInput, upper: _NumericInput, hue: _DiscreteKeyInput | None = None,
 ) -> Interaction:
     return Interaction._from_owner(_native._PlotOwner.interaction(

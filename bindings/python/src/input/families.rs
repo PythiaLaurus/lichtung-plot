@@ -450,6 +450,17 @@ macro_rules! bind_role {
         )?
         .category(stringify!($role))
     };
+    ($source:expr, $value:expr, $roots:expr, $aliases:expr, $role:ident, discrete_key) => {
+        Scalar::prepare(
+            $source,
+            $value,
+            super::array::Role::DiscreteKey,
+            stringify!($role),
+            $roots,
+            $aliases,
+        )?
+        .discrete_key(stringify!($role))
+    };
     ($source:expr, $value:expr, $roots:expr, $aliases:expr, $role:ident, axis) => {
         columns::axis($source, $value, stringify!($role), $roots, $aliases)
     };
@@ -1597,7 +1608,7 @@ pub(crate) fn errorbar(
     Ok(finish(config, roots, aliases))
 }
 record!(trajectory, TrajectoryArgs, Trajectory, new,
-    (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue => initial_hue));
+    (x: axis, y: numeric, group: discrete_key), (), Plot::trajectory(x, y, group), (hue => initial_hue));
 
 pub(crate) fn step(
     data: Option<&Bound<'_, PyAny>>,
@@ -2001,7 +2012,7 @@ pub(crate) fn line_path(
                 &mut roots,
                 &mut aliases,
                 group,
-                category
+                discrete_key
             )
         })
         .transpose()?;
@@ -2039,7 +2050,7 @@ pub(crate) fn line_path(
 }
 
 record!(interaction, InteractionArgs, Interaction, new,
-    (condition: category, estimate: numeric, group: category, lower: numeric, upper: numeric), (),
+    (condition: category, estimate: numeric, group: discrete_key, lower: numeric, upper: numeric), (),
     Plot::interaction(condition, estimate, group, core::data::Bounds::new(lower, upper)), (hue => initial_hue));
 record!(forest, ForestArgs, Forest, new,
     (term: category, estimate: numeric, lower: numeric, upper: numeric), (reference),

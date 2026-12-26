@@ -1275,7 +1275,7 @@ impl PlotDescription {
             .or(self.payload.series.as_ref())
     }
 
-    fn group_values(&self) -> Option<&crate::CategoryValues> {
+    pub(crate) fn group_values(&self) -> Option<&crate::CategoryValues> {
         self.payload
             .input
             .required_group()

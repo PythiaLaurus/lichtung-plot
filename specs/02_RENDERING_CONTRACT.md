@@ -112,7 +112,9 @@ raw keys never merge by formatted display text, and readback reports
 `DataValueType::Category` for strings and `DataValueType::RawKeys` (with unit
 `None`) for non-string keys through `data(role)`, picking (`GroupKey` /
 `MemberKey`), statistical layers (`Stat::rank` retains `Hue` without subdividing
-the ranking population), and full recipe round-trips. Ordinary text-category
+the ranking population), and full recipe round-trips. The same key rules apply
+to the input group of Trajectory, row-based LinePath and Interaction, including
+when a replacement binding changes the primitive key type. Ordinary text-category
 roles keep rejecting numeric and Boolean inputs.
 
 Interaction cells are unique by `(condition,group,hue)`. Explicit InteractionStyle
