@@ -86,6 +86,9 @@ records!(Timeline, new, from_data, timeline_endpoints_input,
 records!(Timeline, durations, durations_from_data, timeline_durations_input,
     (start: AxisInput => bind_axis, duration: AxisInput => bind_axis), (),
     Plot::timeline_durations(start, duration));
+records!(CalendarHeatmap, new, from_data, calendar_heatmap_input,
+    (dates: AxisInput => bind_axis, values: NumericInput => bind_numeric), (),
+    Plot::calendar_heatmap(dates, values));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
 records!(Area,new,from_data,area_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::area(x,value));
 records!(Ribbon,new,from_data,ribbon_input,(x:AxisInput=>bind_axis,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::ribbon(x,lower,upper));

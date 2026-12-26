@@ -210,6 +210,7 @@ families!(
     Eventplot,
     Dotplot,
     Timeline,
+    CalendarHeatmap,
     Stackplot,
     Area,
     Ribbon,

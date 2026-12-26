@@ -4079,3 +4079,58 @@ impl PlotAdapter<'_, kind::Stackplot> {
         self.plot.get_baseline()
     }
 }
+
+family_forward!(CalendarHeatmap, week_start(week_start: crate::plots::WeekStart));
+family_forward!(CalendarHeatmap, clear_week_start());
+family_forward!(CalendarHeatmap, month_borders(enabled: bool));
+family_forward!(CalendarHeatmap, clear_month_borders());
+family_forward!(CalendarHeatmap, aggregate(aggregate: crate::plots::CalendarAggregate));
+family_forward!(CalendarHeatmap, clear_aggregate());
+family_forward!(CalendarHeatmap, timezone(timezone: crate::data::TimeZone));
+family_forward!(CalendarHeatmap, clear_timezone());
+family_forward!(CalendarHeatmap, clear_locale());
+family_forward!(CalendarHeatmap, show_values(enabled: bool));
+family_forward!(CalendarHeatmap, clear_show_values());
+impl PlotAdapter<'_, kind::CalendarHeatmap> {
+    /// Read the configured starting weekday.
+    #[must_use]
+    pub fn get_week_start(&self) -> crate::plots::WeekStart {
+        self.plot.get_week_start()
+    }
+
+    /// Read whether stepped month borders are enabled.
+    #[must_use]
+    pub fn get_month_borders(&self) -> bool {
+        self.plot.get_month_borders()
+    }
+
+    /// Read the configured daily aggregation rule.
+    #[must_use]
+    pub fn get_aggregate(&self) -> Option<crate::plots::CalendarAggregate> {
+        self.plot.get_aggregate()
+    }
+
+    /// Read the configured timezone override.
+    #[must_use]
+    pub fn get_timezone(&self) -> Option<&crate::data::TimeZone> {
+        self.plot.get_timezone()
+    }
+
+    /// Set the BCP-47 locale used to format localized Gregorian month and weekday labels.
+    pub fn locale(mut self, locale: impl Into<String>) -> crate::Result<Self> {
+        self.plot = self.plot.locale(locale)?;
+        Ok(self)
+    }
+
+    /// Read the configured BCP-47 locale tag, if any.
+    #[must_use]
+    pub fn get_locale(&self) -> Option<&str> {
+        self.plot.get_locale()
+    }
+
+    /// Read whether per-cell numeric value labels are enabled.
+    #[must_use]
+    pub fn get_show_values(&self) -> bool {
+        self.plot.get_show_values()
+    }
+}
