@@ -55,6 +55,7 @@ The table lists all 42 families with links to examples and usage notes:
 | `matrix` | Scatter matrix of named numeric variables, not arbitrary cells | [Multivariate assay](#multivariate-assay) |
 | `beeswarm` | Packed points on categorical rows, optionally colored by a fixed color or numeric variable | [Composition profiles](#composition-profiles) |
 | `waterfall` | Ordered positive and negative deltas from an explicit starting total, or multi-series staged measures (`relative`, `absolute`, `total`) | [Ordered processes](#ordered-processes) |
+| `upset` | Exact set-membership intersection bars, marginal set bars, dot/connector matrix, and aligned attribute sub-panels from indicator matrices/tables, exact integer counts, or weighted mass | [Python](#python) |
 
 Each family defines which data channels are required; optional hue, group or
 color settings cannot stand in for them. A stacked bar, for example, needs both

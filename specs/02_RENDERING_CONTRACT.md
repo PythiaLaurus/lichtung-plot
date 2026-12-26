@@ -4130,6 +4130,48 @@ vertical instantaneous strokes.
   scientific overlays, Canvas/freezing, all output devices, and recipe
   capture/rebind (`endpoints` and `durations` input modes, `overlap`).
 
+### UpSet (`Plot::upset`, `data::SetMembership`)
+
+`Plot::upset(membership)` consumes a `data::SetMembership` (`DataRole::SetMembership`,
+`DataValueType::SetMembership`) in one of three exact domains: individual
+indicator rows (`SetMembership::indicators` / `from_indicator_columns`, with
+optional nonnegative finite `weights` switching counts to mass), supplied exact
+arbitrary-precision integer counts (`SetMembership::counts` / `counts_from_values`),
+or supplied nonnegative finite mass (`SetMembership::mass` / `mass_from_values`).
+
+- **Ordered Typed Keys & Exact Set Algebra.** `set_keys` retain authored order
+  and exact `RawKey` identity (distinguishing same-text different-type keys).
+  Counts use arbitrary-precision exact integers throughout validation, Möbius
+  inversion, aggregation, and `UpsetResult`, never routing through `f64`.
+  Sparse `exclusive` inputs and indicators evaluate only observed combinations
+  without generating an exponential powerset. Complete `inclusive` supplied
+  domains require every non-empty subset (plus optional `()` for total
+  population), enforce combinatorial budgets, and invert via exact superset
+  Möbius inversion, rejecting negative implied exclusive components, duplicates,
+  missing subsets, and non-finite mass overflow.
+- **Display Filtering Separated from Domain Totals.** `intersection_mode`
+  (`Exclusive` or `Inclusive`), `sort_by` (`Input`, `Cardinality`, `Degree`),
+  `min_intersection`, `max_intersections`, `include_outside`, and
+  `include_empty_subsets` filter or order displayed intersections only;
+  marginal `set_counts`/`set_mass`, `union_count`/`union_mass`, and
+  `population_count`/`population_mass` in `UpsetResult` remain exact for the
+  unfiltered domain. `SetMissingPolicy::Reject` (default) rejects null
+  indicators or weights; `OmitNull` excludes affected rows and reports
+  `omitted_members` and `omitted_count`.
+- **Native Marks, Attribute Sub-Panels, Composition & Recipes.** UpSet renders
+  upper-right intersection bars (`ElementRole::Bar`, `ElementSide::Upper`),
+  lower-left marginal set bars (`ElementRole::Bar`, `ElementSide::Left`),
+  lower-right matrix dots (`ElementRole::Point`, `MemberKey::cell`), and
+  vertical membership connectors (`ElementRole::Connector`, `MemberKey::aggregate`),
+  all pickable (`PickFrame`), editable (`edit_elements`), and extractable
+  (`Output::drawn_element`). Aligned attribute sub-panels mount via
+  `attribute_panel(PanelDraw)` at `PanelPath::root().upset_attribute(index)`;
+  indicator mode projects `s.category("intersection")` (canonical `RawKey::Tuple`
+  keys) and attached columns, while supplied counts/mass reject projected
+  callbacks or recipes and accept independent `Plot`s. UpSet participates in
+  `Canvas` composition, frozen `Output`, all output devices, and Full/Style
+  recipe capture and source rebinding (`indicators`, `counts`, `mass`).
+
 ### Density results and group selection
 
 Density results retain each actual group's evaluation grid, values, bandwidth,

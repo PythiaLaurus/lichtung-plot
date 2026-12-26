@@ -612,3 +612,16 @@ column keeps its column unit without double conversion. Captured scalar
 references are preserved across target edits, target clears, orientation
 changes, and recipe round trips without rewriting the authored scalar value,
 and recipes reject contradictory scalar-unit baseline declarations.
+
+## UpSet counts, weighted mass, and unit preservation
+
+`Plot::upset` separates dimensionless exact integer counts from measured
+physical mass. Unweighted indicator rows and `SetMembership::counts` stay in
+exact arbitrary-precision integer arithmetic (`ExactInteger`) with no unit and
+never round through `f64`. Attaching nonnegative finite `weights` with a unit
+to indicator rows, or supplying `SetMembership::mass` with `.unit(...)`, switches
+intersection totals, marginal set totals, union, population, and outside mass to
+`f64` mass preserving the source unit (`UpsetResult::mass_unit()`), while
+indicator-mode `member_counts` remain exact observation counts. Unit-bearing
+weights and supplied mass preserve their units across display filtering,
+`UpsetResult` readback, and recipe capture/rebinding.
