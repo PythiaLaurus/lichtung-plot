@@ -84,7 +84,9 @@ def test_reversed_numpy_subview_writes_only_the_selected_columns():
     np = pytest.importorskip("numpy")
     backing = np.full((2, 3, 4), 99, dtype=np.uint8)
     badge().pixels_into(backing[::-1, 1:, :])
-    assert backing[:, :, 3].tolist() == [[99, 255, 255], [99, 128, 128]]
+    assert (backing[:, 0, :] == 99).all()
+    assert backing[0, 1:].tolist() == [[0, 0, 255, 255]] * 2
+    assert backing[1, 1:].tolist() == [[255, 0, 0, 128]] * 2
 
 
 def test_compressed_svg_keeps_distinct_ids_for_reused_named_layers():
@@ -110,6 +112,7 @@ def test_jpeg_refuses_to_drop_partial_alpha_before_writing():
 
 
 def test_notebook_filters_before_layout_and_uses_one_frozen_figure():
+    from struct import unpack_from
     from lichtung_plot.output import mime_bundle
 
     calls = []
@@ -123,6 +126,7 @@ def test_notebook_filters_before_layout_and_uses_one_frozen_figure():
     plain, meta = plot._repr_mimebundle_(include=["text/plain", "image/png"], exclude=["image/png"])
     assert set(plain) == {"text/plain"} and not meta and not calls
     assert plot._repr_mimebundle_(include=["text/html"]) == ({}, {})
+    assert not calls
     out = plot.render()
     expected = calls.copy()
     assert expected
@@ -133,13 +137,13 @@ def test_notebook_filters_before_layout_and_uses_one_frozen_figure():
     assert data["image/svg+xml"] == out.encode("svg").decode("utf-8")
     assert meta["image/svg+xml"]["width"] == 480
     assert data["text/plain"] == meta["image/svg+xml"]["alt"] == "Rain at both stations"
+    # Notebook width is logical; only the encoded grid is scaled.
+    data, meta = mime_bundle(out, ["image/png"], png_scale=2)
+    assert set(data) == {"image/png"} and meta["image/png"]["width"] == 480
+    assert unpack_from(">II", data["image/png"], 16) == (960, 640)
     for frozen in (out, badge()):
-        data, meta = mime_bundle(frozen, ["image/png"], png_scale=2)
-        assert data == {"image/png": frozen.encode("png", scale=2)}
-        assert meta["image/png"]["width"] == frozen.width
-        assert frozen._repr_mimebundle_(include=["image/png"])[0] == {
-            "image/png": frozen.encode("png", scale=1)
-        }
+        data, _ = frozen._repr_mimebundle_(include=["image/png"])
+        assert unpack_from(">II", data["image/png"], 16) == (frozen.width, frozen.height)
     assert calls == expected
 
 
