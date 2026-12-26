@@ -591,13 +591,15 @@ impl PlotDescription {
         }
     }
 
-    pub(super) fn capture_size_reference(&mut self) {
-        if let Some((reference, relation)) = self
-            .point_size_spec()
+    pub(super) fn point_size_scale_reference(&self) -> Option<(Unit, Option<Equivalency>)> {
+        self.point_size_spec()
             .and_then(|(v, _)| self.scale_reference(Channel::PointSize, v))
-        {
-            if let Some(PointSizeDeclaration::Mapped(_, scale)) = &mut self.payload_mut().point_size
-            {
+    }
+
+    pub(super) fn capture_size_reference(&mut self) {
+        if let Some((reference, relation)) = self.point_size_scale_reference() {
+            let payload = self.payload_mut();
+            if let Some(PointSizeDeclaration::Mapped(_, scale)) = &mut payload.point_size {
                 if scale.get_domain().is_some()
                     && scale
                         .domain_unit
@@ -605,6 +607,15 @@ impl PlotDescription {
                         .is_compatible(&reference)
                 {
                     scale.domain_relation = scale.domain_relation.or(relation);
+                }
+            }
+            if let Some(legend) = &mut payload.point_size_legend_values {
+                if legend
+                    .unit
+                    .get_or_insert_with(|| reference.clone())
+                    .is_compatible(&reference)
+                {
+                    legend.relation = legend.relation.or(relation);
                 }
             }
         }
@@ -701,6 +712,7 @@ impl PlotDescription {
                 prepare(key)?;
             }
         }
+        let mut prepared_primary_size = false;
         self.visit_references(|key, reference| {
             if self.scale_policy(&key).is_none()
                 && self
@@ -709,6 +721,12 @@ impl PlotDescription {
                     .get_unit()
                     .is_none_or(|u| !u.same_representation(reference))
             {
+                if key == ScaleRef::from(Channel::PointSize) {
+                    if prepared_primary_size {
+                        return Ok(());
+                    }
+                    prepared_primary_size = true;
+                }
                 prepare(&key)?;
             }
             Ok(())
@@ -793,6 +811,17 @@ impl PlotDescription {
                 self.point_size_spec().map(|(_, s)| s),
                 self.line_width_spec().map(|(_, s)| s),
             )?;
+            if self.point_size_spec().is_some() {
+                if let Some(unit) = self
+                    .point_size_legend_values_entry()
+                    .and_then(|entry| entry.unit.as_ref())
+                {
+                    visit(
+                        ScaleRef::at(PanelPath::root(), LayerSlot::Primary, Channel::PointSize),
+                        unit,
+                    )?;
+                }
+            }
         }
         Ok(())
     }
@@ -861,6 +890,9 @@ impl PlotDescription {
                 else {
                     unreachable!("validated point size")
                 };
+                if let Some(legend) = &mut payload.point_size_legend_values {
+                    convert_size_legend(legend, values.get_unit(), unit, relation)?;
+                }
                 convert_size(values, scale, unit, relation)?;
             }
             Channel::LineWidth => {
@@ -966,6 +998,35 @@ fn convert_authored(
         }
         _ => unreachable!("validated authored layer"),
     }
+}
+
+fn convert_size_legend(
+    legend: &mut super::description::PointSizeLegendValues,
+    values_unit: Option<&Unit>,
+    target: &Unit,
+    relation: Option<Equivalency>,
+) -> Result<()> {
+    let source = legend
+        .unit
+        .as_ref()
+        .or(values_unit)
+        .expect("measured point_size legend");
+    if !source.same_representation(target) {
+        let converter = source.converter_in(target, legend.relation.or(relation))?;
+        for value in &mut legend.values {
+            let next = converter.convert(*value)?;
+            if !next.is_finite() {
+                return Err(Error::Data(
+                    format!("point_size_legend value {value} converted to non-finite {next}")
+                        .into(),
+                ));
+            }
+            *value = if next == 0.0 { 0.0 } else { next };
+        }
+    }
+    legend.unit = Some(target.clone());
+    legend.relation = None;
+    Ok(())
 }
 
 fn convert_size(

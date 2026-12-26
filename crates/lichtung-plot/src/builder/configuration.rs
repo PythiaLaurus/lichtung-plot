@@ -2735,8 +2735,74 @@ impl<K: crate::kind::ObservationPoints> Plot<K> {
 
     /// Toggle whether the proportional point-size legend guide is rendered.
     #[must_use]
-    pub fn point_size_legend(mut self, visible: bool) -> Self {
+    pub fn show_point_size_legend(mut self, visible: bool) -> Self {
         self.description.payload_mut().point_size_legend = visible;
+        self
+    }
+
+    /// Select explicit representative values (and an optional title) for the
+    /// mapped point-size legend guide.
+    ///
+    /// Accepts arrays, slices, `&Vec<f64>`, or any `IntoIterator` yielding
+    /// `Borrow<f64>`. Passing `None` for `title` preserves any previously
+    /// configured `point_size_label`. Requires a mapped `point_size` scale.
+    pub fn point_size_legend<I, T>(
+        mut self,
+        values: I,
+        title: impl crate::text::OptionalText,
+    ) -> crate::Result<Self>
+    where
+        I: IntoIterator<Item = T>,
+        T: std::borrow::Borrow<f64>,
+    {
+        if self.description.point_size_spec().is_none() {
+            return Err(crate::Error::Data(
+                "point_size_legend requires a mapped point_size scale; bind point_size with values and a SizeScale first".into(),
+            ));
+        }
+        let mut samples = Vec::new();
+        for item in values {
+            let v = *item.borrow();
+            if !v.is_finite() {
+                return Err(crate::Error::Data(
+                    format!("point_size_legend values must be finite; got {v}").into(),
+                ));
+            }
+            samples.push(if v == 0.0 { 0.0 } else { v });
+        }
+        if samples.is_empty() {
+            return Err(crate::Error::Data(
+                "point_size_legend requires at least one finite value".into(),
+            ));
+        }
+        let title = title.into_optional_text();
+        if let Some(ref text) = title {
+            text.validate_content("point-size guide title")?;
+        }
+        let (unit, relation) = self
+            .description
+            .point_size_scale_reference()
+            .map_or((None, None), |(u, r)| (Some(u), r));
+        let payload = self.description.payload_mut();
+        payload.point_size_legend_values = Some(super::description::PointSizeLegendValues {
+            values: samples,
+            unit,
+            relation,
+        });
+        if let Some(text) = title {
+            payload
+                .point_size_label
+                .replace_from(text)
+                .expect("validated public Text always has a source");
+        }
+        Ok(self)
+    }
+
+    /// Clear explicit representative values for the point-size legend guide,
+    /// returning to automatic value selection while preserving visibility and title.
+    #[must_use]
+    pub fn clear_point_size_legend_values(mut self) -> Self {
+        self.description.payload_mut().point_size_legend_values = None;
         self
     }
 

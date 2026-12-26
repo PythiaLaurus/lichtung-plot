@@ -44,7 +44,7 @@ use std::sync::Arc;
 
 pub(crate) mod channel_titles;
 pub(crate) mod titles;
-use channel_titles::{numeric_title, ChannelText, Key, Kind};
+use channel_titles::{numeric_title, point_size_title, ChannelText, Key, Kind};
 
 const SECONDARY_AXIS_STRIDE_PX: f64 = 64.0;
 const MAX_INSET_FRACTION: f64 = 0.6;
@@ -401,7 +401,7 @@ fn push_plot_source_guide_census(
     let root = PanelPath::root();
     if let Some((vals, _)) = desc.point_size_spec() {
         if desc.point_size_legend_spec() {
-            let title = numeric_title(desc.point_size_label_spec(), vals)?;
+            let title = point_size_title(desc.point_size_label_spec(), desc.get_labels(), vals)?;
             push(
                 ChannelText::Title(&title, slot, Kind::Size, None),
                 GUIDE_NUMERIC_ALPHABET,
@@ -3961,16 +3961,25 @@ fn emit_plot_source_channel_guides(
                 .or_else(|| size_scale.get_domain())
                 .or_else(|| finite_numeric_domain(values))
                 .unwrap_or((0.0, 1.0));
-            let title = numeric_title(source.point_size_label_spec(), values)?;
+            let title =
+                point_size_title(source.point_size_label_spec(), source.get_labels(), values)?;
             let fmt = source
                 .point_size_label_format_spec()
                 .map(|f| f.try_copy().map(std::sync::Arc::new))
                 .transpose()?;
+            let explicit_samples = source.point_size_legend_values_spec();
+            let mapping_sig = match explicit_samples {
+                Some(samples) => {
+                    let bits: Vec<u64> = samples.iter().map(|v| v.to_bits()).collect();
+                    format!("{size_scale:?}|samples:{bits:?}")
+                }
+                None => format!("{size_scale:?}|samples:auto"),
+            };
             if !should_dedup_full(
                 seen_full,
                 scales.full_group(primary, ScaleChannel::PointSize, None),
                 "size",
-                format!("{size_scale:?}"),
+                mapping_sig,
                 vec![domain],
                 vec![title.try_copy()?],
                 vec![fmt],
@@ -3980,6 +3989,7 @@ fn emit_plot_source_channel_guides(
                     &title,
                     size_scale,
                     domain,
+                    explicit_samples,
                     source.point_size_label_format_spec(),
                     layout_cursor,
                     request,
@@ -4246,7 +4256,7 @@ fn emit_authored_layer_channel_guides(
             seen_full,
             host_scales.full_group(slot, ScaleChannel::PointSize, None),
             "size",
-            format!("{size_scale:?}"),
+            format!("{size_scale:?}|samples:auto"),
             vec![domain],
             vec![title.try_copy()?],
             vec![None],
@@ -4261,6 +4271,7 @@ fn emit_authored_layer_channel_guides(
                 &title,
                 size_scale,
                 domain,
+                None,
                 None,
                 layout_cursor,
                 request,
@@ -4565,6 +4576,7 @@ fn emit_size_guide_block(
     title: &crate::Text,
     size_scale: &crate::scales::SizeScale,
     domain: (f64, f64),
+    explicit_samples: Option<&[f64]>,
     format: Option<&crate::numeric::format::NumericFormat>,
     layout_cursor: &mut GuideColumnCursor,
     request: &TextRequestContext<'_, '_>,
@@ -4572,15 +4584,21 @@ fn emit_size_guide_block(
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
-    let reps = crate::scales::channels::representative_values(domain);
+    let auto_reps;
+    let reps: &[f64] = if let Some(samples) = explicit_samples {
+        samples
+    } else {
+        auto_reps = crate::scales::channels::representative_values(domain);
+        &auto_reps
+    };
     let (base_x, numbers, key) = layout_cursor.start_block(
         title,
-        Key::Size(size_scale, domain, &reps),
+        Key::Size(size_scale, domain, reps),
         guide,
         request,
         scope,
         snap,
-        || format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, &reps),
+        || format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, reps),
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
 

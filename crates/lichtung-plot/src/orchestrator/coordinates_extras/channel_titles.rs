@@ -57,6 +57,27 @@ pub(super) fn numeric_title(text: &Text, values: &NumericValues) -> Result<Text>
     text.resolve_generated(generated)
 }
 
+pub(super) fn point_size_title(
+    text: &Text,
+    labels: &crate::formatting::Labels,
+    values: &NumericValues,
+) -> Result<Text> {
+    if text.is_provided() {
+        return text.try_copy();
+    }
+    let raw = values.raw_name();
+    let display = if raw.is_empty() {
+        String::new()
+    } else {
+        labels.resolve(raw)?
+    };
+    let generated = match values.get_unit() {
+        Some(unit) => unit.display_title(&display)?,
+        None => Text::new(display),
+    };
+    text.resolve_generated(generated)
+}
+
 // Preserve the small tick-derived face for default literal columns.
 // Authored blocks inherit guide-title typography before local overrides.
 fn style(theme: &ResolvedTheme, title: &Text) -> Result<TextTheme> {
