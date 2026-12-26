@@ -347,7 +347,7 @@ pub(crate) enum CategorySeriesProjection {
     Unsupported,
     Bars {
         series_index: HashMap<RawKey, usize>,
-        centers: crate::plots::bar_data::geometry::BarCenters,
+        centers: crate::plots::bar_data::geometry::BarPositions,
     },
     Distribution {
         centers: HashMap<usize, HashMap<RawKey, f64>>,
@@ -745,7 +745,7 @@ impl CategoryProjectionMetadata {
                         "projected category-series coordinate references an absent series".into(),
                     ));
                 };
-                centers.require(category_index, Some(series_index))
+                centers.project(category_index, series_index)
             }
             CategorySeriesProjection::Distribution { centers } => centers
                 .get(&category_index)

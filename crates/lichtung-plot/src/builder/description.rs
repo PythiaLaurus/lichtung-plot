@@ -3028,7 +3028,22 @@ impl PlotDescription {
     }
 
     pub(crate) fn set_point_size(&mut self, decl: Option<PointSizeDeclaration>) {
-        self.payload_mut().point_size = decl;
+        let mapped = matches!(decl, Some(PointSizeDeclaration::Mapped(..)));
+        let payload = self.payload_mut();
+        payload.point_size = decl;
+        if !mapped {
+            payload.point_size_legend_values = None;
+            payload.point_size_label = crate::Text::UNSET;
+            payload.scale_targets.retain(|(r, _)| {
+                !(r.panel().steps().is_empty()
+                    && r.slot() == crate::elements::LayerSlot::Primary
+                    && r.channel() == crate::scales::ScaleChannel::PointSize)
+            });
+            payload.shared_channel_domains.retain(|&(slot, ch, _), _| {
+                !(slot == crate::elements::LayerSlot::Primary
+                    && ch == crate::scales::ScaleChannel::PointSize)
+            });
+        }
         self.capture_size_reference();
         self.renew_role(crate::data::DataRole::PointSize);
     }

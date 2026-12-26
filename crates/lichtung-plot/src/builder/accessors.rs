@@ -4261,6 +4261,12 @@ impl<K: crate::kind::Facet> Plot<K> {
 }
 
 impl<K: crate::kind::ObservationPoints> Plot<K> {
+    /// Fixed point marker radius in CSS pixels, if configured via `point_radius`.
+    #[must_use]
+    pub fn get_point_radius(&self) -> Option<f64> {
+        self.description.point_size_fixed_spec()
+    }
+
     /// Whether the proportional point-size legend guide is enabled.
     #[must_use]
     pub fn get_show_point_size_legend(&self) -> bool {

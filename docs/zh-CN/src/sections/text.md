@@ -366,7 +366,9 @@ assert b"data:image/png;" in out.encode("svg", preserve_text=True)
 （及声明单位）显示，匿名且无单位的输入只显示示例圆与数值。用
 `show_point_size_legend(false)` 隐藏或恢复该图例，用
 `clear_point_size_legend_values()`（Python 也可传 `point_size_legend(values=None)`）恢复自动示例值，
-用 `get_point_size_legend_values()` 读回当前显式示例列表。
+用 `get_point_size_legend_values()` 读回当前显式示例列表。若需固定点半径而非映射标尺，
+在 Rust 中调用 `point_radius(radius)`、在 Python 中调用 `point_size(radius=...)`（有限非负 CSS px，
+用 `get_point_radius()` 读回）；该操作会退休旧的映射点大小绑定且不生成点大小图例。
 
 Python 的 `.color_label(None)` 移除标题并释放该行，`.color_label("")` 则保留空行。
 随后调用 `.color_label("Dose (Gy)")` 或传入带样式的 `Text` 可重新显示标题。

@@ -919,6 +919,36 @@ pub(crate) fn point_size<K: kind::ObservationPoints>(
     Ok(families::finish(config, staged, aliases))
 }
 
+pub(crate) fn point_radius<K: kind::ObservationPoints>(
+    py: Python<'_>,
+    config: &Config<K>,
+    roots: &InputRoots,
+    radius: f64,
+) -> PyResult<Prepared<K>> {
+    let staged = roots.stage(py)?;
+    let config = match config.clone().origin {
+        Origin::Core => Config {
+            native: config
+                .native
+                .clone()
+                .point_radius(radius)
+                .map_err(crate::native_error)?,
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .point_radius(radius)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .point_radius(radius)
+                .map_err(super::pl_error)?,
+        ),
+    };
+    Ok(families::finish(config, staged, Vec::new()))
+}
+
 pub(crate) fn point_color_numeric<K: kind::ObservationPoints>(
     config: &Config<K>,
     roots: &InputRoots,
