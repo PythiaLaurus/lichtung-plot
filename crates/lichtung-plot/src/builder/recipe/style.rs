@@ -94,6 +94,7 @@ const FIELDS: &[&str] = &[
     "histogram_element",
     "bar_width",
     "bar_align",
+    "bar_labels",
     "point_outline_visible",
     "markers_visible",
     "color_by_sign",
@@ -105,6 +106,7 @@ const FIELDS: &[&str] = &[
     "color_label_format",
     "estimate_labels",
     "estimate_label_format",
+    "bar_label_format",
     "total_format",
     "heatmap_annotations",
     "cell_value_format",
@@ -928,6 +930,10 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .map(crate::recipe::bar_controls::decode_static_align)
         .transpose()?
         .unwrap_or_default();
+    let bar_labels = fields
+        .get("bar_labels")
+        .map(crate::recipe::bar_labels::decode_static)
+        .transpose()?;
     let outline = field(fields, "point_outline_visible", Some(true))?;
     let markers = field(fields, "markers_visible", Some(kind != PlotKind::Step))?;
     let color_by_sign = field(fields, "color_by_sign", Some(false))?;
@@ -973,6 +979,9 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         payload.histogram_element = histogram_element;
         payload.bar_width = bar_width;
         payload.bar_align = bar_align;
+        if let Some(labels) = bar_labels {
+            payload.bar_labels = Some(labels);
+        }
         payload.markers_visible = markers;
         payload.color_by_sign = color_by_sign;
         payload.zero_line = zero_line;
@@ -1032,9 +1041,11 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     | "line_width_label"
                     | "series_key" => ctx.reference::<ProseStyle>(),
                     "labels_at" => super::point_labels::style_schema(ctx),
+                    "bar_labels" => crate::recipe::bar_labels::style_schema(ctx),
                     "added_layers" => guide_text::schema(ctx),
                     "color_label_format"
                     | "estimate_label_format"
+                    | "bar_label_format"
                     | "cell_value_format"
                     | "point_alpha_label_format"
                     | "line_alpha_label_format"
@@ -1344,6 +1355,13 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
         if crate::recipe::bar_controls::decode_static_width(item).is_ok() {
             if let Some(value) = item.as_value().cloned() {
                 style.insert("bar_width", value);
+            }
+        }
+    }
+    if let Some(item) = source.get("bar_labels") {
+        if crate::recipe::bar_labels::decode_static(item).is_ok() {
+            if let Some(value) = item.as_value().cloned() {
+                style.insert("bar_labels", value);
             }
         }
     }

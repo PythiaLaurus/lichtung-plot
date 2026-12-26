@@ -1106,6 +1106,45 @@ impl PlotDescription {
                         spec.units_mut().source = Some(source.clone());
                     }
                     let rows = payload.measurement_rows[side].as_deref();
+                    if payload.bar_labels.is_some() {
+                        match input {
+                            PlotInput::Bar { input: bar, .. } if logical == 1 => {
+                                match &bar.source {
+                                    BarSource::Estimates { values, .. }
+                                    | BarSource::Intervals { values, .. } => {
+                                        payload.bar_source_values = Some(values.clone());
+                                    }
+                                    BarSource::Spans {
+                                        start: AxisValues::Numeric(s),
+                                        end: AxisValues::Numeric(e),
+                                        ..
+                                    } => {
+                                        payload.bar_source_span_start = Some(s.clone());
+                                        payload.bar_source_span_end = Some(e.clone());
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            PlotInput::HorizontalBar { input: bar, .. } if logical == 0 => {
+                                match &bar.source {
+                                    BarSource::Estimates { values, .. }
+                                    | BarSource::Intervals { values, .. } => {
+                                        payload.bar_source_values = Some(values.clone());
+                                    }
+                                    BarSource::Spans {
+                                        start: AxisValues::Numeric(s),
+                                        end: AxisValues::Numeric(e),
+                                        ..
+                                    } => {
+                                        payload.bar_source_span_start = Some(s.clone());
+                                        payload.bar_source_span_end = Some(e.clone());
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     if matches!(input, PlotInput::Stairs { .. }) {
                         convert_stairs_measurement(
                             input,

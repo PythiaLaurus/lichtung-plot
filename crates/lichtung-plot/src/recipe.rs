@@ -3,6 +3,7 @@
 
 mod address;
 pub(crate) mod bar_controls;
+pub(crate) mod bar_labels;
 mod bindings;
 pub(crate) mod boxes;
 pub(crate) mod capture;

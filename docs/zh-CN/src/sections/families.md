@@ -157,3 +157,54 @@ ndarray 与 Polars 适配器提供 `Stackplot::new`、`from_data`、`series`、
 按百分比显示份额。贡献量为 1 kg 和 3 kg 时，两层厚度为 25 和 75，
 结果中的 `value` 仍以千克计。插值和过零点按原 x 坐标计算，
 把波长换算成频率后，结果仍按原波长顺序保留两端。
+
+<a id="bar-labels"></a>
+### 普通柱、横置柱与堆叠柱的柱标签
+
+`Bar`、`HorizontalBar`、`StackedBar` 与 `StackedHorizontalBar` 均支持通过
+`.bar_labels(...)` 附着真实的 `DataLabel` 图元。显示值与锚点相互独立，均按准备后的
+真实柱段计算：例如底为 `10`、段高为 `3`、端点为 `13`、误差外端为 `15` 的柱，
+`value="segment"` 显示 `3`，`value="endpoint"` 显示 `13`，而 `anchor` 可独立选择
+`center`（`11.5`）、`edge`（`13`）或 `error_end`（`15`）。省略参数时默认使用
+`endpoint` + `edge`。
+
+当所选柱实体没有绘制误差棒时（例如堆叠柱段、未给误差界的估计柱或已隐藏区间），
+`anchor="error_end"` 自动回落到 `edge`。负向柱与反转值轴均保持正确的科学标值与
+外侧放置方向；显式轴窗裁切只裁切视窗外的锚点而绝不篡改显示值，自动值轴则会扩展
+范围以保护默认边缘留白。数值柱标签复用 `.bar_label_format(...)`（即
+`NumericTarget::BAR_LABEL`／`"bar_label"`），目标单位换算时端点走点换算、`segment`
+走差量换算而不叠加仿射偏移。
+
+自定义文字（`BarLabels::text`／`text=...`）与逐实体 CSS 像素间距
+（`padding_values`／`padding=...`）按真实柱实体槽位或 `(facet..., position[, series])`
+原键表（`CellValues`）对齐，不要求提供聚合前的原始观测行数。
+
+```rust
+use lichtung_plot::{
+    plots::{BarInput, BarLabelAnchor, BarLabels, Baseline},
+    CategoryValues, NumericFormat, NumericValues, Plot,
+};
+
+let plot = Plot::bar(
+    CategoryValues::new("group", ["A", "B"])?,
+    BarInput::heights_with_offsets(
+        NumericValues::new("delta", [3.0, -2.0]),
+        NumericValues::new("lo", [1.0, 1.5]),
+        NumericValues::new("hi", [2.0, 1.0]),
+    ),
+)
+.baseline(Baseline::constant(10.0))
+.bar_labels(BarLabels::segment().anchor(BarLabelAnchor::ErrorEnd))
+.bar_label_format(NumericFormat::from_specifier("+.1f")?);
+```
+
+```python
+import lichtung_plot as lp
+
+p = (
+    lp.bar(category=["A", "B"], height=[3.0, -2.0], minus=[1.0, 1.5], plus=[2.0, 1.0])
+    .baseline(10.0)
+    .bar_labels(value="segment", anchor="error_end", padding=5.0)
+    .bar_label_format("+.1f")
+)
+```

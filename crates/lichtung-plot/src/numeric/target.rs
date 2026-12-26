@@ -29,6 +29,7 @@ pub(crate) enum Target {
     CellValue,
     TableValue(RawKey),
     EstimateLabel,
+    BarLabel,
     Total,
     AlphaLabel(AlphaTarget),
     MatrixTick(RawKey),
@@ -53,6 +54,8 @@ impl NumericTarget {
     pub const CELL_VALUE: Self = Self(Target::CellValue);
     /// Point-only Coefficient estimate labels.
     pub const ESTIMATE_LABEL: Self = Self(Target::EstimateLabel);
+    /// Numeric value labels attached to bar entities.
+    pub const BAR_LABEL: Self = Self(Target::BarLabel);
     /// Waterfall base and terminal totals.
     pub const TOTAL: Self = Self(Target::Total);
     /// Original numeric values of the point-opacity guide.

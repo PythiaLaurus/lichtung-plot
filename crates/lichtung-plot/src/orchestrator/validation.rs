@@ -1248,6 +1248,22 @@ impl PlotDescription {
                 .into(),
             ));
         }
+        if (self.bar_labels_spec().is_some() || self.bar_label_format_spec().is_some())
+            && !matches!(
+                kind,
+                PlotKind::Bar
+                    | PlotKind::HorizontalBar
+                    | PlotKind::StackedBar
+                    | PlotKind::StackedHorizontalBar
+            )
+        {
+            return Err(Error::Data(
+                format!(
+                    "plot kind {kind:?}: bar labels are supported only by Bar, HorizontalBar, StackedBar, and StackedHorizontalBar"
+                )
+                .into(),
+            ));
+        }
         if self.coefficient_reference_line_value().is_some() && kind != PlotKind::Coefficient {
             return Err(Error::Data(format!(
                 "plot kind {kind:?}: reference_line is supported only by Coefficient; Forest receives its reference in Plot::forest"

@@ -1147,6 +1147,43 @@ macro_rules! bar_extent_forwarding {
             pub fn get_spacing(&self) -> &BarSpacing {
                 self.plot.get_spacing()
             }
+
+            /// Attach value or authored text labels to prepared bar entities.
+            pub fn bar_labels(
+                mut self,
+                labels: impl crate::binding::BarLabelsInput,
+            ) -> std::result::Result<Self, crate::AdapterError> {
+                let labels = crate::binding::BarLabelsInput::bind_bar_labels(
+                    labels,
+                    self.source,
+                    self.bindings.source_ref.as_ref(),
+                )?;
+                self.plot = self.plot.bar_labels(labels);
+                Ok(self)
+            }
+
+            /// Read the authored bar-label configuration.
+            #[must_use]
+            pub fn get_bar_labels(&self) -> Option<&crate::plots::BarLabels> {
+                self.plot.get_bar_labels()
+            }
+
+            /// Remove attached bar labels.
+            #[must_use]
+            pub fn clear_bar_labels(mut self) -> Self {
+                self.plot = self.plot.clear_bar_labels();
+                self
+            }
+
+            /// Set or clear the numeric format applied to numeric bar labels.
+            #[must_use]
+            pub fn bar_label_format(
+                mut self,
+                format: impl Into<Option<NumericFormat>>,
+            ) -> Self {
+                self.plot = self.plot.bar_label_format(format);
+                self
+            }
         }
     )+};
 }

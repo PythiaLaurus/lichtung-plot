@@ -132,6 +132,14 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             false,
         ),
         (
+            "bar_label_format",
+            payload
+                .bar_label_format
+                .as_deref()
+                .filter(|format| payload.bar_labels.is_some() || format.is_declarative()),
+            false,
+        ),
+        (
             "cell_value_format",
             payload
                 .cell_value_format
@@ -368,6 +376,7 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
     let color = read_format(fields, "color_label_format")?;
     let estimate_labels = field(fields, "estimate_labels", Some(false))?;
     let estimates = read_format(fields, "estimate_label_format")?;
+    let bar_labels_fmt = read_format(fields, "bar_label_format")?;
     let totals = read_format(fields, "total_format")?;
     let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
     let cells = read_format(fields, "cell_value_format")?;
@@ -395,6 +404,12 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
             estimates,
             payload.estimate_label_format.as_deref(),
             "estimate_label_format",
+        )?
+        .map(Arc::new);
+        payload.bar_label_format = apply_format(
+            bar_labels_fmt,
+            payload.bar_label_format.as_deref(),
+            "bar_label_format",
         )?
         .map(Arc::new);
         payload.total_format =
@@ -629,6 +644,7 @@ pub(super) fn project(
     for (key, reference_unit) in [
         ("color_label_format", true),
         ("estimate_label_format", false),
+        ("bar_label_format", false),
         ("total_format", false),
         ("cell_value_format", false),
         ("point_alpha_label_format", false),

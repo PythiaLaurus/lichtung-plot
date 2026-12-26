@@ -94,6 +94,7 @@ from ._native import (
     AxisInterval,
     AxisRef,
     AxisScale,
+    BarLabels,
     BarSpacing,
     Baseline,
     BooleanBinding,
@@ -331,6 +332,13 @@ if TYPE_CHECKING:
         _CategoryInput | _native.TextValues | list[Text] | list[Text | None]
         | list[str | Text] | list[str | Text | None] | tuple[str | Text | None, ...]
     )
+    from .plots import BarLabelAnchor as _BarLabelAnchor
+    from .plots import BarLabelValue as _BarLabelValue
+
+    _BarLabelValueInput: TypeAlias = Literal["endpoint", "segment"] | _BarLabelValue
+    _BarLabelAnchorInput: TypeAlias = Literal["center", "edge", "error_end"] | _BarLabelAnchor
+    _BarLabelTextInput: TypeAlias = _LabelInput | _native.CellValues
+    _BarLabelPaddingInput: TypeAlias = float | int | _NumericColumnInput | _native.CellValues
     _BooleanColumnInput: TypeAlias = (
         _NativeBooleanColumn | _Array | _Series | _SingleColumn | _native.BooleanValues
     )
@@ -5171,6 +5179,48 @@ class _BarExtent(_Handle):
 
     def get_spacing(self) -> BarSpacing:
         return self._owner.get_spacing()
+
+    def bar_labels(
+        self,
+        labels: BarLabels | None = None,
+        *,
+        value: _BarLabelValueInput | None = None,
+        anchor: _BarLabelAnchorInput | None = None,
+        text: _BarLabelTextInput | None = None,
+        padding: _BarLabelPaddingInput | None = None,
+        layout: TextLayout | None = None,
+        color: _ColorInput | None = None,
+        alpha: float | None = None,
+    ) -> Self:
+        """Attach value or authored text labels to prepared bar entities.
+
+        Omitting arguments defaults to ``value="endpoint"`` and ``anchor="edge"``.
+        ``anchor="error_end"`` places labels at the directed outer end of each
+        drawn error bar and falls back to ``"edge"`` when no error bar is drawn.
+        """
+        self._owner.bar_labels(
+            labels,
+            value=value,
+            anchor=anchor,
+            text=text,
+            padding=padding,
+            layout=layout,
+            color=color,
+            alpha=alpha,
+        )
+        return self
+
+    def get_bar_labels(self) -> BarLabels | None:
+        return self._owner.get_bar_labels()
+
+    def clear_bar_labels(self) -> Self:
+        self._owner.clear_bar_labels()
+        return self
+
+    def bar_label_format(self, format: _NumericFormatInput | None) -> Self:
+        """Set or clear numeric formatting on numeric bar labels."""
+        self._owner.bar_label_format(format)
+        return self
 
 
 class Bar(

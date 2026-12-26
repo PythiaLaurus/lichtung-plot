@@ -7008,3 +7008,27 @@ outlined payload and its own target as specified in rendering. At 300 DPI, an
 integer CSS dimension d becomes checked `((25*d)+4)/8`; physical pages use
 the exact authored mathematical ratio before rounding. A format failure does not mutate the scene or
 choose another representation/layout. Output dimensions stay canonical CSS pixels.
+
+## Bar Entity Labels
+
+`BarLabels` attaches real `ElementRole::DataLabel` text primitives to prepared
+entities of `Bar`, `HorizontalBar`, `StackedBar`, and `StackedHorizontalBar`.
+Omitting `bar_labels` performs no label preparation, text measurement, or
+domain expansion, leaving unlabeled bar output unchanged.
+
+Each label separates its displayed content (`endpoint`, `segment`, or authored
+`text`) from its geometric reference anchor (`center`, `edge`, or `error_end`):
+`center` anchors at the segment midpoint (geometric midpoint in scale space on
+Log10 axes), `edge` anchors at the resolved endpoint, and `error_end` anchors
+at the directed outer end of the entity's drawn error bar, falling back to
+`edge` when no error bar is drawn. Outward screen direction follows the product
+of the bar's scientific direction and the projected axis orientation so
+negative bars and reversed axes place outside labels beyond the bar or error
+tip. Default padding is `0` CSS px for `center` and `4` CSS px outward for
+`edge`/`error_end`; explicit scalar or per-entity CSS px padding shifts along
+that outward direction.
+
+On automatic value axes, measured bar-label ink expands the value-axis domain
+to protect default panel margins. On explicit value windows, labels whose
+anchors fall outside the window are clipped without changing the displayed
+scientific value, unless overridden with `DataClip::Visible`.

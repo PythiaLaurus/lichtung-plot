@@ -1498,6 +1498,82 @@ impl<'a> RoleInventory<'a> {
                 );
             }
         }
+        self.bar_label_controls(plot);
+    }
+
+    fn bar_label_controls(&mut self, plot: &PlotDescription) {
+        if let Some(labels) = plot.bar_labels_spec() {
+            if let Some(text) = labels.get_text() {
+                match text {
+                    crate::plots::BarLabelText::Values(values) => {
+                        let component = DataComponentInfo::text_values(values);
+                        let domain = self.domain(
+                            DomainSlot::Cells(Role::Text),
+                            values.len(),
+                            vec![component],
+                        );
+                        self.push(
+                            Role::Text,
+                            DataPayload::TextValues(values.clone()),
+                            Some(vec![values.len()]),
+                            Some(values.name()),
+                            vec![domain],
+                        );
+                    }
+                    crate::plots::BarLabelText::Keyed(cells) => {
+                        let domain = self
+                            .domain(
+                                DomainSlot::Cells(Role::Text),
+                                cells.keys().len(),
+                                cells.components().to_vec(),
+                            )
+                            .with_keys(cells.members());
+                        self.push(
+                            Role::Text,
+                            cells.values().payload(),
+                            None,
+                            Some(cells.values().name()),
+                            vec![domain],
+                        );
+                    }
+                }
+            }
+            if let Some(padding) = labels.get_padding_values() {
+                match padding {
+                    crate::plots::BarLabelPaddingValues::Values(values) => {
+                        let component = DataComponentInfo::numeric(vec![], values);
+                        let domain = self.domain(
+                            DomainSlot::Cells(Role::Padding),
+                            values.len(),
+                            vec![component],
+                        );
+                        self.push(
+                            Role::Padding,
+                            DataPayload::Numeric(values.clone()),
+                            Some(vec![values.len()]),
+                            Some(values.name()),
+                            vec![domain],
+                        );
+                    }
+                    crate::plots::BarLabelPaddingValues::Keyed(cells) => {
+                        let domain = self
+                            .domain(
+                                DomainSlot::Cells(Role::Padding),
+                                cells.keys().len(),
+                                cells.components().to_vec(),
+                            )
+                            .with_keys(cells.members());
+                        self.push(
+                            Role::Padding,
+                            cells.values().payload(),
+                            None,
+                            Some(cells.values().name()),
+                            vec![domain],
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[expect(

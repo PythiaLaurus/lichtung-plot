@@ -325,6 +325,9 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::ErrorBar, None, 0));
                 out.push((R::ErrorCap, None, 0));
             }
+            if p.bar_labels.is_some() {
+                out.push((R::DataLabel, None, 0));
+            }
             if !p.significance.is_empty() {
                 out.push((R::Significance, None, 0));
             }
@@ -347,12 +350,18 @@ pub(crate) fn active_primary_children_in(
             if p.zero_line {
                 out.push((R::ReferenceLine, None, 0));
             }
+            if p.bar_labels.is_some() {
+                out.push((R::DataLabel, None, 0));
+            }
             if !p.significance.is_empty() {
                 out.push((R::Significance, None, 0));
             }
         }
         PlotKind::StackedBar => {
             out.push((R::Bar, None, 0));
+            if p.bar_labels.is_some() {
+                out.push((R::DataLabel, None, 0));
+            }
             if !p.significance.is_empty() {
                 out.push((R::Significance, None, 0));
             }
@@ -361,6 +370,9 @@ pub(crate) fn active_primary_children_in(
             out.push((R::Bar, None, 0));
             if p.zero_line {
                 out.push((R::ReferenceLine, None, 0));
+            }
+            if p.bar_labels.is_some() {
+                out.push((R::DataLabel, None, 0));
             }
             if !p.significance.is_empty() {
                 out.push((R::Significance, None, 0));
@@ -892,6 +904,13 @@ pub(crate) fn editable_fields_for_primary_role(
         fields.push(F::Text);
         fields.retain(|f| *f != F::PathEffects);
     }
+    if role == ElementRole::DataLabel
+        && desc
+            .bar_labels_spec()
+            .is_some_and(crate::plots::BarLabels::has_authored_text)
+    {
+        fields.push(F::Text);
+    }
     // Primary scientific points do not own box/point-placement anchors.
     if matches!(
         role,
@@ -1023,7 +1042,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
             | PlotKind::HorizontalBar
             | PlotKind::StackedBar
             | PlotKind::StackedHorizontalBar,
-            R::Bar,
+            R::Bar | R::DataLabel,
         ) => {
             vec![M::Aggregate, M::Index]
         }

@@ -4535,3 +4535,19 @@ All commands report actual failures to stderr with a nonzero exit status.
 Recipe input I/O failures retain the actual local path, consuming declaration
 context and original OS error; Python preserves its OSError classification,
 errno and filename. Image publication uses the common atomic native terminal.
+
+## Bar Label Bindings
+
+`lichtung-plot-ndarray`, `lichtung-plot-polars`, and Python expose
+`bar_labels`, `get_bar_labels`, `clear_bar_labels`, and `bar_label_format`
+across `Bar`, `HorizontalBar`, `StackedBar`, and `StackedHorizontalBar`.
+Each frontend accepts both native `BarLabels` configurations and local bindings
+(arrays, `Series`/`Column` values, bound column selectors, `TextValues`,
+`NumericValues`, and keyed `CellValues`) for authored text (`DataRole::Text`)
+and per-entity CSS pixel padding (`DataRole::Padding`).
+
+Text and padding bindings align to the prepared bar entity domain (by entity
+slot or `(facet..., position[, series])` raw keys), never requiring the
+pre-aggregation observation count on sample or stacked bars. Picked
+`DataLabel` marks retain original observation or aggregate member provenance
+alongside bound `DataRole::Text` and `DataRole::Padding` slots.

@@ -1062,6 +1062,7 @@ fn finalize_heights(
                 )?;
                 bar.start = start;
                 bar.end = end;
+                bar.segment = height;
                 bar.nonzero = start.partial_cmp(&end) != Some(std::cmp::Ordering::Equal);
                 bar.interval = interval;
                 if let Some(scientific) = &mut bar.scientific {
@@ -1162,6 +1163,9 @@ fn finalize_heights(
                 };
                 bar.start = start_display;
                 bar.end = end_display;
+                bar.segment = end_display - start_display;
+                bar.temporal_segment =
+                    Some((crate::data::Duration::from_nanos(raw), duration_unit));
                 bar.nonzero =
                     start_display.partial_cmp(&end_display) != Some(std::cmp::Ordering::Equal);
                 bar.interval = None;
@@ -1179,6 +1183,7 @@ fn finalize_heights(
 
 #[expect(
     clippy::single_match_else,
+    clippy::too_many_lines,
     reason = "numeric and temporal span endpoint finalization share one pass"
 )]
 fn finalize_spans(
@@ -1230,8 +1235,66 @@ fn finalize_spans(
                     false,
                     target_unit.as_ref(),
                 )?;
+                let needs_segment = chart.bar_labels_spec().is_some_and(|spec| {
+                    spec.get_text().is_none()
+                        && spec.get_value() == Some(crate::spec::BarLabelValue::Segment)
+                });
+                let segment = if needs_segment {
+                    if let (Some(src_start), Some(src_end)) = (
+                        chart.payload.bar_source_span_start.as_ref(),
+                        chart.payload.bar_source_span_end.as_ref(),
+                    ) {
+                        if let (Some(Some(s0)), Some(Some(e0))) =
+                            (src_start.get(original), src_end.get(original))
+                        {
+                            let s_unit = src_start
+                                .get_unit()
+                                .or_else(|| chart.source_unit(value_side));
+                            let e_unit =
+                                src_end.get_unit().or_else(|| chart.source_unit(value_side));
+                            let same_source = match (s_unit, e_unit) {
+                                (Some(a), Some(b)) => a.same_representation(b),
+                                (None, None) => true,
+                                _ => false,
+                            };
+                            if same_source {
+                                let raw_delta = e0 - s0;
+                                if let (Some(from), Some(to)) = (s_unit, target_unit.as_ref()) {
+                                    if raw_delta.is_finite() {
+                                        if let (Ok(fd), Ok(td)) =
+                                            (from.difference(), to.difference())
+                                        {
+                                            if let Ok(conv) = fd.converter_to(&td) {
+                                                conv.convert(raw_delta)?
+                                            } else {
+                                                end_value - start_value
+                                            }
+                                        } else {
+                                            end_value - start_value
+                                        }
+                                    } else {
+                                        end_value - start_value
+                                    }
+                                } else {
+                                    end_value - start_value
+                                }
+                            } else {
+                                // Endpoints have different source representations: subtract only
+                                // after both have been converted to the shared target unit.
+                                end_value - start_value
+                            }
+                        } else {
+                            end_value - start_value
+                        }
+                    } else {
+                        end_value - start_value
+                    }
+                } else {
+                    end_value - start_value
+                };
                 bar.start = start_value;
                 bar.end = end_value;
+                bar.segment = segment;
                 bar.nonzero =
                     start_value.partial_cmp(&end_value) != Some(std::cmp::Ordering::Equal);
                 bar.interval = interval;
@@ -1275,6 +1338,18 @@ fn finalize_spans(
                 };
                 bar.start = axis.to_display(start_raw)?;
                 bar.end = axis.to_display(end_raw)?;
+                bar.segment = bar.end - bar.start;
+                let span_ns = match axis.kind {
+                    crate::coordinates::time::TemporalKind::Date => end_raw
+                        .checked_sub(start_raw)
+                        .and_then(|days| days.checked_mul(86_400_000_000_000)),
+                    crate::coordinates::time::TemporalKind::Instant
+                    | crate::coordinates::time::TemporalKind::Duration => {
+                        end_raw.checked_sub(start_raw)
+                    }
+                };
+                bar.temporal_segment =
+                    span_ns.map(|ns| (crate::data::Duration::from_nanos(ns), duration_unit));
                 bar.nonzero = bar.start.partial_cmp(&bar.end) != Some(std::cmp::Ordering::Equal);
                 bar.interval = None;
                 if let Some(scientific) = &mut bar.scientific {

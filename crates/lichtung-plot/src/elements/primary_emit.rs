@@ -1079,7 +1079,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             }
             // A bound declaration exists even when this facet contains
             // only null or excluded labels. It owns no drawable fragment.
-            if self.source.payload.point_labels.is_some() {
+            if self.source.payload.point_labels.is_some() || self.source.bar_labels_spec().is_some()
+            {
                 self.child_captures
                     .entry((
                         ElementRole::DataLabel,
@@ -1090,8 +1091,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     .or_default();
             }
             for ((role, side, axis, panel), mut cap) in self.child_captures {
-                let bound_label =
-                    role == ElementRole::DataLabel && self.source.payload.point_labels.is_some();
+                let bound_label = role == ElementRole::DataLabel
+                    && (self.source.payload.point_labels.is_some()
+                        || self.source.bar_labels_spec().is_some());
                 if cap.is_empty() && !bound_label {
                     continue;
                 }
@@ -1231,7 +1233,10 @@ impl<'a> PrimaryOverrideBackend<'a> {
             tag.member_key.as_ref(),
             facet_panel,
         );
-        if tag.role == ElementRole::DataLabel && self.source.payload.point_labels.is_some() {
+        if tag.role == ElementRole::DataLabel
+            && (self.source.payload.point_labels.is_some()
+                || self.source.bar_labels_spec().is_some())
+        {
             // The complete text, including local edits and position, was
             // selected before capture. Only the compositing scope remains.
             return Some(LocalEditRecord {
@@ -1239,6 +1244,16 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 blend: rec.blend,
                 isolation: rec.isolation,
                 clip: rec.clip,
+                transform: if self.source.bar_labels_spec().is_some() {
+                    rec.transform
+                } else {
+                    None
+                },
+                path_effects: if self.source.bar_labels_spec().is_some() {
+                    rec.path_effects
+                } else {
+                    None
+                },
                 ..LocalEditRecord::default()
             });
         }
