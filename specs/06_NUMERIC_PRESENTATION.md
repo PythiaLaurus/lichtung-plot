@@ -51,6 +51,24 @@ A common explanation occupies its own measured row under the headers.
 The operation prepares labels and explanations before font discovery;
 layout retries and frozen exports reuse them.
 
+## Bar Entity Labels
+
+`NumericTarget::BAR_LABEL` (`"bar_label"`) and `Plot::bar_label_format`
+configure numeric presentation for `Bar`, `HorizontalBar`, `StackedBar`, and
+`StackedHorizontalBar` when `BarLabels` displays `endpoint` or `segment`
+values. Prepared bar entities form one `NumericRole::BarLabels` actual set in
+entity order, carrying `NumericIdentity::BarEntity { category, series }` raw
+keys before display aliases. All formatting, rounding, prefixes, locales,
+callbacks, and explanations run through the shared native presentation engine
+before font discovery.
+
+Authored per-entity text (`BarLabels::text`) supplies `DataRole::Text` directly
+without numeric parsing or numeric format callbacks. Element edits permit
+`ElementEditField::Text` only when authored text is bound; numeric bar labels
+retain their scientific values and change spelling exclusively through
+`bar_label_format` or `numeric_format`.
+
+
 ## Formatting Functions And Semantic Materialization
 
 `value_function` and `set_function` replace only emission, retaining the normalized
