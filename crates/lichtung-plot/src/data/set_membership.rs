@@ -6,16 +6,30 @@ use std::{
     sync::Arc,
 };
 
-use num_bigint::BigInt;
-use num_traits::{Signed, ToPrimitive, Zero};
+use num_bigint::{BigInt, BigUint};
+use num_traits::{Signed, Zero};
 
 use super::{
     arrays::NdArray, source::reserve_source, ExactInteger, IntegerValues, RawKey, RawKeyValues,
 };
 use crate::{
+    numeric::binary::{signed_ratio, units as f64_to_binary_units},
     units::{IntoUnit, Unit},
     BooleanValues, Error, NumericValues, Result,
 };
+
+/// Exact binary64 subnormal exponent shift (`2^-1074`).
+const BINARY64_UNIT_SHIFT: usize = 1074;
+
+/// Convert an exact mass in `2^-1074` units to `f64` with a single nearest-even rounding.
+fn exact_mass_to_f64(mass_units: &BigInt, overflow_msg: &str) -> Result<f64> {
+    let val = signed_ratio(
+        mass_units.clone(),
+        BigUint::from(1_u8) << BINARY64_UNIT_SHIFT,
+    )
+    .map_err(|_| Error::Data(overflow_msg.into()))?;
+    Ok(if val == 0.0 { 0.0 } else { val })
+}
 
 /// Maximum number of sets admitted for full powerset materialization
 /// (complete inclusive Möbius inversion or `include_empty_subsets`).
@@ -243,76 +257,26 @@ impl SetThreshold {
                 if *threshold <= 0.0 {
                     return !count.is_negative();
                 }
-                let needed = threshold.ceil();
-                // Convert finite nonnegative integer-valued f64 to exact BigInt without loss.
-                if let Some(bound) = exact_bigint_from_nonneg_f64_ceil(needed) {
-                    count >= &bound
-                } else {
-                    false
-                }
+                f64_to_binary_units(*threshold)
+                    .is_ok_and(|t_units| (count << BINARY64_UNIT_SHIFT) >= t_units)
+            }
+        }
+    }
+
+    pub(crate) fn admits_mass_units(&self, mass_units: &BigInt) -> bool {
+        match self {
+            Self::Float(threshold) => {
+                f64_to_binary_units(*threshold).is_ok_and(|t_units| mass_units >= &t_units)
+            }
+            Self::Integer(threshold) => {
+                mass_units >= &(threshold.to_bigint() << BINARY64_UNIT_SHIFT)
             }
         }
     }
 
     pub(crate) fn admits_mass(&self, mass: f64) -> bool {
-        match self {
-            Self::Float(threshold) => mass >= *threshold,
-            Self::Integer(threshold) => {
-                let big = threshold.to_bigint();
-                if big.is_zero() {
-                    return mass >= 0.0;
-                }
-                if let Some(as_f64) = big.to_f64() {
-                    if !as_f64.is_finite() {
-                        return false;
-                    }
-                    // Compare mass against exact integer when mass is finite.
-                    if mass < as_f64 {
-                        false
-                    } else if mass > as_f64 {
-                        true
-                    } else {
-                        // mass == as_f64; compare exact integer value of mass (if exact) against big.
-                        exact_bigint_from_nonneg_f64_floor(mass).is_some_and(|m_int| m_int >= big)
-                    }
-                } else {
-                    false
-                }
-            }
-        }
+        f64_to_binary_units(mass).is_ok_and(|m_units| self.admits_mass_units(&m_units))
     }
-}
-
-fn exact_bigint_from_nonneg_f64_ceil(value: f64) -> Option<BigInt> {
-    if !value.is_finite() || value < 0.0 {
-        return None;
-    }
-    if value == 0.0 {
-        return Some(BigInt::zero());
-    }
-    let ceil = value.ceil();
-    let bits = ceil.to_bits();
-    let exp = ((bits >> 52) & 0x7ff) as i32 - 1023;
-    let frac = bits & ((1u64 << 52) - 1);
-    let mantissa = (1u64 << 52) | frac;
-    let shift = exp - 52;
-    let mut result = BigInt::from(mantissa);
-    if shift >= 0 {
-        result <<= usize::try_from(shift).unwrap_or(0);
-    } else {
-        result >>= usize::try_from(-shift).unwrap_or(0);
-    }
-    Some(result)
-}
-
-fn exact_bigint_from_nonneg_f64_floor(value: f64) -> Option<BigInt> {
-    if !value.is_finite() || value < 0.0 {
-        return None;
-    }
-    if value < 1.0 {
-        return Some(BigInt::zero());
-    }
-    exact_bigint_from_nonneg_f64_ceil(value.floor())
 }
 
 impl From<ExactInteger> for SetThreshold {
@@ -610,19 +574,42 @@ fn validate_supplied_mass_algebra(
         }
     }
     if count_mode == CountMode::Inclusive {
-        let _ = invert_inclusive_mass(set_keys, canonical_subsets, mass)?;
-    } else {
-        // Check that total mass does not overflow f64.
-        let mut total = 0.0_f64;
-        for val in mass.iter().flatten() {
-            total += val;
-            if !total.is_finite() {
-                return Err(Error::Data(
-                    "set_membership: supplied exclusive mass sum overflowed finite f64 range"
-                        .into(),
-                ));
-            }
+        let inv = invert_inclusive_mass(set_keys, canonical_subsets, mass)?;
+        // Verify that every derived exclusive quantity, union, set total, and population
+        // fits within finite binary64 after single rounding.
+        for val in inv.exclusive.iter().skip(usize::from(!inv.has_population)) {
+            let _ = exact_mass_to_f64(
+                val,
+                "set_membership: inclusive Möbius inversion overflowed finite f64 range",
+            )?;
         }
+        let _ = exact_mass_to_f64(
+            &inv.union,
+            "set_membership: exclusive mass union overflowed finite f64 range",
+        )?;
+        for total in &inv.set_totals {
+            let _ = exact_mass_to_f64(
+                total,
+                "set_membership: inclusive set mass overflowed finite f64 range",
+            )?;
+        }
+        if let Some(pop) = &inv.population {
+            let _ = exact_mass_to_f64(
+                pop,
+                "set_membership: inclusive population mass overflowed finite f64 range",
+            )?;
+        }
+    } else {
+        // Check exact total mass in 2^-1074 units so overflow is order-independent.
+        let mut total = BigInt::zero();
+        for val in mass.iter().flatten() {
+            crate::operation::check()?;
+            total += f64_to_binary_units(val)?;
+        }
+        let _ = exact_mass_to_f64(
+            &total,
+            "set_membership: supplied exclusive mass sum overflowed finite f64 range",
+        )?;
     }
     Ok(())
 }
@@ -661,7 +648,7 @@ fn mask_to_indices(k: usize, mask: usize) -> Vec<usize> {
     (0..k).filter(|&i| (mask & (1usize << i)) != 0).collect()
 }
 
-struct InvertedCounts {
+struct InvertedBigInt {
     exclusive: Vec<BigInt>,
     has_population: bool,
     population: Option<BigInt>,
@@ -670,11 +657,14 @@ struct InvertedCounts {
     entry_by_mask: Vec<Option<usize>>,
 }
 
-fn invert_inclusive_counts(
+/// Shared exact `BigInt` superset Möbius inversion for both exact counts and exact
+/// `2^-1074`-scaled masses, guaranteeing order-independent detection of negative regions.
+fn invert_inclusive_bigint(
     set_keys: &RawKeyValues,
     canonical_subsets: &[Arc<[usize]>],
-    counts: &IntegerValues,
-) -> Result<InvertedCounts> {
+    values: &[BigInt],
+    is_mass: bool,
+) -> Result<InvertedBigInt> {
     let k = set_keys.len();
     let total_masks = check_powerset_budget(k, "complete inclusive Möbius inversion")?;
     let mut inclusive: Vec<Option<BigInt>> = Vec::new();
@@ -687,19 +677,17 @@ fn invert_inclusive_counts(
     for (entry_idx, subset) in canonical_subsets.iter().enumerate() {
         crate::operation::check()?;
         let mask = subset_to_mask(subset);
-        let value = counts.get(entry_idx).flatten().ok_or_else(|| {
-            Error::Data(format!("set_membership: null count at entry {entry_idx}").into())
-        })?;
-        inclusive[mask] = Some(value.to_bigint());
+        inclusive[mask] = Some(values[entry_idx].clone());
         entry_by_mask[mask] = Some(entry_idx);
     }
 
+    let kind_label = if is_mass { "mass" } else { "counts" };
     for (mask, slot) in inclusive.iter().enumerate().skip(1) {
         if slot.is_none() {
             let missing_keys = mask_to_keys(set_keys, mask);
             return Err(Error::Data(
                 format!(
-                    "set_membership: incomplete inclusive counts; missing required combination {}",
+                    "set_membership: incomplete inclusive {kind_label}; missing required combination {}",
                     format_key_tuple(&missing_keys)
                 )
                 .into(),
@@ -728,6 +716,7 @@ fn invert_inclusive_counts(
         crate::operation::check()?;
     }
 
+    let noun = if is_mass { "mass" } else { "count" };
     for (mask, val) in exclusive.iter().enumerate().skip(start_mask) {
         if val.is_negative() {
             let keys = mask_to_keys(set_keys, mask);
@@ -736,9 +725,15 @@ fn invert_inclusive_counts(
             } else {
                 format_key_tuple(&keys)
             };
+            let display_val = if is_mass {
+                signed_ratio(val.clone(), BigUint::from(1_u8) << BINARY64_UNIT_SHIFT)
+                    .map_or_else(|_| "<overflow>".to_owned(), |v| format!("{v}"))
+            } else {
+                val.to_string()
+            };
             return Err(Error::Data(
                 format!(
-                    "set_membership: inclusive Möbius inversion produced negative exclusive count ({val}) for combination {label}"
+                    "set_membership: inclusive Möbius inversion produced negative exclusive {noun} ({display_val}) for combination {label}"
                 )
                 .into(),
             ));
@@ -753,10 +748,10 @@ fn invert_inclusive_counts(
     for (set_idx, total) in set_totals.iter_mut().enumerate() {
         *total = inclusive[1usize << set_idx]
             .clone()
-            .expect("singleton inclusive count");
+            .expect("singleton inclusive value");
     }
 
-    Ok(InvertedCounts {
+    Ok(InvertedBigInt {
         exclusive,
         has_population,
         population,
@@ -766,120 +761,38 @@ fn invert_inclusive_counts(
     })
 }
 
-struct InvertedMass {
-    exclusive: Vec<f64>,
-    has_population: bool,
-    population: Option<f64>,
-    union: f64,
-    set_totals: Vec<f64>,
-    entry_by_mask: Vec<Option<usize>>,
+fn invert_inclusive_counts(
+    set_keys: &RawKeyValues,
+    canonical_subsets: &[Arc<[usize]>],
+    counts: &IntegerValues,
+) -> Result<InvertedBigInt> {
+    let mut values = Vec::new();
+    reserve_source(&mut values, canonical_subsets.len())?;
+    for entry_idx in 0..canonical_subsets.len() {
+        crate::operation::check()?;
+        let value = counts.get(entry_idx).flatten().ok_or_else(|| {
+            Error::Data(format!("set_membership: null count at entry {entry_idx}").into())
+        })?;
+        values.push(value.to_bigint());
+    }
+    invert_inclusive_bigint(set_keys, canonical_subsets, &values, false)
 }
 
 fn invert_inclusive_mass(
     set_keys: &RawKeyValues,
     canonical_subsets: &[Arc<[usize]>],
     mass: &NumericValues,
-) -> Result<InvertedMass> {
-    let k = set_keys.len();
-    let total_masks = check_powerset_budget(k, "complete inclusive Möbius inversion")?;
-    let mut inclusive: Vec<Option<f64>> = Vec::new();
-    reserve_source(&mut inclusive, total_masks)?;
-    inclusive.resize(total_masks, None);
-    let mut entry_by_mask: Vec<Option<usize>> = Vec::new();
-    reserve_source(&mut entry_by_mask, total_masks)?;
-    entry_by_mask.resize(total_masks, None);
-
-    for (row_pos, subset) in canonical_subsets.iter().enumerate() {
+) -> Result<InvertedBigInt> {
+    let mut values = Vec::new();
+    reserve_source(&mut values, canonical_subsets.len())?;
+    for row_pos in 0..canonical_subsets.len() {
         crate::operation::check()?;
-        let subset_bits = subset_to_mask(subset);
         let value = mass.get(row_pos).flatten().ok_or_else(|| {
             Error::Data(format!("set_membership: null mass at entry {row_pos}").into())
         })?;
-        inclusive[subset_bits] = Some(value);
-        entry_by_mask[subset_bits] = Some(row_pos);
+        values.push(f64_to_binary_units(value)?);
     }
-
-    for (subset_bits, slot) in inclusive.iter().enumerate().skip(1) {
-        if slot.is_none() {
-            let missing_keys = mask_to_keys(set_keys, subset_bits);
-            return Err(Error::Data(
-                format!(
-                    "set_membership: incomplete inclusive mass; missing required combination {}",
-                    format_key_tuple(&missing_keys)
-                )
-                .into(),
-            ));
-        }
-    }
-
-    let has_population = inclusive[0].is_some();
-    let population = inclusive[0];
-    let mut exclusive: Vec<f64> = Vec::new();
-    reserve_source(&mut exclusive, total_masks)?;
-    exclusive.push(population.unwrap_or(0.0));
-    for slot in inclusive.iter().skip(1) {
-        exclusive.push(slot.expect("verified complete inclusive slot"));
-    }
-
-    let start_bits = usize::from(!has_population);
-    for bit in 0..k {
-        let step = 1usize << bit;
-        for subset_bits in start_bits..total_masks {
-            if (subset_bits & step) == 0 {
-                let diff = exclusive[subset_bits] - exclusive[subset_bits | step];
-                if !diff.is_finite() {
-                    return Err(Error::Data(
-                        "set_membership: inclusive Möbius inversion overflowed finite f64 range"
-                            .into(),
-                    ));
-                }
-                exclusive[subset_bits] = diff;
-            }
-        }
-        crate::operation::check()?;
-    }
-
-    for (subset_bits, val) in exclusive.iter_mut().enumerate().skip(start_bits) {
-        if *val == 0.0 {
-            *val = 0.0; // normalize -0.0
-        }
-        if *val < 0.0 {
-            let keys = mask_to_keys(set_keys, subset_bits);
-            let label = if subset_bits == 0 {
-                "() (outside / population minus union)".to_owned()
-            } else {
-                format_key_tuple(&keys)
-            };
-            return Err(Error::Data(
-                format!(
-                    "set_membership: inclusive Möbius inversion produced negative exclusive mass ({val}) for combination {label}"
-                )
-                .into(),
-            ));
-        }
-    }
-
-    let mut union = 0.0_f64;
-    for &val in exclusive.iter().skip(1) {
-        union += val;
-        if !union.is_finite() {
-            return Err(Error::Data(
-                "set_membership: exclusive mass union overflowed finite f64 range".into(),
-            ));
-        }
-    }
-    let set_totals = (0..k)
-        .map(|set_idx| inclusive[1usize << set_idx].expect("singleton inclusive mass"))
-        .collect();
-
-    Ok(InvertedMass {
-        exclusive,
-        has_population,
-        population,
-        union,
-        set_totals,
-        entry_by_mask,
-    })
+    invert_inclusive_bigint(set_keys, canonical_subsets, &values, true)
 }
 
 impl SetMembership {
@@ -1307,13 +1220,16 @@ pub(crate) fn format_intersection_label(keys: &[RawKey]) -> String {
 pub(crate) struct ExclusiveBucket {
     pub(crate) subset: Vec<usize>,
     pub(crate) quantity: SetQuantity,
+    /// Exact mass in `2^-1074` units when `is_mass` is true, preserving full precision
+    /// across downstream inclusive summations, sorting, and threshold filtering.
+    exact_mass: Option<BigInt>,
     /// Original observation row indices (present ONLY for `Indicators`).
     pub(crate) member_rows: Option<Vec<usize>>,
     /// Original supplied entry index (present for `Counts`/`Mass` when directly supplied).
     pub(crate) supplied_entry: Option<usize>,
 }
 
-/// Complete exclusive set-algebra decomposition (reusable by UpSet and future Euler).
+/// Complete exclusive set-algebra decomposition (reusable by UpSet and Euler).
 #[derive(Debug, Clone)]
 pub(crate) struct ExclusiveSetAlgebra {
     pub(crate) is_mass: bool,
@@ -1324,6 +1240,8 @@ pub(crate) struct ExclusiveSetAlgebra {
     pub(crate) buckets: Vec<ExclusiveBucket>,
     /// Exclusive outside (`()`) quantity when known (`None` for inclusive input without `()`).
     pub(crate) outside: Option<SetQuantity>,
+    /// Exact outside mass in `2^-1074` units when `is_mass` and `outside` is known.
+    outside_exact_mass: Option<BigInt>,
     /// Original observation rows in the outside (`()`) bucket (only for `Indicators`).
     pub(crate) outside_rows: Option<Vec<usize>>,
     /// Supplied entry index for `()`, if directly supplied.
@@ -1392,13 +1310,14 @@ impl SetMembership {
 
                 let mut bucket_index: HashMap<Vec<usize>, usize> = HashMap::new();
                 let mut buckets: Vec<ExclusiveBucket> = Vec::new();
+                let mut bucket_exact: Vec<BigInt> = Vec::new();
                 let mut outside_count = BigInt::zero();
-                let mut outside_mass = 0.0_f64;
+                let mut outside_mass = BigInt::zero();
                 let mut outside_rows = Vec::new();
                 let mut union_count = BigInt::zero();
-                let mut union_mass = 0.0_f64;
+                let mut union_mass = BigInt::zero();
                 let mut set_counts = vec![BigInt::zero(); k];
-                let mut set_masses = vec![0.0_f64; k];
+                let mut set_masses = vec![BigInt::zero(); k];
                 let mut set_member_rows: Vec<Vec<usize>> = vec![Vec::new(); k];
                 let mut omitted_rows = Vec::new();
 
@@ -1427,12 +1346,12 @@ impl SetMembership {
                                         .into(),
                                     ));
                                 }
-                                Some(val)
+                                Some(f64_to_binary_units(val)?)
                             }
                             None => None,
                         }
                     } else {
-                        Some(1.0)
+                        Some(BigInt::zero())
                     };
 
                     if null_col.is_some() || row_weight.is_none() {
@@ -1465,16 +1384,11 @@ impl SetMembership {
                         }
                     }
 
-                    let w_val = row_weight.expect("checked non-null weight");
+                    let w_units = row_weight.expect("checked non-null weight");
 
                     for &col in &subset {
                         if is_mass {
-                            set_masses[col] += w_val;
-                            if !set_masses[col].is_finite() {
-                                return Err(Error::Data(
-                                    "upset: weighted set mass overflowed finite f64 range".into(),
-                                ));
-                            }
+                            set_masses[col] += &w_units;
                         } else {
                             set_counts[col] += 1u8;
                         }
@@ -1483,40 +1397,23 @@ impl SetMembership {
 
                     if subset.is_empty() {
                         if is_mass {
-                            outside_mass += w_val;
-                            if !outside_mass.is_finite() {
-                                return Err(Error::Data(
-                                    "upset: weighted outside mass overflowed finite f64 range"
-                                        .into(),
-                                ));
-                            }
+                            outside_mass += &w_units;
                         } else {
                             outside_count += 1u8;
                         }
                         outside_rows.push(row);
                     } else {
                         if is_mass {
-                            union_mass += w_val;
-                            if !union_mass.is_finite() {
-                                return Err(Error::Data(
-                                    "upset: weighted union mass overflowed finite f64 range".into(),
-                                ));
-                            }
+                            union_mass += &w_units;
                         } else {
                             union_count += 1u8;
                         }
                         if let Some(&idx) = bucket_index.get(&subset) {
                             let bucket = &mut buckets[idx];
-                            match &mut bucket.quantity {
-                                SetQuantity::Count(c) => *c += 1u8,
-                                SetQuantity::Mass(m) => {
-                                    *m += w_val;
-                                    if !m.is_finite() {
-                                        return Err(Error::Data(
-                                            "upset: weighted intersection mass overflowed finite f64 range".into(),
-                                        ));
-                                    }
-                                }
+                            if is_mass {
+                                bucket_exact[idx] += &w_units;
+                            } else if let SetQuantity::Count(c) = &mut bucket.quantity {
+                                *c += 1u8;
                             }
                             bucket
                                 .member_rows
@@ -1526,14 +1423,18 @@ impl SetMembership {
                         } else {
                             let idx = buckets.len();
                             bucket_index.insert(subset.clone(), idx);
+                            if is_mass {
+                                bucket_exact.push(w_units);
+                            }
                             let quantity = if is_mass {
-                                SetQuantity::Mass(w_val)
+                                SetQuantity::Mass(0.0)
                             } else {
                                 SetQuantity::Count(BigInt::from(1u8))
                             };
                             buckets.push(ExclusiveBucket {
                                 subset,
                                 quantity,
+                                exact_mass: None,
                                 member_rows: Some(vec![row]),
                                 supplied_entry: None,
                             });
@@ -1541,23 +1442,47 @@ impl SetMembership {
                     }
                 }
 
-                let (outside, union, population, set_totals) = if is_mass {
-                    let pop = union_mass + outside_mass;
-                    if !pop.is_finite() {
-                        return Err(Error::Data(
-                            "upset: weighted population mass overflowed finite f64 range".into(),
-                        ));
+                let (outside, outside_exact_mass, union, population, set_totals) = if is_mass {
+                    for (bucket, exact) in buckets.iter_mut().zip(bucket_exact) {
+                        let rounded = exact_mass_to_f64(
+                            &exact,
+                            "upset: weighted intersection mass overflowed finite f64 range",
+                        )?;
+                        bucket.quantity = SetQuantity::Mass(rounded);
+                        bucket.exact_mass = Some(exact);
                     }
+                    let mut totals = Vec::with_capacity(k);
+                    for exact in &set_masses {
+                        totals.push(SetQuantity::Mass(exact_mass_to_f64(
+                            exact,
+                            "upset: weighted set mass overflowed finite f64 range",
+                        )?));
+                    }
+                    let outside_f = exact_mass_to_f64(
+                        &outside_mass,
+                        "upset: weighted outside mass overflowed finite f64 range",
+                    )?;
+                    let union_f = exact_mass_to_f64(
+                        &union_mass,
+                        "upset: weighted union mass overflowed finite f64 range",
+                    )?;
+                    let pop_exact = &union_mass + &outside_mass;
+                    let pop_f = exact_mass_to_f64(
+                        &pop_exact,
+                        "upset: weighted population mass overflowed finite f64 range",
+                    )?;
                     (
-                        Some(SetQuantity::Mass(outside_mass)),
-                        SetQuantity::Mass(union_mass),
-                        Some(SetQuantity::Mass(pop)),
-                        set_masses.into_iter().map(SetQuantity::Mass).collect(),
+                        Some(SetQuantity::Mass(outside_f)),
+                        Some(outside_mass),
+                        SetQuantity::Mass(union_f),
+                        Some(SetQuantity::Mass(pop_f)),
+                        totals,
                     )
                 } else {
                     let pop = &union_count + &outside_count;
                     (
                         Some(SetQuantity::Count(outside_count)),
+                        None,
                         SetQuantity::Count(union_count),
                         Some(SetQuantity::Count(pop)),
                         set_counts.into_iter().map(SetQuantity::Count).collect(),
@@ -1571,6 +1496,7 @@ impl SetMembership {
                     set_count: k,
                     buckets,
                     outside,
+                    outside_exact_mass,
                     outside_rows: Some(outside_rows),
                     outside_entry: None,
                     set_totals,
@@ -1617,6 +1543,7 @@ impl SetMembership {
                                 buckets.push(ExclusiveBucket {
                                     subset: subset.to_vec(),
                                     quantity: SetQuantity::Count(val),
+                                    exact_mass: None,
                                     member_rows: None,
                                     supplied_entry: Some(entry_idx),
                                 });
@@ -1630,6 +1557,7 @@ impl SetMembership {
                             set_count: k,
                             buckets,
                             outside: Some(SetQuantity::Count(outside)),
+                            outside_exact_mass: None,
                             outside_rows: None,
                             outside_entry,
                             set_totals: set_counts.into_iter().map(SetQuantity::Count).collect(),
@@ -1648,6 +1576,7 @@ impl SetMembership {
                                 buckets.push(ExclusiveBucket {
                                     subset: mask_to_indices(k, mask),
                                     quantity: SetQuantity::Count(val),
+                                    exact_mass: None,
                                     member_rows: None,
                                     supplied_entry: inv.entry_by_mask[mask],
                                 });
@@ -1664,6 +1593,7 @@ impl SetMembership {
                             set_count: k,
                             buckets,
                             outside,
+                            outside_exact_mass: None,
                             outside_rows: None,
                             outside_entry: inv.entry_by_mask[0],
                             set_totals: inv
@@ -1694,45 +1624,51 @@ impl SetMembership {
                 match count_mode {
                     CountMode::Exclusive => {
                         let mut buckets = Vec::new();
-                        let mut outside = 0.0_f64;
+                        let mut outside_exact = BigInt::zero();
                         let mut outside_entry = None;
-                        let mut union = 0.0_f64;
-                        let mut set_masses = vec![0.0_f64; k];
+                        let mut union_exact = BigInt::zero();
+                        let mut set_masses = vec![BigInt::zero(); k];
 
                         for (entry_idx, subset) in canonical_subsets.iter().enumerate() {
                             crate::operation::check()?;
                             let val = mass.get(entry_idx).flatten().expect("validated mass");
+                            let exact = f64_to_binary_units(val)?;
                             if subset.is_empty() {
-                                outside = val;
+                                outside_exact = exact;
                                 outside_entry = Some(entry_idx);
                             } else {
-                                union += val;
-                                if !union.is_finite() {
-                                    return Err(Error::Data(
-                                        "upset: supplied exclusive mass union overflowed finite f64 range".into(),
-                                    ));
-                                }
+                                union_exact += &exact;
                                 for &s in subset.iter() {
-                                    set_masses[s] += val;
-                                    if !set_masses[s].is_finite() {
-                                        return Err(Error::Data(
-                                            "upset: supplied exclusive set mass overflowed finite f64 range".into(),
-                                        ));
-                                    }
+                                    set_masses[s] += &exact;
                                 }
                                 buckets.push(ExclusiveBucket {
                                     subset: subset.to_vec(),
-                                    quantity: SetQuantity::Mass(val),
+                                    quantity: SetQuantity::Mass(if val == 0.0 { 0.0 } else { val }),
+                                    exact_mass: Some(exact),
                                     member_rows: None,
                                     supplied_entry: Some(entry_idx),
                                 });
                             }
                         }
-                        let pop = union + outside;
-                        if !pop.is_finite() {
-                            return Err(Error::Data(
-                                "upset: supplied exclusive population mass overflowed finite f64 range".into(),
-                            ));
+                        let outside_f = exact_mass_to_f64(
+                            &outside_exact,
+                            "upset: supplied exclusive outside mass overflowed finite f64 range",
+                        )?;
+                        let union_f = exact_mass_to_f64(
+                            &union_exact,
+                            "upset: supplied exclusive mass union overflowed finite f64 range",
+                        )?;
+                        let pop_exact = &union_exact + &outside_exact;
+                        let pop_f = exact_mass_to_f64(
+                            &pop_exact,
+                            "upset: supplied exclusive population mass overflowed finite f64 range",
+                        )?;
+                        let mut set_totals = Vec::with_capacity(k);
+                        for exact in &set_masses {
+                            set_totals.push(SetQuantity::Mass(exact_mass_to_f64(
+                                exact,
+                                "upset: supplied exclusive set mass overflowed finite f64 range",
+                            )?));
                         }
                         Ok(ExclusiveSetAlgebra {
                             is_mass: true,
@@ -1740,33 +1676,68 @@ impl SetMembership {
                             mass_unit,
                             set_count: k,
                             buckets,
-                            outside: Some(SetQuantity::Mass(outside)),
+                            outside: Some(SetQuantity::Mass(outside_f)),
+                            outside_exact_mass: Some(outside_exact),
                             outside_rows: None,
                             outside_entry,
-                            set_totals: set_masses.into_iter().map(SetQuantity::Mass).collect(),
+                            set_totals,
                             set_member_rows: None,
-                            union: SetQuantity::Mass(union),
-                            population: Some(SetQuantity::Mass(pop)),
+                            union: SetQuantity::Mass(union_f),
+                            population: Some(SetQuantity::Mass(pop_f)),
                             omitted_rows: Vec::new(),
                         })
                     }
                     CountMode::Inclusive => {
                         let inv = invert_inclusive_mass(&self.set_keys, canonical_subsets, mass)?;
                         let mut buckets = Vec::new();
-                        for (mask, val) in inv.exclusive.into_iter().enumerate().skip(1) {
-                            if val > 0.0 {
+                        for (mask, exact) in inv.exclusive.into_iter().enumerate().skip(1) {
+                            if exact.is_positive() {
+                                let rounded = exact_mass_to_f64(
+                                    &exact,
+                                    "upset: inclusive Möbius inversion overflowed finite f64 range",
+                                )?;
                                 buckets.push(ExclusiveBucket {
                                     subset: mask_to_indices(k, mask),
-                                    quantity: SetQuantity::Mass(val),
+                                    quantity: SetQuantity::Mass(rounded),
+                                    exact_mass: Some(exact),
                                     member_rows: None,
                                     supplied_entry: inv.entry_by_mask[mask],
                                 });
                             }
                         }
-                        let outside = inv.has_population.then(|| {
-                            let val = (inv.population.expect("population") - inv.union).max(0.0);
-                            SetQuantity::Mass(if val == 0.0 { 0.0 } else { val })
-                        });
+                        let (outside, outside_exact_mass) = if inv.has_population {
+                            let pop = inv.population.as_ref().expect("population");
+                            let out_exact = pop - &inv.union;
+                            let out_f = exact_mass_to_f64(
+                                &out_exact,
+                                "upset: inclusive outside mass overflowed finite f64 range",
+                            )?;
+                            (Some(SetQuantity::Mass(out_f)), Some(out_exact))
+                        } else {
+                            (None, None)
+                        };
+                        let mut set_totals = Vec::with_capacity(k);
+                        for exact in &inv.set_totals {
+                            set_totals.push(SetQuantity::Mass(exact_mass_to_f64(
+                                exact,
+                                "upset: inclusive set mass overflowed finite f64 range",
+                            )?));
+                        }
+                        let union_f = exact_mass_to_f64(
+                            &inv.union,
+                            "upset: exclusive mass union overflowed finite f64 range",
+                        )?;
+                        let population = inv
+                            .population
+                            .as_ref()
+                            .map(|pop| {
+                                exact_mass_to_f64(
+                                    pop,
+                                    "upset: inclusive population mass overflowed finite f64 range",
+                                )
+                                .map(SetQuantity::Mass)
+                            })
+                            .transpose()?;
                         Ok(ExclusiveSetAlgebra {
                             is_mass: true,
                             has_individuals: false,
@@ -1774,12 +1745,13 @@ impl SetMembership {
                             set_count: k,
                             buckets,
                             outside,
+                            outside_exact_mass,
                             outside_rows: None,
                             outside_entry: inv.entry_by_mask[0],
-                            set_totals: inv.set_totals.into_iter().map(SetQuantity::Mass).collect(),
+                            set_totals,
                             set_member_rows: None,
-                            union: SetQuantity::Mass(inv.union),
-                            population: inv.population.map(SetQuantity::Mass),
+                            union: SetQuantity::Mass(union_f),
+                            population,
                             omitted_rows: Vec::new(),
                         })
                     }
@@ -1839,22 +1811,30 @@ impl SetMembership {
                 .into()
         };
 
-        let mut candidates: Vec<EvaluatedIntersection> = Vec::new();
+        let mut candidates: Vec<(EvaluatedIntersection, Option<BigInt>)> = Vec::new();
 
         match intersection_mode {
             IntersectionMode::Exclusive => {
                 let mut present_subsets: HashSet<Vec<usize>> = HashSet::new();
                 for bucket in &algebra.buckets {
-                    if bucket.quantity.is_positive() || include_empty_subsets {
+                    let is_pos = if let Some(exact) = &bucket.exact_mass {
+                        exact.is_positive()
+                    } else {
+                        bucket.quantity.is_positive()
+                    };
+                    if is_pos || include_empty_subsets {
                         present_subsets.insert(bucket.subset.clone());
-                        candidates.push(EvaluatedIntersection {
-                            keys: keys_for_subset(&bucket.subset),
-                            subset: bucket.subset.clone(),
-                            quantity: bucket.quantity.clone(),
-                            member_rows: bucket.member_rows.clone(),
-                            supplied_entry: bucket.supplied_entry,
-                            displayed: false,
-                        });
+                        candidates.push((
+                            EvaluatedIntersection {
+                                keys: keys_for_subset(&bucket.subset),
+                                subset: bucket.subset.clone(),
+                                quantity: bucket.quantity.clone(),
+                                member_rows: bucket.member_rows.clone(),
+                                supplied_entry: bucket.supplied_entry,
+                                displayed: false,
+                            },
+                            bucket.exact_mass.clone(),
+                        ));
                     }
                 }
                 if include_empty_subsets {
@@ -1863,19 +1843,22 @@ impl SetMembership {
                         crate::operation::check()?;
                         let subset = mask_to_indices(k, mask);
                         if present_subsets.insert(subset.clone()) {
-                            let zero = if algebra.is_mass {
-                                SetQuantity::Mass(0.0)
+                            let (zero, exact) = if algebra.is_mass {
+                                (SetQuantity::Mass(0.0), Some(BigInt::zero()))
                             } else {
-                                SetQuantity::Count(BigInt::zero())
+                                (SetQuantity::Count(BigInt::zero()), None)
                             };
-                            candidates.push(EvaluatedIntersection {
-                                keys: keys_for_subset(&subset),
-                                subset,
-                                quantity: zero,
-                                member_rows: algebra.has_individuals.then(Vec::new),
-                                supplied_entry: None,
-                                displayed: false,
-                            });
+                            candidates.push((
+                                EvaluatedIntersection {
+                                    keys: keys_for_subset(&subset),
+                                    subset,
+                                    quantity: zero,
+                                    member_rows: algebra.has_individuals.then(Vec::new),
+                                    supplied_entry: None,
+                                    displayed: false,
+                                },
+                                exact,
+                            ));
                         }
                     }
                 }
@@ -1884,14 +1867,17 @@ impl SetMembership {
                         .outside
                         .clone()
                         .expect("verified known outside quantity");
-                    candidates.push(EvaluatedIntersection {
-                        subset: Vec::new(),
-                        keys: Arc::from([]),
-                        quantity: outside_qty,
-                        member_rows: algebra.outside_rows.clone(),
-                        supplied_entry: algebra.outside_entry,
-                        displayed: false,
-                    });
+                    candidates.push((
+                        EvaluatedIntersection {
+                            subset: Vec::new(),
+                            keys: Arc::from([]),
+                            quantity: outside_qty,
+                            member_rows: algebra.outside_rows.clone(),
+                            supplied_entry: algebra.outside_entry,
+                            displayed: false,
+                        },
+                        algebra.outside_exact_mass.clone(),
+                    ));
                 }
             }
             IntersectionMode::Inclusive => {
@@ -1911,25 +1897,17 @@ impl SetMembership {
 
                 if include_empty_subsets {
                     let total_masks = check_powerset_budget(k, "include_empty_subsets")?;
-                    let mut inclusive_counts = if algebra.is_mass {
-                        Vec::new()
-                    } else {
-                        vec![BigInt::zero(); total_masks]
-                    };
-                    let mut inclusive_masses = if algebra.is_mass {
-                        vec![0.0_f64; total_masks]
-                    } else {
-                        Vec::new()
-                    };
+                    let mut inclusive_vals: Vec<BigInt> = vec![BigInt::zero(); total_masks];
                     let mut rows_by_mask: Option<Vec<Vec<usize>>> = algebra
                         .has_individuals
                         .then(|| vec![Vec::new(); total_masks]);
 
                     for bucket in &algebra.buckets {
                         let mask = subset_to_mask(&bucket.subset);
-                        match &bucket.quantity {
-                            SetQuantity::Count(c) => inclusive_counts[mask] += c,
-                            SetQuantity::Mass(m) => inclusive_masses[mask] += *m,
+                        if let Some(exact) = &bucket.exact_mass {
+                            inclusive_vals[mask] += exact;
+                        } else if let SetQuantity::Count(c) = &bucket.quantity {
+                            inclusive_vals[mask] += c;
                         }
                         if let (Some(target), Some(rows)) =
                             (rows_by_mask.as_mut(), bucket.member_rows.as_ref())
@@ -1937,25 +1915,13 @@ impl SetMembership {
                             target[mask].extend_from_slice(rows);
                         }
                     }
-                    // Superset Zeta transform: I(A) = sum_{B supseteq A} e(B)
+                    // Superset Zeta transform: I(A) = sum_{B supseteq A} e(B) in exact BigInt.
                     for bit in 0..k {
                         let step = 1usize << bit;
                         for mask in 1..total_masks {
                             if (mask & step) == 0 {
-                                if algebra.is_mass {
-                                    let sum =
-                                        inclusive_masses[mask] + inclusive_masses[mask | step];
-                                    if !sum.is_finite() {
-                                        return Err(Error::Data(
-                                            "upset: inclusive mass sum overflowed finite f64 range"
-                                                .into(),
-                                        ));
-                                    }
-                                    inclusive_masses[mask] = sum;
-                                } else {
-                                    let sup = inclusive_counts[mask | step].clone();
-                                    inclusive_counts[mask] += sup;
-                                }
+                                let sup = inclusive_vals[mask | step].clone();
+                                inclusive_vals[mask] += sup;
                                 if let Some(rows_map) = rows_by_mask.as_mut() {
                                     let sup_rows = rows_map[mask | step].clone();
                                     rows_map[mask].extend(sup_rows);
@@ -1964,12 +1930,16 @@ impl SetMembership {
                         }
                         crate::operation::check()?;
                     }
-                    for mask in 1..total_masks {
+                    for (mask, val) in inclusive_vals.into_iter().enumerate().skip(1) {
                         let subset = mask_to_indices(k, mask);
-                        let quantity = if algebra.is_mass {
-                            SetQuantity::Mass(inclusive_masses[mask])
+                        let (quantity, exact) = if algebra.is_mass {
+                            let rounded = exact_mass_to_f64(
+                                &val,
+                                "upset: inclusive mass sum overflowed finite f64 range",
+                            )?;
+                            (SetQuantity::Mass(rounded), Some(val))
                         } else {
-                            SetQuantity::Count(inclusive_counts[mask].clone())
+                            (SetQuantity::Count(val), None)
                         };
                         let member_rows = rows_by_mask.as_mut().map(|m| {
                             let mut r = std::mem::take(&mut m[mask]);
@@ -1980,22 +1950,32 @@ impl SetMembership {
                         let supplied_entry = supplied_inclusive_order
                             .as_ref()
                             .and_then(|map| map.get(&subset).copied());
-                        candidates.push(EvaluatedIntersection {
-                            keys: keys_for_subset(&subset),
-                            subset,
-                            quantity,
-                            member_rows,
-                            supplied_entry,
-                            displayed: false,
-                        });
+                        candidates.push((
+                            EvaluatedIntersection {
+                                keys: keys_for_subset(&subset),
+                                subset,
+                                quantity,
+                                member_rows,
+                                supplied_entry,
+                                displayed: false,
+                            },
+                            exact,
+                        ));
                     }
                 } else {
                     // Sparse inclusive expansion: enumerate non-empty subsets of each positive
                     // exclusive bucket while enforcing the combinatorial budget.
                     let mut idx_by_subset: HashMap<Vec<usize>, usize> = HashMap::new();
-                    let mut acc: Vec<(Vec<usize>, SetQuantity, Option<Vec<usize>>)> = Vec::new();
+                    let mut acc: Vec<(Vec<usize>, BigInt, Option<Vec<usize>>)> = Vec::new();
                     for bucket in &algebra.buckets {
-                        if !bucket.quantity.is_positive() {
+                        let bucket_val = if let Some(exact) = &bucket.exact_mass {
+                            exact
+                        } else if let SetQuantity::Count(c) = &bucket.quantity {
+                            c
+                        } else {
+                            unreachable!("consistent count/mass mode");
+                        };
+                        if !bucket_val.is_positive() {
                             continue;
                         }
                         let deg = bucket.subset.len();
@@ -2012,18 +1992,7 @@ impl SetMembership {
                                 }
                             }
                             if let Some(&pos) = idx_by_subset.get(&sub) {
-                                match (&mut acc[pos].1, &bucket.quantity) {
-                                    (SetQuantity::Count(a), SetQuantity::Count(b)) => *a += b,
-                                    (SetQuantity::Mass(a), SetQuantity::Mass(b)) => {
-                                        *a += *b;
-                                        if !a.is_finite() {
-                                            return Err(Error::Data(
-                                                "upset: inclusive mass sum overflowed finite f64 range".into(),
-                                            ));
-                                        }
-                                    }
-                                    _ => unreachable!("consistent count/mass mode"),
-                                }
+                                acc[pos].1 += bucket_val;
                                 if let (Some(dst), Some(src)) =
                                     (acc[pos].2.as_mut(), bucket.member_rows.as_ref())
                                 {
@@ -2040,11 +2009,7 @@ impl SetMembership {
                                 }
                                 let pos = acc.len();
                                 idx_by_subset.insert(sub.clone(), pos);
-                                acc.push((
-                                    sub,
-                                    bucket.quantity.clone(),
-                                    bucket.member_rows.clone(),
-                                ));
+                                acc.push((sub, bucket_val.clone(), bucket.member_rows.clone()));
                             }
                         }
                     }
@@ -2059,7 +2024,16 @@ impl SetMembership {
                             a.len().cmp(&b.len()).then_with(|| a.cmp(b))
                         });
                     }
-                    for (subset, quantity, member_rows) in acc {
+                    for (subset, val, member_rows) in acc {
+                        let (quantity, exact) = if algebra.is_mass {
+                            let rounded = exact_mass_to_f64(
+                                &val,
+                                "upset: inclusive mass sum overflowed finite f64 range",
+                            )?;
+                            (SetQuantity::Mass(rounded), Some(val))
+                        } else {
+                            (SetQuantity::Count(val), None)
+                        };
                         let member_rows = member_rows.map(|mut r| {
                             r.sort_unstable();
                             r.dedup();
@@ -2068,44 +2042,53 @@ impl SetMembership {
                         let supplied_entry = supplied_inclusive_order
                             .as_ref()
                             .and_then(|map| map.get(&subset).copied());
-                        candidates.push(EvaluatedIntersection {
-                            keys: keys_for_subset(&subset),
-                            subset,
-                            quantity,
-                            member_rows,
-                            supplied_entry,
-                            displayed: false,
-                        });
+                        candidates.push((
+                            EvaluatedIntersection {
+                                keys: keys_for_subset(&subset),
+                                subset,
+                                quantity,
+                                member_rows,
+                                supplied_entry,
+                                displayed: false,
+                            },
+                            exact,
+                        ));
                     }
                 }
                 if include_outside {
                     let outside_qty = algebra.outside.clone().expect("verified known outside");
-                    candidates.push(EvaluatedIntersection {
-                        subset: Vec::new(),
-                        keys: Arc::from([]),
-                        quantity: outside_qty,
-                        member_rows: algebra.outside_rows.clone(),
-                        supplied_entry: algebra.outside_entry,
-                        displayed: false,
-                    });
+                    candidates.push((
+                        EvaluatedIntersection {
+                            subset: Vec::new(),
+                            keys: Arc::from([]),
+                            quantity: outside_qty,
+                            member_rows: algebra.outside_rows.clone(),
+                            supplied_entry: algebra.outside_entry,
+                            displayed: false,
+                        },
+                        algebra.outside_exact_mass.clone(),
+                    ));
                 }
             }
         }
 
-        // Apply requested sort order with deterministic canonical tie-breaking.
+        // Apply requested sort order with deterministic canonical tie-breaking
+        // (comparing exact BigInt masses before single rounding).
         match sort_by {
             IntersectionSort::Input => {
                 // Already in input/first-seen/canonical order.
             }
             IntersectionSort::Cardinality => {
-                candidates.sort_by(|a, b| {
-                    a.quantity
-                        .cmp_descending(&b.quantity)
-                        .then_with(|| a.subset.cmp(&b.subset))
+                candidates.sort_by(|(a, a_exact), (b, b_exact)| {
+                    let ord = match (a_exact, b_exact) {
+                        (Some(ae), Some(be)) => be.cmp(ae),
+                        _ => a.quantity.cmp_descending(&b.quantity),
+                    };
+                    ord.then_with(|| a.subset.cmp(&b.subset))
                 });
             }
             IntersectionSort::Degree => {
-                candidates.sort_by(|a, b| {
+                candidates.sort_by(|(a, _), (b, _)| {
                     b.subset
                         .len()
                         .cmp(&a.subset.len())
@@ -2114,11 +2097,17 @@ impl SetMembership {
             }
         }
 
-        // Apply display filters without altering full set totals, union, or population.
+        // Apply display filters without altering full set totals, union, or population,
+        // comparing exact BigInt quantities against the typed threshold.
         let mut shown = 0usize;
-        for entry in &mut candidates {
-            let meets_min =
-                min_intersection.is_none_or(|threshold| entry.quantity.meets_threshold(threshold));
+        for (entry, exact_mass) in &mut candidates {
+            let meets_min = min_intersection.is_none_or(|threshold| {
+                if let Some(exact) = exact_mass {
+                    threshold.admits_mass_units(exact)
+                } else {
+                    entry.quantity.meets_threshold(threshold)
+                }
+            });
             let within_max = max_intersections.is_none_or(|limit| shown < limit);
             if meets_min && within_max {
                 entry.displayed = true;
@@ -2130,7 +2119,7 @@ impl SetMembership {
             algebra,
             intersection_mode,
             sort_by,
-            intersections: candidates,
+            intersections: candidates.into_iter().map(|(e, _)| e).collect(),
         })
     }
 }
