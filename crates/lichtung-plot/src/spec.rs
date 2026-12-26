@@ -6,6 +6,7 @@ use crate::NumericValues;
 
 mod bar;
 mod bar_extent;
+mod bar_labels;
 mod boxenplot;
 mod boxplot;
 mod categorical;
@@ -23,6 +24,9 @@ pub use bar::{
     PercentileInterval, StandardDeviation, StandardError,
 };
 pub use bar_extent::{BarAlign, Baseline, GapUnit, MarkWidth, WidthUnit};
+pub use bar_labels::{
+    BarLabelAnchor, BarLabelPaddingValues, BarLabelText, BarLabelValue, BarLabels,
+};
 pub use boxenplot::{BoxenWidthMethod, KDepth, DEFAULT_OUTLIER_PROPORTION, DEFAULT_TRUST_ALPHA};
 pub(crate) use boxenplot::{BoxenplotSpec, MAX_BOXEN_DEPTH};
 pub(crate) use boxplot::BoxplotSpec;

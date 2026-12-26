@@ -1364,6 +1364,73 @@ impl CategoryValues {
         Ok(values)
     }
 
+    /// Validate that any attached raw keys are finite for a discrete key role.
+    #[doc(hidden)]
+    pub fn validate_discrete_keys(&self, role: &str) -> Result<(), Error> {
+        if let Some(crate::data::KeyValues::Raw(raw)) = self.original_keys.as_deref() {
+            raw.validate_discrete_keys(role)?;
+        }
+        Ok(())
+    }
+
+    /// Convert unitless finite numeric values into discrete raw-key categories,
+    /// retaining exact source provenance and field identity.
+    #[doc(hidden)]
+    pub fn from_numeric_keys(values: &NumericValues, role: &str) -> Result<Self, Error> {
+        if values.get_unit().is_some() {
+            return Err(Error::Data(
+                format!(
+                    "{role}: measured numeric column {:?} with a physical unit cannot be used as a discrete key",
+                    values.name()
+                )
+                .into(),
+            ));
+        }
+        let raw = crate::data::RawKeyValues::nullable(
+            values.name(),
+            values.iter().map(|v| v.map(RawKey::Float)),
+        )?
+        .with_vector_source(values.vector_source().clone());
+        raw.validate_discrete_keys(role)?;
+        let mut categories = raw.to_categories()?;
+        if let Some((key, name)) = values.field_key.as_deref() {
+            categories = categories.with_field_key(key.clone(), name.as_ref());
+        }
+        Ok(categories)
+    }
+
+    /// Convert exact integer values into discrete raw-key categories without
+    /// floating-point conversion, retaining source provenance and field identity.
+    #[doc(hidden)]
+    pub fn from_integer_keys(values: &crate::data::IntegerValues) -> Result<Self, Error> {
+        let raw = crate::data::RawKeyValues::nullable(
+            values.name(),
+            values.iter().map(|v| v.cloned().map(RawKey::Integer)),
+        )?
+        .with_vector_source(values.vector_source().clone());
+        let mut categories = raw.to_categories()?;
+        if let Some(key) = values.field_key() {
+            categories = categories.with_field_key(key.clone(), values.name());
+        }
+        Ok(categories)
+    }
+
+    /// Convert Boolean values into discrete raw-key categories, retaining source
+    /// provenance and field identity.
+    #[doc(hidden)]
+    pub fn from_boolean_keys(values: &BooleanValues) -> Result<Self, Error> {
+        let raw = crate::data::RawKeyValues::nullable(
+            values.name(),
+            values.iter().map(|v| v.map(RawKey::Boolean)),
+        )?
+        .with_vector_source(values.vector_source().clone());
+        let mut categories = raw.to_categories()?;
+        if let Some((key, name)) = values.field_key.as_deref() {
+            categories = categories.with_field_key(key.clone(), name.as_ref());
+        }
+        Ok(categories)
+    }
+
     /// Retain the original field key and its author-visible name when the
     /// adapter uses an internal matching identity.
     #[doc(hidden)]

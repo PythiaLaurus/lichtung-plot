@@ -92,6 +92,7 @@ pub(super) struct OwnedIdentity {
     row: Option<String>,
     column: Option<String>,
     category: Option<String>,
+    series: Option<String>,
     index: Option<usize>,
     row_slot: Option<usize>,
     row_id: Option<usize>,
@@ -254,6 +255,7 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
         row: None,
         column: None,
         category: None,
+        series: None,
         index: None,
         row_slot: None,
         row_id: None,
@@ -290,6 +292,11 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
         core::formatting::NumericIdentity::EstimateRow { category } => {
             owned.kind = "estimate_row";
             owned.category = Some((*category).to_owned());
+        }
+        core::formatting::NumericIdentity::BarEntity { category, series } => {
+            owned.kind = "bar_entity";
+            owned.category = Some((*category).to_owned());
+            owned.series = series.map(str::to_owned);
         }
         core::formatting::NumericIdentity::WaterfallBase => owned.kind = "waterfall_base",
         core::formatting::NumericIdentity::WaterfallTerminal => owned.kind = "waterfall_terminal",
@@ -353,6 +360,7 @@ pub(super) fn read_set(
             core::formatting::NumericRole::HeatmapValues => "heatmap_values",
             core::formatting::NumericRole::TableValues => "table_values",
             core::formatting::NumericRole::CoefficientLabels => "coefficient_labels",
+            core::formatting::NumericRole::BarLabels => "bar_labels",
             core::formatting::NumericRole::WaterfallTotals => "waterfall_totals",
             core::formatting::NumericRole::PointAlphaLabels => "point_alpha_labels",
             core::formatting::NumericRole::LineAlphaLabels => "line_alpha_labels",
@@ -909,6 +917,11 @@ impl PyNumericIdentity {
     #[getter]
     fn category(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.category)
+    }
+
+    #[getter]
+    fn series(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(self.snapshot(py)?.series)
     }
 
     #[getter]

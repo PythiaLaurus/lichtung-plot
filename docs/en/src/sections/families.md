@@ -175,3 +175,59 @@ kilograms for the input and displays shares as percentages. Contributions
 of 1 kg and 3 kg give thicknesses of 25 and 75. The result keeps `value`
 in kilograms. Interpolation and zero crossings use the original x coordinate,
 so converting wavelength to frequency preserves the source endpoint order.
+
+<a id="bar-labels"></a>
+### Bar labels across ordinary, horizontal, and stacked bars
+
+`Bar`, `HorizontalBar`, `StackedBar`, and `StackedHorizontalBar` accept
+attached `.bar_labels(...)` declarations emitting real `DataLabel` primitives.
+Displayed values and geometric anchors are configured independently on the
+prepared bars: for a bar with baseline `10`, height `3`, endpoint `13`, and
+outer error end `15`, `value="segment"` displays `3` while `value="endpoint"`
+displays `13`, and `anchor` places the label at `11.5` (`center`), `13`
+(`edge`), or `15` (`error_end`). Omitting arguments defaults to `endpoint`
+anchored at `edge`.
+
+When `anchor="error_end"` is requested on a bar without a drawn error bar
+(such as a stacked segment, an estimate without bounds, or a hidden interval),
+placement falls back to `edge`. Negative bars and reversed value axes preserve
+both the scientific value and outward placement. Explicit axis windows clip
+out-of-range anchors without altering the displayed value, while automatic axes
+expand to protect default panel margins. Numeric labels use `.bar_label_format(...)`
+(or `NumericTarget::BAR_LABEL` / `"bar_label"`), and `segment` labels apply
+difference unit conversions without adding affine offsets.
+
+Authored text (`BarLabels::text` / `text=...`) and per-entity CSS pixel padding
+(`padding_values` / `padding=...`) bind to prepared bar entities by entity slot
+or keyed `CellValues` (`(facet..., position[, series])`), never requiring the
+pre-aggregation observation count.
+
+```rust
+use lichtung_plot::{
+    plots::{BarInput, BarLabelAnchor, BarLabels, Baseline},
+    CategoryValues, NumericFormat, NumericValues, Plot,
+};
+
+let plot = Plot::bar(
+    CategoryValues::new("group", ["A", "B"])?,
+    BarInput::heights_with_offsets(
+        NumericValues::new("delta", [3.0, -2.0]),
+        NumericValues::new("lo", [1.0, 1.5]),
+        NumericValues::new("hi", [2.0, 1.0]),
+    ),
+)
+.baseline(Baseline::constant(10.0))
+.bar_labels(BarLabels::segment().anchor(BarLabelAnchor::ErrorEnd))
+.bar_label_format(NumericFormat::from_specifier("+.1f")?);
+```
+
+```python
+import lichtung_plot as lp
+
+p = (
+    lp.bar(category=["A", "B"], height=[3.0, -2.0], minus=[1.0, 1.5], plus=[2.0, 1.0])
+    .baseline(10.0)
+    .bar_labels(value="segment", anchor="error_end", padding=5.0)
+    .bar_label_format("+.1f")
+)
+```

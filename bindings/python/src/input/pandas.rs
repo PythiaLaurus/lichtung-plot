@@ -533,9 +533,10 @@ pub(super) fn series_values(series: &Bound<'_, PyAny>, role: Role) -> PyResult<S
         return super::quantity::pint_array(&array);
     }
     let numpy_dtype = dtype.is_instance(&np.getattr("dtype")?)?;
-    let object_category =
-        numpy_dtype && dtype.getattr("kind")?.extract::<String>()? == "O" && role == Role::Category;
-    let kind = if object_category {
+    let object_category = numpy_dtype
+        && dtype.getattr("kind")?.extract::<String>()? == "O"
+        && matches!(role, Role::Category | Role::DiscreteKey);
+    let mut kind = if object_category {
         Dtype::String
     } else {
         logical_dtype(&dtype)?
@@ -563,23 +564,34 @@ pub(super) fn series_values(series: &Bound<'_, PyAny>, role: Role) -> PyResult<S
         let categories = dtype.getattr("categories")?;
         let category_dtype = categories.getattr("dtype")?;
         let numpy_categories = category_dtype.is_instance(&np.getattr("dtype")?)?;
-        if numpy_categories {
-            let kind = category_dtype.getattr("kind")?.extract::<String>()?;
-            if kind != "O" && kind != "U" {
+        let mut string_domain = true;
+        if role == Role::DiscreteKey {
+            if let Some(cat_kind) = logical_dtype(&category_dtype)? {
+                if cat_kind != Dtype::String {
+                    kind = cat_kind;
+                    string_domain = false;
+                }
+            }
+        }
+        if string_domain {
+            if numpy_categories {
+                let kind = category_dtype.getattr("kind")?.extract::<String>()?;
+                if kind != "O" && kind != "U" {
+                    return Err(PyTypeError::new_err(
+                        "categorical observations must have a string domain",
+                    ));
+                }
+            } else if logical_dtype(&category_dtype)? != Some(Dtype::String) {
                 return Err(PyTypeError::new_err(
                     "categorical observations must have a string domain",
                 ));
             }
-        } else if logical_dtype(&category_dtype)? != Some(Dtype::String) {
-            return Err(PyTypeError::new_err(
-                "categorical observations must have a string domain",
-            ));
-        }
-        for category in categories.call_method0("to_list")?.cast::<PyList>()?.iter() {
-            if !category.is_instance_of::<PyString>() {
-                return Err(PyTypeError::new_err(
-                    "categorical observations must have a string domain",
-                ));
+            for category in categories.call_method0("to_list")?.cast::<PyList>()?.iter() {
+                if !category.is_instance_of::<PyString>() {
+                    return Err(PyTypeError::new_err(
+                        "categorical observations must have a string domain",
+                    ));
+                }
             }
         }
     }
@@ -602,6 +614,9 @@ pub(super) fn series_values(series: &Bound<'_, PyAny>, role: Role) -> PyResult<S
         return Err(PyTypeError::new_err(
             "pandas Series logical dtype changed during input preparation",
         ));
+    }
+    if object_category && role == Role::DiscreteKey {
+        return array::discrete_key_boxed(&payload, &missing, (rows, 1), "discrete key");
     }
     array::boxed(&payload, &missing, (rows, 1), kind)
 }

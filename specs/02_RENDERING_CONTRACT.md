@@ -102,6 +102,19 @@ Equal group/hue field names require identical aligned raw values and collapse
 to one semantic dimension. Same name with different values rejects. Distinct
 fields stay distinct even if display values/aliases or paints are equal.
 
+Discrete `group` and `hue` roles accept exact strings (continuing on the plain
+`CategoryValues` path) as well as exact raw keys (`RawKeyValues` for arbitrary-
+precision integers without `f64` conversion, finite floats, and Booleans).
+Measured values carrying a physical unit, unavailable identities and non-finite
+floats are rejected, including inside tuple and interval keys. Null slots
+remain missing at binding. Distinct
+raw keys never merge by formatted display text, and readback reports
+`DataValueType::Category` for strings and `DataValueType::RawKeys` (with unit
+`None`) for non-string keys through `data(role)`, picking (`GroupKey` /
+`MemberKey`), statistical layers (`Stat::rank` retains `Hue` without subdividing
+the ranking population), and full recipe round-trips. Ordinary text-category
+roles keep rejecting numeric and Boolean inputs.
+
 Interaction cells are unique by `(condition,group,hue)`. Explicit InteractionStyle
 maps raw group to point shape/connector pattern, applying to every hue-specific
 trace of that group. Selectors are nonempty already-trimmed control-free raw

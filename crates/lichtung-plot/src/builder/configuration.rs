@@ -304,6 +304,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             Target::LineWidthLabel => &mut payload.line_width_label_format,
             Target::CellValue => &mut payload.cell_value_format,
             Target::EstimateLabel => &mut payload.estimate_label_format,
+            Target::BarLabel => &mut payload.bar_label_format,
             Target::Total => &mut payload.total_format,
             Target::AlphaLabel(target) => &mut payload.alpha_label_formats[target.index()],
             Target::TableValue(key) => {
@@ -3080,6 +3081,35 @@ macro_rules! bar_extent_methods {
             #[must_use]
             pub fn get_spacing(&self) -> &crate::plots::BarSpacing {
                 self.description.bar_spacing_ref()
+            }
+
+            /// Attach value or authored text labels to prepared bar entities.
+            #[must_use]
+            pub fn bar_labels(
+                mut self,
+                labels: impl Into<Option<crate::plots::BarLabels>>,
+            ) -> Self {
+                self.description.payload_mut().bar_labels = labels.into();
+                self
+            }
+
+            /// Read the authored bar-label configuration without preparing the plot.
+            #[must_use]
+            pub fn get_bar_labels(&self) -> Option<&crate::plots::BarLabels> {
+                self.description.bar_labels_spec()
+            }
+
+            /// Remove attached bar labels, restoring the default unlabeled bar plot.
+            #[must_use]
+            pub fn clear_bar_labels(mut self) -> Self {
+                self.description.payload_mut().bar_labels = None;
+                self
+            }
+
+            /// Set or clear the numeric format applied to numeric bar labels.
+            #[must_use]
+            pub fn bar_label_format(self, format: impl Into<Option<crate::NumericFormat>>) -> Self {
+                self.with_numeric_format(crate::formatting::NumericTarget::BAR_LABEL, format.into())
             }
         }
     };

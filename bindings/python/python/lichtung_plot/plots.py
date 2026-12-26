@@ -4,6 +4,7 @@ from enum import Enum as _Enum
 
 from .data import BooleanBinding, CountMode, ErrorArms, IntervalBands, RangeErrors, SetMembership, SetMembershipKind, WaterfallMeasure
 from ._native import (
+    BarLabels,
     BarSpacing,
     Baseline,
     Cell,
@@ -111,6 +112,21 @@ class GapUnit(_Enum):
     PX = "px"
 
 
+class BarLabelValue(_Enum):
+    """Prepared scientific value displayed by a numeric bar label."""
+
+    ENDPOINT = "endpoint"
+    SEGMENT = "segment"
+
+
+class BarLabelAnchor(_Enum):
+    """Anchor along each prepared bar for an attached bar label."""
+
+    CENTER = "center"
+    EDGE = "edge"
+    ERROR_END = "error_end"
+
+
 class CellSide(_Enum):
     """Physical edge of a table cell."""
 
@@ -192,6 +208,9 @@ class SetMissingPolicy(_Enum):
 
 
 __all__ = [
+    "BarLabelAnchor",
+    "BarLabelValue",
+    "BarLabels",
     "BarSpacing",
     "Baseline",
     "BooleanBinding",

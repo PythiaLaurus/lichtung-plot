@@ -1086,6 +1086,9 @@ impl PlotDescription {
                 format!("plot kind {kind:?}: hue column {column:?} is not supported").into(),
             ));
         }
+        if let Some(hue) = &self.payload.hue {
+            hue.validate_discrete_keys("hue")?;
+        }
         let supports_group = matches!(
             kind,
             PlotKind::Scatter
@@ -1129,6 +1132,9 @@ impl PlotDescription {
                 format!("plot kind {kind:?}: graphical group column {column:?} is not supported")
                     .into(),
             ));
+        }
+        if let Some(group) = &self.payload.group {
+            group.validate_discrete_keys("group")?;
         }
         if matches!(
             kind,
@@ -1258,6 +1264,22 @@ impl PlotDescription {
             return Err(Error::Data(
                 format!(
                     "plot kind {kind:?}: numeric estimate labels are supported only by Coefficient"
+                )
+                .into(),
+            ));
+        }
+        if (self.bar_labels_spec().is_some() || self.bar_label_format_spec().is_some())
+            && !matches!(
+                kind,
+                PlotKind::Bar
+                    | PlotKind::HorizontalBar
+                    | PlotKind::StackedBar
+                    | PlotKind::StackedHorizontalBar
+            )
+        {
+            return Err(Error::Data(
+                format!(
+                    "plot kind {kind:?}: bar labels are supported only by Bar, HorizontalBar, StackedBar, and StackedHorizontalBar"
                 )
                 .into(),
             ));

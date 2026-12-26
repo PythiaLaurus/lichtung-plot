@@ -1335,6 +1335,57 @@ fn push_deferred_plot_requirements(
             &theme.typography.axes.tick_label,
             prepared_stage,
         )?;
+    } else if matches!(
+        kind,
+        PlotKind::Bar
+            | PlotKind::HorizontalBar
+            | PlotKind::StackedBar
+            | PlotKind::StackedHorizontalBar
+    ) && plot.bar_labels_spec().is_some()
+    {
+        let bars = plots
+            .filter(|_| {
+                matches!(
+                    plot.kind(),
+                    PlotKind::Bar
+                        | PlotKind::HorizontalBar
+                        | PlotKind::StackedBar
+                        | PlotKind::StackedHorizontalBar
+                )
+            })
+            .ok_or_else(|| {
+                Error::Render("bar label census requires root-prepared semantics".into())
+            })?;
+        for registered in bars {
+            let theme = &registered.appearance;
+            let crate::orchestrator::registration::PreparedFamily::Bars { marks, .. } =
+                &registered.family
+            else {
+                continue;
+            };
+            let facet_panel = registered
+                .scope
+                .numeric_owner
+                .original_facet
+                .as_ref()
+                .map(|_| registered.scope.local_panel_path());
+            crate::plots::bar_data::labels::census_labels(
+                registered.source,
+                marks,
+                theme,
+                facet_panel.as_ref(),
+                |text, role| {
+                    push_annotation(
+                        requirements,
+                        &body_address,
+                        &mut body_index,
+                        text,
+                        role,
+                        prepared_stage.as_deref_mut(),
+                    )
+                },
+            )?;
+        }
     } else if kind == PlotKind::Waterfall {
         let waterfall = plots
             .filter(|_| plot.kind() == PlotKind::Waterfall)

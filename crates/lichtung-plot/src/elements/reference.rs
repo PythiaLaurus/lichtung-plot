@@ -1147,6 +1147,7 @@ impl Layer {
 
     /// Bind categorical hue values.
     pub fn hue(mut self, values: crate::CategoryValues) -> Result<Self> {
+        values.validate_discrete_keys("layer hue")?;
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "hue")?;
         layer.hue = Some(values);
@@ -1156,6 +1157,7 @@ impl Layer {
 
     /// Bind graphical grouping values.
     pub fn group(mut self, values: crate::CategoryValues) -> Result<Self> {
+        values.validate_discrete_keys("layer group")?;
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "group")?;
         layer.group = Some(values);

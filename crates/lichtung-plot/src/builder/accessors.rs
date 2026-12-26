@@ -2500,6 +2500,7 @@ impl PlotDescription {
             }
             Target::CellValue => &payload.cell_value_format,
             Target::EstimateLabel => &payload.estimate_label_format,
+            Target::BarLabel => &payload.bar_label_format,
             Target::Total => &payload.total_format,
             Target::AlphaLabel(target) => &payload.alpha_label_formats[target.index()],
             Target::MatrixTick(variable) => {
@@ -2584,6 +2585,13 @@ impl PlotDescription {
             }
             Target::CellValue => Capability::HeatmapOptions.admits(kind),
             Target::EstimateLabel => Capability::CoefficientOptions.admits(kind),
+            Target::BarLabel => matches!(
+                kind,
+                PlotKind::Bar
+                    | PlotKind::HorizontalBar
+                    | PlotKind::StackedBar
+                    | PlotKind::StackedHorizontalBar
+            ),
             Target::Total => kind == PlotKind::Waterfall,
             Target::AlphaLabel(target) => [
                 Capability::PointAlpha,
@@ -4054,6 +4062,14 @@ impl PlotDescription {
 
     pub(crate) fn bar_baseline_spec(&self) -> Option<&crate::plots::Baseline> {
         self.payload.bar_baseline.as_ref()
+    }
+
+    pub(crate) fn bar_labels_spec(&self) -> Option<&crate::plots::BarLabels> {
+        self.payload.bar_labels.as_ref()
+    }
+
+    pub(crate) fn bar_label_format_spec(&self) -> Option<&Arc<NumericFormat>> {
+        self.payload.bar_label_format.as_ref()
     }
 
     pub(crate) fn stairs_orientation_spec(&self) -> crate::coordinates::Orientation {

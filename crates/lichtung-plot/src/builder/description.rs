@@ -1461,6 +1461,8 @@ impl SharedPayload {
         self.bar_width.clone_from(&src.bar_width);
         self.bar_align = src.bar_align;
         self.bar_baseline.clone_from(&src.bar_baseline);
+        self.bar_labels.clone_from(&src.bar_labels);
+        self.bar_label_format.clone_from(&src.bar_label_format);
         self.stairs_orientation = src.stairs_orientation;
         self.stairs_fill = src.stairs_fill;
         self.stairs_close_chord = src.stairs_close_chord;
@@ -1856,6 +1858,11 @@ pub(crate) struct SharedPayload {
     pub(crate) bar_width: Option<crate::plots::MarkWidth>,
     pub(crate) bar_align: crate::plots::BarAlign,
     pub(crate) bar_baseline: Option<crate::plots::Baseline>,
+    pub(crate) bar_labels: Option<crate::plots::BarLabels>,
+    pub(super) bar_label_format: Option<Arc<NumericFormat>>,
+    pub(crate) bar_source_values: Option<crate::NumericValues>,
+    pub(crate) bar_source_span_start: Option<crate::NumericValues>,
+    pub(crate) bar_source_span_end: Option<crate::NumericValues>,
     pub(crate) stairs_orientation: crate::coordinates::Orientation,
     pub(crate) stairs_fill: bool,
     pub(crate) stairs_close_chord: bool,
@@ -2161,6 +2168,8 @@ impl PlotDescription {
         dst.estimate_labels = src.estimate_labels;
         dst.estimate_label_format
             .clone_from(&src.estimate_label_format);
+        dst.bar_labels.clone_from(&src.bar_labels);
+        dst.bar_label_format.clone_from(&src.bar_label_format);
         dst.color_by_sign = src.color_by_sign;
         dst.zero_line = src.zero_line;
         dst.line_band.clone_from(&src.line_band);
@@ -2368,6 +2377,11 @@ impl PlotDescription {
                 bar_width: None,
                 bar_align: crate::plots::BarAlign::default(),
                 bar_baseline: None,
+                bar_labels: None,
+                bar_label_format: None,
+                bar_source_values: None,
+                bar_source_span_start: None,
+                bar_source_span_end: None,
                 stairs_orientation: crate::coordinates::Orientation::Vertical,
                 stairs_fill: false,
                 stairs_close_chord: false,

@@ -1009,7 +1009,9 @@ let bump = Plot::line(period, rank)
 bump.render()?;
 ```
 
-两个 Rust 适配器同样转发该设置：
+两个 Rust 适配器同样转发该设置；离散 `group` 与 `hue` 通道除精确字符串外，
+也直接接收同表的无单位有限浮点、精确整数或布尔列作为离散原键，不经字符串格式化合并，
+也不放宽普通文字分类角色的类型边界：
 
 ```rust
 use lichtung_plot_ndarray as nd;
@@ -1021,11 +1023,15 @@ let a = array![[0., 0.], [4., 8.]];
 let path = nd::LinePath::from_data(a.view(), 0, 1)?
     .connection(nd::plots::ConnectionTemplate::new([[0.25, 0.75]])?)?;
 path.render()?;
-let source = array![[1., 1.], [1., 2.], [2., 2.], [2., 1.]];
-let team = array!["A", "B", "A", "B"];
+let source = array![
+    [1., 1., 10., 1.],
+    [1., 2., 20., 1.],
+    [2., 2., 10., 1.],
+    [2., 1., 20., 1.]
+];
 let bump = nd::Line::from_data(source.view(), 0, 1)?
-    .group(team.view())?
-    .hue(team.view())?
+    .group(2)?
+    .hue(3)?
     .y_reversed(true)
     .connection(nd::plots::ConnectionTemplate::smoothstep())?;
 bump.render()?;

@@ -22,6 +22,59 @@ pub(super) enum ScalarValues {
     Category(CategoryValues),
 }
 
+fn scalar_from_owned_category(categories: CategoryValues, roots: &mut InputRoots) -> Scalar {
+    let name = categories.original_name().to_owned();
+    let source = categories.get_source().clone();
+    let field = categories
+        .field_key()
+        .cloned()
+        .map(|key| Arc::new((key, name.clone())));
+    roots.retain_field_label(categories.name(), categories.field_key(), &name);
+    Scalar {
+        name,
+        named: true,
+        source,
+        field,
+        values: ScalarValues::Category(categories),
+    }
+}
+
+fn owned_raw_keys_category(
+    py: Python<'_>,
+    keys: RawKeyValues,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<CategoryValues> {
+    use crate::values::data::{key_display, key_object};
+    let mut projection = Vec::with_capacity(keys.len());
+    // Reuse the ordinary raw-key registration, comparing exact captured keys.
+    // Equal display text never identifies two different original keys.
+    let source = keys.get_source();
+    for (slot, key) in keys.iter().enumerate() {
+        projection.push(
+            key.map(|key| {
+                let object = key_object(py, key)?;
+                let display = key_display(py, &keys, slot, key)?;
+                binding::registered_native_key(object.bind(py), key, display, roots, aliases)
+            })
+            .transpose()?,
+        );
+    }
+    let field = source
+        .selected_keys()
+        .filter(|keys| keys.len() == 1 && source.generation().is_none())
+        .and_then(|_| source.field(0));
+    let values = CategoryValues::nullable(keys.name(), projection)
+        .map_err(crate::native_error)?
+        .with_raw_key_values(keys)
+        .map_err(crate::native_error)?;
+    Ok(if let Some((key, name)) = field {
+        values.with_field_key(key, name)
+    } else {
+        values
+    })
+}
+
 fn owned_scalar(
     value: &Bound<'_, PyAny>,
     role: Role,
@@ -29,8 +82,21 @@ fn owned_scalar(
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<Option<Scalar>> {
     use crate::values::data::{
-        access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+        access::PyAxisValues, PyBooleanValues, PyCategoryValues, PyIntegerValues, PyNumericValues,
+        PyRawKeyValues,
     };
+    if role == Role::DiscreteKey {
+        if let Ok(values) = value.extract::<PyRef<'_, PyBooleanValues>>() {
+            let categories =
+                CategoryValues::from_boolean_keys(&values.native).map_err(crate::native_error)?;
+            return Ok(Some(scalar_from_owned_category(categories, roots)));
+        }
+        if let Ok(values) = value.extract::<PyRef<'_, PyIntegerValues>>() {
+            let categories =
+                CategoryValues::from_integer_keys(&values.native).map_err(crate::native_error)?;
+            return Ok(Some(scalar_from_owned_category(categories, roots)));
+        }
+    }
     let native = if let Ok(values) = value.extract::<PyRef<'_, PyNumericValues>>() {
         AxisValues::Numeric(values.native.clone())
     } else if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
@@ -43,43 +109,32 @@ fn owned_scalar(
         return Ok(None);
     };
     let values = match native {
-        AxisValues::Numeric(values) if role != Role::Ids => ScalarValues::Numeric(values),
-        AxisValues::Category(values) if role == Role::Category => ScalarValues::Category(values),
-        AxisValues::Keys(keys) if role == Role::Category => {
-            use crate::values::data::{key_display, key_object};
-            let mut projection = Vec::with_capacity(keys.len());
-            // Reuse the ordinary raw-key registration, comparing exact captured keys.
-            // Equal display text never identifies two different original keys.
-            let source = keys.get_source();
-            for (slot, key) in keys.iter().enumerate() {
-                projection.push(
-                    key.map(|key| {
-                        let object = key_object(value.py(), key)?;
-                        let display = key_display(value.py(), &keys, slot, key)?;
-                        binding::registered_native_key(
-                            object.bind(value.py()),
-                            key,
-                            display,
-                            roots,
-                            aliases,
-                        )
-                    })
-                    .transpose()?,
-                );
+        AxisValues::Numeric(values) if role == Role::DiscreteKey => {
+            if values.get_unit().is_some() {
+                return Err(PyTypeError::new_err(
+                    "measured NumericValues with a physical unit cannot be used as a discrete key",
+                ));
             }
-            let field = source
-                .selected_keys()
-                .filter(|keys| keys.len() == 1 && source.generation().is_none())
-                .and_then(|_| source.field(0));
-            let values = CategoryValues::nullable(keys.name(), projection)
-                .map_err(crate::native_error)?
-                .with_raw_key_values(keys)
-                .map_err(crate::native_error)?;
-            ScalarValues::Category(if let Some((key, name)) = field {
-                values.with_field_key(key, name)
-            } else {
+            ScalarValues::Category(
+                CategoryValues::from_numeric_keys(&values, "discrete key")
+                    .map_err(crate::native_error)?,
+            )
+        }
+        AxisValues::Numeric(values) if role != Role::Ids => ScalarValues::Numeric(values),
+        AxisValues::Category(values) if matches!(role, Role::Category | Role::DiscreteKey) => {
+            if role == Role::DiscreteKey {
                 values
-            })
+                    .validate_discrete_keys("discrete key")
+                    .map_err(crate::native_error)?;
+            }
+            ScalarValues::Category(values)
+        }
+        AxisValues::Keys(keys) if matches!(role, Role::Category | Role::DiscreteKey) => {
+            if role == Role::DiscreteKey {
+                keys.validate_discrete_keys("discrete key")
+                    .map_err(crate::native_error)?;
+            }
+            ScalarValues::Category(owned_raw_keys_category(value.py(), keys, roots, aliases)?)
         }
         _ => {
             return Err(PyTypeError::new_err(
@@ -434,6 +489,84 @@ impl Scalar {
         } else {
             self.category_repeated(role, copies)
         }
+    }
+
+    pub(super) fn discrete_key_on_route(
+        &self,
+        role: &'static str,
+        copies: usize,
+        polars: bool,
+    ) -> PyResult<CategoryValues> {
+        if let ScalarValues::Imported(raw) = &self.values {
+            if raw.unit().is_some() {
+                return Err(PyTypeError::new_err(format!(
+                    "{role}: measured values with a physical unit cannot be used as a discrete key"
+                )));
+            }
+        }
+        if let ScalarValues::Category(values) = &self.values {
+            return if polars {
+                lichtung_plot_polars::binding::DiscreteKeyInput::bind_discrete_key_repeated(
+                    values.clone(),
+                    None,
+                    role,
+                    copies,
+                )
+                .map_err(super::pl_error)
+            } else {
+                self.discrete_key_repeated(role, copies)
+            };
+        }
+        if polars {
+            let column = self.column()?;
+            let values =
+                lichtung_plot_polars::binding::DiscreteKeyInput::bind_discrete_key_repeated(
+                    &column, None, role, copies,
+                )
+                .map_err(super::pl_error)?;
+            self.retain_category(values, copies)
+                .map_err(crate::native_error)
+        } else {
+            self.discrete_key_repeated(role, copies)
+        }
+    }
+
+    pub(super) fn discrete_key(&self, role: &'static str) -> PyResult<CategoryValues> {
+        self.discrete_key_repeated(role, 1)
+    }
+
+    pub(super) fn discrete_key_repeated(
+        &self,
+        role: &'static str,
+        copies: usize,
+    ) -> PyResult<CategoryValues> {
+        if let ScalarValues::Imported(raw) = &self.values {
+            if raw.unit().is_some() {
+                return Err(PyTypeError::new_err(format!(
+                    "{role}: measured values with a physical unit cannot be used as a discrete key"
+                )));
+            }
+        }
+        if let ScalarValues::Category(values) = &self.values {
+            return nd::binding::DiscreteKeyInput::bind_discrete_key_repeated(
+                values.clone(),
+                None,
+                role,
+                copies,
+            )
+            .map_err(super::nd_error);
+        }
+        let values = self.with_nd(|projection| {
+            nd::binding::DiscreteKeyInput::bind_discrete_key_repeated(
+                0usize,
+                Some(&projection),
+                role,
+                copies,
+            )
+            .map_err(super::nd_error)
+        })?;
+        self.retain_category(values, copies)
+            .map_err(crate::native_error)
     }
 
     pub(super) fn numeric(&self, role: &'static str) -> PyResult<NumericValues> {
@@ -1732,6 +1865,32 @@ fn axis_values(
         _ => return Err(PyTypeError::new_err("unsupported coordinate input type")),
     };
     Ok(values.adopt_rows(axis, copies.is_some()))
+}
+
+pub(crate) fn discrete_key_layer_column(
+    value: &Bound<'_, PyAny>,
+    name: &str,
+    role: &'static str,
+) -> PyResult<CategoryValues> {
+    use crate::values::data::PyRawKeyValues;
+    if let Ok(raw) = value.cast::<PyRawKeyValues>() {
+        let keys = raw.get().native.clone();
+        keys.validate_discrete_keys(role)
+            .map_err(crate::native_error)?;
+        return keys.to_categories().map_err(crate::native_error);
+    }
+    let mut roots = InputRoots::default();
+    let mut aliases = Vec::new();
+    let scalar = Scalar::prepare(
+        None,
+        value,
+        Role::DiscreteKey,
+        name,
+        &mut roots,
+        &mut aliases,
+    )?;
+    let polars = super::instance(value, "polars", "Series")?;
+    scalar.discrete_key_on_route(role, 1, polars)
 }
 
 pub(crate) fn bootstrap_units(

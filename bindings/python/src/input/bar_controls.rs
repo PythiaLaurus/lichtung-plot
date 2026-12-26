@@ -379,3 +379,303 @@ pub(crate) fn from_roots_spacing(
         capture_spacing(unit, value, source, roots, aliases)
     })
 }
+
+fn capture_bar_label_text_inner(
+    value: &Bound<'_, PyAny>,
+    source: Option<&Source<'_>>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::plots::BarLabelText> {
+    if let Ok(cells) = value.extract::<PyRef<'_, crate::input::PyCellValues>>() {
+        return core::plots::BarLabelText::keyed(cells.native.clone()).map_err(crate::native_error);
+    }
+    if let Ok(text) = value.extract::<PyRef<'_, crate::values::data::PyTextValues>>() {
+        return Ok(core::plots::BarLabelText::Values(text.native.clone()));
+    }
+    if let Some(source) = source {
+        if selector_like(value)? {
+            if let Some(selected) = source.resolve(value)? {
+                if selected.collection {
+                    return Err(PyTypeError::new_err(
+                        "bar_labels text requires one variable, not a collection",
+                    ));
+                }
+                let axis = columns::axis(Some(source), value, "bar_labels.text", roots, aliases)?;
+                let core::data::AxisValues::Category(cat) = axis else {
+                    return Err(PyTypeError::new_err(
+                        "bar_labels text column must contain strings or text values",
+                    ));
+                };
+                let tv = core::data::TextValues::try_from(&cat).map_err(crate::native_error)?;
+                return Ok(core::plots::BarLabelText::Values(tv));
+            }
+        }
+    }
+    if value.is_instance_of::<PyString>() || value.is_instance_of::<PyBytes>() {
+        return Err(PyTypeError::new_err(
+            "bar_labels text requires a TextValues, CellValues, sequence/Series of text, or bound column selector",
+        ));
+    }
+    if crate::input::native_sequence(value) {
+        let entries = crate::input::entries(value, "bar_labels.text")?;
+        if entries
+            .iter()
+            .any(Bound::is_instance_of::<crate::values::PyText>)
+        {
+            let mut items = Vec::with_capacity(entries.len());
+            for (index, entry) in entries.iter().enumerate() {
+                if entry.is_none() {
+                    items.push(None);
+                } else if let Ok(text) = entry.extract::<PyRef<'_, crate::values::PyText>>() {
+                    items.push(Some(text.native.clone()));
+                } else if let Ok(text) = entry.extract::<String>() {
+                    items.push(Some(core::Text::new(text)));
+                } else {
+                    return Err(PyTypeError::new_err(format!(
+                        "bar_labels text entry at index {index} must be str, Text, or None"
+                    )));
+                }
+            }
+            let tv =
+                core::data::TextValues::nullable("text", items).map_err(crate::native_error)?;
+            return Ok(core::plots::BarLabelText::Values(tv));
+        }
+        let strings = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                entry.extract::<Option<String>>().map_err(|_| {
+                    PyTypeError::new_err(format!(
+                        "bar_labels text entry at index {index} must be str, Text, or None"
+                    ))
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let cat = core::CategoryValues::nullable("text", strings).map_err(crate::native_error)?;
+        let tv = core::data::TextValues::try_from(&cat).map_err(crate::native_error)?;
+        return Ok(core::plots::BarLabelText::Values(tv));
+    }
+    let axis = columns::axis(source, value, "bar_labels.text", roots, aliases)?;
+    let core::data::AxisValues::Category(cat) = axis else {
+        return Err(PyTypeError::new_err(
+            "bar_labels text must contain strings or text values",
+        ));
+    };
+    let tv = core::data::TextValues::try_from(&cat).map_err(crate::native_error)?;
+    Ok(core::plots::BarLabelText::Values(tv))
+}
+
+fn capture_bar_label_padding_values_inner(
+    value: &Bound<'_, PyAny>,
+    source: Option<&Source<'_>>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::plots::BarLabelPaddingValues> {
+    if let Ok(cells) = value.extract::<PyRef<'_, crate::input::PyCellValues>>() {
+        return core::plots::BarLabelPaddingValues::keyed(cells.native.clone())
+            .map_err(crate::native_error);
+    }
+    if let Ok(numeric) = value.extract::<PyRef<'_, crate::values::data::PyNumericValues>>() {
+        return Ok(core::plots::BarLabelPaddingValues::Values(
+            numeric.native.clone(),
+        ));
+    }
+    if let Some(source) = source {
+        if selector_like(value)? {
+            if let Some(selected) = source.resolve(value)? {
+                if selected.collection {
+                    return Err(PyTypeError::new_err(
+                        "bar_labels padding requires one variable, not a collection",
+                    ));
+                }
+                let axis =
+                    columns::axis(Some(source), value, "bar_labels.padding", roots, aliases)?;
+                let core::data::AxisValues::Numeric(nv) = axis else {
+                    return Err(PyTypeError::new_err(
+                        "bar_labels padding column must contain numeric CSS pixel values",
+                    ));
+                };
+                return Ok(core::plots::BarLabelPaddingValues::Values(nv));
+            }
+        }
+    }
+    let axis = columns::axis(source, value, "bar_labels.padding", roots, aliases)?;
+    let core::data::AxisValues::Numeric(nv) = axis else {
+        return Err(PyTypeError::new_err(
+            "bar_labels padding must contain numeric CSS pixel values",
+        ));
+    };
+    Ok(core::plots::BarLabelPaddingValues::Values(nv))
+}
+
+pub(crate) fn direct_bar_label_text(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::plots::BarLabelText> {
+    let mut roots = InputRoots::default();
+    let mut aliases = Vec::new();
+    capture_bar_label_text_inner(value, None, &mut roots, &mut aliases)
+}
+
+pub(crate) fn direct_bar_label_padding_values(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::plots::BarLabelPaddingValues> {
+    let mut roots = InputRoots::default();
+    let mut aliases = Vec::new();
+    capture_bar_label_padding_values_inner(value, None, &mut roots, &mut aliases)
+}
+
+fn is_scalar_padding_number(value: &Bound<'_, PyAny>) -> PyResult<Option<f64>> {
+    if value.is_instance_of::<PyBool>() || crate::input::instance(value, "numpy", "bool_")? {
+        return Err(PyTypeError::new_err(
+            "bar_labels padding must be a finite CSS pixel number or numeric values, not bool",
+        ));
+    }
+    if value.is_instance_of::<PyFloat>()
+        || value.is_instance_of::<PyInt>()
+        || crate::input::instance(value, "numpy", "floating")?
+        || crate::input::instance(value, "numpy", "integer")?
+    {
+        return Ok(Some(value.extract::<f64>()?));
+    }
+    Ok(None)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "single entry captures all BarLabels keyword arguments and source bindings"
+)]
+fn capture_bar_labels(
+    labels: Option<&Bound<'_, PyAny>>,
+    value: Option<&Bound<'_, PyAny>>,
+    anchor: Option<&Bound<'_, PyAny>>,
+    text: Option<&Bound<'_, PyAny>>,
+    padding: Option<&Bound<'_, PyAny>>,
+    layout: Option<&Bound<'_, PyAny>>,
+    color: Option<&Bound<'_, PyAny>>,
+    alpha: Option<&Bound<'_, PyAny>>,
+    source: Option<&Source<'_>>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<core::plots::BarLabels> {
+    if let Some(labels) = labels {
+        if value.is_some()
+            || anchor.is_some()
+            || text.is_some()
+            || padding.is_some()
+            || layout.is_some()
+            || color.is_some()
+            || alpha.is_some()
+        {
+            return Err(PyTypeError::new_err(
+                "bar_labels accepts either a BarLabels value or keyword options, not both",
+            ));
+        }
+        let native = labels
+            .extract::<PyRef<'_, crate::values::bar::PyBarLabels>>()
+            .map_err(|_| PyTypeError::new_err("expected BarLabels"))?;
+        return Ok(native.native.clone());
+    }
+    if value.is_some() && text.is_some() {
+        return Err(PyTypeError::new_err(
+            "bar_labels accepts either value or text, not both",
+        ));
+    }
+    let mut spec = if let Some(text) = text {
+        core::plots::BarLabels::text(capture_bar_label_text_inner(text, source, roots, aliases)?)
+    } else if let Some(value) = value {
+        match crate::values::bar::parse_bar_label_value(value)? {
+            core::plots::BarLabelValue::Endpoint => core::plots::BarLabels::endpoint(),
+            core::plots::BarLabelValue::Segment => core::plots::BarLabels::segment(),
+        }
+    } else {
+        core::plots::BarLabels::endpoint()
+    };
+    if let Some(anchor) = anchor {
+        spec = spec.anchor(crate::values::bar::parse_bar_label_anchor(anchor)?);
+    }
+    if let Some(padding) = padding {
+        // Resolve a bound column selector before checking scalar fallback (e.g. integer column key).
+        let bound_selector = if let Some(source) = source {
+            if selector_like(padding)? && !padding.is_instance_of::<PyFloat>() {
+                source.resolve(padding)?.is_some()
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if bound_selector {
+            let values = capture_bar_label_padding_values_inner(padding, source, roots, aliases)?;
+            spec = spec.padding_values(values);
+        } else if let Some(px) = is_scalar_padding_number(padding)? {
+            spec = spec.padding(px).map_err(crate::native_error)?;
+        } else {
+            let values = capture_bar_label_padding_values_inner(padding, source, roots, aliases)?;
+            spec = spec.padding_values(values);
+        }
+    }
+    if let Some(layout) = layout {
+        let layout = layout
+            .extract::<PyRef<'_, crate::values::PyTextLayout>>()
+            .map_err(|_| PyTypeError::new_err("bar_labels layout must be TextLayout"))?;
+        spec = spec.layout(layout.native.clone());
+    }
+    if let Some(color) = color {
+        let color = crate::values::color_scales::extract_color_any(color)?;
+        spec = spec.color(color);
+    }
+    if let Some(alpha) = alpha {
+        let alpha = crate::input::alpha_number(alpha)?;
+        spec = spec.alpha(alpha).map_err(crate::native_error)?;
+    }
+    Ok(spec)
+}
+
+pub(crate) fn direct_bar_labels(
+    value: Option<&Bound<'_, PyAny>>,
+    anchor: Option<&Bound<'_, PyAny>>,
+    text: Option<&Bound<'_, PyAny>>,
+    padding: Option<&Bound<'_, PyAny>>,
+    layout: Option<&Bound<'_, PyAny>>,
+    color: Option<&Bound<'_, PyAny>>,
+    alpha: Option<&Bound<'_, PyAny>>,
+) -> PyResult<core::plots::BarLabels> {
+    let mut roots = InputRoots::default();
+    let mut aliases = Vec::new();
+    capture_bar_labels(
+        None,
+        value,
+        anchor,
+        text,
+        padding,
+        layout,
+        color,
+        alpha,
+        None,
+        &mut roots,
+        &mut aliases,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "preserves original table roots while capturing BarLabels options"
+)]
+pub(crate) fn from_roots_bar_labels(
+    roots: &InputRoots,
+    py: Python<'_>,
+    labels: Option<&Bound<'_, PyAny>>,
+    value: Option<&Bound<'_, PyAny>>,
+    anchor: Option<&Bound<'_, PyAny>>,
+    text: Option<&Bound<'_, PyAny>>,
+    padding: Option<&Bound<'_, PyAny>>,
+    layout: Option<&Bound<'_, PyAny>>,
+    color: Option<&Bound<'_, PyAny>>,
+    alpha: Option<&Bound<'_, PyAny>>,
+) -> PyResult<(core::plots::BarLabels, InputRoots)> {
+    with_source(roots, py, |source, roots, aliases| {
+        capture_bar_labels(
+            labels, value, anchor, text, padding, layout, color, alpha, source, roots, aliases,
+        )
+    })
+}

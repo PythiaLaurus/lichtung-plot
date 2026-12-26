@@ -94,6 +94,7 @@ from ._native import (
     AxisInterval,
     AxisRef,
     AxisScale,
+    BarLabels,
     BarSpacing,
     Baseline,
     BooleanBinding,
@@ -318,6 +319,14 @@ if TYPE_CHECKING:
     _BarBaselineInput: TypeAlias = Baseline | Quantity | _BarQuantityInput
     _BarMatrixInput: TypeAlias = _NumericRectangle
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
+    _DiscreteKeyInput: TypeAlias = (
+        _CategoryInput
+        | _NativeNumericColumn
+        | _NativeBooleanColumn
+        | _native.NumericValues
+        | _native.IntegerValues
+        | _native.BooleanValues
+    )
     _WaterfallMeasure: TypeAlias = Literal["relative", "absolute", "total"]
     _MeasureInput: TypeAlias = str | Sequence[_WaterfallMeasure] | _Array | _Series | _SingleColumn | _native.CategoryValues | ColumnSelector
     _PositionColumn: TypeAlias = _CategoryInput | _NumericInput
@@ -332,6 +341,13 @@ if TYPE_CHECKING:
         _CategoryInput | _native.TextValues | list[Text] | list[Text | None]
         | list[str | Text] | list[str | Text | None] | tuple[str | Text | None, ...]
     )
+    from .plots import BarLabelAnchor as _BarLabelAnchor
+    from .plots import BarLabelValue as _BarLabelValue
+
+    _BarLabelValueInput: TypeAlias = Literal["endpoint", "segment"] | _BarLabelValue
+    _BarLabelAnchorInput: TypeAlias = Literal["center", "edge", "error_end"] | _BarLabelAnchor
+    _BarLabelTextInput: TypeAlias = _LabelInput | _native.CellValues
+    _BarLabelPaddingInput: TypeAlias = float | int | _NumericColumnInput | _native.CellValues
     _BooleanColumnInput: TypeAlias = (
         _NativeBooleanColumn | _Array | _Series | _SingleColumn | _native.BooleanValues
     )
@@ -2083,7 +2099,7 @@ class _StatResult(_Handle):
 class _Hue(_Handle):
     __slots__ = ()
 
-    def hue(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
+    def hue(self: _H, values: _DiscreteKeyInput | Wide[_DiscreteKeyInput]) -> _H:
         _apply_wide(self._owner, "hue", values)
         return self
 
@@ -2091,7 +2107,7 @@ class _Hue(_Handle):
 class _Group(_Handle):
     __slots__ = ()
 
-    def group(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
+    def group(self: _H, values: _DiscreteKeyInput | Wide[_DiscreteKeyInput]) -> _H:
         _apply_wide(self._owner, "group", values)
         return self
 
@@ -5382,6 +5398,48 @@ class _BarExtent(_Handle):
     def get_spacing(self) -> BarSpacing:
         return self._owner.get_spacing()
 
+    def bar_labels(
+        self,
+        labels: BarLabels | None = None,
+        *,
+        value: _BarLabelValueInput | None = None,
+        anchor: _BarLabelAnchorInput | None = None,
+        text: _BarLabelTextInput | None = None,
+        padding: _BarLabelPaddingInput | None = None,
+        layout: TextLayout | None = None,
+        color: _ColorInput | None = None,
+        alpha: float | None = None,
+    ) -> Self:
+        """Attach value or authored text labels to prepared bar entities.
+
+        Omitting arguments defaults to ``value="endpoint"`` and ``anchor="edge"``.
+        ``anchor="error_end"`` places labels at the directed outer end of each
+        drawn error bar and falls back to ``"edge"`` when no error bar is drawn.
+        """
+        self._owner.bar_labels(
+            labels,
+            value=value,
+            anchor=anchor,
+            text=text,
+            padding=padding,
+            layout=layout,
+            color=color,
+            alpha=alpha,
+        )
+        return self
+
+    def get_bar_labels(self) -> BarLabels | None:
+        return self._owner.get_bar_labels()
+
+    def clear_bar_labels(self) -> Self:
+        self._owner.clear_bar_labels()
+        return self
+
+    def bar_label_format(self, format: _NumericFormatInput | None) -> Self:
+        """Set or clear numeric formatting on numeric bar labels."""
+        self._owner.bar_label_format(format)
+        return self
+
 
 class Bar(
     _SeriesPlacement, _BarExtent, _IntervalSelection, _StatResult, _WeightedSamples,
@@ -6319,7 +6377,7 @@ def scatter(
     *,
     x: _NumericInput,
     y: _NumericInput | _NumericRectangle,
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     by_row_position: Literal[False] = False,
     numeric_only: Literal[False] = False,
 ) -> Scatter: ...
@@ -6331,7 +6389,7 @@ def scatter(
     *,
     y: _NumericRectangle,
     by_row_position: Literal[True],
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     numeric_only: Literal[False] = False,
 ) -> Scatter: ...
 
@@ -6342,14 +6400,14 @@ def scatter(
     *,
     by_row_position: Literal[True],
     numeric_only: Literal[True],
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
 ) -> Scatter: ...
 
 
 @overload
 def scatter(
     data: _DataSource | None = None, *, x_cells: _NumericRectangle, y_cells: _NumericRectangle,
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
 ) -> Scatter: ...
 
 
@@ -6358,7 +6416,7 @@ def scatter(
     *,
     points: Sequence[object],
     unpack: Callable[[Any], tuple[float, float]],
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
 ) -> Scatter: ...
 
 
@@ -6373,7 +6431,7 @@ def scatter(
     y_cells: _NumericRectangle | None = None,
     points: Sequence[object] | None = None,
     unpack: Callable[[Any], tuple[float, float]] | None = None,
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     by_row_position: bool = False,
     numeric_only: bool = False,
 ) -> Scatter:
@@ -6425,7 +6483,7 @@ def histogram(
     position: _BinPosition | None = None,
     element: Literal["bars", "step", "frequency_polygon"] = "bars",
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | None = None,
@@ -6441,7 +6499,7 @@ def histogram(
     position: _BinPosition | None = None,
     element: Literal["bars", "step", "frequency_polygon"] = "bars",
     cumulative: bool | Literal["off", "forward", "reverse"] = False,
-    hue: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _SampleSets | None = None,
@@ -6494,7 +6552,7 @@ def histogram(
     kde_overlay: Literal["match_area", "expected_bin_mass"] | None = None,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     bin_scope: Literal["group", "panel", "plot"] = "panel",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
     weights: _NumericInput | _SampleSets | None = None,
@@ -6536,7 +6594,7 @@ def histogram(
 
 def density(
     data: _DataSource | None = None, *, value: _NumericInput,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     grid: _DirectNumericColumn | _native.EvaluationGrid | None = None,
     grid_scope: Literal["group", "panel", "plot"] = "group",
     position: _DensityPosition | None = None,
@@ -6573,7 +6631,7 @@ def density(
 
 def density_curve(
     data: _DataSource | None = None, *, x: _NumericInput, density: _NumericInput,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     position: _DensityPosition | None = None,
 ) -> Density:
     plot = Density._from_owner(_native._PlotOwner.density_curve(
@@ -6590,8 +6648,8 @@ def ecdf(
     tail: Literal["at_or_below", "above", "at_or_above"] | None = None,
     stat: Literal["proportion", "count", "percent"] = "proportion",
     normalization: Literal["within_group", "within_panel", "pooled"] = "within_group",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Ecdf:
     if complementary is not _UNSET and tail is not None:
         raise ValueError("complementary and tail are mutually exclusive tail declarations")
@@ -6656,8 +6714,8 @@ def rugplot(
     side: Literal["bottom", "top", "left", "right"] = "bottom",
     length: float | Literal["theme"] | None = None,
     baseline: Literal["edge"] | float = "edge",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Rugplot:
     """Construct a standalone one-dimensional marginal rugplot."""
     plot = Rugplot._from_owner(
@@ -6677,8 +6735,8 @@ def eventplot(
     line_lengths: _DirectAxis | None = None,
     orientation: Literal["horizontal", "vertical"] = "horizontal",
     length: float | Literal["theme"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Eventplot: ...
 @overload
 def eventplot(
@@ -6688,8 +6746,8 @@ def eventplot(
     line_lengths: _DirectAxis | None = None,
     orientation: Literal["horizontal", "vertical"] = "horizontal",
     length: float | Literal["theme"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Eventplot: ...
 def eventplot(
     data: _DataSource | None = None,
@@ -6701,8 +6759,8 @@ def eventplot(
     line_lengths: _DirectAxis | None = None,
     orientation: Literal["horizontal", "vertical"] = "horizontal",
     length: float | Literal["theme"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Eventplot:
     """Construct an eventplot from flat `time`/`lane` columns or ragged `event_sets`."""
     plot = Eventplot._from_owner(
@@ -6729,8 +6787,8 @@ def timeline(
     end: _NumericInput,
     lane: _CategoryInput | None = None,
     overlap: Literal["overlay", "pack"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline: ...
 @overload
 def timeline(
@@ -6741,8 +6799,8 @@ def timeline(
     lane_lower: _NumericInput,
     lane_height: _NumericInput,
     overlap: Literal["overlay"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline: ...
 @overload
 def timeline(
@@ -6752,8 +6810,8 @@ def timeline(
     duration: _NumericInput,
     lane: _CategoryInput | None = None,
     overlap: Literal["overlay", "pack"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline: ...
 @overload
 def timeline(
@@ -6764,8 +6822,8 @@ def timeline(
     lane_lower: _NumericInput,
     lane_height: _NumericInput,
     overlap: Literal["overlay"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline: ...
 def timeline(
     data: _DataSource | None = None,
@@ -6777,8 +6835,8 @@ def timeline(
     lane_lower: _NumericInput | None = None,
     lane_height: _NumericInput | None = None,
     overlap: Literal["overlay", "pack"] = "overlay",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Timeline:
     """Construct a timeline plot from `start` + `end` or `start` + `duration`."""
     return Timeline._from_owner(
@@ -6921,8 +6979,8 @@ def dotplot(
     orientation: Literal["horizontal", "vertical"] | None = None,
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 @overload
 def dotplot(
@@ -6937,8 +6995,8 @@ def dotplot(
     orientation: Literal["horizontal", "vertical"] | None = None,
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 @overload
 def dotplot(
@@ -6950,8 +7008,8 @@ def dotplot(
     dot_size: float | None = None,
     stack_ratio: float | None = None,
     orientation: Literal["horizontal", "vertical"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 @overload
 def dotplot(
@@ -6962,8 +7020,8 @@ def dotplot(
     dot_size: float | None = None,
     stack_ratio: float | None = None,
     orientation: Literal["horizontal", "vertical"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 @overload
 def dotplot(
@@ -6976,8 +7034,8 @@ def dotplot(
     dot_size: float | None = None,
     stack_ratio: float | None = None,
     orientation: Literal["horizontal", "vertical"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot: ...
 def dotplot(
     data: _DataSource | None = None,
@@ -7001,8 +7059,8 @@ def dotplot(
     orientation: Literal["horizontal", "vertical"] | None = None,
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Dotplot:
     """Construct a binned dotplot or equal-probability quantile dotplot."""
     plot = Dotplot._from_owner(
@@ -7071,8 +7129,8 @@ def stem(
     baseline: _BarBaselineInput | None = None,
     head: Literal["circle", "none"] = "circle",
     orientation: Literal["vertical", "horizontal"] = "vertical",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Stem:
     """Construct a two-dimensional stem (lollipop) plot."""
     plot = Stem._from_owner(
@@ -7106,8 +7164,8 @@ def errorbar(
     y_lower_only: _ErrorBooleanInput | None = None,
     y_upper_only: _ErrorBooleanInput | None = None,
     y_error_unit: Unit | str | None = None,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
     center: Literal["point", "line", "line_points", "none"] = "point",
     caps: Literal["theme", "none"] | float = "theme",
     arm_order: Literal["below_center", "above_center"] = "below_center",
@@ -7168,8 +7226,8 @@ def area(
     baseline: _BarBaselineInput | None = None,
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
     orientation: Literal["vertical", "horizontal"] = "vertical",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Area:
     """Construct a filled area plot between `value` and a constant or per-observation baseline."""
     plot = Area._from_owner(
@@ -7190,8 +7248,8 @@ def ribbon(
     where: _BooleanInput | None = None,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Ribbon:
     """Construct an ordered ribbon band (`lower <= upper`) with optional mask and orientation."""
     plot = Ribbon._from_owner(
@@ -7214,8 +7272,8 @@ def fill_between(
     where: None = None,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> FillBetween: ...
 
 
@@ -7230,8 +7288,8 @@ def fill_between(
     where: _BooleanInput,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> FillBetween: ...
 
 
@@ -7245,8 +7303,8 @@ def fill_between(
     where: _BooleanInput | None = None,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> FillBetween:
     """Construct a filled region between two potentially crossing curves `first` and `second`."""
     plot = FillBetween._from_owner(
@@ -7273,8 +7331,8 @@ def strip(
     position: _StripPosition | None = None,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     native_scale: bool = False,
-    hue: _CategoryInput | None = None,
-    group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
+    group: _DiscreteKeyInput | None = None,
 ) -> Strip:
     """Construct an individual-observation strip plot."""
     plot = Strip._from_owner(
@@ -7337,7 +7395,7 @@ def point_interval(
 def line(
     data: _DataSource | None = None, *, x: _NumericInput,
     y: _NumericInput | _NumericRectangle,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     by_row_position: Literal[False] = False,
     numeric_only: Literal[False] = False,
     gaps: _GapPolicy = "family_default",
@@ -7348,7 +7406,7 @@ def line(
 def line(
     data: _DataSource | None = None, *, y: _NumericInput | _NumericRectangle,
     by_row_position: Literal[True],
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     numeric_only: Literal[False] = False,
     gaps: _GapPolicy = "family_default",
 ) -> Line: ...
@@ -7358,7 +7416,7 @@ def line(
 def line(
     data: _DataSource, *, by_row_position: Literal[True],
     numeric_only: Literal[True],
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
 ) -> Line: ...
 
@@ -7395,7 +7453,7 @@ def line(
     data: _DataSource | None = None, *,
     x: _NumericInput = cast("_NumericInput", _UNSET),
     y: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     by_row_position: bool = False, numeric_only: bool = False,
     gaps: _GapPolicy = "family_default",
     function: Function | Callable[[float], float | None] | None = None,
@@ -7445,7 +7503,7 @@ def line(
 def step(
     data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
     y: _NumericInput, where: Literal["pre", "post", "mid"] = "post",
-    group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None, hue: _DiscreteKeyInput | None = None,
 ) -> Step:
     return Step._from_owner(_native._PlotOwner.step(
         data, x=x, y=y, where=where, group=group, hue=hue,
@@ -7475,8 +7533,8 @@ def summary_line(
     x: _NumericInput | _CategoryInput, value: _NumericInput,
     statistic: _BarStatistic = "mean",
     interval: _SummaryInterval = None,
-    group: _CategoryInput | None = None,
-    hue: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     units: _CategoryInput | None = None,
     weights: _NumericColumnInput | None = None,
     weight_kind: Literal["case"] = "case",
@@ -7491,8 +7549,8 @@ def summary_line(
     x: _NumericInput | _CategoryInput, value: _NumericInput,
     statistic: _BarStatistic = "mean",
     interval: _SummaryInterval = None,
-    group: _CategoryInput | None = None,
-    hue: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     units: _CategoryInput | None = None,
     weights: _Frequencies,
     weight_kind: Literal["frequency"],
@@ -7506,8 +7564,8 @@ def summary_line(
     x: _NumericInput | _CategoryInput, value: _NumericInput,
     statistic: _BarStatistic = "mean",
     interval: _SummaryInterval = None,
-    group: _CategoryInput | None = None,
-    hue: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None,
+    hue: _DiscreteKeyInput | None = None,
     units: _CategoryInput | None = None,
     weights: _SampleWeights | None = None,
     weight_kind: Literal["case", "frequency"] = "case",
@@ -7536,7 +7594,7 @@ def summary_line(
 
 def trajectory(
     data: _DataSource | None = None, *, x: _NumericInput | _CategoryInput,
-    y: _NumericInput, group: _CategoryInput, hue: _CategoryInput | None = None,
+    y: _NumericInput, group: _CategoryInput, hue: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
 ) -> Trajectory:
     return Trajectory._from_owner(_native._PlotOwner.trajectory(
@@ -7547,7 +7605,7 @@ def trajectory(
 @overload
 def line_path(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-    group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None, hue: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
 
@@ -7556,7 +7614,7 @@ def line_path(
 def line_path(
     data: _DataSource | None = None, *,
     x_columns: _NumericRectangle, y_columns: _NumericRectangle | _NumericColumnInput,
-    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+    hue: _DiscreteKeyInput | None = None, gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
 
 
@@ -7564,14 +7622,14 @@ def line_path(
 def line_path(
     data: _DataSource | None = None, *,
     x_columns: _NumericColumnInput, y_columns: _NumericRectangle,
-    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+    hue: _DiscreteKeyInput | None = None, gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
 
 
 @overload
 def line_path(
     *, series: Iterable[tuple[RawKey, _NumericInput, _NumericInput] | tuple[RawKey, _DataSource, _NumericInput, _NumericInput]],
-    hue: _CategoryInput | None = None, gaps: _GapPolicy = "family_default",
+    hue: _DiscreteKeyInput | None = None, gaps: _GapPolicy = "family_default",
 ) -> LinePath: ...
 
 
@@ -7619,7 +7677,7 @@ def line_path(
     data: _DataSource | None = None, *, x: _NumericInput | None = None, y: _NumericInput | None = None,
     x_columns: _NumericRectangle | _NumericColumnInput | None = None,
     y_columns: _NumericRectangle | _NumericColumnInput | None = None,
-    series: object = None, group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
+    series: object = None, group: _CategoryInput | None = None, hue: _DiscreteKeyInput | None = None,
     gaps: _GapPolicy = "family_default",
     function: ParametricFunction
     | tuple[Function | Callable[[float], float | None], Function | Callable[[float], float | None]]
@@ -7685,7 +7743,7 @@ def line_path(
 def interaction(
     data: _DataSource | None = None, *, condition: _CategoryInput,
     estimate: _NumericInput, group: _CategoryInput,
-    lower: _NumericInput, upper: _NumericInput, hue: _CategoryInput | None = None,
+    lower: _NumericInput, upper: _NumericInput, hue: _DiscreteKeyInput | None = None,
 ) -> Interaction:
     return Interaction._from_owner(_native._PlotOwner.interaction(
         data, condition=condition, estimate=estimate, group=group,
@@ -7733,7 +7791,7 @@ def dumbbell(
     data: _DataSource | None = None, *, category: _PositionColumn,
     left: _NumericInput, right: _NumericInput,
     left_label: str, left_color: _ColorInput, right_label: str, right_color: _ColorInput,
-    group: _CategoryInput | None = None,
+    group: _DiscreteKeyInput | None = None,
     native_scale: bool = False,
 ) -> Dumbbell:
     """Create a horizontal dumbbell comparison plot.
@@ -8881,7 +8939,7 @@ def regression(
 
 def marginal(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     joint: _Draw | None = None, top: _Draw | None = None,
     right: _Draw | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
@@ -8903,7 +8961,7 @@ def marginal(
 @overload
 def matrix(
     data: _DataSource | None = None, *, variables: _NumericRectangle,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     numeric_only: Literal[False] = False, corner: bool = False,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
@@ -8915,7 +8973,7 @@ def matrix(
 @overload
 def matrix(
     data: _DataSource, *, numeric_only: Literal[True], corner: bool = False,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
     kernel: _KernelInput = "gaussian", bandwidth: _BandwidthInput = "scott",
@@ -8926,7 +8984,7 @@ def matrix(
 @overload
 def matrix(
     data: _DataSource, *, x_vars: ColumnsSelector, y_vars: ColumnsSelector,
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     corner: bool = False,
     diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
     upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
@@ -8938,7 +8996,7 @@ def matrix(
 def matrix(
     data: _DataSource | None = None, *,
     variables: _NumericRectangle = cast("_NumericRectangle", _UNSET),
-    hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    hue: _DiscreteKeyInput | None = None, group: _DiscreteKeyInput | None = None,
     numeric_only: bool = False, corner: bool = False,
     x_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),
     y_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),

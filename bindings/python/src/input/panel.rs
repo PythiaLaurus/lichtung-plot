@@ -1212,8 +1212,8 @@ pub(crate) fn regional_channel(
 ) -> PyResult<(InputRoots, CategoryValues)> {
     let mut roots = base.stage(value.py())?;
     let mut aliases = Vec::new();
-    let scalar = Scalar::fresh(&mut roots, value, Role::Category, role, &mut aliases)?;
-    Ok((roots, scalar.category(role)?))
+    let scalar = Scalar::fresh(&mut roots, value, Role::DiscreteKey, role, &mut aliases)?;
+    Ok((roots, scalar.discrete_key(role)?))
 }
 
 fn capture_category(

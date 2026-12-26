@@ -409,6 +409,14 @@ impl BindingRequirement {
             .category(&self.reference)
             .map_err(|error| self.context(error))
     }
+    pub(crate) fn discrete_keys(
+        &self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<crate::CategoryValues> {
+        resolver
+            .discrete_keys(&self.reference)
+            .map_err(|error| self.context(error))
+    }
     pub(crate) fn key_category(
         &self,
         resolver: &mut Resolver<'_>,

@@ -46,6 +46,30 @@ pub enum RawKey {
     Unavailable(UnavailableKey),
 }
 
+impl RawKey {
+    /// A categorical position or discrete encoding must identify every part
+    /// of a composite key, including both endpoints of an interval.
+    pub(crate) fn validate_category(&self) -> Result<()> {
+        match self {
+            Self::Unavailable(value) => Err(Error::Data(
+                format!("unavailable category key: {}", value.reason()).into(),
+            )),
+            Self::Float(value) if !value.is_finite() => Err(Error::Data(
+                format!("nonfinite category key {value}").into(),
+            )),
+            Self::Tuple(keys) => keys.iter().try_for_each(|key| {
+                crate::operation::check()?;
+                key.validate_category()
+            }),
+            Self::Interval(interval) => {
+                interval.left().validate_category()?;
+                interval.right().validate_category()
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 impl From<String> for RawKey {
     fn from(value: String) -> Self {
         Self::String(value)
@@ -259,6 +283,23 @@ impl RawKeyValues {
                 .map(|key| Ok(key.map(|key| labels[key].clone()))),
         )?;
         crate::CategoryValues::nullable(self.name(), projected)?.with_raw_key_values(self.clone())
+    }
+
+    /// Check every present key before binding it to a discrete channel.
+    #[doc(hidden)]
+    pub fn validate_discrete_keys(&self, role: &str) -> Result<()> {
+        for (slot, key) in self.iter().enumerate() {
+            crate::operation::check()?;
+            if let Some(key) = key {
+                key.validate_category().map_err(|e| {
+                    e.with_prefix(&format!(
+                        "{role}: discrete key {:?} at slot {slot}",
+                        self.name()
+                    ))
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// Capture complete keys in original slot order.

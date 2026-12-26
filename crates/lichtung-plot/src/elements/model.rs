@@ -2435,6 +2435,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::Bar, None, 0),
             (R::ErrorBar, None, 0),
             (R::ErrorCap, None, 0),
+            (R::DataLabel, None, 0),
             (R::Significance, None, 0),
         ],
         K::HorizontalBar => &[
@@ -2442,12 +2443,18 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ErrorBar, None, 0),
             (R::ErrorCap, None, 0),
             (R::ReferenceLine, None, 0),
+            (R::DataLabel, None, 0),
             (R::Significance, None, 0),
         ],
-        K::StackedBar => &[(R::Bar, None, 0), (R::Significance, None, 0)],
+        K::StackedBar => &[
+            (R::Bar, None, 0),
+            (R::DataLabel, None, 0),
+            (R::Significance, None, 0),
+        ],
         K::StackedHorizontalBar => &[
             (R::Bar, None, 0),
             (R::ReferenceLine, None, 0),
+            (R::DataLabel, None, 0),
             (R::Significance, None, 0),
         ],
         K::Boxplot => &[

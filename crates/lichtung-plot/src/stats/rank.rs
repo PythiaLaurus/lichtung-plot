@@ -201,8 +201,18 @@ impl RankSpec {
             };
             let time = valid("x", x.position_key(slot))?;
             let key = valid("group", group.key_at(slot))?;
+            if matches!(key, RawKey::Float(n) if !n.is_finite()) {
+                return Err(Error::Data(
+                    format!("rank: non-finite group key at {}", location(slot)).into(),
+                ));
+            }
             if let Some(hue) = &layer.hue {
-                valid("hue", hue.key_at(slot))?;
+                let hue_key = valid("hue", hue.key_at(slot))?;
+                if matches!(hue_key, RawKey::Float(n) if !n.is_finite()) {
+                    return Err(Error::Data(
+                        format!("rank: non-finite hue key at {}", location(slot)).into(),
+                    ));
+                }
             }
             if matches!((x,&time),(AxisValues::Numeric(_),RawKey::Float(n)) if !n.is_finite()) {
                 return Err(Error::Data(

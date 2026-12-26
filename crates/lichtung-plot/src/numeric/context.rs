@@ -27,6 +27,8 @@ pub enum NumericRole {
     TableValues,
     /// Available point-only estimates.
     CoefficientLabels,
+    /// Prepared numeric bar labels.
+    BarLabels,
     /// Eligible base/terminal totals.
     WaterfallTotals,
     /// Original representative values or thresholds of a point-alpha guide.
@@ -139,6 +141,13 @@ pub enum NumericIdentity<'a> {
         /// Raw category level.
         category: &'a str,
     },
+    /// Raw prepared bar entity keys.
+    BarEntity {
+        /// Raw category level.
+        category: &'a str,
+        /// Optional raw series level.
+        series: Option<&'a str>,
+    },
     /// Base total.
     WaterfallBase,
     /// Terminal total.
@@ -233,6 +242,7 @@ pub(crate) enum Identity {
     Heatmap(String, String),
     Table(usize, Option<usize>, crate::data::RawKey),
     Estimate(String),
+    BarEntity(String, Option<String>),
     Base,
     Terminal,
     Probe(usize),
@@ -254,6 +264,10 @@ impl Identity {
                 column_key,
             },
             Self::Estimate(category) => NumericIdentity::EstimateRow { category },
+            Self::BarEntity(category, series) => NumericIdentity::BarEntity {
+                category,
+                series: series.as_deref(),
+            },
             Self::Base => NumericIdentity::WaterfallBase,
             Self::Terminal => NumericIdentity::WaterfallTerminal,
             Self::Probe(index) => NumericIdentity::Probe { index: *index },

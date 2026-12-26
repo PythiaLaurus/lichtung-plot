@@ -146,16 +146,33 @@ impl GuideEntryIdentity {
         layer_context: Option<super::source::LayerLabelContext>,
     ) -> Result<crate::Text> {
         let literal = crate::data::source::copy_source_string;
+        let resolve_value = |value: &RawCategory| -> Result<String> {
+            if let Some(alias) = labels.alias_display(value.as_str()) {
+                let display = crate::data::source::copy_source_string(alias)?;
+                crate::text::validate_for(&display, "label")?;
+                return Ok(display);
+            }
+            if !matches!(value.key(), crate::data::RawKey::String(_)) {
+                let display = crate::labels::format_raw_key_display(value.key());
+                if crate::formatting::Labels::is_internal_token(value.as_str())
+                    || value.as_str() == display
+                {
+                    crate::text::validate_for(&display, "label")?;
+                    return Ok(display);
+                }
+            }
+            labels.resolve(value.as_str())
+        };
         match self {
-            Self::Category { value, .. } => labels.resolve(value.as_str()),
+            Self::Category { value, .. } => resolve_value(value),
             Self::Pair {
                 group_value,
                 hue_value,
                 ..
             } => join(
-                labels.resolve(group_value.as_str())?,
+                resolve_value(group_value)?,
                 ", ",
-                &labels.resolve(hue_value.as_str())?,
+                &resolve_value(hue_value)?,
             ),
             Self::BarSign { decreasing } => literal(if *decreasing {
                 "Decreasing"

@@ -486,18 +486,21 @@ impl<'py> Source<'py> {
 fn role_name(role: Role) -> &'static str {
     match role {
         Role::Numeric => "numeric",
-        Role::Category => "hue",
+        Role::Category | Role::DiscreteKey => "hue",
         Role::Ids => "source rows",
     }
 }
 
 pub(super) fn direct_container(value: &Bound<'_, PyAny>) -> PyResult<bool> {
     use crate::values::data::{
-        access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+        access::PyAxisValues, PyBooleanValues, PyCategoryValues, PyIntegerValues, PyNumericValues,
+        PyRawKeyValues,
     };
     Ok(super::native_sequence(value)
         || value.is_instance_of::<PyNumericValues>()
         || value.is_instance_of::<PyCategoryValues>()
+        || value.is_instance_of::<PyBooleanValues>()
+        || value.is_instance_of::<PyIntegerValues>()
         || value.is_instance_of::<PyRawKeyValues>()
         || value.is_instance_of::<PyAxisValues>()
         || super::instance(value, "numpy", "ndarray")?
@@ -536,7 +539,7 @@ impl Direct {
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<Self> {
         let (data, rank, names) = if super::native_sequence(value) {
-            let (data, rank) = Scratch::native(value, role)?;
+            let (data, rank) = Scratch::native(value, role, name)?;
             let names = local_names(data.shape().1, rank, name);
             (Data::Nd(data), rank, names)
         } else if let Some(values) = external::vector(value)? {
@@ -577,7 +580,7 @@ impl Direct {
             }];
             (Data::Polars(vec![column]), 1, names)
         } else if super::instance(value, "polars", "DataFrame")? {
-            if role == Role::Category {
+            if matches!(role, Role::Category | Role::DiscreteKey) {
                 return Err(PyTypeError::new_err(
                     "this role requires one direct variable",
                 ));
@@ -613,7 +616,7 @@ impl Direct {
                 "expected native data, a NumPy array or a supported Series/rectangle",
             ));
         };
-        if rank == 2 && role == Role::Category {
+        if rank == 2 && matches!(role, Role::Category | Role::DiscreteKey) {
             return Err(PyTypeError::new_err(
                 "this role requires a one-dimensional variable",
             ));
@@ -643,7 +646,7 @@ impl Direct {
         roots: &mut InputRoots,
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<Self> {
-        if role == Role::Category {
+        if matches!(role, Role::Category | Role::DiscreteKey) {
             return Err(PyTypeError::new_err(
                 "this role requires one direct variable",
             ));
@@ -1830,11 +1833,8 @@ fn core_category(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<CategoryValues> {
-    if super::native_sequence(value) {
-        return super::category(value, "hue");
-    }
-    super::columns::Scalar::prepare(None, value, Role::Category, "hue", roots, aliases)?
-        .category("hue")
+    super::columns::Scalar::prepare(None, value, Role::DiscreteKey, "hue", roots, aliases)?
+        .discrete_key("hue")
 }
 
 pub(super) fn fresh<'py>(

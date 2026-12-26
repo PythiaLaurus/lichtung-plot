@@ -134,7 +134,16 @@ difference conversions into the target axis unit. Spans convert both absolute
 endpoints independently. Baselines retain their original point value and target
 display value; a nonpositive log baseline reports the actual source/display value.
 Time-axis heights require exact duration deltas and a matching explicit baseline;
-time spans keep exact temporal endpoints. Stacked bars sum additive contributions. Convert readings of independent
+time spans keep exact temporal endpoints.
+
+Numeric bar labels evaluate `endpoint` and `segment` from the prepared
+scientific bar in target coordinates rather than reconstructing values from
+screen pixels. `endpoint` formats the converted point endpoint; `segment`
+converts the original signed segment delta with a difference converter when one
+exists (avoiding affine point offsets such as `+32 °F` on temperature
+differences), and uses the displayed target span difference under nonlinear
+conversions. Per-entity bar-label padding represents CSS pixels and accepts
+unitless or `CSS_px` values, rejecting physical measurement units. Stacked bars sum additive contributions. Convert readings of independent
 powers to a common linear unit before grouping or stacking them. A change
 of logarithmic reference can be affine while the readings remain levels:
 the zero point in dBm represents 1 mW. Temperature points also require a

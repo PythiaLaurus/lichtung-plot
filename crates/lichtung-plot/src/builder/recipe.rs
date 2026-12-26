@@ -775,6 +775,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
         false,
         crate::recipe::bar_controls::align_schema,
     ),
+    grammar::custom("bar_labels", false, crate::recipe::bar_labels::schema),
     grammar::optional::<HistogramBins>("histogram_bins"),
     grammar::optional::<Option<HistogramStat>>("histogram_stat"),
     grammar::optional::<crate::stats::BinSpace>("histogram_bin_space"),
@@ -905,6 +906,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("color_label_format", false, NumericFormat::schema),
     grammar::optional::<bool>("estimate_labels"),
     grammar::custom("estimate_label_format", false, NumericFormat::schema),
+    grammar::custom("bar_label_format", false, NumericFormat::schema),
     grammar::custom("total_format", false, NumericFormat::schema),
     grammar::optional::<bool>("heatmap_annotations"),
     grammar::custom("cell_value_format", false, NumericFormat::schema),
@@ -1335,6 +1337,12 @@ impl Blueprint {
             binding.as_deref().or(fallback),
             requirements,
         )?;
+        let bar_labels = crate::recipe::bar_labels::read(
+            fields,
+            path,
+            binding.as_deref().or(fallback),
+            requirements,
+        )?;
         let histogram_bins = field(fields, "histogram_bins", Some(HistogramBins::default()))?;
         let histogram_space = field(
             fields,
@@ -1751,6 +1759,7 @@ impl Blueprint {
         let estimate_labels = field(fields, "estimate_labels", Some(false))?;
         let estimate_label_format =
             read_format(fields, "estimate_label_format")?.map(std::sync::Arc::new);
+        let bar_label_format = read_format(fields, "bar_label_format")?.map(std::sync::Arc::new);
         let total_format = read_format(fields, "total_format")?.map(std::sync::Arc::new);
         let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
         let cell_value_format = read_format(fields, "cell_value_format")?.map(std::sync::Arc::new);
@@ -1965,9 +1974,11 @@ impl Blueprint {
                 payload.theme = theme;
                 payload.default_theme = default_theme;
                 payload.source_rows = rows.map(|value| value.source_rows(resolver)).transpose()?;
-                payload.hue = hue.map(|value| value.category(resolver)).transpose()?;
+                payload.hue = hue.map(|value| value.discrete_keys(resolver)).transpose()?;
                 payload.series = series.map(|value| value.category(resolver)).transpose()?;
-                payload.group = groups.map(|value| value.category(resolver)).transpose()?;
+                payload.group = groups
+                    .map(|value| value.discrete_keys(resolver))
+                    .transpose()?;
                 payload.interval_selection =
                     intervals.map(|rule| rule.build(resolver)).transpose()?;
                 payload.axis_interval_selections = [
@@ -2066,6 +2077,8 @@ impl Blueprint {
                 payload.color_label_format = color_label_format;
                 payload.estimate_labels = estimate_labels;
                 payload.estimate_label_format = estimate_label_format;
+                payload.bar_labels = bar_labels.map(|plan| plan.resolve(resolver)).transpose()?;
+                payload.bar_label_format = bar_label_format;
                 payload.total_format = total_format;
                 payload.heatmap_annotations = heatmap_annotations;
                 payload.cell_value_format = cell_value_format;
@@ -3411,6 +3424,12 @@ impl PlotDescription {
             fields.insert("interaction_connectors", value.encode());
         }
         crate::recipe::bar_controls::capture(self, &mut fields, context, path)?;
+        if let Some(labels) = &payload.bar_labels {
+            fields.insert(
+                "bar_labels",
+                crate::recipe::bar_labels::capture(labels, context, path, writer.as_deref_mut())?,
+            );
+        }
         if payload.histogram_bins != HistogramBins::default() {
             fields.insert(
                 "histogram_bins",
@@ -3873,6 +3892,7 @@ impl PlotDescription {
                 "estimate_label_format",
                 payload.estimate_label_format.as_deref(),
             ),
+            ("bar_label_format", payload.bar_label_format.as_deref()),
             ("cell_value_format", payload.cell_value_format.as_deref()),
             ("total_format", payload.total_format.as_deref()),
             (

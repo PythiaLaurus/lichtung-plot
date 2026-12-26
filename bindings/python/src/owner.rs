@@ -132,12 +132,13 @@ pub(crate) enum ElementRootSlot {
 impl ElementRootSlot {
     // Keep each primary callback in its own slot. A detached panel must
     // restore the exact formatter or transform, even for shared holders.
-    const PRIMARY: [Self; 9] = [
+    const PRIMARY: [Self; 10] = [
         Self::PointColor(LayerSlot::Primary),
         Self::Extra(LayerSlot::Primary),
         Self::PrimaryMark(CallbackSlot::ColorScale.index()),
         Self::PrimaryMark(CallbackSlot::HeatmapValues.index()),
         Self::PrimaryMark(CallbackSlot::EstimateLabels.index()),
+        Self::PrimaryMark(CallbackSlot::BarLabels.index()),
         Self::PrimaryMark(CallbackSlot::TotalFormat.index()),
         Self::PrimaryProjection(CallbackSlot::XScale.index()),
         Self::PrimaryProjection(CallbackSlot::YScale.index()),
@@ -211,6 +212,7 @@ enum CallbackSlot {
     HistogramBins,
     Position,
     CurveFunction,
+    BarLabels,
     MatrixFormat(RawKey),
     DynamicFormat(lichtung_plot::formatting::NumericTarget),
     LayerPointColor(usize),
@@ -250,6 +252,7 @@ impl CallbackSlot {
             Self::HistogramBins => 24,
             Self::Position => 25,
             Self::CurveFunction => 26,
+            Self::BarLabels => 27,
             Self::MatrixFormat(_)
             | Self::DynamicFormat(_)
             | Self::LayerPointColor(_)
@@ -620,7 +623,7 @@ struct PlotRoots {
 struct PlotScopeRoots {
     // Physical controls installed by the host survive a new child drawing.
     host_axes: Option<Box<AxisPins>>,
-    slots: [CallbackRoots; 27],
+    slots: [CallbackRoots; 28],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,
@@ -1856,6 +1859,7 @@ impl PlotScopeRoots {
             CallbackSlot::ColorFormat,
             CallbackSlot::HeatmapValues,
             CallbackSlot::EstimateLabels,
+            CallbackSlot::BarLabels,
             CallbackSlot::TotalFormat,
             CallbackSlot::PointAlphaFormat,
             CallbackSlot::LineAlphaFormat,

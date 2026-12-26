@@ -100,7 +100,7 @@ fn restored_policy_caches_keep_replacements_and_native_validation() {
 #[test]
 fn original_data_roles_retain_adapter_lookup_and_own_values() {
     use crate::{
-        data::{DataRole, MemberAddress},
+        data::{DataPayload, DataRole, MemberAddress, RawKey},
         elements::LayerSlot,
     };
     let data = array![[1., 7., 3.], [2., 9., 4.]];
@@ -117,11 +117,14 @@ fn original_data_roles_retain_adapter_lookup_and_own_values() {
         entries.entries()[0].members().unwrap()[0].address(),
         &MemberAddress::Index(vec![1, 2])
     );
-    assert!(matches!(
-        adapter.clone().hue(0usize),
-        Err(AdapterError::UnsupportedElement { .. })
-    ));
-    drop(adapter);
+    let hue = adapter.hue(0usize).unwrap().data(DataRole::Hue).unwrap();
+    let DataPayload::RawKeys(keys) = hue.value() else {
+        panic!("numeric hue must retain its key type");
+    };
+    assert_eq!(
+        keys.iter().flatten().cloned().collect::<Vec<_>>(),
+        [1., 1., 2., 2.].map(RawKey::Float)
+    );
     drop(data);
     assert_eq!(layer.numeric(DataRole::Y).unwrap().get(3), Some(Some(9.)));
 }

@@ -598,6 +598,161 @@ cell_arrays!(&str);
 cell_arrays!(&Column);
 cell_arrays!(&Series);
 
+/// Sealed discrete group/hue key role: exact string/Categorical/Enum, integer,
+/// finite float, Boolean, or native discrete key values. Physical-unit numeric
+/// values are rejected.
+pub trait DiscreteKeyInput: sealed::Sealed + Sized {
+    #[doc(hidden)]
+    fn bind_discrete_key(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+    ) -> BindingResult<CategoryValues> {
+        self.bind_discrete_key_repeated(source, role, 1)
+    }
+    #[doc(hidden)]
+    fn bind_discrete_key_repeated(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<CategoryValues>;
+}
+
+fn discrete_key_column(
+    column: &Column,
+    role: &'static str,
+    copies: usize,
+) -> BindingResult<CategoryValues> {
+    use crate::data::CapturedValue;
+    let dtype = column.dtype();
+    if matches!(
+        dtype,
+        DataType::String | DataType::Categorical(..) | DataType::Enum(..) | DataType::Null
+    ) {
+        let result = if copies == 1 {
+            crate::category::categories(column)
+        } else {
+            repeat_category(column, copies)
+        };
+        return result.map_err(|error| context(error, role));
+    }
+    if dtype.is_integer() || *dtype == DataType::Boolean || dtype.is_primitive_numeric() {
+        let raw = crate::recipe_input::primitive_keys(column)?;
+        raw.validate_discrete_keys(role)?;
+        let raw = if copies > 1 {
+            raw.repeat_rows(copies)
+                .map_err(|error| binding(role, error.to_string()))?
+        } else {
+            raw
+        };
+        return Ok(raw.to_categories()?);
+    }
+    Err(crate::error::unsupported(column, role))
+}
+
+impl DiscreteKeyInput for &Column {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&DataFrame>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<CategoryValues> {
+        discrete_key_column(self, role, copies)
+    }
+}
+
+impl DiscreteKeyInput for &Series {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&DataFrame>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<CategoryValues> {
+        discrete_key_column(&self.clone().into_column(), role, copies)
+    }
+}
+
+impl DiscreteKeyInput for &str {
+    fn bind_discrete_key_repeated(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<CategoryValues> {
+        discrete_key_column(lookup(source, self, role)?, role, copies)
+    }
+}
+
+impl DiscreteKeyInput for &String {
+    fn bind_discrete_key_repeated(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<CategoryValues> {
+        self.as_str()
+            .bind_discrete_key_repeated(source, role, copies)
+    }
+}
+
+impl DiscreteKeyInput for CategoryValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&DataFrame>,
+        role: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        self.validate_discrete_keys(role)?;
+        Ok(self)
+    }
+}
+
+impl DiscreteKeyInput for crate::data::RawKeyValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&DataFrame>,
+        role: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        self.validate_discrete_keys(role)?;
+        Ok(self.to_categories()?)
+    }
+}
+
+impl DiscreteKeyInput for NumericValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&DataFrame>,
+        role: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        Ok(CategoryValues::from_numeric_keys(&self, role)?)
+    }
+}
+
+impl DiscreteKeyInput for crate::data::IntegerValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        Ok(CategoryValues::from_integer_keys(&self)?)
+    }
+}
+
+impl DiscreteKeyInput for BooleanValues {
+    fn bind_discrete_key_repeated(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<CategoryValues> {
+        Ok(CategoryValues::from_boolean_keys(&self)?)
+    }
+}
+
 /// A numeric or categorical trajectory coordinate, inferred only from admitted dtypes.
 /// Use the explicit numeric/categorical-x constructors for an ambiguous Null dtype.
 pub trait AxisInput: sealed::Sealed {

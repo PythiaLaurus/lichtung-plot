@@ -339,7 +339,7 @@ fn prepare_result(
         conditions: None,
     });
     let (marks, categories, series, _) =
-        super::prepare_core(source, data, super::mode(source), facet)?;
+        super::prepare_core(source, data, super::mode(source), facet, None)?;
     marks.scientific_result(source, data, layer, &categories, &series)
 }
 

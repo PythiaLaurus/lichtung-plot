@@ -137,6 +137,7 @@ pub(crate) fn measure_marks(
         members: prepared.pick_members(context)?,
         bars: Vec::new(),
         paint: bar_data::Paint::default(),
+        bar_labels: Vec::new(),
         text: Vec::new(),
         points: Vec::new(),
     };
@@ -156,9 +157,16 @@ pub(crate) fn measure_marks(
     if chart.zero_line_visible() && base_x_range.0 <= 0.0 && base_x_range.1 >= 0.0 {
         payload.zero = projector.zero_line(&layout.projection)?;
     }
+    let mut resolved_bar_colors = Vec::new();
+    if prepared.bar_labels.is_some() {
+        crate::data::source::reserve_source(&mut resolved_bar_colors, prepared.bars.len())?;
+    }
     for (bar, entity) in prepared.bars.iter().zip(&entities) {
         let (color, slot) =
             bar_data::bar_color_and_slot(chart, categories, bar, &colors, &accents)?;
+        if prepared.bar_labels.is_some() {
+            resolved_bar_colors.push(color);
+        }
         let projection = layout.projection.for_mark_slot(bar.category_index);
         let fill = crate::alpha::marks::fill_style(
             bar.fill_alpha,
@@ -216,19 +224,41 @@ pub(crate) fn measure_marks(
             row_index: point.row_index,
         });
     }
-    payload.domain_expansions = bar_data::automatic_ink_expansions(
-        context.registered,
+    let (bar_labels, bar_label_deferred) = bar_data::labels::measure_bar_labels(
+        chart,
+        context,
+        request,
+        layout,
         prepared,
-        &payload,
-        &layout.projection,
-        context.fit_scope(),
+        &entities,
+        &resolved_bar_colors,
+        &payload.members,
+        true,
     )?;
-    let deferred =
+    payload.bar_labels = bar_labels;
+    let label_expansions = bar_data::labels::automatic_label_domain_expansion(
+        context.registered,
+        &layout.projection,
+        &payload.bar_labels,
+        true,
+    )?;
+    payload.domain_expansions = crate::layout::interior::merge_mark_domain_expansions(
+        bar_data::automatic_ink_expansions(
+            context.registered,
+            prepared,
+            &payload,
+            &layout.projection,
+            context.fit_scope(),
+        )?,
+        label_expansions,
+    );
+    let mut deferred =
         crate::data::source::collect_source(attached_label_plans.into_iter().map(|plan| {
             Ok(crate::layout::DeferredAnnotationTextPlan::from_resolved(
                 plan,
             ))
         }))?;
+    deferred.extend(bar_label_deferred);
     payload.retain(layout, significance, deferred, context, chart, prepared)
 }
 
