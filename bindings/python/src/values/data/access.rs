@@ -966,28 +966,69 @@ impl PyLayer {
     }
 }
 
-fn collect_elements(
+fn py_opt_eq(py: Python<'_>, a: Option<&Py<PyAny>>, b: Option<&Py<PyAny>>) -> PyResult<bool> {
+    match (a, b) {
+        (None, None) => Ok(true),
+        (Some(x), Some(y)) => x.bind(py).eq(y.bind(py)),
+        _ => Ok(false),
+    }
+}
+
+fn crossbar_specs_equal(
     py: Python<'_>,
-    elements: &Bound<'_, PyAny>,
-) -> PyResult<(
+    a: &crate::values::elements::CrossbarColumnSpecs,
+    b: &crate::values::elements::CrossbarColumnSpecs,
+) -> PyResult<bool> {
+    Ok(py_opt_eq(py, a.x.as_ref(), b.x.as_ref())?
+        && py_opt_eq(py, a.lower.as_ref(), b.lower.as_ref())?
+        && py_opt_eq(py, a.middle.as_ref(), b.middle.as_ref())?
+        && py_opt_eq(py, a.upper.as_ref(), b.upper.as_ref())?
+        && py_opt_eq(py, a.notch_lower.as_ref(), b.notch_lower.as_ref())?
+        && py_opt_eq(py, a.notch_upper.as_ref(), b.notch_upper.as_ref())?
+        && py_opt_eq(py, a.body_width.as_ref(), b.body_width.as_ref())?)
+}
+
+fn check_layer_kwarg_conflict(
+    py: Python<'_>,
+    role: &str,
+    layer_kwarg: Option<&Bound<'_, PyAny>>,
+    elem_spec: Option<&Py<PyAny>>,
+) -> PyResult<()> {
+    if let (Some(lk), Some(es)) = (layer_kwarg, elem_spec) {
+        if !lk.eq(es.bind(py))? {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "conflicting crossbar binding for role `{role}` between Layer keyword and Element.crossbar; bind on one place or use separate Layer() calls"
+            )));
+        }
+    }
+    Ok(())
+}
+
+type CollectedElements = (
     Vec<lichtung_plot::Element>,
     crate::callbacks::CallbackRoots,
-    Option<crate::values::elements::CrossbarColumnSpecs>,
-)> {
+    Vec<(usize, crate::values::elements::CrossbarColumnSpecs)>,
+);
+
+fn collect_elements(py: Python<'_>, elements: &Bound<'_, PyAny>) -> PyResult<CollectedElements> {
     use crate::values::elements::PyElement;
     if let Ok(single) = elements.extract::<PyRef<'_, PyElement>>() {
         let (native, roots) = single.snapshot(py)?;
-        let cols = single.crossbar_columns(py);
+        let cols = single
+            .crossbar_columns(py)
+            .into_iter()
+            .map(|c| (0, c))
+            .collect();
         return Ok((vec![native], roots, cols));
     }
     let mut out = Vec::new();
     let mut roots = Vec::new();
-    let mut cols = None;
+    let mut cols = Vec::new();
     for item in elements.try_iter()? {
         let el = item?.extract::<PyRef<'_, PyElement>>()?;
         let (native, child_roots) = el.snapshot(py)?;
-        if cols.is_none() {
-            cols = el.crossbar_columns(py);
+        if let Some(c) = el.crossbar_columns(py) {
+            cols.push((out.len(), c));
         }
         out.push(native);
         roots.extend(child_roots);
@@ -1112,15 +1153,7 @@ impl PyLayer {
                 "frequency weights require exact integer values",
             ));
         }
-        let (els, mut roots, crossbar_cols) = collect_elements(py, elements)?;
-        let mut layer = Layer::new(els);
-        if let Some(stat) = stat {
-            let value = stat.try_borrow()?;
-            layer = layer
-                .stat(value.native.clone())
-                .map_err(crate::native_error)?;
-            roots.extend(crate::callbacks::clone_live_roots(py, &value.roots)?);
-        }
+        let (mut els, mut roots, crossbar_cols) = collect_elements(py, elements)?;
         let mut table_binder = data
             .map(crate::input::LayerBinder::try_new)
             .transpose()?
@@ -1155,6 +1188,105 @@ impl PyLayer {
                     None => bind_layer_category(data, mapping_ref.as_ref(), $spec, $role)?,
                 }
             };
+        }
+        let mut shared_crossbar_cols: Option<crate::values::elements::CrossbarColumnSpecs> = None;
+        if !crossbar_cols.is_empty() {
+            if data.is_none() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Element.crossbar column bindings require data= on Layer or area.add(..., data=d)",
+                ));
+            }
+            for (_, cols) in &crossbar_cols {
+                check_layer_kwarg_conflict(py, "x", x, cols.x.as_ref())?;
+                check_layer_kwarg_conflict(py, "lower", lower, cols.lower.as_ref())?;
+                check_layer_kwarg_conflict(py, "middle", middle, cols.middle.as_ref())?;
+                check_layer_kwarg_conflict(py, "upper", upper, cols.upper.as_ref())?;
+                check_layer_kwarg_conflict(
+                    py,
+                    "notch_lower",
+                    notch_lower,
+                    cols.notch_lower.as_ref(),
+                )?;
+                check_layer_kwarg_conflict(
+                    py,
+                    "notch_upper",
+                    notch_upper,
+                    cols.notch_upper.as_ref(),
+                )?;
+                check_layer_kwarg_conflict(py, "body_width", body_width, cols.body_width.as_ref())?;
+            }
+            let all_identical = crossbar_cols.iter().skip(1).try_fold(true, |acc, (_, c)| {
+                Ok::<bool, PyErr>(acc && crossbar_specs_equal(py, &crossbar_cols[0].1, c)?)
+            })?;
+            if all_identical {
+                shared_crossbar_cols = crossbar_cols.into_iter().next().map(|(_, c)| c);
+            } else {
+                for (idx, cols) in crossbar_cols {
+                    let xv = cols.x.as_ref().ok_or_else(|| {
+                        pyo3::exceptions::PyValueError::new_err(
+                            "Element.crossbar column bindings require x, lower, middle, and upper",
+                        )
+                    })?;
+                    let lov = cols.lower.as_ref().ok_or_else(|| {
+                        pyo3::exceptions::PyValueError::new_err(
+                            "Element.crossbar column bindings require x, lower, middle, and upper",
+                        )
+                    })?;
+                    let midv = cols.middle.as_ref().ok_or_else(|| {
+                        pyo3::exceptions::PyValueError::new_err(
+                            "Element.crossbar column bindings require x, lower, middle, and upper",
+                        )
+                    })?;
+                    let hiv = cols.upper.as_ref().ok_or_else(|| {
+                        pyo3::exceptions::PyValueError::new_err(
+                            "Element.crossbar column bindings require x, lower, middle, and upper",
+                        )
+                    })?;
+                    let bound_x = l_axis!(xv.bind(py), "x");
+                    let bound_lo = l_num!(lov.bind(py), "lower");
+                    let bound_mid = l_num!(midv.bind(py), "middle");
+                    let bound_hi = l_num!(hiv.bind(py), "upper");
+                    let bound_notches = match (&cols.notch_lower, &cols.notch_upper) {
+                        (Some(nlo), Some(nhi)) => Some((
+                            l_num!(nlo.bind(py), "notch_lower"),
+                            l_num!(nhi.bind(py), "notch_upper"),
+                        )),
+                        (None, None) => None,
+                        _ => {
+                            return Err(pyo3::exceptions::PyValueError::new_err(
+                                "crossbar notches require both notch_lower and notch_upper",
+                            ));
+                        }
+                    };
+                    let bound_bw = cols
+                        .body_width
+                        .as_ref()
+                        .map(|bw| {
+                            let vals = l_num!(bw.bind(py), "body_width");
+                            lichtung_plot::plots::MarkWidth::data(vals).map_err(crate::native_error)
+                        })
+                        .transpose()?;
+                    let slot = std::mem::replace(&mut els[idx], lichtung_plot::Element::point());
+                    els[idx] = slot
+                        .bind_crossbar_data(
+                            bound_x,
+                            bound_lo,
+                            bound_mid,
+                            bound_hi,
+                            bound_notches,
+                            bound_bw,
+                        )
+                        .map_err(crate::native_error)?;
+                }
+            }
+        }
+        let mut layer = Layer::new(els);
+        if let Some(stat) = stat {
+            let value = stat.try_borrow()?;
+            layer = layer
+                .stat(value.native.clone())
+                .map_err(crate::native_error)?;
+            roots.extend(crate::callbacks::clone_live_roots(py, &value.roots)?);
         }
         if let Some(n) = name {
             layer = layer.name(n).map_err(crate::native_error)?;
@@ -1263,12 +1395,7 @@ impl PyLayer {
                 .position(pos_ref.0.clone())
                 .map_err(crate::native_error)?;
         }
-        if let Some(cols) = crossbar_cols {
-            if data.is_none() {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "Element.crossbar column bindings require data= on Layer or area.add(..., data=d)",
-                ));
-            }
+        if let Some(cols) = shared_crossbar_cols {
             if x.is_none() {
                 if let Some(v) = cols.x {
                     let b = v.bind(py);
@@ -1517,7 +1644,12 @@ impl PyLayer {
     ) -> PyResult<Bound<'py, Self>> {
         let py = slf.py();
         let (native, existing_roots) = slf.try_borrow()?.snapshot_parts(py)?;
-        let (els, mut new_roots, _) = collect_elements(py, elements)?;
+        let (els, mut new_roots, crossbar_cols) = collect_elements(py, elements)?;
+        if !crossbar_cols.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "set_elements() cannot attach unbound Element.crossbar column selectors; construct a Layer with data= instead",
+            ));
+        }
         let updated = native.set_elements(els).map_err(crate::native_error)?;
         new_roots.extend(existing_roots);
         let new_roots =
