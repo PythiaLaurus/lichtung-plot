@@ -647,6 +647,47 @@ impl<'source> LayerAdapter<'source> {
         Ok(self)
     }
 
+    /// Bind crossbar middle values.
+    pub fn middle(mut self, input: impl NumericInput) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer middle"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.middle(vals)?;
+        Ok(self)
+    }
+
+    /// Atomically bind crossbar `(notch_lower, notch_upper)` values.
+    pub fn notches(
+        mut self,
+        lower: impl NumericInput,
+        upper: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let lo = cap.bind(lower, 1, |i, s| i.bind_numeric(s, "layer notch_lower"))?;
+        let hi = cap.bind(upper, 1, |i, s| i.bind_numeric(s, "layer notch_upper"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.notches(lo, hi)?;
+        Ok(self)
+    }
+
+    /// Set the explicit full body width (`MarkWidth`) for crossbar elements in this layer.
+    pub fn body_width(
+        mut self,
+        width: crate::plots::MarkWidth,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.body_width(width)?;
+        Ok(self)
+    }
+
+    /// Attach a position adjustment (such as `Position::dodge()`) to this layer.
+    pub fn position(
+        mut self,
+        position: impl Into<crate::plots::Positions>,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.position(position)?;
+        Ok(self)
+    }
+
     /// Bind per-row text labels for path labels or `27bm` brackets.
     pub fn text(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let cap = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
