@@ -3305,7 +3305,11 @@ Simple mappings project `stat_field`, `scale_property`, `scale_alpha`, and
 single start input without flattening the complete expression; simple getters
 return `None` for branches they cannot describe losslessly.
 
-Paint mappings cover point, line and ribbon elements. `line_color` writes the
+Paint mappings cover point, line, segment, ribbon and crossbar elements.
+An independent segment evaluates `stroke_paint` at its own source or result
+row, including when the endpoints are statistical expressions. Its arrowheads
+share the resolved stroke and its guide uses the line color channel.
+`line_color` writes the
 main stroke paint slot (including color-valued mappings); `fill_color` and
 `point_color` accept color values only and reject non-solid paint materials;
 `fill` accepts a complete paint expression, so

@@ -283,11 +283,11 @@ fn infinite_guide_checks_the_selected_axis_instead_of_the_primary_scale() -> Res
 }
 
 #[test]
-fn composed_statistical_curve_and_points_publish_the_same_frozen_sample() -> Result<()> {
+fn composed_statistical_marks_publish_the_same_frozen_sample() -> Result<()> {
     use lichtung_plot::{
         coordinates::AxisRef,
         data::DataRole,
-        elements::{after_stat, DrawnSelector},
+        elements::{after_stat, DrawnSelector, MappingExpression},
         stats::{Stat, StatField},
     };
     use std::sync::{
@@ -308,13 +308,22 @@ fn composed_statistical_curve_and_points_publish_the_same_frozen_sample() -> Res
     })?;
     let layer = Layer::new([
         Element::line().x(value.clone()).y(value.clone()),
-        Element::point().x(value.clone()).y(value),
+        Element::point().x(value.clone()).y(value.clone()),
+        Element::segment(
+            MappingExpression::literal(0.),
+            value.clone(),
+            value.clone(),
+            value.clone(),
+        )
+        .line_color(value),
     ])
     .stat(stat)?
     .y(NumericValues::new("y", [1., 2.]))?;
     let run = Plot::drawing()
         .axes([AxisRef::X, AxisRef::Y])?
         .add(layer)?
+        .x_limits(-1., 3.)
+        .y_limits(0., 3.)
         .render_with_results()?;
     for role in [ElementRole::Point, ElementRole::Line] {
         assert!(!run
@@ -322,7 +331,18 @@ fn composed_statistical_curve_and_points_publish_the_same_frozen_sample() -> Res
             .select_drawn(&DrawnSelector::new().role(role))?
             .is_empty());
     }
-    run.output().encode(Format::svg())?;
+    // Isolate the actual strokes so a color guide cannot satisfy the assertion.
+    let segments = run
+        .output()
+        .select_drawn(&DrawnSelector::new().role(ElementRole::Segment))?;
+    let ink = svg(&Plot::drawing().add(Element::frozen(segments))?.render()?)?;
+    let doc = roxmltree::Document::parse(&ink).unwrap();
+    let colors: std::collections::HashSet<_> = doc
+        .descendants()
+        .filter_map(|node| node.attribute("stroke"))
+        .filter(|color| *color != "none")
+        .collect();
+    assert_eq!(colors.len(), 2);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     Ok(())
 }

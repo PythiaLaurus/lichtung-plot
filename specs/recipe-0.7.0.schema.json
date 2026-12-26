@@ -11006,6 +11006,16 @@
             "kind": {
               "const": "segment"
             },
+            "line_color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MappingExpression"
+                },
+                {
+                  "$ref": "#/$defs/Color"
+                }
+              ]
+            },
             "mappings": {
               "$ref": "#/$defs/StatisticalMappings"
             },
