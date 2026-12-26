@@ -1120,7 +1120,10 @@ Line,Density,Marginal,Matrix create no group keys. Interaction connector key
 presence follows configured trace grammar, not local segment count; a sparse
 one-cell trace does not remove a configured connector explanation or invent a
 mark segment. A zero-width scientific Line band with complete bounds still
-retains its configured band component. Optional Boxplot/Violin observations never
+retains its configured band component. A singleton with complete bounds
+also keeps this component, so its symbol agrees with the same series in
+other facets. Only runs of two or more observations can paint a band or
+expand the range for it. Optional Boxplot/Violin observations never
 create point keys; Raincloud uses mandatory-strip appearance once, not primary
 point or one symbol per row.
 
