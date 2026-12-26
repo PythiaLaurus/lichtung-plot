@@ -26,7 +26,7 @@ use crate::render::backend::{
 };
 use crate::render::coordinates::{CanonicalBox, CanonicalPoint, CanonicalRoundedBox};
 use crate::render::ink::geometry::{self, close_for_fill, covers_rect};
-use crate::render::ink::{dash_elements, dash_phase_is_on, stroke_outline};
+use crate::render::ink::{dash_elements, dash_phase_is_on, stationary_cap, stroke_outline};
 use crate::render::pixel_field::FrozenPixelImage;
 use crate::render::primitives::{
     CanonicalFillStyle, CanonicalGradientFill, CanonicalLineStyle, CanonicalMarkers,
@@ -501,7 +501,7 @@ impl ExpandedStroke {
             } else {
                 0.0
             };
-            let dashed = kurbo::dash(dash_elements(bez), offset, &st.dashes);
+            let dashed = kurbo::dash(dash_elements(bez.elements()), offset, &st.dashes);
             stroke_outline(dashed, st.width, st.cap, st.join, st.miter_limit)
         };
         let zero_caps =
@@ -565,28 +565,22 @@ fn collect_zero_length_caps(
     };
 
     let mut out = Vec::new();
+    let on = dash_phase_is_on(dashes, dashoffset);
     for contour in bez.subpaths() {
-        let Some(PathEl::MoveTo(start)) = contour.first().copied() else {
-            continue;
-        };
-        let mut sub = BezPath::new();
-        for &el in contour {
-            sub.push(el);
-        }
-        let segs: Vec<kurbo::PathSeg> = sub.segments().collect();
-        let seg_lens: Vec<f64> = segs.iter().map(|s| s.arclen(1e-4)).collect();
-        let total: f64 = seg_lens.iter().sum();
-        if total <= 1e-12 {
-            // Degenerate zero-length subpath: SVG 2 emits round/square cap when contour has
-            // explicit command beyond MoveTo (e.g. L same, Z) and dash phase is on.
-            if contour.len() >= 2 && (dashes.is_empty() || dash_phase_is_on(dashes, dashoffset)) {
+        // Test control points before asking for arc length: a stationary
+        // quadratic has an indeterminate arc-length formula.
+        if let Some(start) = stationary_cap(contour) {
+            if on {
                 out.push(make_cap(start, 1.0, 0.0));
             }
             continue;
         }
-        if !has_zero_on {
+        if !has_zero_on || contour.len() < 2 {
             continue;
         }
+        let segs: Vec<_> = kurbo::segments(dash_elements(contour)).collect();
+        let seg_lens: Vec<f64> = segs.iter().map(|s| s.arclen(1e-4)).collect();
+        let total: f64 = seg_lens.iter().sum();
         // Walk dash cycle along subpath arc length and emit zero-length "on" caps.
         let mut phase = dashoffset.rem_euclid(period);
         let mut idx = 0_usize;
@@ -2846,7 +2840,17 @@ fn push_canonical_stroke(
         return;
     }
     let pad = stroke_conservative_pad(st.width, st.cap, st.join, st.miter_limit);
-    let stroke_bounds = obj_bbox.inflate(pad, pad);
+    // Kurbo bounds cover segments. An immediate close has no segment,
+    // but a round or square cap can lie far outside all other contours.
+    let mut center_bounds = obj_bbox;
+    if st.cap != LineCap::Butt {
+        for contour in bez.subpaths() {
+            if let [PathEl::MoveTo(point), PathEl::ClosePath, ..] = contour {
+                center_bounds = center_bounds.union_pt(*point);
+            }
+        }
+    }
+    let stroke_bounds = center_bounds.inflate(pad, pad);
     // Exact parity with `SvgSerializer::format_vector_path_svg`:
     // (1) optional gap stroke with `LineCap::Butt` and rotated dash cycle,
     // (2) primary dash/solid stroke.

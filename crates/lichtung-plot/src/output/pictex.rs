@@ -11,11 +11,11 @@ use super::{
 use crate::{
     layout::InkExtent,
     operation,
-    render::ink::{dash_ink, dash_phase_is_on, dot_outline, stroke_outline},
+    render::ink::{dash_ink, dash_phase_is_on, dot_outline, stationary_cap, stroke_outline},
     style::{BlendMode, FillRule, LineCap},
     Color, Error, Output, Result,
 };
-use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
+use kurbo::{Affine, BezPath, Point, Rect, Shape};
 use std::{fmt::Write, sync::Arc};
 
 pub(super) fn encode(outputs: &[Output], format: &Format, mode: PictexMode) -> Result<Arc<[u8]>> {
@@ -106,22 +106,6 @@ struct Writer<'a> {
     mode: PictexMode,
     blank: bool,
     count: usize,
-}
-
-fn stationary_cap(contour: &[PathEl]) -> Option<Point> {
-    let [PathEl::MoveTo(start), rest @ ..] = contour else {
-        return None;
-    };
-    // Coincident endpoints alone do not imply a stationary curve.
-    let stationary = !rest.is_empty()
-        && rest.iter().all(|el| match el {
-            PathEl::MoveTo(_) => false,
-            PathEl::LineTo(p) => p == start,
-            PathEl::QuadTo(p, q) => p == start && q == start,
-            PathEl::CurveTo(p, q, r) => p == start && q == start && r == start,
-            PathEl::ClosePath => true,
-        });
-    stationary.then_some(*start)
 }
 
 impl Writer<'_> {

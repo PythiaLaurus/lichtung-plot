@@ -886,6 +886,45 @@ fn coverage_paint<'p>(
     }
 }
 
+/// Tiny-skia's dash walker skips contours with no travel. Restore their
+/// original caps in the same coverage mask before applying stroke opacity.
+fn stationary_dashes(path: &skia::Path, stroke: &usvg::Stroke) -> Result<Option<skia::Path>> {
+    use skia::PathSegment as Seg;
+    let Some(dashes) = stroke.dasharray() else {
+        return Ok(None);
+    };
+    if stroke.linecap() == usvg::LineCap::Butt
+        || !super::ink::dash_phase_is_on(dashes, f64::from(stroke.dashoffset()))
+    {
+        return Ok(None);
+    }
+    let mut dots = skia::PathBuilder::new();
+    let mut segments = path.segments().peekable();
+    while let Some(segment) = segments.next() {
+        let Seg::MoveTo(start) = segment else {
+            continue;
+        };
+        crate::operation::check()?;
+        let mut drawn = false;
+        let mut stationary = true;
+        while let Some(el) = segments.next_if(|el| !matches!(el, Seg::MoveTo(_))) {
+            drawn = true;
+            stationary &= match el {
+                Seg::MoveTo(_) => unreachable!(),
+                Seg::LineTo(p) => p == start,
+                Seg::QuadTo(p, q) => p == start && q == start,
+                Seg::CubicTo(p, q, r) => p == start && q == start && r == start,
+                Seg::Close => true,
+            };
+        }
+        if drawn && stationary {
+            dots.move_to(start.x, start.y);
+            dots.line_to(start.x, start.y);
+        }
+    }
+    Ok(dots.finish())
+}
+
 /// One path may carry independent fill and stroke paints. Rasterize them
 /// separately, preserving the authored paint order and exact opacity.
 fn path(
@@ -925,7 +964,12 @@ fn path(
                 &mut pattern_store,
             )?;
             crate::operation::check()?;
-            samples.stroke_path(path.data(), &paint, &stroke.to_tiny_skia(), transform, None);
+            let mut pen = stroke.to_tiny_skia();
+            samples.stroke_path(path.data(), &paint, &pen, transform, None);
+            if let Some(dots) = stationary_dashes(path.data(), stroke)? {
+                pen.dash = None;
+                samples.stroke_path(&dots, &paint, &pen, transform, None);
+            }
             (color, opacity.stroke)
         } else {
             let Some(fill) = path.fill() else { continue };

@@ -216,6 +216,48 @@ fn clipped_dashed_cubic_has_no_ink_at_zero_width_butt_runs() -> Result<()> {
 }
 
 #[test]
+fn closed_stationary_dash_has_the_same_phase_in_pixels_and_picking() -> Result<()> {
+    use lichtung_plot::{
+        elements::Path2D,
+        style::{LineCap, LinePattern, Stroke},
+    };
+    let path = Path2D::new()
+        .move_to(25., 25.)?
+        .close()
+        .move_to(60., 80.)?
+        .quad_to(60., 80., 60., 80.)?
+        .move_to(20., 55.)?
+        .quad_to(20., 55., 20., 55.)?
+        .line_to(75., 55.)?;
+    for (offset, on) in [(0., true), (11., false)] {
+        let pen = Stroke::new(Color::rgb(0, 0, 0), 6.)?
+            .cap(LineCap::Round)
+            .pattern(LinePattern::dashes([10., 12.], offset)?);
+        let frame = Plot::drawing()
+            .size(96, 96)
+            .add(
+                Element::path(path.clone())
+                    .transform(Transform2D::figure_px())
+                    .no_fill()
+                    .stroke(pen),
+            )?
+            .render_for_picking()?;
+        let pixels = frame.output().pixels()?;
+        // The close lies beyond the segment bounds; the quadratic has no travel.
+        // The same zero-length segment must not fill a later dash gap.
+        for (col, row, painted) in [(25_u16, 25_u16, on), (60, 80, on), (36, 55, !on)] {
+            let (x, y) = (f64::from(col), f64::from(row));
+            assert_eq!(!frame.hit_test((x, y))?.is_empty(), painted);
+            assert_eq!(
+                pixels.as_bytes()[usize::from(row) * pixels.stride() + usize::from(col) * 4] < 128,
+                painted
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn the_closed_dash_has_a_miter_where_the_last_and_first_runs_meet() -> Result<()> {
     use lichtung_plot::{
         coordinates::DataClip,
