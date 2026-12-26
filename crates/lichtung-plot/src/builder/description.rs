@@ -1466,6 +1466,7 @@ impl SharedPayload {
         self.stairs_close_chord = src.stairs_close_chord;
         self.fill_orientation = src.fill_orientation;
         self.fill_interpolate = src.fill_interpolate;
+        self.horizon.clone_from(&src.horizon);
     }
 
     fn inherit_distribution_settings(&mut self, src: &Self) {
@@ -1859,6 +1860,7 @@ pub(crate) struct SharedPayload {
     pub(crate) stairs_fill: bool,
     pub(crate) stairs_close_chord: bool,
     pub(crate) fill_orientation: crate::coordinates::Orientation,
+    pub(crate) horizon: crate::plots::fills::HorizonSpec,
     pub(crate) fill_interpolate: crate::plots::FillInterpolate,
     pub(crate) stem_head: crate::plots::StemHead,
     pub(crate) rug_length: Option<crate::theme::RelativeSpacing>,
@@ -2364,6 +2366,7 @@ impl PlotDescription {
                 stairs_fill: false,
                 stairs_close_chord: false,
                 fill_orientation: crate::coordinates::Orientation::Vertical,
+                horizon: crate::plots::fills::HorizonSpec::default(),
                 fill_interpolate: crate::plots::FillInterpolate::default(),
                 stem_head: crate::plots::StemHead::default(),
                 rug_length: None,
@@ -3190,6 +3193,24 @@ impl PlotDescription {
         });
     }
 
+    pub(crate) fn prune_horizon_levels(&mut self, reset: bool) {
+        use crate::elements::{ElementRole, ElementSelection, MemberKeyValue};
+        let payload = self.payload_mut();
+        let Some(area) = payload.primary_child_ids.get(ElementRole::Area, None, 0) else {
+            return;
+        };
+        payload.element_overrides.retain(|key, _| {
+            if &key.instance != area {
+                return true;
+            }
+            let Some(ElementSelection::Member(member)) = &key.selection else {
+                return true;
+            };
+            !reset
+                && matches!(member.value(),MemberKeyValue::Level(k) if payload.horizon.contains(k))
+        });
+    }
+
     pub(crate) fn prune_group_overrides(
         &mut self,
         previous: Option<&crate::data::group_key::LineGroupDomain>,
@@ -3198,6 +3219,7 @@ impl PlotDescription {
             return;
         }
         let compatible = previous == self.line_group_domain().as_deref();
+        let horizon = self.kind() == PlotKind::Horizon;
         let valid_groups: std::collections::HashSet<crate::data::GroupKey> =
             crate::elements::ops::primary_group_keys(self)
                 .1
@@ -3227,6 +3249,9 @@ impl PlotDescription {
             match &key.selection {
                 Some(crate::elements::ElementSelection::Group(gk)) => {
                     compatible && valid_groups.contains(gk)
+                }
+                Some(crate::elements::ElementSelection::Member(m)) if horizon => {
+                    compatible && m.group_key().is_some_and(|g| valid_groups.contains(g))
                 }
                 _ => true,
             }
@@ -3694,6 +3719,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::HorizontalBar
         | PlotKind::StackedBar
         | PlotKind::Stackplot
+        | PlotKind::Horizon
         | PlotKind::Area
         | PlotKind::Ribbon
         | PlotKind::FillBetween

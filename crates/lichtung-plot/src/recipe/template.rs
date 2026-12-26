@@ -146,6 +146,9 @@ fn plot(text: &mut String, owner: &str, kind: PlotKind, mode: Mode) -> Result<()
         kind.name()
     )
     .expect("write to String");
+    if kind == PlotKind::Horizon {
+        text.push_str("# One strip per group. Omit band_width for shared automatic training.\n# bands = 4\n# band_width = 2.0\n# baseline = 0.0\n# negative = \"mirror\"\n# saturate = false\n# interpolate = \"linear\"\n");
+    }
     let input = format!("{owner}.input.{}", mode.name);
     if mode.name == "sample_sets"
         || matches!(kind, PlotKind::Stackplot | PlotKind::LinePath) && mode.name == "series"

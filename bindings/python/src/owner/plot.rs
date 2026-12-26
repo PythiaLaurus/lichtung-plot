@@ -360,7 +360,7 @@ macro_rules! prepare_capability {
             Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Area, Ribbon, FillBetween, Errorbar, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
+        prepare_kinds!($native, [Scatter, Strip, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Stackplot, Horizon, Area, Ribbon, FillBetween, Errorbar, Line, SummaryLine, Step, Stem, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (ObservationPoints, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Strip], $config => $body)
@@ -404,7 +404,7 @@ macro_rules! prepare_capability {
             Boxplot, Boxenplot, Violin, Raincloud, Regression], $config => $body)
     };
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Histogram, Density, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
+        prepare_kinds!($native, [Histogram, Density, Horizon, Area, Ribbon, FillBetween, Line, SummaryLine, Stairs, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Raincloud, Regression,
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Timeline, Ohlc], $config => $body)
     };
@@ -1562,6 +1562,11 @@ owner_api! {
             position: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
             hue: Option<&Bound<'_, PyAny>>, group: Option<&Bound<'_, PyAny>>,
         ) => Stem, StemArgs { position, value, hue, group };
+        #[pyo3(signature = (data=None, *, x, value, group=None))]
+        fn horizon(
+            x: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+            group: Option<&Bound<'_, PyAny>>,
+        ) => Horizon, HorizonArgs { x, value, group };
         #[pyo3(signature = (data=None, *, x, value, hue=None, group=None))]
         fn area(
             x: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
@@ -8929,6 +8934,7 @@ owner_api! {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Ecdf),
+                NativePlot::Horizon(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Horizon),
                 NativePlot::Stackplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stackplot),
                 NativePlot::SummaryLine(config) => match group {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
@@ -9022,7 +9028,7 @@ owner_api! {
     fn baseline(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let (baseline, roots) = input::bar_controls::from_roots_baseline(roots, slf.py(), value)?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem, Area],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem, Horizon, Area],
                 plot => plot.baseline(baseline))?;
             Ok(PreparedPlot { native, roots })
         })
@@ -9031,7 +9037,7 @@ owner_api! {
     fn clear_baseline(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::prepare_input(slf, |native, roots| {
             let roots = roots.stage(slf.py())?;
-            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem, Area],
+            let native = map_kinds!(native.clone(), [Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Stairs, Stem, Horizon, Area],
                 plot => plot.clear_baseline())?;
             Ok(PreparedPlot { native, roots })
         })
@@ -9046,6 +9052,7 @@ owner_api! {
             NativePlot::StackedHorizontalBar(config) => config.native.get_baseline().cloned(),
             NativePlot::Stairs(config) => config.native.get_baseline().cloned(),
             NativePlot::Stem(config) => config.native.get_baseline().cloned(),
+            NativePlot::Horizon(config) => config.native.get_baseline().cloned(),
             NativePlot::Area(config) => config.native.get_baseline().cloned(),
             _ => return Err(PyTypeError::new_err("this family has no baseline")),
         };
@@ -9114,20 +9121,66 @@ owner_api! {
         ))
     }
 
+    fn horizon_bands(slf: &Bound<'_, Self>, count: usize) -> PyResult<()> {
+        Self::update(slf, |native| {
+            try_map_kinds!(native, [Horizon], plot => plot.bands(count))
+        })
+    }
+
+    #[pyo3(signature = (width=None))]
+    fn horizon_width(slf: &Bound<'_, Self>, width: Option<f64>) -> PyResult<()> {
+        Self::update(slf, |native| match width {
+            Some(w) => try_map_kinds!(native, [Horizon], plot => plot.band_width(w)),
+            None => map_kinds!(native, [Horizon], plot => plot.clear_band_width()),
+        })
+    }
+
+    fn horizon_negative(slf: &Bound<'_, Self>, negative: &str) -> PyResult<()> {
+        use core::plots::HorizonNegative;
+        let mode = match negative {
+            "mirror" => HorizonNegative::Mirror,
+            "below" => HorizonNegative::Below,
+            _ => return Err(PyValueError::new_err("negative must be mirror or below")),
+        };
+        Self::update(slf, |native| {
+            map_kinds!(native, [Horizon], plot => plot.negative(mode))
+        })
+    }
+
+    fn horizon_saturate(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        Self::update(slf, |native| {
+            map_kinds!(native, [Horizon], plot => plot.saturate(enabled))
+        })
+    }
+
+    fn horizon_options(&self) -> PyResult<(usize, Option<f64>, &'static str, bool)> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Horizon(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("expected Horizon"));
+        };
+        let plot = &config.native;
+        let mode = match plot.get_negative() {
+            core::plots::HorizonNegative::Mirror => "mirror",
+            core::plots::HorizonNegative::Below => "below",
+        };
+        Ok((plot.get_bands(), plot.get_band_width(), mode, plot.get_saturate()))
+    }
+
     fn fill_interpolate(slf: &Bound<'_, Self>, interpolate: &str) -> PyResult<()> {
         let interpolate = policy::fill_interpolate(interpolate)?;
         Self::update(slf, |native| {
-            map_kinds!(native, [Area, Ribbon, FillBetween], plot => plot.interpolate(interpolate))
+            map_kinds!(native, [Horizon, Area, Ribbon, FillBetween], plot => plot.interpolate(interpolate))
         })
     }
 
     fn get_fill_interpolate(&self) -> PyResult<&'static str> {
         let native = native_snapshot(self.native.as_ref())?;
         let value = match native.as_ref() {
+            NativePlot::Horizon(config) => config.native.get_interpolate(),
             NativePlot::Area(config) => config.native.get_interpolate(),
             NativePlot::Ribbon(config) => config.native.get_interpolate(),
             NativePlot::FillBetween(config) => config.native.get_interpolate(),
-            _ => return Err(PyTypeError::new_err("interpolate requires Area, Ribbon, or FillBetween")),
+            _ => return Err(PyTypeError::new_err("interpolate requires Horizon, Area, Ribbon, or FillBetween")),
         };
         Ok(value.name())
     }

@@ -8761,7 +8761,7 @@ impl PortableOverrideEntry {
                     let member_desc = scientific.unwrap_or(staged_desc);
                     let allowed_kinds = member_kind_target.map_or_else(
                         || vec![crate::elements::MemberKind::Index],
-                        |r| crate::elements::ops::member_kinds_for_primary(member_desc.kind(), r),
+                        |r| crate::elements::ops::member_kinds_for_primary(member_desc, r),
                     );
                     if !allowed_kinds.contains(&mk.kind()) {
                         return Err(Error::Data(

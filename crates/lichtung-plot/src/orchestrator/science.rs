@@ -156,7 +156,8 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
             | PreparedFamily::Waterfall(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
-    ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
+    ) || matches!(family, PreparedFamily::Fills { marks, .. } if marks.horizon.is_some())
+        || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
 }
 
 #[expect(
@@ -204,6 +205,20 @@ pub(crate) fn collect_family_results(
             for (group, value) in marks.scientific_results(registered.source, layer)? {
                 push_result(results, layer.clone(), group, value)?;
             }
+        }
+        PreparedFamily::Fills { marks, .. } if marks.horizon.is_some() => {
+            let value = marks
+                .horizon
+                .as_ref()
+                .expect("checked Horizon training")
+                .bind(registered.source, registered.data(operation)?, layer)?;
+            let group = crate::stats::results::layer_group(layer, value.domains())?;
+            push_result(
+                results,
+                layer.clone(),
+                group,
+                ScientificResult::Horizon(value),
+            )?;
         }
         PreparedFamily::Stackplot(marks) => push_result(
             results,
@@ -408,7 +423,10 @@ pub(crate) fn with_scope<T>(
             ));
         }
         let layer = found.remove(0);
-        let (rows, facet) = if leaf.has_facets() {
+        // Horizon strips share one scientific training domain. The root
+        // query returns every group; panel queries retain the common width.
+        let all_strips = leaf.kind() == crate::plots::PlotKind::Horizon && panel.steps().is_empty();
+        let (rows, facet) = if leaf.has_facets() && !all_strips {
             let [PanelStep::Facet(cell)] = panel.steps() else {
                 return Err(Error::Data(
                     "select the actual facet panel for a scientific result".into(),

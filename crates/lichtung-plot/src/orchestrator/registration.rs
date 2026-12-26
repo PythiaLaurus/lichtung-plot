@@ -768,6 +768,7 @@ impl PlotRegistration<'_> {
             PlotKind::Density
             | PlotKind::Ridgeline
             | PlotKind::Stairs
+            | PlotKind::Horizon
             | PlotKind::Area
             | PlotKind::FillBetween => {
                 let a = marks

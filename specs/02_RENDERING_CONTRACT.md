@@ -4774,3 +4774,29 @@ syscalls: their exact-source claim assumes no external namespace mutation betwee
 final identity check and syscall. Callers exclude independent concurrent output
 namespace mutation. `crates/lichtung-plot/src/orchestrator/artifacts.rs` and `crates/lichtung-plot/src/output.rs` own these
 publication/conversion boundaries.
+
+## Horizon strips
+
+`Horizon` places each original group in a narrow row panel sharing x and a
+common folded scale. Without a group there is one strip. For aligned deviation
+`d = value - baseline`, band `j` (zero based) has magnitude
+`min(w, max(0, abs(d) - j*w))`. Color distinguishes sign and depth. `mirror`
+draws both signs upward; `below` draws negative bands below the zero line.
+The guide identifies direction, width and baseline, including their units.
+
+Train once across complete source rows before panel selection or clipping.
+Automatic `w` is the maximum absolute deviation divided by the band count
+(default 4, accepted range 1–4096). Automatic all-zero input has width zero
+and no bands. A fixed positive finite width rejects excess magnitude unless
+`saturate` is enabled; then mark each excess at the outer edge, retaining its
+original source and value. Equality at the limit is in range.
+
+Use Area ordering, duplicate rejection within a group, gap boundaries and
+temporal interpolation. For linear spans intersect the signed deviation with
+each layer's lower and upper boundaries in source space, including zero,
+before projection. Step modes use the selected one-sided values and original
+midpoints. A face relates to its source pair; crossings add no observations.
+`Area` level members use `(sign, lower, upper)` in declared magnitudes with
+the original group, where sign is `positive` or `negative`. A boundary beyond
+binary64 uses `(width, multiple)`. Inferred levels carry an `automatic` prefix
+and are available only in that rendering. Group edits remain declarative.

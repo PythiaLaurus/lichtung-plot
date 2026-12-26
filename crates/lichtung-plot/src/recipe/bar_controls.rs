@@ -553,9 +553,9 @@ impl Plans {
             .map(|plan| plan.resolve(resolver))
             .transpose()?;
         if let Some(baseline) = &baseline {
-            if baseline.get_unit().is_some() && description.kind() != crate::plots::PlotKind::Area {
+            if baseline.get_unit().is_some() && description.area_value_side().is_none() {
                 return Err(invalid(
-                    "baseline.unit is supported only for numeric scalar Area baselines",
+                    "baseline.unit is supported only for numeric scalar Area or Horizon baselines",
                 ));
             }
         }
@@ -1194,7 +1194,7 @@ pub(crate) fn capture(
     }
     if let Some(baseline) = &payload.bar_baseline {
         let scalar_unit = baseline.get_unit().or_else(|| {
-            (description.kind() == crate::plots::PlotKind::Area && baseline.is_numeric_scalar())
+            (description.area_value_side().is_some() && baseline.is_numeric_scalar())
                 .then(|| description.area_configuration_unit())
                 .flatten()
         });

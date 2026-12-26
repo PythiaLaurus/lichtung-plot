@@ -297,6 +297,7 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
+                | K::Horizon
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
@@ -342,6 +343,7 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
+                | K::Horizon
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
@@ -363,7 +365,9 @@ impl PlotDescription {
             K::Line | K::SummaryLine | K::Regression | K::Ribbon => {
                 AlphaRoleOwnership::SingleRole(R::Band)
             }
-            K::Stairs | K::Area | K::FillBetween => AlphaRoleOwnership::SingleRole(R::Area),
+            K::Stairs | K::Horizon | K::Area | K::FillBetween => {
+                AlphaRoleOwnership::SingleRole(R::Area)
+            }
             K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
             K::Bar | K::HorizontalBar | K::StackedBar | K::StackedHorizontalBar | K::Waterfall => {
                 AlphaRoleOwnership::SingleRole(R::Bar)
@@ -483,6 +487,7 @@ impl PlotDescription {
                 | K::Waterfall
                 | K::Drawing
                 | K::Stackplot
+                | K::Horizon
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
@@ -495,6 +500,7 @@ impl PlotDescription {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
                 K::Density
+                | K::Horizon
                 | K::Area
                 | K::Ribbon
                 | K::FillBetween
@@ -772,9 +778,9 @@ impl PlotDescription {
             PlotInput::Strip {
                 category, value, ..
             } => axis_ok(category.values()) && num_ok(value),
-            PlotInput::SummaryLine { x, value, .. } | PlotInput::Area { x, value } => {
-                axis_ok(x) && num_ok(value)
-            }
+            PlotInput::SummaryLine { x, value, .. }
+            | PlotInput::Horizon { x, value }
+            | PlotInput::Area { x, value } => axis_ok(x) && num_ok(value),
             PlotInput::Density { values, .. } | PlotInput::Ecdf { values, .. } => num_ok(values),
             PlotInput::Rugplot { values, .. } => axis_ok(values),
             PlotInput::Eventplot { times, .. } => axis_ok(times),

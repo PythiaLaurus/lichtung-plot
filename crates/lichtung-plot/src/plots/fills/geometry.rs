@@ -155,6 +155,7 @@ pub(crate) struct SourcePoint {
 /// A simple (non-self-intersecting) polygon in source `(predictor, response)` coordinates.
 #[derive(Debug, Clone)]
 pub(crate) struct SourceFace {
+    pub(super) band: Option<super::horizon::Band>,
     pub(crate) vertices: Vec<[f64; 2]>,
     pub(crate) parent_slots: [usize; 2],
 }
@@ -163,7 +164,7 @@ pub(crate) struct SourceFace {
     clippy::float_cmp,
     reason = "exact endpoint coincidence collapses a degenerate polygon edge or zero-area span"
 )]
-fn push_quad(
+pub(super) fn push_quad(
     out: &mut Vec<SourceFace>,
     xs: [f64; 2],
     y1: [f64; 2],
@@ -190,6 +191,7 @@ fn push_quad(
         crate::data::source::push_source(
             out,
             SourceFace {
+                band: None,
                 vertices,
                 parent_slots: [a.parent_slot, b.parent_slot],
             },

@@ -1459,6 +1459,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::StackedHorizontalBar
                 | crate::plots::PlotKind::Stairs
                 | crate::plots::PlotKind::Stem
+                | crate::plots::PlotKind::Horizon
                 | crate::plots::PlotKind::Area
                 | crate::plots::PlotKind::Ohlc
         ) {
@@ -1531,7 +1532,7 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::X, x);
                 self.numeric(Role::Y, y);
             }
-            PlotInput::Area { x, value } => {
+            PlotInput::Horizon { x, value } | PlotInput::Area { x, value } => {
                 self.axis(Role::X, x);
                 self.numeric(Role::Value, value);
             }

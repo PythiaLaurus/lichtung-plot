@@ -234,6 +234,7 @@ pub(super) fn parent_orders(
             | PlotKind::Timeline
             | PlotKind::Ohlc
             | PlotKind::Line
+            | PlotKind::Horizon
             | PlotKind::Area
             | PlotKind::Ribbon
             | PlotKind::FillBetween

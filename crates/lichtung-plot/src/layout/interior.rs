@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Horizon, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -201,7 +201,7 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Stackplot => {
             crate::plots::stackplot::measure_marks(plot, context, request, layout)
         }
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             crate::plots::fills::measure_marks(plot, context, request, layout)
         }
         PlotKind::Stairs => crate::plots::stairs::measure_marks(context, request, layout),
@@ -359,7 +359,7 @@ impl PlotDescription {
                 crate::plots::scatter::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Stackplot => None,
-            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => Some(
+            PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => Some(
                 crate::plots::fills::intrinsic_body_minimum(self, registered, theme)?,
             ),
             PlotKind::Qq => Some(crate::plots::qq::intrinsic_body_minimum(

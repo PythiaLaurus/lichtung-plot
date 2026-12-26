@@ -133,6 +133,7 @@ choice!(crate::plots::StackNorm {None=>"none",Total=>"total",Sign=>"sign"});
 choice!(LinePathStyle {Neutral=>"neutral",Hue=>"hue"});
 choice!(StemHead {Circle=>"circle",None=>"none"});
 choice!(TimelineOverlap {Overlay=>"overlay",Pack=>"pack"});
+choice!(crate::plots::HorizonNegative{Mirror=>"mirror",Below=>"below"});
 choice!(OhlcStyle {Candle=>"candle",Ticks=>"ticks"});
 choice!(crate::coordinates::AxisSide {Bottom=>"bottom",Top=>"top",Left=>"left",Right=>"right"});
 impl Encode for RugBaseline {
@@ -825,6 +826,11 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
     grammar::optional::<crate::plots::FillInterpolate>("interpolate"),
+    grammar::optional::<usize>("bands"),
+    grammar::optional::<f64>("band_width"),
+    grammar::custom("band_width_unit", false, crate::recipe::units::unit_schema),
+    grammar::optional::<crate::plots::HorizonNegative>("negative"),
+    grammar::optional::<bool>("saturate"),
     grammar::optional::<FillConditionChoice>("condition"),
     grammar::optional::<crate::plots::Positions>("position"),
     grammar::optional::<Orientation>("stairs_orientation"),
@@ -1069,6 +1075,7 @@ impl Blueprint {
             }
             input_axes[1] = &contribution;
         }
+        let mut horizon_group = None;
         let input = plot_input::read(
             root,
             kind,
@@ -1076,6 +1083,7 @@ impl Blueprint {
             binding.as_deref(),
             requirements,
             input_axes,
+            &mut horizon_group,
         )?;
         let panel_rows = admission::read_row_slots(fields, kind, path)?;
         let annotation_type =
@@ -1117,7 +1125,7 @@ impl Blueprint {
         let mut hue = CategoryRequest::optional(&mut group, "hue")?;
         let mut series = CategoryRequest::optional(&mut group, "series")?;
         let series_key = field(fields, "series_key", Some(LayerKey::Auto))?;
-        let mut groups = CategoryRequest::optional(&mut group, "group")?;
+        let mut groups = CategoryRequest::optional(&mut group, "group")?.or(horizon_group);
         let intervals = intervals::Request::read(&mut group)?;
         let x_intervals = intervals::Request::read_field(&mut group, "x_interval_selection")?;
         let y_intervals = intervals::Request::read_field(&mut group, "y_interval_selection")?;
@@ -1248,6 +1256,21 @@ impl Blueprint {
             "step_where",
             Some(crate::plots::StepWhere::default()),
         )?;
+        let horizon = crate::plots::fills::HorizonSpec {
+            bands: field(fields, "bands", Some(4))?,
+            width: field(fields, "band_width", Some(None))?,
+            unit: fields
+                .get("band_width_unit")
+                .map(crate::recipe::units::decode_unit)
+                .transpose()?,
+            negative: field(
+                fields,
+                "negative",
+                Some(crate::plots::HorizonNegative::Mirror),
+            )?,
+            saturate: field(fields, "saturate", Some(false))?,
+        };
+        horizon.validate()?;
         let fill_interpolate = field(
             fields,
             "interpolate",
@@ -1780,10 +1803,13 @@ impl Blueprint {
                     *orientation = stem_orientation;
                 } else if matches!(
                     kind,
-                    PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+                    PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
                 ) {
                     payload.fill_orientation = stem_orientation;
                     payload.fill_interpolate = fill_interpolate;
+                    if kind == PlotKind::Horizon {
+                        payload.horizon = horizon;
+                    }
                     if let Some(choice) = fill_condition {
                         let crate::input::PlotInput::FillBetween { condition, .. } =
                             std::sync::Arc::make_mut(&mut payload.input)
@@ -2034,6 +2060,11 @@ impl Blueprint {
                     plan.install(description, Some(resolver))?;
                 }
                 additional(description, resolver)?;
+                if kind == PlotKind::Horizon {
+                    let payload = description.payload_mut();
+                    payload.facet = payload.group.clone().map(crate::plots::fills::strips);
+                    description.capture_area_baseline_pending();
+                }
                 description.capture_scale_bars()?;
                 description.payload_mut().panel_themes =
                     super::panel_themes::PanelThemes::restore(description, panel_themes)
@@ -2868,6 +2899,7 @@ impl PlotDescription {
                 &payload.input,
                 context,
                 path,
+                payload.group.as_ref(),
                 [
                     self.errorbar_axis_source_unit(0),
                     self.errorbar_axis_source_unit(1),
@@ -2945,6 +2977,9 @@ impl PlotDescription {
             ("series", &payload.series),
             ("group", &payload.group),
         ] {
+            if self.kind() == PlotKind::Horizon && role == "group" {
+                continue;
+            }
             if let Some(value) = value {
                 fields.insert(
                     role,
@@ -3146,7 +3181,7 @@ impl PlotDescription {
             );
         } else if matches!(
             self.kind(),
-            PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
+            PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween
         ) {
             authored(
                 &mut fields,
@@ -3160,6 +3195,23 @@ impl PlotDescription {
                 &self.fill_interpolate_spec(),
                 &crate::plots::FillInterpolate::default(),
             );
+            if self.kind() == PlotKind::Horizon {
+                let spec = &payload.horizon;
+                authored(&mut fields, "bands", &spec.bands, &4);
+                authored(
+                    &mut fields,
+                    "negative",
+                    &spec.negative,
+                    &crate::plots::HorizonNegative::Mirror,
+                );
+                authored(&mut fields, "saturate", &spec.saturate, &false);
+                if let Some(w) = spec.width {
+                    fields.insert("band_width", w.encode());
+                    if let Some(unit) = &spec.unit {
+                        fields.insert("band_width_unit", crate::recipe::units::encode_unit(unit)?);
+                    }
+                }
+            }
             if let crate::input::PlotInput::FillBetween {
                 condition: Some(cond),
                 ..

@@ -323,7 +323,7 @@ pub(crate) fn guide_sources(
                 operation,
             )
         }
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             let marks = family_marks(family, scope, kind, |family| match family {
                 F::Fills { marks, .. } => Some(marks),
                 _ => None,
@@ -1201,7 +1201,7 @@ pub(crate) fn alpha_sources(
         PlotKind::Timeline => standard!(F::Timeline(marks) => marks),
         PlotKind::Ohlc => standard!(F::Ohlc(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             standard!(F::Fills { marks, .. } => marks);
         }
         PlotKind::Interaction => standard!(F::Interaction(marks) => marks),

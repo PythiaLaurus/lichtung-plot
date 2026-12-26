@@ -29,6 +29,8 @@ from ._native import (
     QuantileDotResult,
     DensityResult,
     EcdfResult,
+    HorizonObservation,
+    HorizonResult,
     StackplotResult,
     StackObservation,
     StackNode,
@@ -46,6 +48,7 @@ from ._native import (
 )
 from ._owners import (
     Area,
+    Horizon,
     Bar,
     Beeswarm,
     Boxplot,
@@ -138,6 +141,7 @@ class PlotKind(_Enum):
     TRAJECTORY = "trajectory"
     STACKPLOT = "stackplot"
     AREA = "area"
+    HORIZON = "horizon"
     RIBBON = "ribbon"
     FILL_BETWEEN = "fill_between"
     LINE_PATH = "line_path"
@@ -196,6 +200,9 @@ __all__ = [
     "ProfileExtrema",
     "ProfileQuantiles",
     "Area",
+    "Horizon",
+    "HorizonObservation",
+    "HorizonResult",
     "Bar",
     "Beeswarm",
     "Boxenplot",

@@ -120,6 +120,7 @@ from ._native import (
     HistogramResult,
     DensityResult,
     EcdfResult,
+    HorizonResult,
     StackplotResult,
     ProbabilityPlotResult,
     FitResult,
@@ -3839,6 +3840,85 @@ class Stackplot(_NumericX, _NumericY, _Group, _Facet, _Guides, _Annotations, _Ca
         return self._owner.get_stack_baseline()
 
 
+class Horizon(
+    _NumericX, _NumericY, _CategoricalX, _Group, _Guides, _Annotations, _FillAlpha, Plot,
+):
+    """Signed, folded deviations with one shared-axis strip per group."""
+
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def baseline(self, baseline: _BarBaselineInput | None) -> Horizon:
+        """Set a constant or per-observation baseline on the value axis."""
+        if baseline is None:
+            self._owner.clear_baseline()
+        else:
+            self._owner.baseline(baseline)
+        return self
+
+    def clear_baseline(self) -> Horizon:
+        """Restore the default constant zero baseline."""
+        self._owner.clear_baseline()
+        return self
+
+    def get_baseline(self) -> Baseline | None:
+        """Read the authored baseline declaration without preparing the plot."""
+        return self._owner.get_baseline()
+
+    def interpolate(
+        self, interpolate: Literal["linear", "step_pre", "step_post", "step_mid"],
+    ) -> Horizon:
+        """Select how adjacent observations are joined along the predictor axis."""
+        self._owner.fill_interpolate(interpolate)
+        return self
+
+    def get_interpolate(self) -> Literal["linear", "step_pre", "step_post", "step_mid"]:
+        """Read the authored interpolation rule without preparing the plot."""
+        return self._owner.get_fill_interpolate()
+
+    def bands(self, count: int) -> Horizon:
+        """Set the number of bands per sign."""
+        if isinstance(count, bool):
+            raise TypeError("bands requires an integer")
+        self._owner.horizon_bands(count)
+        return self
+
+    def get_bands(self) -> int:
+        return self._owner.horizon_options()[0]
+
+    def band_width(self, width: float | None) -> Horizon:
+        """Supply a common difference width or restore automatic training."""
+        if isinstance(width, bool):
+            raise TypeError("band_width requires a number")
+        self._owner.horizon_width(width)
+        return self
+
+    def get_band_width(self) -> float | None:
+        return self._owner.horizon_options()[1]
+
+    def negative(self, mode: Literal["mirror", "below"]) -> Horizon:
+        """Reflect negative bands or place them below zero."""
+        self._owner.horizon_negative(mode)
+        return self
+
+    def get_negative(self) -> Literal["mirror", "below"]:
+        return self._owner.horizon_options()[2]
+
+    def saturate(self, enabled: bool) -> Horizon:
+        """Permit and mark observations beyond the supplied band coverage."""
+        self._owner.horizon_saturate(enabled)
+        return self
+
+    def get_saturate(self) -> bool:
+        return self._owner.horizon_options()[3]
+
+    def stat_result(
+        self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None,
+    ) -> HorizonResult:
+        """Evaluate all groups or one strip with the full-source band width."""
+        return cast(HorizonResult, self._owner.stat_result(panel=panel, cancel=cancel))
+
+
 class Area(
     _NumericX, _NumericY, _CategoricalX, _CategoricalY, _Hue, _Group, _Facet,
     _Guides, _Annotations, _CategoricalScale, _FillAlpha, Plot,
@@ -6979,6 +7059,29 @@ def errorbar(
         plot.arm_pattern(arm_pattern)
     if cap_width is not None:
         plot.cap_width(cap_width)
+    return plot
+
+
+def horizon(
+    data: _DataSource | None = None,
+    *,
+    x: _PositionColumn,
+    value: _NumericInput,
+    group: _DiscreteKeyInput | None = None,
+    bands: int = 4,
+    baseline: _BarBaselineInput | None = None,
+    band_width: float | None = None,
+    negative: Literal["mirror", "below"] = "mirror",
+    saturate: bool = False,
+    interpolate: Literal["linear", "step_pre", "step_post", "step_mid"] = "linear",
+) -> Horizon:
+    """Fold deviations into a common set of bands across aligned group strips."""
+    plot = Horizon._from_owner(_native._PlotOwner.horizon(data, x=x, value=value, group=group))
+    plot.bands(bands).negative(negative).saturate(saturate).interpolate(interpolate)
+    if baseline is not None:
+        plot.baseline(baseline)
+    if band_width is not None:
+        plot.band_width(band_width)
     return plot
 
 

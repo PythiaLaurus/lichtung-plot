@@ -169,6 +169,10 @@ pub(crate) fn active_primary_children_in(
             }
         }
         PlotKind::Dotplot => out.push((R::Point, None, 0)),
+        PlotKind::Horizon => {
+            out.push((R::ReferenceLine, None, 0));
+            out.push((R::Area, None, 0));
+        }
         PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween => {
             out.push((R::Area, None, 0));
         }
@@ -1056,10 +1060,20 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
     }
 }
 
-pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec<MemberKind> {
+pub(crate) fn member_kinds_for_primary(
+    desc: &PlotDescription,
+    role: ElementRole,
+) -> Vec<MemberKind> {
     use ElementRole as R;
     use MemberKind as M;
-    match (kind, role) {
+    match (desc.kind(), role) {
+        (PlotKind::Horizon, R::Area) => desc
+            .payload
+            .horizon
+            .width
+            .map(|_| M::Level)
+            .into_iter()
+            .collect(),
         (PlotKind::Stackplot | PlotKind::Area | PlotKind::FillBetween, R::Area)
         | (PlotKind::Ribbon, R::Band) => vec![M::Segment],
         (PlotKind::Heatmap, R::Cell | R::DataLabel | R::MissingMark) => vec![M::Cell],
@@ -1193,6 +1207,7 @@ fn primary_group_columns(
         PlotKind::Line
             | PlotKind::Step
             | PlotKind::LinePath
+            | PlotKind::Horizon
             | PlotKind::Area
             | PlotKind::Ribbon
             | PlotKind::FillBetween
@@ -1545,7 +1560,16 @@ fn validate_member_key_payload(
                     .map(|s| &s.source),
                 _ => None,
             };
-            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Violin) {
+            if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Horizon) {
+                if !src.payload.horizon.contains(lv)
+                    || src.group_col().is_some() != mk.group_key().is_some()
+                    || mk
+                        .group_key()
+                        .is_some_and(|group| !group_keys.contains(group))
+                {
+                    return Err(unknown_key_error("horizon: select a declared (sign, lower magnitude, upper magnitude) level with its original group; automatic boundaries are preparation-only"));
+                }
+            } else if let Some(src) = src_desc.filter(|s| s.kind() == PlotKind::Violin) {
                 let spec = src.violin_spec();
                 let Some(gk) = mk.group_key() else {
                     return Err(unknown_key_error(
@@ -3846,7 +3870,7 @@ pub(crate) fn validate_selection(
             desc.row_count(),
             primary_obs_revision(desc, placement),
             primary_group_keys(desc).1,
-            member_kinds_for_primary(desc.kind, *role),
+            member_kinds_for_primary(desc, *role),
         ),
         ResolvedTarget::PointLayer { vec_index, .. } => {
             let l = &desc.payload.point_layers[*vec_index];
@@ -3932,7 +3956,7 @@ pub(crate) fn validate_selection(
                 sci.source.row_count(),
                 primary_obs_revision(&sci.source, &sci.source.identity),
                 primary_group_keys(&sci.source).1,
-                member_kinds_for_primary(sci.source.kind, *role),
+                member_kinds_for_primary(&sci.source, *role),
             )
         }
     };
@@ -4167,7 +4191,7 @@ pub(crate) fn element_info(
                 child_vis,
                 dims,
                 keys,
-                member_kinds_for_primary(desc.kind, *role),
+                member_kinds_for_primary(desc, *role),
                 roles,
             )
         }
@@ -4349,7 +4373,7 @@ pub(crate) fn element_info(
                 child_vis,
                 dims,
                 keys,
-                member_kinds_for_primary(sci.source.kind, *role),
+                member_kinds_for_primary(&sci.source, *role),
                 roles,
             )
         }

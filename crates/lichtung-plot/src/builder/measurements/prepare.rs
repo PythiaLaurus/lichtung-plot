@@ -1035,6 +1035,7 @@ impl PlotDescription {
             let stack = matches!(
                 self.input_ref(),
                 PlotInput::Stackplot(_)
+                    | PlotInput::Horizon { .. }
                     | PlotInput::Area { .. }
                     | PlotInput::Ribbon { .. }
                     | PlotInput::FillBetween { .. }
@@ -1603,6 +1604,7 @@ impl PlotInput {
             Self::Timeline { .. }
             | Self::Ohlc { .. }
             | Self::Stackplot(_)
+            | Self::Horizon { .. }
             | Self::Area { .. }
             | Self::Ribbon { .. }
             | Self::FillBetween { .. }

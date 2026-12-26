@@ -26,7 +26,9 @@ pub(crate) mod dumbbell;
 pub(crate) mod errorbar;
 pub(crate) mod eventplot;
 pub(crate) mod fills;
-pub use fills::{FillCondition, FillInterpolate};
+pub use fills::{
+    FillCondition, FillInterpolate, HorizonNegative, HorizonObservation, HorizonResult,
+};
 pub(crate) mod heatmap;
 pub(crate) mod histogram;
 pub use histogram::HistogramResult;

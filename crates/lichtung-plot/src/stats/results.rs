@@ -994,6 +994,8 @@ pub enum ScientificResult {
     Density(crate::plots::DensityResult),
     /// Actual empirical cumulative distribution.
     Ecdf(crate::plots::EcdfResult),
+    /// Signed folded contributions in source units.
+    Horizon(crate::plots::HorizonResult),
     /// Aligned stack contributions and boundaries.
     Stackplot(crate::plots::StackplotResult),
     /// Actual probability-plot quantile pairs.

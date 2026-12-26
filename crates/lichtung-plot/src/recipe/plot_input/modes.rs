@@ -436,6 +436,23 @@ const STAIRS_EDGES: &[Field] = &[
     }),
 ];
 const STAIRS_INDEXED: &[Field] = &[numeric("values", true)];
+const HORIZON_OBSERVATIONS: &[Field] = &[
+    scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
+    numeric("value", true),
+    custom(
+        "group",
+        false,
+        crate::recipe::collection::CategoryRequest::schema,
+    )
+    .example(Example::Column("original strip group")),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("x_cf_time"),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+];
 const AREA_RECORDS: &[Field] = &[
     scoped_role("x", true).example(Example::Column("ordered predictor coordinate")),
     numeric("value", true),
@@ -1171,6 +1188,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("series", STACK_SERIES),
             group("matrix", STACK_MATRIX),
         ],
+        K::Horizon => vec![group("observations", HORIZON_OBSERVATIONS)],
         K::Area => vec![group("records", AREA_RECORDS)],
         K::Ribbon => vec![group("records", RIBBON_RECORDS)],
         K::FillBetween => vec![group("records", FILL_BETWEEN_RECORDS)],

@@ -525,7 +525,8 @@ impl PlotDescription {
         let axis = match (self.payload.input.as_ref(), x) {
             (PlotInput::Stackplot(input), true) => &input.x,
             (
-                PlotInput::Area { x, .. }
+                PlotInput::Horizon { x, .. }
+                | PlotInput::Area { x, .. }
                 | PlotInput::Ribbon { x, .. }
                 | PlotInput::FillBetween { x, .. },
                 is_x,
@@ -1527,6 +1528,7 @@ impl PlotDescription {
                 PlotKind::Ohlc => Role::Close,
                 PlotKind::Rugplot
                 | PlotKind::Stackplot
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar
@@ -1629,7 +1631,8 @@ impl PlotDescription {
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
             PlotInput::Stackplot(input) => Self::axis_column(&input.x),
-            PlotInput::Area { x, value: first }
+            PlotInput::Horizon { x, value: first }
+            | PlotInput::Area { x, value: first }
             | PlotInput::Ribbon {
                 x, upper: first, ..
             }
@@ -1739,7 +1742,8 @@ impl PlotDescription {
     pub(crate) fn y_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
             PlotInput::Stackplot(input) => Some(DataColumn::Numeric(&input.value)),
-            PlotInput::Area { x, value: first }
+            PlotInput::Horizon { x, value: first }
+            | PlotInput::Area { x, value: first }
             | PlotInput::Ribbon {
                 x, upper: first, ..
             }
@@ -1902,6 +1906,7 @@ impl PlotDescription {
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
                 | PlotKind::Stem
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
@@ -1926,6 +1931,7 @@ impl PlotDescription {
                 | PlotKind::Beeswarm
                 | PlotKind::Heatmap
                 | PlotKind::Stem
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
@@ -2128,7 +2134,7 @@ impl PlotDescription {
                     DataColumn::Category(&input.series),
                 ])
                 .collect(),
-            PlotInput::Area { x, value } => Self::axis_column(x)
+            PlotInput::Horizon { x, value } | PlotInput::Area { x, value } => Self::axis_column(x)
                 .into_iter()
                 .chain(std::iter::once(DataColumn::Numeric(value)))
                 .collect(),
@@ -3300,6 +3306,7 @@ impl PlotDescription {
             self.kind(),
             PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween
@@ -3328,6 +3335,7 @@ impl PlotDescription {
             PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::LinePath
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween

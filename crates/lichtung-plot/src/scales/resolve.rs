@@ -370,6 +370,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         | PlotKind::Timeline
         | PlotKind::Ohlc
         | PlotKind::Stackplot
+        | PlotKind::Horizon
         | PlotKind::Area
         | PlotKind::Ribbon
         | PlotKind::FillBetween

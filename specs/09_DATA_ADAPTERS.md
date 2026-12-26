@@ -4548,3 +4548,20 @@ All commands report actual failures to stderr with a nonzero exit status.
 Recipe input I/O failures retain the actual local path, consuming declaration
 context and original OS error; Python preserves its OSError classification,
 errno and filename. Image publication uses the common atomic native terminal.
+
+## Horizon observations
+
+`Plot::horizon(x, value)`, adapter `Horizon::new` / `Horizon::from_data` and
+Python `horizon` share the original predictor, numeric response and optional
+group. Preserve original column and row identities through grouping and
+composition. The full `horizon` recipe uses `input.observations` for `x`,
+`value` and optional `group`. Derive row panels from that group on each bind.
+Keep `baseline`, `interpolate`, `bands`, optional `band_width` and its unit,
+`negative` and `saturate` on the plot. Recompute automatic width on rebind.
+
+`stat_result()` returns all complete observations in source order;
+a panel selection and individual rendered results restrict rows while
+retaining full-source training. `HorizonResult` exposes the original x axis,
+width, units, source relations and observations with group, source slot,
+row identity, value, baseline, signed deviation, layer thicknesses and
+saturation status. Missing responses or baselines have no contribution.

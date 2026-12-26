@@ -1077,6 +1077,7 @@ impl PlotDescription {
     ) -> Result<f64, Error> {
         let hard = self.intrinsic_body_minimum(registered, intrinsic, operation, theme, ranges)?;
         let height = match self.kind() {
+            PlotKind::Horizon => Ok(preference.max(hard.1)),
             PlotKind::Heatmap => {
                 crate::plots::heatmap::natural_body_height(self, registered, theme, width)
             }

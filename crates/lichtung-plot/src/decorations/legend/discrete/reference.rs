@@ -566,6 +566,7 @@ fn entry_index_key(entry: &PreparedGuideEntry) -> Option<EntryIndexKey> {
         },
         GuideEntryIdentity::Authored(_)
         | GuideEntryIdentity::BarSign { .. }
+        | GuideEntryIdentity::Horizon { .. }
         | GuideEntryIdentity::DumbbellEndpoint { .. }
         | GuideEntryIdentity::RegressionObservation
         | GuideEntryIdentity::RegressionFit { .. }

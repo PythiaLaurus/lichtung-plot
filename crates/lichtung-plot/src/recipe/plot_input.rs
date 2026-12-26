@@ -122,6 +122,7 @@ pub(crate) fn read(
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
     axes: [&crate::layout::AuthoredAxisSpec; 2],
+    horizon_group: &mut Option<crate::recipe::collection::CategoryRequest>,
 ) -> Result<BuildInput> {
     let input = input
         .as_table_like()
@@ -424,6 +425,22 @@ pub(crate) fn read(
         }
         (PlotKind::Stackplot, _) => {
             stackplot::read(item, mode, &allowed, &prefix, fallback, requirements, axes)
+        }
+        (PlotKind::Horizon, "observations") => {
+            let mut group = group!()?;
+            *horizon_group =
+                crate::recipe::collection::CategoryRequest::optional(&mut group, "group")?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let x = group.required("x", x_bt)?;
+            let value = group.required("value", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Horizon {
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    value: value.numeric(resolver)?,
+                })
+            }))
         }
         (PlotKind::Area, "records") => {
             let mut group = group!()?;
@@ -1953,6 +1970,7 @@ pub(crate) fn capture(
     input: &PlotInput,
     context: &mut Capture,
     path: &str,
+    horizon_group: Option<&crate::CategoryValues>,
     errorbar_source_units: [Option<&crate::units::Unit>; 2],
 ) -> Result<Value> {
     if let Some(sets) = input.sample_sets() {
@@ -2204,6 +2222,22 @@ pub(crate) fn capture(
             )?;
             put!("records", "value", value, numeric);
             Ok(group_record("records", fields))
+        }
+        PlotInput::Horizon { x, value } => {
+            let field_path = format!("{path}.input.observations.x");
+            capture_axis_at(x, "x", "x_type", &field_path, &mut fields, context)?;
+            put!("observations", "value", value, numeric);
+            if let Some(group) = horizon_group {
+                fields.insert(
+                    "group",
+                    context.category(
+                        group,
+                        "group",
+                        &format!("{path}.input.observations.group"),
+                    )?,
+                );
+            }
+            Ok(group_record("observations", fields))
         }
         PlotInput::Area { x, value } => {
             let field_path = format!("{path}.input.records.x");

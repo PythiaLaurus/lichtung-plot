@@ -482,7 +482,7 @@ pub(crate) fn mark_preference(
                 .len() as u128,
             0.,
         ),
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => (
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => (
             standard!("Fills", F::Fills { marks, .. } => marks).primary_mark_count(),
             0.,
         ),
@@ -523,6 +523,20 @@ pub(crate) fn mark_preference(
     let mark_pitch = em.max(primary_ink);
     let mut density_side = f64::from(ceil_sqrt(count)?) * mark_pitch;
     let mut width = hard.0.max(continuous_width(theme)?).max(density_side);
+    // A folded series reuses one vertical band, regardless of the number
+    // of crossing polygons. A strip shares its horizontal extent with its peers.
+    if plot.kind() == PlotKind::Horizon {
+        let height = hard.1.max(4. * em);
+        return Ok(StandardSizePreference {
+            primary_marks: count,
+            mark_pitch,
+            density_side: height,
+            body_quanta: (
+                crate::layout::kernel::ceil_spatial_quanta(hard.0.max(continuous_width(theme)?))?,
+                crate::layout::kernel::ceil_spatial_quanta(height)?,
+            ),
+        });
+    }
     let swarm_extent = if matches!(plot.kind(), PlotKind::Scatter | PlotKind::Strip) {
         let (F::Scatter(marks) | F::Strip(marks)) = panel(registered, "Scatter")? else {
             return Err(Error::Render(

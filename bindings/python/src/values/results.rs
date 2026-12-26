@@ -993,6 +993,7 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::QuantileDots(native) => wrap!(PyQuantileDotResult, native),
         ScientificResult::Density(native) => wrap!(PyDensityResult, native),
         ScientificResult::Ecdf(native) => wrap!(PyEcdfResult, native),
+        ScientificResult::Horizon(native) => wrap!(PyHorizonResult, native),
         ScientificResult::Stackplot(native) => wrap!(PyStackplotResult, native),
         ScientificResult::ProbabilityPlot(native) => wrap!(PyProbabilityPlotResult, native),
         ScientificResult::Fit(native) => wrap!(PyFitResult, native),
@@ -1987,6 +1988,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyQuantileDotResult>()?;
     module.add_class::<PyDensityResult>()?;
     module.add_class::<PyEcdfResult>()?;
+    module.add_class::<PyHorizonResult>()?;
+    module.add_class::<PyHorizonObservation>()?;
     module.add_class::<PyStackplotResult>()?;
     module.add_class::<PyStackObservation>()?;
     module.add_class::<PyStackNode>()?;
@@ -2002,6 +2005,111 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyFitDiagnostics>()
 }
 
+record!(
+    PyHorizonResult,
+    "HorizonResult",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::HorizonResult
+);
+record!(
+    PyHorizonObservation,
+    "HorizonObservation",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::HorizonObservation
+);
+#[pymethods]
+impl PyHorizonObservation {
+    #[getter]
+    fn group(&self) -> Option<PyGroupKey> {
+        self.native
+            .group
+            .clone()
+            .map(|native| PyGroupKey { native })
+    }
+    #[getter]
+    fn slot(&self) -> usize {
+        self.native.slot
+    }
+    #[getter]
+    fn row_id(&self) -> Option<usize> {
+        self.native.row_id
+    }
+    #[getter]
+    fn value(&self) -> f64 {
+        self.native.value
+    }
+    #[getter]
+    fn baseline(&self) -> f64 {
+        self.native.baseline
+    }
+    #[getter]
+    fn deviation(&self) -> f64 {
+        self.native.deviation
+    }
+    #[getter]
+    fn saturated(&self) -> bool {
+        self.native.saturated
+    }
+    #[getter]
+    fn thickness<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.thickness.iter().copied())
+    }
+}
+#[pymethods]
+impl PyHorizonResult {
+    #[getter]
+    fn band_width(&self) -> f64 {
+        self.native.band_width
+    }
+    #[getter]
+    fn automatic(&self) -> bool {
+        self.native.automatic
+    }
+    #[getter]
+    fn unit(&self) -> Option<PyUnit> {
+        self.native.unit.as_ref().map(PyUnit::from)
+    }
+    #[getter]
+    fn difference_unit(&self) -> Option<PyUnit> {
+        self.native.difference_unit.as_ref().map(PyUnit::from)
+    }
+    #[getter]
+    fn original_x(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.original_x.as_ref().clone(),
+        }
+    }
+    #[getter]
+    fn observations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .observations()
+                .iter()
+                .cloned()
+                .map(|native| PyHorizonObservation { native }),
+        )
+    }
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at, self.native.domains(), domain)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
 record!(
     PyStackplotResult,
     "StackplotResult",

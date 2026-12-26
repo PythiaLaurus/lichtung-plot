@@ -628,3 +628,14 @@ column keeps its column unit without double conversion. Captured scalar
 references are preserved across target edits, target clears, orientation
 changes, and recipe round trips without rewriting the authored scalar value,
 and recipes reject contradictory scalar-unit baseline declarations.
+
+## Horizon differences
+
+Resolve response and baseline as points in a common source unit before
+subtraction. Width, signed deviation, folded height and per-band thickness
+are differences. A measured fixed width keeps its declaration unit across
+rebinding and converts as a difference. Changing the display unit applies
+only the scale factor to folded heights, including for offset temperatures.
+The folded axis requires a linear scale and increasing affine conversion.
+Reject unrepresentable deviations or a nonzero trained width that rounds to
+zero. Threshold comparisons use the unrounded source differences.

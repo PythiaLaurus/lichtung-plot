@@ -1967,7 +1967,11 @@ pub(super) fn capture(
             crate::recipe::codec::try_array(value, writer.as_deref_mut())?,
         );
     }
-    if let Some(facet) = &payload.facet {
+    if let Some(facet) = payload
+        .facet
+        .as_ref()
+        .filter(|_| description.kind() != crate::plots::PlotKind::Horizon)
+    {
         fields.insert(
             "facet",
             capture_facet(facet, capture, &format!("{path}.facet"))?,

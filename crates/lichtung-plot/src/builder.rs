@@ -819,6 +819,11 @@ impl Plot<crate::kind::Any> {
     pub fn area(x: impl Into<AxisValues>, value: NumericValues) -> Plot<crate::kind::Area> {
         Self::new(PlotInput::Area { x: x.into(), value })
     }
+    /// Fold signed deviations into equal-width bands on one strip per group.
+    #[must_use]
+    pub fn horizon(x: impl Into<AxisValues>, value: NumericValues) -> Plot<crate::kind::Horizon> {
+        Self::new(PlotInput::Horizon { x: x.into(), value })
+    }
 
     /// Construct an ordered ribbon band between `lower` and `upper` (`lower <= upper`).
     #[must_use]

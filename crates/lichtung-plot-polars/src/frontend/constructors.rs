@@ -92,6 +92,7 @@ records!(Ohlc, new, from_data, ohlc_input,
         close: NumericInput => bind_numeric), (),
     Plot::ohlc(time, open, high, low, close));
 records!(Stackplot,new,from_data,bind_stack,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stackplot(x,value,series));
+records!(Horizon,new,from_data,horizon_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::horizon(x,value));
 records!(Area,new,from_data,area_input,(x:AxisInput=>bind_axis,value:NumericInput=>bind_numeric),(),Plot::area(x,value));
 records!(Ribbon,new,from_data,ribbon_input,(x:AxisInput=>bind_axis,lower:NumericInput=>bind_numeric,upper:NumericInput=>bind_numeric),(),Plot::ribbon(x,lower,upper));
 records!(FillBetween,new,from_data,fill_between_input,(x:AxisInput=>bind_axis,first:NumericInput=>bind_numeric,second:NumericInput=>bind_numeric),(),Plot::fill_between(x,first,second));

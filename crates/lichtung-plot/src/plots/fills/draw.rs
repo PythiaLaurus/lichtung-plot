@@ -78,6 +78,21 @@ pub(crate) fn intrinsic_body_minimum(
     ))
 }
 
+fn band_color(
+    accents: &AccentColors,
+    h: &super::HorizonResult,
+    band: super::horizon::Band,
+) -> Result<(u8, u8, u8)> {
+    let (r, g, b) = accents.color(usize::from(band.negative))?;
+    let n = u32::try_from(h.spec.bands).expect("validated layer count");
+    let i = u32::try_from(band.index + 1).expect("validated layer");
+    let tint = |c: u8| {
+        let value = u32::from(c);
+        u8::try_from(value + (255 - value) * 2 * (n - i) / (3 * n)).expect("convex tint")
+    };
+    Ok((tint(r), tint(g), tint(b)))
+}
+
 impl PreparedFill {
     pub(crate) fn guides(
         &self,
@@ -86,6 +101,57 @@ impl PreparedFill {
         theme: &ResolvedTheme,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<Vec<GuideSourceKey>> {
+        if let Some(h) = &self.horizon {
+            use crate::decorations::legend::{source::LiteralDomain, GuideEntryIdentity};
+            let mut out = Vec::new();
+            if h.band_width == 0. {
+                return Ok(out);
+            }
+            let accents = AccentColors::resolve(theme.marks.get_accents(), 2)?;
+            let base = if chart
+                .bar_baseline_spec()
+                .is_some_and(|b| b.get_values().is_some())
+            {
+                String::from("per row")
+            } else {
+                h.observations[0].baseline.to_string()
+            };
+            let unit = h.unit.as_ref().map_or("", crate::units::Unit::expression);
+            let delta = h
+                .difference_unit
+                .as_ref()
+                .map_or("", crate::units::Unit::expression);
+            for negative in [false, true] {
+                let sign = if !negative {
+                    "+"
+                } else if h.spec.negative == super::HorizonNegative::Below {
+                    "− below"
+                } else {
+                    "− mirrored"
+                };
+                let label = format!("{sign}: {} {delta}/band; base {base} {unit}", h.band_width);
+                let color = band_color(
+                    &accents,
+                    h,
+                    super::horizon::Band {
+                        negative,
+                        index: h.spec.bands - 1,
+                    },
+                )?;
+                out.push(
+                    GuideSourceKey::literal(
+                        GuideEntryIdentity::horizon(label.trim())?,
+                        LiteralDomain::Horizon,
+                    )
+                    .with_fill(
+                        fill_theme(chart.kind(), &theme.marks),
+                        color,
+                        fill_role(chart.kind()),
+                    ),
+                );
+            }
+            return Ok(out);
+        }
         if chart.hue_col().is_none() {
             return Ok(Vec::new());
         }
@@ -149,6 +215,11 @@ impl PreparedFill {
 #[derive(Debug)]
 pub(crate) struct FillPayload {
     clip: PixelRect,
+    lines: Vec<(
+        Vec<Point2D>,
+        crate::render::backend::LineStyle,
+        PrimaryMarkTag,
+    )>,
     faces: Vec<(Vec<Point2D>, FillStyle, PrimaryMarkTag)>,
 }
 
@@ -157,6 +228,9 @@ impl FillPayload {
         with_clip(backend, self.clip, |b| {
             for (points, face_style, tag) in &self.faces {
                 with_mark_tag(b, tag, |b| b.draw_polygon(points, face_style))?;
+            }
+            for (points, style, tag) in &self.lines {
+                with_mark_tag(b, tag, |b| b.draw_line(points, style))?;
             }
             Ok(())
         })
@@ -239,9 +313,17 @@ fn project_face(
         return collect_source(face.iter().copied().map(project));
     }
     let mut out = Vec::new();
-    let mut a = *face.last().expect("nonempty face");
+    // The zero reference is an open segment. Filled polygons close at the first point.
+    let (mut a, edges) = if face.len() == 2 {
+        (face[0], &face[1..])
+    } else {
+        (*face.last().expect("nonempty face"), face)
+    };
     let mut pa = project(a)?;
-    for &b in face {
+    if face.len() == 2 {
+        push_source(&mut out, pa)?;
+    }
+    for &b in edges {
         let pb = project(b)?;
         let mut pending = vec![(a, pa, b, pb, 0_u8)];
         while let Some((u, start, v, end, depth)) = pending.pop() {
@@ -262,14 +344,14 @@ fn project_face(
     Ok(out)
 }
 
-fn collect_role_values(
+pub(super) fn collect_role_values(
     source: &PlotDescription,
     layer: &crate::elements::ElementRef,
 ) -> Vec<DataValue> {
     let originals = source.primary_layer_data(&layer.declaration());
     let mut roles = Vec::new();
     let wanted: &[DataRole] = match source.kind() {
-        PlotKind::Area => &[
+        PlotKind::Horizon | PlotKind::Area => &[
             DataRole::X,
             DataRole::Value,
             DataRole::Baseline,
@@ -327,7 +409,11 @@ pub(crate) fn measure_marks(
         return Err(Error::Render("missing prepared fill marks".into()).into());
     };
     let theme_fill = fill_theme(chart.kind(), &request.marks);
-    let accent = AccentColors::resolve(request.marks.get_accents(), 1)?.color(0)?;
+    let accents = AccentColors::resolve(
+        request.marks.get_accents(),
+        if marks.horizon.is_some() { 2 } else { 1 },
+    )?;
+    let accent = accents.color(0)?;
     let cat_colors: Option<Arc<CategoryColors>> = if chart.hue_col().is_some() {
         let binding = context
             .registered
@@ -352,6 +438,7 @@ pub(crate) fn measure_marks(
 
     let mut payload = FillPayload {
         clip: projection.panel_box(),
+        lines: Vec::new(),
         faces: Vec::new(),
     };
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
@@ -371,6 +458,68 @@ pub(crate) fn measure_marks(
     let role = marks.element_role();
     let source_rows = chart.source_row_map();
 
+    if let Some(h) = &marks.horizon {
+        let reference = request
+            .marks
+            .get_strokes()
+            .get_references()
+            .get_estimate_reference()
+            .backend_style();
+        let mut line = |points: Vec<Point2D>, tag: PrimaryMarkTag| -> Result<()> {
+            geometry.line(&points, &reference, Some(panel))?;
+            push_source(&mut payload.lines, (points, reference.clone(), tag))
+        };
+        if resp_segs.iter().any(|&(lo, hi)| lo <= 0. && hi >= 0.) {
+            for &(lo, hi) in &pred_segs {
+                let points = project_face(&[[lo, 0.], [hi, 0.]], projection, chart, marks, false)?;
+                line(
+                    points,
+                    PrimaryMarkTag::role(crate::elements::ElementRole::ReferenceLine),
+                )?;
+            }
+        }
+        for &(p, r, slot, band) in &marks.caps {
+            crate::operation::check()?;
+            if pred_segs.iter().any(|&(lo, hi)| lo <= p && p <= hi)
+                && resp_segs.iter().any(|&(lo, hi)| lo <= r && r <= hi)
+            {
+                let [x, y] = marks.to_physical(p, r);
+                let (x, y) = projection.try_project(x, y)?;
+                let group = crate::elements::ops::primary_row_group_key(chart, slot);
+                let mut key = crate::elements::MemberKey::level(band.key(h))?;
+                if let Some(g) = &group {
+                    key = key.group(g.clone());
+                }
+                let refs = role_values.iter().collect::<Vec<_>>();
+                let tag = PrimaryMarkTag::role(role)
+                    .with_source_members(Arc::new(SourceMembers::from_slots(&refs, [slot])?))
+                    .with_group(group)
+                    .with_member(key)
+                    .with_row(
+                        chart.observation_slot(slot),
+                        source_rows.and_then(|ids| ids.get(slot)),
+                    );
+                let reversed = if resp_side == 1 {
+                    chart.y_axis_spec().reversed
+                } else {
+                    chart.x_axis_spec().reversed
+                };
+                let sign = if reversed {
+                    -band.direction(h)
+                } else {
+                    band.direction(h)
+                };
+                let wing = |offset| {
+                    if resp_side == 1 {
+                        Point2D::new(x + offset, y + sign * 4.)
+                    } else {
+                        Point2D::new(x - sign * 4., y + offset)
+                    }
+                };
+                line(vec![wing(-3.), Point2D::new(x, y), wing(3.)], tag)?;
+            }
+        }
+    }
     for group in &marks.groups {
         let color = if let (Some(colors), Some(hue)) = (&cat_colors, &group.hue_key) {
             colors.color(hue.token())?
@@ -399,13 +548,29 @@ pub(crate) fn measure_marks(
                     chart.observation_slot(span.parent_slots[1]),
                 ]
             });
-            let mut segment = crate::elements::MemberKey::segment(seg_keys[0], seg_keys[1])?;
+            let mut segment = if let (Some(band), Some(h)) = (span.band, &marks.horizon) {
+                crate::elements::MemberKey::level(band.key(h))?
+            } else {
+                crate::elements::MemberKey::segment(seg_keys[0], seg_keys[1])?
+            };
+            let band_style = if let (Some(band), Some(h)) = (span.band, &marks.horizon) {
+                Some(fill_style(
+                    group.fill_alpha,
+                    theme_fill.backend_style(band_color(&accents, h, band)?),
+                ))
+            } else {
+                None
+            };
+            let face_style = band_style.as_ref().unwrap_or(&face_style);
             if let Some(group_key) = &group.key {
                 segment = segment.group(group_key.clone());
             }
             let mut tag = PrimaryMarkTag::role(role)
                 .with_group(group.key.clone())
                 .with_member(segment);
+            if span.band.is_some() {
+                tag.source_span = Some(span.parent_slots);
+            }
             if let Some(members) = span_source_members(&role_values, span)? {
                 tag.source_members = Some(Arc::new(members));
             }
@@ -441,7 +606,7 @@ pub(crate) fn measure_marks(
                         continue;
                     }
                     let points = project_face(&face, projection, chart, marks, in_source)?;
-                    geometry.polygon(&points, &face_style, Some(panel))?;
+                    geometry.polygon(&points, face_style, Some(panel))?;
                     push_source(
                         &mut payload.faces,
                         (points, face_style.clone(), tag.clone()),

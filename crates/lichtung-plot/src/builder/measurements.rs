@@ -176,9 +176,10 @@ impl PlotInput {
         use PlotInput as P;
         match self {
             P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
-            P::Area { x, value } | P::SummaryLine { x, value, .. } | P::Step { x, y: value } => {
-                [x.as_numeric(), Some(value)]
-            }
+            P::Horizon { x, value }
+            | P::Area { x, value }
+            | P::SummaryLine { x, value, .. }
+            | P::Step { x, y: value } => [x.as_numeric(), Some(value)],
             P::Ribbon {
                 x, lower, upper, ..
             }
@@ -358,7 +359,10 @@ impl PlotDescription {
         }
         if matches!(
             self.input_ref(),
-            PlotInput::Area { .. } | PlotInput::Ribbon { .. } | PlotInput::FillBetween { .. }
+            PlotInput::Horizon { .. }
+                | PlotInput::Area { .. }
+                | PlotInput::Ribbon { .. }
+                | PlotInput::FillBetween { .. }
         ) {
             let [pred, resp] = self.input_ref().measurements();
             let pair = match self.payload.fill_orientation {
@@ -462,7 +466,10 @@ impl PlotDescription {
     }
 
     pub(crate) fn area_value_side(&self) -> Option<usize> {
-        if self.kind() != crate::plots::PlotKind::Area {
+        if !matches!(
+            self.kind(),
+            crate::plots::PlotKind::Area | crate::plots::PlotKind::Horizon
+        ) {
             return None;
         }
         let logical = match self.fill_orientation_spec() {
@@ -479,6 +486,12 @@ impl PlotDescription {
 
     pub(crate) fn capture_area_baseline_in(&mut self, side: usize, reference: &Unit) {
         if self.area_value_side() == Some(side) {
+            if self.kind() == crate::plots::PlotKind::Horizon
+                && self.payload.horizon.width.is_some()
+                && self.payload.horizon.unit.is_none()
+            {
+                self.payload_mut().horizon.unit = Some(reference.clone());
+            }
             if let Some(baseline) = &mut self.payload_mut().bar_baseline {
                 baseline.capture_unit(reference);
             }

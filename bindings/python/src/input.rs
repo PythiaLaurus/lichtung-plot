@@ -62,7 +62,7 @@ pub(crate) use facets::{
 pub(crate) use families::{
     area, bar, bar_heights, bar_matrix, bar_spans, beeswarm, coefficient, density, density_curve,
     dotplot, dumbbell, ecdf, errorbar, eventplot, eventplot_lane, eventplot_line_lengths,
-    eventplot_line_offsets, fill_between, fill_between_where, forest, horizontal_bar,
+    eventplot_line_offsets, fill_between, fill_between_where, forest, horizon, horizontal_bar,
     horizontal_bar_heights, horizontal_bar_spans, interaction, line_path, line_path_columns,
     marginal, ohlc, point_interval, point_interval_levels, qq, regression, ribbon, ribbon_where,
     ridgeline, rugplot, sample_sets, scatter_cells, set_weights, stacked_bar,
@@ -71,11 +71,11 @@ pub(crate) use families::{
     BarMatrixArgs, BarSpansArgs, BeeswarmArgs, BoxenplotArgs, BoxenplotSummaryArgs, BoxplotArgs,
     BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs, DensityArgs, DensityCurveArgs,
     DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs, EventplotArgs, FillBetweenArgs, ForestArgs,
-    HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
-    MarginalArgs, MatrixArgs, OhlcArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs,
-    RibbonArgs, RidgelineArgs, RugplotArgs, StackedBarArgs, StackedHorizontalBarArgs,
-    StackplotArgs, StairsArgs, StemArgs, StepArgs, StripArgs, SummaryLineArgs, TimelineArgs,
-    TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    HeatmapArgs, HistogramArgs, HorizonArgs, HorizontalBarArgs, InteractionArgs, LineArgs,
+    LinePathArgs, MarginalArgs, MatrixArgs, OhlcArgs, PointIntervalArgs, QqArgs, RaincloudArgs,
+    RegressionArgs, RibbonArgs, RidgelineArgs, RugplotArgs, StackedBarArgs,
+    StackedHorizontalBarArgs, StackplotArgs, StairsArgs, StemArgs, StepArgs, StripArgs,
+    SummaryLineArgs, TimelineArgs, TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{
     composite_precomputed_kde, histogram, owned_boxenplot_summary, owned_boxplot_summary,

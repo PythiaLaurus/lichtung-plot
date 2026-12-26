@@ -48,6 +48,9 @@ impl GuideSectionIdentity {
             Self::GroupStyle(field) | Self::Joint(field) | Self::HueColor(field) => {
                 labels.resolve(field.as_str())
             }
+            Self::Literal(LiteralDomain::Horizon) => {
+                crate::data::source::copy_source_string("Deviation")
+            }
             Self::Literal(LiteralDomain::BarSign) => {
                 crate::data::source::copy_source_string("Change")
             }
@@ -92,6 +95,7 @@ impl GuideSectionIdentity {
                 GuideEntryIdentity::Category { field: actual, .. },
             ) => field == actual,
             (Self::Literal(LiteralDomain::BarSign), GuideEntryIdentity::BarSign { .. })
+            | (Self::Literal(LiteralDomain::Horizon), GuideEntryIdentity::Horizon { .. })
             | (
                 Self::Literal(LiteralDomain::DumbbellEndpoints),
                 GuideEntryIdentity::DumbbellEndpoint { .. },

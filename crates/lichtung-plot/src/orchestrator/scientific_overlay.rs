@@ -1168,7 +1168,7 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), cats)?);
             panel.family = Some(PreparedFamily::Errorbar(marks));
         }
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             let data = panel.data(operation)?;
             let (marks, ranges, cats, hues) =
                 crate::plots::fills::prepare(source, data, None, None)?;

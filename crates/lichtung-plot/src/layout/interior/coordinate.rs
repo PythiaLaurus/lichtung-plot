@@ -407,7 +407,8 @@ impl InteriorRoute {
                 !has_categories[usize::from(orient == crate::coordinates::Orientation::Vertical)]
             }
             Self::StandardCoordinate(
-                StandardCoordinate::Area
+                StandardCoordinate::Horizon
+                | StandardCoordinate::Area
                 | StandardCoordinate::Ribbon
                 | StandardCoordinate::FillBetween,
             ) => {

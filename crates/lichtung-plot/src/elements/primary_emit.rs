@@ -79,6 +79,8 @@ pub(crate) struct PrimaryMarkTag {
     pub(crate) row_id: Option<usize>,
     /// Original IDs contributing to an aggregate, distinct from a single row selection.
     pub(crate) member_rows: Option<Arc<SourceRows>>,
+    /// Contributing span when distinct spans share one selectable level.
+    pub(crate) source_span: Option<[usize; 2]>,
     pub(crate) source_members: Option<Arc<crate::data::SourceMembers>>,
     /// A point batch can address another domain than the primary observations.
     pub(crate) point_domain: Option<Arc<crate::data::DataDomainInfo>>,
@@ -282,6 +284,7 @@ impl PrimaryMarkTag {
             row_slot: None,
             row_id: None,
             member_rows: None,
+            source_span: None,
             source_members: None,
             point_domain: None,
             group_key: None,
@@ -381,6 +384,7 @@ impl PrimaryMarkTag {
             row_slot: None,
             row_id: None,
             member_rows: None,
+            source_span: None,
             source_members: None,
             point_domain: None,
             group_key: None,
@@ -404,6 +408,7 @@ impl PrimaryMarkTag {
             row_slot: None,
             row_id: None,
             member_rows: None,
+            source_span: None,
             source_members: None,
             point_domain: None,
             group_key: None,
@@ -718,6 +723,20 @@ impl PrimaryRenderContext {
             (self.mount.layer_slot(), r)
         };
         let selected_ref = decl_ref.as_ref().map(|d| {
+            if source.kind() == crate::plots::PlotKind::Horizon
+                && tag.role == crate::elements::ElementRole::Area
+                && tag.auxiliary_layer.is_none()
+            {
+                if source.payload.horizon.width.is_none() {
+                    return tag
+                        .group_key
+                        .as_ref()
+                        .map_or_else(|| d.clone(), |g| d.group(g.clone()));
+                }
+                if let Some(key) = &tag.member_key {
+                    return d.member(key.clone());
+                }
+            }
             if let Some(mk) = tag
                 .member_key
                 .as_ref()
@@ -839,6 +858,7 @@ impl ChildCapture {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct PrimaryPickOwnerKey {
+    source_span: Option<[usize; 2]>,
     panel: PanelPath,
     aux: Option<(LayerSlot, InstanceId)>,
     role: ElementRole,
@@ -1552,6 +1572,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .clone()
             .unwrap_or_else(|| self.ctx.panel_path.clone());
         let key = PrimaryPickOwnerKey {
+            source_span: tag.source_span,
             panel: panel.clone(),
             aux: tag.auxiliary_layer.clone(),
             role: tag.role,

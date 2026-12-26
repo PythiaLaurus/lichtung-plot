@@ -633,6 +633,10 @@ pub(crate) enum PlotInput {
         group: CategoryValues,
     },
     Stackplot(Box<crate::plots::stackplot::StackInput>),
+    Horizon {
+        x: AxisValues,
+        value: NumericValues,
+    },
     Area {
         x: AxisValues,
         value: NumericValues,
@@ -963,6 +967,7 @@ impl PlotInput {
             | Self::Forest { estimate, .. } => estimate.len(),
             Self::Coefficient { input, .. } => input.values().len(),
             Self::Scatter { x, .. }
+            | Self::Horizon { x, .. }
             | Self::Area { x, .. }
             | Self::Ribbon { x, .. }
             | Self::FillBetween { x, .. }
@@ -1033,6 +1038,7 @@ impl PlotInput {
             }
             Self::Coefficient { input, .. } => Some(input.values().raw_name()),
             Self::Scatter { x, .. }
+            | Self::Horizon { x, .. }
             | Self::Area { x, .. }
             | Self::Ribbon { x, .. }
             | Self::FillBetween { x, .. }
@@ -1142,7 +1148,7 @@ impl PlotInput {
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),
             Self::Stackplot(input) => Some(input.value.raw_name()),
-            Self::Area { value, .. } => Some(value.raw_name()),
+            Self::Horizon { value, .. } | Self::Area { value, .. } => Some(value.raw_name()),
             Self::Ribbon { upper, .. } => Some(upper.raw_name()),
             Self::FillBetween { first, .. } => Some(first.raw_name()),
             Self::Step { y, .. } | Self::Regression { y, .. } | Self::Marginal { y, .. } => {

@@ -25,6 +25,7 @@
 | `point_interval` | 带区间边界的估计值 | [估计比较](#estimate-comparisons) |
 | `errorbar` | 二维直角坐标误差棒图，支持水平、竖直或双轴 `ErrorArms`（对称／非对称偏移或显式端点）、单／双侧限界箭头与独立逐轴区间选择 | [Python](#python) |
 | `line` | 普通数值折线系列，可附带区间带 | [时间响应](#time-response) |
+| `horizon` | 将有符号偏差折叠成色带，每组一条窄板 | [读地平线图](#horizon) |
 | `area` | 序列与常量或逐行真实基线之间的填面区域（`linear`、`step_pre`、`step_post`、`step_mid`） | [Python](#python) |
 | `ribbon` | 有序填面区间带（`lower <= upper`，无中心线），支持可选布尔 `where` 掩码与方向 | [Python](#python) |
 | `fill_between` | 两条可交叉曲线之间的填面区域，支持全填、`above`、`below` 或 `where` 掩码 | [Python](#python) |
@@ -115,6 +116,33 @@ plot = lp.waterfall(
 
 [Python 接口](#python)同样以精确类提供这 43 个图族及各自的选项。可按科学问题浏览
 [图库](#gallery)，找到完整图形和源码。
+
+<a id="horizon"></a>
+### 读地平线图
+
+两个站点在同一时刻分别达到峰值和谷值。取共同基线 10、带宽 2，在上下对齐的窄板中比较偏差。
+
+```python
+import lichtung_plot as lp
+
+p = lp.horizon(
+    x=[0, 1, 2, 0, 1, 2],
+    value=[10, 15, 10, 10, 5, 10],
+    group=["A", "A", "A", "B", "B", "B"],
+    baseline=10, bands=3, band_width=2, negative="below",
+)
+r = p.stat_result()
+assert r.observations[1].thickness == (2.0, 2.0, 1.0)
+assert r.observations[4].deviation == -5.0
+```
+
+时刻 1，两个站点都填满两层，第三层高度为 1。按颜色深浅读出完整层数，再加上余下的高度，就得到偏差幅度 5。
+颜色和方向表示正负。`negative="below"` 将负偏差画在零线下方，默认的 `"mirror"` 将正负两侧都向上折叠。
+参考值随时间变化时，`baseline` 可传入与原始行对齐的一列。
+
+省略 `band_width` 时，所有组共用的带宽等于全体最大绝对偏差除以 `bands`（默认 4）。
+缩放视窗保持带宽不变。响应缺失会断开色带。指定带宽后，超出覆盖范围会报错；
+设置 `saturate=True` 可用折角标出超限点，并通过 `stat_result()` 读取完整偏差。
 
 <a id="stackplot"></a>
 ### 在不同采样位置叠面积

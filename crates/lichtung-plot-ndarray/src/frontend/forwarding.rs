@@ -1582,6 +1582,98 @@ impl PlotAdapter<'_, kind::Stem> {
     }
 }
 
+impl PlotAdapter<'_, kind::Horizon> {
+    /// Bind or declare the signed value-axis baseline (default constant `0.0`).
+    pub fn baseline(
+        mut self,
+        baseline: impl crate::binding::BaselineInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let baseline = crate::binding::BaselineInput::bind_baseline(
+            baseline,
+            self.source.as_deref(),
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "baseline",
+        )?;
+        self.plot = self.plot.baseline(baseline);
+        Ok(self)
+    }
+
+    /// Restore the default constant zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.plot = self.plot.clear_baseline();
+        self
+    }
+
+    /// Read the authored baseline declaration.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&Baseline> {
+        self.plot.get_baseline()
+    }
+
+    /// Select how adjacent observations are joined (`Linear`, `StepPre`, `StepPost`, or `StepMid`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: lichtung_plot::plots::FillInterpolate) -> Self {
+        self.plot = self.plot.interpolate(interpolate);
+        self
+    }
+
+    /// Read the authored interpolation rule.
+    #[must_use]
+    pub fn get_interpolate(&self) -> lichtung_plot::plots::FillInterpolate {
+        self.plot.get_interpolate()
+    }
+
+    /// Choose the layer count per sign.
+    pub fn bands(mut self, n: usize) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.bands(n)?;
+        Ok(self)
+    }
+    /// Set the common difference width.
+    pub fn band_width(mut self, w: f64) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.band_width(w)?;
+        Ok(self)
+    }
+    /// Restore automatic training.
+    #[must_use]
+    pub fn clear_band_width(mut self) -> Self {
+        self.plot = self.plot.clear_band_width();
+        self
+    }
+    /// Set negative side policy.
+    #[must_use]
+    pub fn negative(mut self, mode: lichtung_plot::plots::HorizonNegative) -> Self {
+        self.plot = self.plot.negative(mode);
+        self
+    }
+    /// Permit explicit saturation.
+    #[must_use]
+    pub fn saturate(mut self, allow: bool) -> Self {
+        self.plot = self.plot.saturate(allow);
+        self
+    }
+    /// Read the band count.
+    #[must_use]
+    pub fn get_bands(&self) -> usize {
+        self.plot.get_bands()
+    }
+    /// Read the authored width.
+    #[must_use]
+    pub fn get_band_width(&self) -> Option<f64> {
+        self.plot.get_band_width()
+    }
+    /// Read negative policy.
+    #[must_use]
+    pub fn get_negative(&self) -> lichtung_plot::plots::HorizonNegative {
+        self.plot.get_negative()
+    }
+    /// Read saturation policy.
+    #[must_use]
+    pub fn get_saturate(&self) -> bool {
+        self.plot.get_saturate()
+    }
+}
 impl PlotAdapter<'_, kind::Area> {
     /// Bind or declare the signed value-axis baseline (default constant `0.0`).
     pub fn baseline(
@@ -4150,6 +4242,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 }
 
+stat_result!(Horizon, crate::plots::HorizonResult);
 stat_result!(Stackplot, crate::plots::StackplotResult);
 family_forward!(Stackplot,alignment(mode:crate::plots::StackAlignment));
 impl PlotAdapter<'_, kind::Stackplot> {

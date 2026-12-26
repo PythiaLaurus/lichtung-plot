@@ -396,6 +396,12 @@ impl<K: crate::kind::Group> Plot<K> {
     #[must_use]
     pub fn group(mut self, values: CategoryValues) -> Self {
         let previous = self.description.line_group_domain();
+        if self.kind() == crate::plots::PlotKind::Horizon {
+            self.description.payload_mut().facet =
+                Some(crate::plots::fills::strips(values.clone()));
+            self.description.renew_role(DataRole::FacetRow);
+            self.description.prune_facet_occurrence_overrides();
+        }
         self.description.payload_mut().group = Some(values);
         self.description.prune_group_overrides(previous.as_deref());
         self.description.renew_role(DataRole::Group);
@@ -5299,6 +5305,108 @@ impl Plot<crate::kind::Stackplot> {
     }
 }
 
+impl Plot<crate::kind::Horizon> {
+    /// Set a constant scalar or per-observation baseline on the value axis (default constant `0.0`).
+    #[must_use]
+    pub fn baseline(mut self, baseline: impl Into<Option<crate::plots::Baseline>>) -> Self {
+        self.description.payload_mut().bar_baseline = baseline.into();
+        self.description.capture_area_baseline_pending();
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Read the authored baseline declaration without preparing the plot.
+    #[must_use]
+    pub fn get_baseline(&self) -> Option<&crate::plots::Baseline> {
+        self.description.bar_baseline_spec()
+    }
+
+    /// Restore the default constant zero baseline.
+    #[must_use]
+    pub fn clear_baseline(mut self) -> Self {
+        self.description.payload_mut().bar_baseline = None;
+        self.description.renew_role(DataRole::Baseline);
+        self
+    }
+
+    /// Choose how adjacent observations are joined along the predictor axis (default `Linear`).
+    #[must_use]
+    pub fn interpolate(mut self, interpolate: crate::plots::FillInterpolate) -> Self {
+        self.description.payload_mut().fill_interpolate = interpolate;
+        self
+    }
+
+    /// Read the authored interpolation rule without preparing the plot.
+    #[must_use]
+    pub fn get_interpolate(&self) -> crate::plots::FillInterpolate {
+        self.description.fill_interpolate_spec()
+    }
+
+    /// Number of equal layers per sign.
+    pub fn bands(mut self, count: usize) -> crate::Result<Self> {
+        self.description.payload_mut().horizon.bands = count;
+        self.description.payload.horizon.validate()?;
+        self.description.prune_horizon_levels(false);
+        Ok(self)
+    }
+    /// Read the requested number of layers per sign.
+    #[must_use]
+    pub fn get_bands(&self) -> usize {
+        self.description.payload.horizon.bands
+    }
+    /// Fix the width in differences of the current value unit.
+    pub fn band_width(mut self, width: f64) -> crate::Result<Self> {
+        let unit = self.description.area_configuration_unit().cloned();
+        let spec = &mut self.description.payload_mut().horizon;
+        let reset = spec
+            .unit
+            .as_ref()
+            .zip(unit.as_ref())
+            .is_some_and(|(a, b)| !a.same_representation(b))
+            || spec.unit.is_some() != unit.is_some();
+        spec.width = Some(width);
+        spec.unit = unit;
+        spec.validate()?;
+        self.description.prune_horizon_levels(reset);
+        Ok(self)
+    }
+    /// Restore common automatic training over all observations.
+    #[must_use]
+    pub fn clear_band_width(mut self) -> Self {
+        let spec = &mut self.description.payload_mut().horizon;
+        spec.width = None;
+        spec.unit = None;
+        self.description.prune_horizon_levels(true);
+        self
+    }
+    /// Authored width, absent for automatic training.
+    #[must_use]
+    pub fn get_band_width(&self) -> Option<f64> {
+        self.description.payload.horizon.width
+    }
+    /// Choose the displayed side for negative deviations.
+    #[must_use]
+    pub fn negative(mut self, mode: crate::plots::HorizonNegative) -> Self {
+        self.description.payload_mut().horizon.negative = mode;
+        self
+    }
+    /// Negative side policy.
+    #[must_use]
+    pub fn get_negative(&self) -> crate::plots::HorizonNegative {
+        self.description.payload.horizon.negative
+    }
+    /// Allow and indicate deviations beyond the supplied coverage.
+    #[must_use]
+    pub fn saturate(mut self, allow: bool) -> Self {
+        self.description.payload_mut().horizon.saturate = allow;
+        self
+    }
+    /// Whether saturation is permitted.
+    #[must_use]
+    pub fn get_saturate(&self) -> bool {
+        self.description.payload.horizon.saturate
+    }
+}
 impl Plot<crate::kind::Area> {
     /// Set a constant scalar or per-observation baseline on the value axis (default constant `0.0`).
     #[must_use]

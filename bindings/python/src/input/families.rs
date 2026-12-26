@@ -90,6 +90,10 @@ arguments!(StemArgs {
     position: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
 });
+arguments!(HorizonArgs {
+    x: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
+    group: Option<&'a Bound<'py, PyAny>>,
+});
 arguments!(AreaArgs {
     x: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
     hue: Option<&'a Bound<'py, PyAny>>, group: Option<&'a Bound<'py, PyAny>>,
@@ -488,6 +492,7 @@ record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(
 record!(density_curve, DensityCurveArgs, Density, curve, (x: numeric, density: numeric), (), Plot::density_curve(x, density), (hue => initial_hue, group => initial_group));
 record!(ecdf, EcdfArgs, Ecdf, new, (samples: numeric), (), Plot::ecdf(samples), (hue => initial_hue, group => initial_group));
 record!(rugplot, RugplotArgs, Rugplot, new, (value: axis), (), Plot::rugplot(value), (hue => initial_hue, group => initial_group));
+record!(horizon,HorizonArgs,Horizon,new,(x:axis,value:numeric),(),Plot::horizon(x,value),(group=>initial_group));
 record!(area, AreaArgs, Area, new, (x: axis, value: numeric), (), Plot::area(x, value), (hue => initial_hue, group => initial_group));
 
 fn bind_where_mask(

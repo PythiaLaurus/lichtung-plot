@@ -26,6 +26,7 @@ The table lists all 43 families with links to examples and usage notes:
 | `point_interval` | Estimates with interval bounds | [Estimate comparisons](#estimate-comparisons) |
 | `errorbar` | Two-dimensional Cartesian centers with horizontal, vertical, or dual-axis `ErrorArms` (symmetric, asymmetric offsets, or endpoints), optional limit arrows, and per-axis interval selection | [Python](#python) |
 | `line` | Numeric line series, optionally with a band | [Response over time](#time-response) |
+| `horizon` | Signed deviations folded into bands, one strip per group | [Reading a horizon plot](#horizon) |
 | `area` | Filled region between a series and a constant or per-row baseline (`linear`, `step_pre`, `step_post`, `step_mid`) | [Python](#python) |
 | `ribbon` | Ordered filled envelope (`lower <= upper`) with no center and optional boolean `where` mask | [Python](#python) |
 | `fill_between` | Filled region between two potentially crossing curves with optional `above`, `below`, or `where` mask condition | [Python](#python) |
@@ -125,6 +126,38 @@ table grouped by rows. See [facets and Canvas](#composition).
 The [Python interface](#python) provides the same 43 families as exact classes
 with their own options. Browse the [gallery](#gallery) by scientific question
 to find complete figures and source.
+
+<a id="horizon"></a>
+### Reading a horizon plot
+
+The two stations reach opposite extremes at the same time. Use a common baseline
+of 10 and a width of 2 to compare their departures on two aligned strips.
+
+```python
+import lichtung_plot as lp
+
+p = lp.horizon(
+    x=[0, 1, 2, 0, 1, 2],
+    value=[10, 15, 10, 10, 5, 10],
+    group=["A", "A", "A", "B", "B", "B"],
+    baseline=10, bands=3, band_width=2, negative="below",
+)
+r = p.stat_result()
+assert r.observations[1].thickness == (2.0, 2.0, 1.0)
+assert r.observations[4].deviation == -5.0
+```
+
+At time 1, each strip has two full bands and a third band of height 1.
+Read the full bands by color depth and add the remaining height. The direction
+and color give the sign. `negative="below"` puts deficits below zero; the
+default `"mirror"` folds both signs upward. A row-aligned `baseline` can
+follow a changing reference.
+
+Omit `band_width` to divide the largest absolute departure across all groups
+by `bands` (default 4). Zooming preserves that width. A missing response breaks
+the strip. With a fixed width, an observation outside the available bands
+raises an error. Set `saturate=True` to mark it with a chevron and inspect its
+full deviation in `stat_result()`.
 
 <a id="stackplot"></a>
 ### Stacked areas on different sampling grids

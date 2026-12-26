@@ -167,6 +167,7 @@ families!(
     Timeline,
     Ohlc,
     Stackplot,
+    Horizon,
     Area,
     Ribbon,
     FillBetween,

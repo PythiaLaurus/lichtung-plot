@@ -710,7 +710,7 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
             Ok(PreparedFamily::Errorbar(marks))
         }
-        PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+        PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
                 source,
                 data,
@@ -1041,6 +1041,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Timeline
             | PlotKind::Ohlc
             | PlotKind::Stackplot
+            | PlotKind::Horizon
             | PlotKind::Area
             | PlotKind::Ribbon
             | PlotKind::FillBetween
@@ -1261,6 +1262,7 @@ pub(crate) fn prepare_registered(
         let histogram = crate::plots::histogram::Plan::train(source)?;
         let ecdf = crate::plots::ecdf::Plan::train(source)?;
         let dotplot = crate::plots::dotplot::DotplotPlan::train(source)?;
+        let mut horizon = None;
         // Parent guide order is resolved after scientific ranges. A positioned
         // distribution already needs the declaration's order for its extents.
         let distribution_order = (matches!(source.kind(), PlotKind::Histogram | PlotKind::Density)
@@ -1486,8 +1488,8 @@ pub(crate) fn prepare_registered(
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), cats)?);
                     PreparedFamily::Errorbar(marks)
                 }
-                PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
-                    let (marks, ranges, cats, hues) = crate::plots::fills::prepare(
+                PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+                    let (marks, ranges, cats, hues) = crate::plots::fills::prepare_for_strips(
                         source,
                         data,
                         facet.conditions,
@@ -1496,6 +1498,7 @@ pub(crate) fn prepare_registered(
                             .collectives
                             .as_deref()
                             .map(Vec::as_slice),
+                        &mut horizon,
                     )?;
                     panel
                         .categorical
@@ -2244,7 +2247,7 @@ fn prepare(
         | PlotKind::Rugplot
         | PlotKind::Strip
         | PlotKind::Eventplot | PlotKind::Dotplot | PlotKind::Timeline | PlotKind::Ohlc
-        | PlotKind::Area
+        | PlotKind::Horizon | PlotKind::Area
         | PlotKind::Ribbon
         | PlotKind::FillBetween => {
             match chart.kind() {
@@ -2263,7 +2266,7 @@ fn prepare(
                 PlotKind::Dotplot => {
                     marks!(family, PreparedFamily::Dotplot(marks) => marks, "Dotplot axes require prepared semantics");
                 }
-                PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
+                PlotKind::Horizon | PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
                     marks!(family, PreparedFamily::Fills { marks, .. } => marks, "Fills axes require prepared semantics");
                 }
                 PlotKind::Timeline => {
@@ -2576,6 +2579,7 @@ fn prepare(
                 | PlotKind::Ohlc
                 | PlotKind::Stem
                 | PlotKind::Stackplot
+                | PlotKind::Horizon
                 | PlotKind::Area
                 | PlotKind::Ribbon
                 | PlotKind::FillBetween

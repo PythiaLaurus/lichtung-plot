@@ -374,10 +374,14 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             | PlotKind::StackedHorizontalBar
     );
     permissions.extend([
+        (kind != PlotKind::Horizon, &["group"][..]),
         (bars, &["bar_spacing", "bar_align", "bar_point_layers"][..]),
         (bars || kind == PlotKind::Ohlc, &["bar_width"]),
         (
-            bars || matches!(kind, PlotKind::Stairs | PlotKind::Stem | PlotKind::Area),
+            bars || matches!(
+                kind,
+                PlotKind::Stairs | PlotKind::Stem | PlotKind::Horizon | PlotKind::Area
+            ),
             &["baseline"],
         ),
         (kind == PlotKind::Histogram, HISTOGRAM_FIELDS),
@@ -416,7 +420,17 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
                 ),
             &["orientation"],
         ),
-        (filled_region, &["interpolate"]),
+        (filled_region || kind == PlotKind::Horizon, &["interpolate"]),
+        (
+            kind == PlotKind::Horizon,
+            &[
+                "bands",
+                "band_width",
+                "band_width_unit",
+                "negative",
+                "saturate",
+            ],
+        ),
         (kind == PlotKind::FillBetween, &["condition"]),
         (
             kind == PlotKind::Rugplot,

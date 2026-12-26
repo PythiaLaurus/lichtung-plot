@@ -2391,6 +2391,7 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::LimitMarker, Some(S::Lower), 1),
             (R::LimitMarker, Some(S::Upper), 1),
         ],
+        K::Horizon => &[(R::Area, None, 0), (R::ReferenceLine, None, 0)],
         K::Stackplot | K::Area | K::FillBetween => &[(R::Area, None, 0)],
         K::Ribbon => &[(R::Band, None, 0)],
         K::Line | K::SummaryLine => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
