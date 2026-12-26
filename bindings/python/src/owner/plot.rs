@@ -7408,10 +7408,18 @@ owner_api! {
         values: Option<&Bound<'_, PyAny>>,
         title: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
+        enum SampleInput {
+            Clear,
+            Measured(core::NumericValues),
+            Bare(Vec<f64>),
+        }
         let samples = match values {
-            None => None,
+            None => SampleInput::Clear,
             Some(obj) => {
-                if obj.is_instance_of::<pyo3::types::PyString>()
+                if let Ok(nv) = obj.extract::<PyRef<'_, crate::values::data::PyNumericValues>>() {
+                    SampleInput::Measured(nv.native.clone())
+                } else if obj.is_instance_of::<crate::values::data::PyBooleanValues>()
+                    || obj.is_instance_of::<pyo3::types::PyString>()
                     || obj.is_instance_of::<pyo3::types::PyBytes>()
                     || obj.is_instance_of::<pyo3::types::PyByteArray>()
                     || obj.is_instance_of::<pyo3::types::PyDict>()
@@ -7419,52 +7427,59 @@ owner_api! {
                     return Err(PyTypeError::new_err(
                         "point_size_legend values must be a sequence or 1D iterable of real numbers",
                     ));
-                }
-                let iter = obj.try_iter().map_err(|_| {
-                    PyTypeError::new_err(
-                        "point_size_legend values must be a sequence or 1D iterable of real numbers",
-                    )
-                })?;
-                let mut out = Vec::new();
-                for item in iter {
-                    let item = item?;
-                    if item.is_instance_of::<pyo3::types::PyBool>() {
-                        return Err(PyTypeError::new_err(
-                            "point_size_legend values must be real numbers, not bool",
-                        ));
-                    }
-                    let v: f64 = item.extract().map_err(|_| {
+                } else {
+                    let py = obj.py();
+                    let iter = obj.try_iter().map_err(|_| {
                         PyTypeError::new_err(
-                            "point_size_legend values must be real numbers",
+                            "point_size_legend values must be a sequence or 1D iterable of real numbers",
                         )
                     })?;
-                    out.push(v);
+                    let mut out = Vec::new();
+                    for item in iter {
+                        py.check_signals()?;
+                        let item = item?;
+                        let v: f64 = crate::input::numeric_argument(&item)?;
+                        out.try_reserve(1).map_err(|error| {
+                            pyo3::exceptions::PyMemoryError::new_err(error.to_string())
+                        })?;
+                        out.push(v);
+                    }
+                    SampleInput::Bare(out)
                 }
-                Some(out)
             }
         };
         let title = title.map(values::text_value).transpose()?;
         Self::update(slf, |native| match (native, samples) {
-            (NativePlot::Scatter(config), Some(samples)) => Ok(NativePlot::Scatter(
+            (NativePlot::Scatter(config), SampleInput::Measured(nv)) => Ok(NativePlot::Scatter(
+                config.try_map_native(|plot| plot.point_size_legend_measured(&nv, title))?,
+            )),
+            (NativePlot::Strip(config), SampleInput::Measured(nv)) => Ok(NativePlot::Strip(
+                config.try_map_native(|plot| plot.point_size_legend_measured(&nv, title))?,
+            )),
+            (NativePlot::Scatter(config), SampleInput::Bare(samples)) => Ok(NativePlot::Scatter(
                 config.try_map_native(|plot| plot.point_size_legend(&samples, title))?,
             )),
-            (NativePlot::Strip(config), Some(samples)) => Ok(NativePlot::Strip(
+            (NativePlot::Strip(config), SampleInput::Bare(samples)) => Ok(NativePlot::Strip(
                 config.try_map_native(|plot| plot.point_size_legend(&samples, title))?,
             )),
-            (NativePlot::Scatter(config), None) => Ok(NativePlot::Scatter(config.map_native(|plot| {
-                let plot = plot.clear_point_size_legend_values();
-                match title {
-                    Some(text) => plot.point_size_label(text),
-                    None => plot,
-                }
-            }))),
-            (NativePlot::Strip(config), None) => Ok(NativePlot::Strip(config.map_native(|plot| {
-                let plot = plot.clear_point_size_legend_values();
-                match title {
-                    Some(text) => plot.point_size_label(text),
-                    None => plot,
-                }
-            }))),
+            (NativePlot::Scatter(config), SampleInput::Clear) => {
+                Ok(NativePlot::Scatter(config.map_native(|plot| {
+                    let plot = plot.clear_point_size_legend_values();
+                    match title {
+                        Some(text) => plot.point_size_label(text),
+                        None => plot,
+                    }
+                })))
+            }
+            (NativePlot::Strip(config), SampleInput::Clear) => {
+                Ok(NativePlot::Strip(config.map_native(|plot| {
+                    let plot = plot.clear_point_size_legend_values();
+                    match title {
+                        Some(text) => plot.point_size_label(text),
+                        None => plot,
+                    }
+                })))
+            }
             _ => Err(PyTypeError::new_err(
                 "point_size_legend is only supported on Scatter or Strip",
             )),

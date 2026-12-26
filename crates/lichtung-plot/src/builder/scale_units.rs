@@ -1014,6 +1014,7 @@ fn convert_size_legend(
     if !source.same_representation(target) {
         let converter = source.converter_in(target, legend.relation.or(relation))?;
         for value in &mut legend.values {
+            crate::operation::check()?;
             let next = converter.convert(*value)?;
             if !next.is_finite() {
                 return Err(Error::Data(
