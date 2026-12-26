@@ -3709,10 +3709,9 @@ mod tests {
         expect(11.0, 5.0, true, 1.0);
         expect(5.0, 11.0, true, 1.0);
         expect(5.0, 5.0, true, 0.0);
-        // Smooth: far side of the same opaque spans; the shifted sample mixed in
-        // the transparent top-left pixel and produced 0.75 instead of 1.0.
-        expect(17.5, 5.0, false, 1.0);
-        expect(5.0, 17.5, false, 1.0);
+        // At the boundary the two adjacent source pixels contribute equally.
+        expect(10.0, 5.0, false, 0.5);
+        expect(5.0, 10.0, false, 0.5);
         expect(5.0, 5.0, false, 0.0);
     }
 

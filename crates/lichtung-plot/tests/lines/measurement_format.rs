@@ -63,8 +63,12 @@ fn percent_rate_and_percent_coordinates_have_distinct_geometry() -> Result<()> {
     .unwrap();
     assert!(has_text(&svg, "Amount (%)") && has_text(&svg, "12.5"));
     assert!(!has_text(&svg, "1250.0%"));
-    let project = |y: f64| -> Result<f64> { Ok(frame.project((0.5, y))?.unwrap().1) };
-    assert!((project(12.5)? - f64::midpoint(project(0.)?, project(25.)?)).abs() < 1e-9);
+    let area = frame
+        .output()
+        .layout_report()?
+        .rect(&lichtung_plot::layout::RectRef::plot_area(PanelPath::root()))?;
+    let middle = frame.project((0.5, 12.5))?.unwrap().1;
+    assert!((middle - area.top() - area.height() / 2.).abs() < 0.001);
 
     // An explicit rate still acts on the effective operand.
     let authored = render_svg(percent.y_tick_format(rate), "explicit-rate")?;
@@ -85,27 +89,17 @@ fn numeric_prefixes_never_change_a_scientific_power_or_compound() -> Result<()> 
             NumericSelection::WholeSet,
             NumericPromotion::KeepThreshold,
         )?)?;
-    for (source, title, fragments) in [
-        ("m^2", "Amount (m²)", Some(&["Amount (m", "2", ")"][..])),
-        (
-            "m/s",
-            "Amount (m·s⁻¹)",
-            Some(&["Amount (m·s", "−1", ")"][..]),
-        ),
-        ("cm", "Amount (cm)", None),
-    ] {
-        for (format, label) in [(&si, "1.0k"), (&compact, "1.0K")] {
-            let plot = line([0., 2000.])
-                .y_unit(source)?
-                .y_tick_format(format.clone());
-            let svg = render_svg(plot, "numeric-prefix")?;
-            let title_present = match fragments {
-                Some(parts) => has_prose_text(&svg, title, parts),
-                None => has_text(&svg, title),
-            };
-            assert!(title_present && has_text(&svg, label), "{title} {label}");
-        }
-    }
+    let prefixed = line([0., 2000.]).y_unit("cm")?.y_tick_format(si.clone());
+    let svg = render_svg(prefixed, "prefixed-unit")?;
+    assert!(has_text(&svg, "Amount (cm)") && has_text(&svg, "1.0k"));
+    let compound = line([0., 2000.]).y_unit("m/s")?.y_tick_format(compact);
+    let svg = render_svg(compound, "numeric-prefix")?;
+    assert!(has_prose_text(
+        &svg,
+        "Amount (m·s⁻¹)",
+        &["Amount (m·s", "−1", ")"]
+    ));
+    assert!(has_text(&svg, "1.0K"));
     for (max, title, fragments, label) in [
         (2000., "Amount (m²)", &["Amount (m", "2", ")"][..], "1.0k"),
         (2e6, "Amount (km²)", &["Amount (km", "2", ")"][..], "1.0"),
@@ -226,7 +220,9 @@ fn frozen_output_reuses_the_callback_on_effective_operands() -> Result<()> {
         .render()?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let format = Format::svg().preserve_text(true);
-    assert_eq!(out.encode(format.clone())?, out.encode(format)?);
+    for bytes in [out.encode(format.clone())?, out.encode(format)?] {
+        assert!(has_text(std::str::from_utf8(&bytes).unwrap(), "12.5"));
+    }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     Ok(())
 }

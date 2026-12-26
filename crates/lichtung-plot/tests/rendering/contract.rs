@@ -34,6 +34,7 @@ fn reversed_axis_break_preserves_both_endpoint_ticks_and_grid_lines() -> lichtun
     let marks = super::support::parse_circles(svg);
     assert_eq!(marks.len(), 2);
     assert!(marks[0].1 < marks[1].1);
+    assert!(!horizontal("grid").any(|(_, y)| marks[0].1 < y && y < marks[1].1));
     for ((_, y), label) in marks.into_iter().zip(["40", "70"]) {
         assert!(
             horizontal("axes").any(|(tick, pos)| pos.to_bits() == y.to_bits()
@@ -169,6 +170,9 @@ fn narrow_labels_rotate_with_their_longer_neighbours_across_an_si_prefix_change(
             .text_metrics(TextTarget::tick_label(AxisRef::X, i))
             .unwrap();
         let [start, end] = label.lines()[0].page_baseline().unwrap();
-        assert!((end.0 - start.0).abs() < 0.002, "{i} was not rotated");
+        assert!(
+            (end.0 - start.0).abs() < 0.002 && end.1 < start.1,
+            "{i} was not rotated upwards"
+        );
     }
 }

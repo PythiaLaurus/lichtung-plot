@@ -692,10 +692,16 @@ mod tests {
                 .collect::<Vec<_>>(),
             [1, 2, 3, 0]
         );
-        assert!(prepared
-            .theoretical
-            .windows(2)
-            .all(|pair| pair[0] < pair[1]));
+        // The two tied observations still occupy distinct normal ranks.
+        assert_eq!(prepared.theoretical.len(), 4);
+        for (actual, expected) in prepared.theoretical.iter().zip([
+            -1.150_349_38,
+            -0.318_639_36,
+            0.318_639_36,
+            1.150_349_38,
+        ]) {
+            assert!((actual - expected).abs() < 1e-7);
+        }
         let theme = crate::Theme::publication().resolve().unwrap();
         let text = crate::text::TextService::default();
         let theme = crate::text::TextRequestContext::new(&theme, &text);

@@ -1,20 +1,5 @@
 use super::*;
 
-fn points(tag: &str) -> Vec<(f64, f64)> {
-    tag.split_once("points=\"")
-        .unwrap()
-        .1
-        .split_once('"')
-        .unwrap()
-        .0
-        .split_whitespace()
-        .map(|point| {
-            let (x, y) = point.split_once(',').unwrap();
-            (x.parse().unwrap(), y.parse().unwrap())
-        })
-        .collect()
-}
-
 #[test]
 fn a_gap_cuts_only_its_own_source_ordered_path() -> lichtung_plot::Result<()> {
     use lichtung_plot::{data::SourceRows, elements::ElementRole, plots::GapPolicy};
@@ -165,12 +150,7 @@ fn custom_dash_phase_and_width_follow_the_actual_connector_including_replay(
         .render_for_picking()?;
     let out = frame.output();
     let bytes = out.encode(Format::svg())?;
-    let svg = std::str::from_utf8(&bytes).unwrap();
-    let tag = svg
-        .lines()
-        .find(|s| s.starts_with("<polyline ") && s.contains("stroke-width=\"3\""))
-        .unwrap();
-    let (x, y) = points(tag)[0];
+    let (x, y) = frame.project((0.3, 0.43))?.unwrap();
     for (distance, expected) in [(12., false), (23., true)] {
         assert_eq!(
             frame
@@ -178,7 +158,7 @@ fn custom_dash_phase_and_width_follow_the_actual_connector_including_replay(
                 .iter()
                 .any(|h| h.element().and_then(|e| e.reference()) == Some(&line)),
             expected,
-            "{tag} at {distance}"
+            "at {distance}"
         );
     }
     let frozen = Plot::drawing()
@@ -186,9 +166,13 @@ fn custom_dash_phase_and_width_follow_the_actual_connector_including_replay(
         .add(out.drawn_element(&line)?)?
         .render()?
         .encode(Format::svg())?;
-    for stroke in [tag, std::str::from_utf8(&frozen).unwrap()] {
-        assert!(stroke.contains("stroke-dasharray=\"42 36\""));
-        assert!(stroke.contains("stroke-dashoffset=\"15\""));
+    for svg in [&bytes, &frozen] {
+        let doc = roxmltree::Document::parse(std::str::from_utf8(svg).unwrap()).unwrap();
+        assert!(doc
+            .descendants()
+            .any(|n| n.attribute("stroke-width") == Some("3")
+                && n.attribute("stroke-dasharray") == Some("42 36")
+                && n.attribute("stroke-dashoffset") == Some("15")));
     }
     Ok(())
 }

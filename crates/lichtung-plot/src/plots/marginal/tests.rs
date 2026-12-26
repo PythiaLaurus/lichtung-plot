@@ -320,13 +320,18 @@ fn primary_row_edits_follow_the_strip_into_its_snapshot() -> crate::Result<()> {
         (plot.render_for_picking()?, right),
         (snapshot.render_for_picking()?, PanelPath::root()),
     ] {
-        for (position, visible) in [((55., 2.), false), ((60., 3.), false), ((72., 4.), true)] {
+        for (position, expected) in [
+            ((55., 2.), None),
+            ((60., 3.), None),
+            ((72., 4.), Some(&[22][..])),
+        ] {
             let point = frame.project_in(&panel, position)?.unwrap();
-            let hit = frame
-                .hit_test(point)?
+            let hits = frame.hit_test(point)?;
+            let hit = hits
                 .iter()
-                .any(|h| h.panel() == &panel && h.source_rows().is_some());
-            assert_eq!(hit, visible, "{panel:?} at {position:?}");
+                .filter(|h| h.panel() == &panel)
+                .find_map(|h| h.source_rows().map(|rows| rows.as_slice()));
+            assert_eq!(hit, expected, "{panel:?} at {position:?}");
         }
     }
     Ok(())
@@ -350,7 +355,7 @@ fn replacing_joint_preserves_paired_kde_members_without_native_points() -> crate
         .members()
         .unwrap()
         .iter()
-        .filter_map(|m| m.row_id())
+        .map(|m| m.row_id().expect("paired observation ID"))
         .collect::<Vec<_>>();
     assert_eq!(ids, [11, 13, 14]);
     Ok(())

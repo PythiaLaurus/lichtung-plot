@@ -1733,7 +1733,8 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(widths, [2.0, 4.0, 2.0]);
-        assert!((density_integral(&histogram) - 1.0).abs() < 1e-12);
+        // Counts 1, 2, 2 over widths 2, 4, 2; equal total area alone misses swaps.
+        assert_eq!(histogram.heights, [0.1, 0.1, 0.2]);
     }
 
     #[test]
@@ -1786,14 +1787,5 @@ mod tests {
         let (narrow, wide) = (bin(10.0, 12.0)?, bin(12.0, 20.0)?);
         assert!(narrow.left() < wide.left() && narrow.width() < wide.width());
         Ok(())
-    }
-
-    fn density_integral(histogram: &PreparedHistogram) -> f64 {
-        histogram
-            .heights
-            .iter()
-            .zip(histogram.edges.windows(2))
-            .map(|(height, edge)| height * (edge[1] - edge[0]))
-            .sum()
     }
 }
