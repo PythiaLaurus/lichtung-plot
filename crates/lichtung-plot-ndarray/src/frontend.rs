@@ -252,7 +252,7 @@ families!(
 impl AdapterExactFamily for kind::Drawing {}
 
 impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
-    fn bound(
+    pub(crate) fn bound(
         plot: Plot<K>,
         source: Context<'source>,
         len: Option<usize>,

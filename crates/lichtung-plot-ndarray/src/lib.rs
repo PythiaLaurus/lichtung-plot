@@ -69,6 +69,8 @@ pub use frontend::{
     Timeline, Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;
+/// A two-axis native drawing with one supplied geometry layer.
+pub type Geometry<'source> = PlotAdapter<'source, kind::Drawing>;
 pub use lichtung_plot::{
     animation, composition, coordinates, data, errors, formatting, guides, kind, layout, operation,
     output, plots, recipe, scales, stats, style, text, theme, units, AlignmentBox, AlignmentEdges,
