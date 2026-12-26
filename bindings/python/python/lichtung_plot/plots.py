@@ -69,6 +69,7 @@ from ._owners import (
     LinePath,
     Marginal,
     Matrix,
+    Ohlc,
     PointInterval,
     Qq,
     Raincloud,
@@ -128,6 +129,7 @@ class PlotKind(_Enum):
     EVENTPLOT = "eventplot"
     DOTPLOT = "dotplot"
     TIMELINE = "timeline"
+    OHLC = "ohlc"
     QQ = "qq"
     POINT_INTERVAL = "point_interval"
     ERRORBAR = "errorbar"
@@ -268,6 +270,7 @@ __all__ = [
     "LinePath",
     "Marginal",
     "Matrix",
+    "Ohlc",
     "PointInterval",
     "Qq",
     "Raincloud",

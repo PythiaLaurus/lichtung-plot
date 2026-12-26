@@ -83,6 +83,38 @@ impl TimelineOverlap {
     }
 }
 
+/// Visual representation for an OHLC plot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum OhlcStyle {
+    /// Candlestick body (`open`..`close`) with high/low wicks (default).
+    #[default]
+    Candle,
+    /// High/low vertical wick with earlier-side open tick and later-side close tick.
+    Ticks,
+}
+
+impl OhlcStyle {
+    /// Canonical lowercase name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Candle => "candle",
+            Self::Ticks => "ticks",
+        }
+    }
+
+    /// Parse a canonical OHLC style spelling.
+    pub fn parse(name: &str) -> crate::Result<Self> {
+        match name {
+            "candle" => Ok(Self::Candle),
+            "ticks" => Ok(Self::Ticks),
+            _ => Err(crate::Error::Data(
+                format!("unknown ohlc style {name:?}; expected \"candle\" or \"ticks\"").into(),
+            )),
+        }
+    }
+}
+
 /// Endpoint marker rendered at each stem value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum StemHead {
@@ -1382,6 +1414,7 @@ define_plot_kinds! {
     Eventplot => "Event raster tick marks placed at observed times across one or more lanes.",
     Dotplot => "Binned dot-stack and equal-probability quantile dotplot.",
     Timeline => "Interval spans across categorical lanes or per-entity horizontal bar extents.",
+    Ohlc => "Open-high-low-close candlestick or tick bars at observed continuous or temporal coordinates.",
     Qq => "Quantile-quantile plot against a standard normal distribution.",
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
     Errorbar => "Two-dimensional Cartesian errorbar plot with horizontal, vertical, or dual-axis error arms.",
@@ -1433,6 +1466,7 @@ impl PlotKind {
             Self::Eventplot => "eventplot",
             Self::Dotplot => "dotplot",
             Self::Timeline => "timeline",
+            Self::Ohlc => "ohlc",
             Self::Qq => "qq",
             Self::PointInterval => "point_interval",
             Self::Errorbar => "errorbar",

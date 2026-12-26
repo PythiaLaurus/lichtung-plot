@@ -1775,6 +1775,7 @@ pub(crate) enum PreparedFamily {
     Eventplot(crate::plots::eventplot::PreparedEventplot),
     Dotplot(crate::plots::dotplot::PreparedDotplot),
     Timeline(crate::plots::timeline::PreparedTimeline),
+    Ohlc(crate::plots::ohlc::PreparedOhlc),
     Stackplot(crate::plots::stackplot::PreparedStack),
     Fills {
         kind: crate::plots::PlotKind,
@@ -1854,6 +1855,7 @@ impl PreparedFamily {
             Self::Eventplot(marks) => FamilyRef::Eventplot(marks),
             Self::Dotplot(marks) => FamilyRef::Dotplot(marks),
             Self::Timeline(marks) => FamilyRef::Timeline(marks),
+            Self::Ohlc(marks) => FamilyRef::Ohlc(marks),
             Self::Stackplot(marks) => FamilyRef::Stackplot(marks),
             Self::Fills { kind, marks } => FamilyRef::Fills { kind: *kind, marks },
             Self::Stairs(marks) => FamilyRef::Stairs(marks),
@@ -1897,6 +1899,7 @@ pub(crate) enum FamilyRef<'v> {
     Eventplot(&'v crate::plots::eventplot::PreparedEventplot),
     Dotplot(&'v crate::plots::dotplot::PreparedDotplot),
     Timeline(&'v crate::plots::timeline::PreparedTimeline),
+    Ohlc(&'v crate::plots::ohlc::PreparedOhlc),
     Stackplot(&'v crate::plots::stackplot::PreparedStack),
     Fills {
         kind: crate::plots::PlotKind,
@@ -1949,6 +1952,7 @@ impl<'v> FamilyRef<'v> {
             Self::Eventplot(_) => crate::plots::PlotKind::Eventplot,
             Self::Dotplot(_) => crate::plots::PlotKind::Dotplot,
             Self::Timeline(_) => crate::plots::PlotKind::Timeline,
+            Self::Ohlc(_) => crate::plots::PlotKind::Ohlc,
             Self::Stackplot(_) => crate::plots::PlotKind::Stackplot,
             Self::Stairs(_) => crate::plots::PlotKind::Stairs,
             Self::Qq(_) => crate::plots::PlotKind::Qq,

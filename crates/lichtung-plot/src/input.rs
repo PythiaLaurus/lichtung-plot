@@ -2,6 +2,7 @@
 
 pub(crate) mod dotplot;
 pub(crate) mod events;
+pub(crate) mod ohlc;
 pub(crate) mod paired;
 mod position;
 pub(crate) mod samples;
@@ -685,6 +686,14 @@ pub(crate) enum PlotInput {
         weights: Option<NumericValues>,
         spec: crate::plots::upset::UpsetSpec,
     },
+    Ohlc {
+        time: AxisValues,
+        open: NumericValues,
+        high: NumericValues,
+        low: NumericValues,
+        close: NumericValues,
+        style: crate::plots::OhlcStyle,
+    },
     Interaction {
         condition: CategoryValues,
         estimate: NumericValues,
@@ -978,6 +987,7 @@ impl PlotInput {
                 .observation_count()
                 .or_else(|| membership.entry_count())
                 .unwrap_or(0),
+            Self::Ohlc { time, .. } => time.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. } => x.len(),
             Self::Bar { category: x, .. }
@@ -1066,6 +1076,7 @@ impl PlotInput {
             Self::Eventplot { .. } => self.event_axis_name(0),
             Self::Dotplot(input) => Some(input.measurement().raw_name()),
             Self::Timeline { .. } => self.timeline_axis_name(0),
+            Self::Ohlc { time, .. } => Some(time.raw_name()),
             Self::Dumbbell {
                 category: condition,
                 ..
@@ -1165,6 +1176,7 @@ impl PlotInput {
             }),
             Self::Eventplot { .. } => self.event_axis_name(1),
             Self::Timeline { .. } => self.timeline_axis_name(1),
+            Self::Ohlc { close, .. } => Some(close.raw_name()),
             Self::DensityCurve { density, .. } => Some(density.raw_name()),
             Self::Stairs { values, .. } => Some(values.raw_name()),
             Self::PointInterval { category, .. } | Self::Beeswarm { category, .. } => {

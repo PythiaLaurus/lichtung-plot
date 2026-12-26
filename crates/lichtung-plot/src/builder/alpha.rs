@@ -287,6 +287,7 @@ impl PlotDescription {
                 | K::Rugplot
                 | K::Eventplot
                 | K::Timeline
+                | K::Ohlc
                 | K::Stairs
                 | K::Heatmap
                 | K::Bar
@@ -323,6 +324,7 @@ impl PlotDescription {
                 K::Raincloud => AlphaRoleOwnership::SingleRole(R::Median),
                 K::PointInterval
                 | K::Errorbar
+                | K::Ohlc
                 | K::Interaction
                 | K::Bar
                 | K::HorizontalBar
@@ -369,6 +371,7 @@ impl PlotDescription {
                 AlphaRoleOwnership::SingleRole(R::Bar)
             }
             K::Timeline => AlphaRoleOwnership::SingleRole(R::TimelineSpan),
+            K::Ohlc => AlphaRoleOwnership::SingleRole(R::CandleBody),
             K::Boxplot | K::Boxenplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
             K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
             K::Scatter
@@ -454,7 +457,8 @@ impl PlotDescription {
                 | K::Stem
                 | K::Rugplot
                 | K::Eventplot
-                | K::Timeline => Some((AlphaUnitKind::Observation, Vec::new())),
+                | K::Timeline
+                | K::Ohlc => Some((AlphaUnitKind::Observation, Vec::new())),
                 K::Density | K::Ecdf | K::Line | K::SummaryLine | K::Step | K::Interaction => {
                     Some((AlphaUnitKind::Series, collective(true)))
                 }
@@ -491,7 +495,7 @@ impl PlotDescription {
             AlphaTarget::Fill => match self.kind {
                 K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
                 K::Regression | K::Stairs => Some((AlphaUnitKind::Single, Vec::new())),
-                K::Heatmap | K::Waterfall | K::Timeline => {
+                K::Heatmap | K::Waterfall | K::Timeline | K::Ohlc => {
                     Some((AlphaUnitKind::Observation, Vec::new()))
                 }
                 K::Density
@@ -792,6 +796,14 @@ impl PlotDescription {
                         .as_ref()
                         .is_none_or(|extent| axis_ok(&extent.lower) && axis_ok(&extent.height))
             }
+            PlotInput::Ohlc {
+                time,
+                open,
+                high,
+                low,
+                close,
+                ..
+            } => axis_ok(time) && num_ok(open) && num_ok(high) && num_ok(low) && num_ok(close),
             PlotInput::DensityCurve { x, density } => num_ok(x) && num_ok(density),
             PlotInput::Stairs { edges, values, .. } => axis_ok(edges) && num_ok(values),
             PlotInput::Ribbon {

@@ -1559,6 +1559,7 @@ impl<'a> RoleInventory<'a> {
                 | crate::plots::PlotKind::Stairs
                 | crate::plots::PlotKind::Stem
                 | crate::plots::PlotKind::Area
+                | crate::plots::PlotKind::Ohlc
         ) {
             return;
         }
@@ -1914,6 +1915,20 @@ impl<'a> RoleInventory<'a> {
                 if let Some(weights) = weights {
                     self.numeric(Role::Weights, weights);
                 }
+            }
+            PlotInput::Ohlc {
+                time,
+                open,
+                high,
+                low,
+                close,
+                ..
+            } => {
+                self.axis(Role::Time, time);
+                self.numeric(Role::Open, open);
+                self.numeric(Role::High, high);
+                self.numeric(Role::Low, low);
+                self.numeric(Role::Close, close);
             }
             PlotInput::Qq { values } => self.numeric(Role::Value, values),
             PlotInput::PointInterval {

@@ -528,6 +528,22 @@ solely from vertical positioning (`lane_lower` as point, `lane_height` as
 positive difference or `DurationValues`), never from the X time axis, following
 the same source-endpoint-first conversion rule before Y projection.
 
+## OHLC price and bar-width units
+
+`Plot::ohlc(time, open, high, low, close)` keeps raw time and price columns in
+their source units until price ordering (`low <= min(open, close) <= max(open, close) <= high`),
+rising/falling classification, and horizontal bar edges `[t - w/2, t + w/2]` are
+computed. All four price columns must share one compatible physical dimension
+and convert as absolute point quantities (including affine temperature scales or
+decreasing equivalencies) to the Y display unit after raw validation. Numeric
+`MarkWidth::data` widths convert strictly as difference units (`Unit::difference`,
+including temperature differences) into the X source unit before computing raw
+left/right edges and projecting both edges to the X display unit. Temporal
+`MarkWidth::duration` widths and automatic local positive spacings compute exact
+integer differences relative to the prepared temporal axis origin before
+display projection, preserving precision under large origins and narrow time
+intervals.
+
 ## Function curve source-quantity evaluation and display units
 
 Univariate function lines (`Plot::line_function`) and 2D parametric curves

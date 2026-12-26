@@ -1103,6 +1103,30 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Ohlc, "records") => {
+            let mut rows = group!()?;
+            let (time, time_type, time_dur) = read_axis_role(&mut rows, "time", false)?;
+            let open = rows.required("open", Numeric)?;
+            let high = rows.required("high", Numeric)?;
+            let low = rows.required("low", Numeric)?;
+            let close = rows.required("close", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                let time = resolve_axis(&time, &time_type, time_dur, resolver)?;
+                let open = open.numeric(resolver)?;
+                let high = high.numeric(resolver)?;
+                let low = low.numeric(resolver)?;
+                let close = close.numeric(resolver)?;
+                crate::input::ohlc::validate_ohlc_input(&time, &open, &high, &low, &close)?;
+                Ok(PlotInput::Ohlc {
+                    time,
+                    open,
+                    high,
+                    low,
+                    close,
+                    style: crate::plots::OhlcStyle::Candle,
+                })
+            }))
+        }
         (
             PlotKind::Forest | PlotKind::Coefficient | PlotKind::Interaction,
             "intervals" | "estimates",
@@ -2666,6 +2690,22 @@ pub(crate) fn capture(
                 )?;
             }
             Ok(group_record(mode, fields))
+        }
+        PlotInput::Ohlc {
+            time,
+            open,
+            high,
+            low,
+            close,
+            ..
+        } => {
+            let time_path = format!("{path}.input.records.time");
+            capture_axis_at(time, "time", "time_type", &time_path, &mut fields, context)?;
+            put!("records", "open", open, numeric);
+            put!("records", "high", high, numeric);
+            put!("records", "low", low, numeric);
+            put!("records", "close", close, numeric);
+            Ok(group_record("records", fields))
         }
         PlotInput::PointInterval {
             category,

@@ -1493,6 +1493,7 @@ fn plan_plot_attempt(
             crate::layout::interior::MarkPayload::Errorbar(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Ticks(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Timeline(payload) => payload.domain_expansions,
+            crate::layout::interior::MarkPayload::Ohlc(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Bars(payload) => payload.domain_expansions,
             crate::layout::interior::MarkPayload::Distribution(payload) => {
                 let horizontal = factory.registered.source.kind()

@@ -759,6 +759,25 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct an OHLC candlestick or tick-bar plot from aligned time and price columns.
+    #[must_use]
+    pub fn ohlc(
+        time: impl Into<AxisValues>,
+        open: NumericValues,
+        high: NumericValues,
+        low: NumericValues,
+        close: NumericValues,
+    ) -> Plot<crate::kind::Ohlc> {
+        Self::new(PlotInput::Ohlc {
+            time: time.into(),
+            open,
+            high,
+            low,
+            close,
+            style: crate::plots::OhlcStyle::Candle,
+        })
+    }
+
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {

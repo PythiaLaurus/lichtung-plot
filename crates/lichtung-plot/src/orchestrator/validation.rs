@@ -1054,6 +1054,7 @@ impl PlotDescription {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::Ohlc
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::SummaryLine
@@ -1108,6 +1109,7 @@ impl PlotDescription {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::Ohlc
                 | PlotKind::Marginal
                 | PlotKind::Matrix
                 | PlotKind::Bar

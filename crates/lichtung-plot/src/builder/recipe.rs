@@ -22,8 +22,9 @@ use crate::{
     },
     spec::{
         AxisScale, BarSpacing, CategoryOrder, EcdfStat, EcdfTail, HeatmapLayout, HistogramBins,
-        HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
-        QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead, TimelineOverlap, ValueSort,
+        HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, OhlcStyle,
+        PlotKind, QqLine, RawOverlay, RegressionBand, RugBaseline, StemHead, TimelineOverlap,
+        ValueSort,
     },
     stats::{Bandwidth, DensityBoundary, DensityDomain, Kernel, SupportNorm},
     Error, NumericFormat, Result, Text, Theme,
@@ -161,6 +162,7 @@ impl Codec for crate::plots::SetThreshold {
         Ok(thresh)
     }
 }
+choice!(OhlcStyle {Candle=>"candle",Ticks=>"ticks"});
 choice!(crate::coordinates::AxisSide {Bottom=>"bottom",Top=>"top",Left=>"left",Right=>"right"});
 impl Encode for RugBaseline {
     fn encode(&self) -> Value {
@@ -855,6 +857,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("include_outside"),
     grammar::optional::<bool>("include_empty_subsets"),
     grammar::optional::<crate::plots::SetMissingPolicy>("missing"),
+    grammar::optional::<OhlcStyle>("style"),
     grammar::optional::<ConnectionTemplate>("connection"),
     grammar::optional::<crate::plots::GapPolicy>("gaps"),
     grammar::optional::<crate::plots::StepWhere>("step_where"),
@@ -1299,6 +1302,7 @@ impl Blueprint {
             "missing",
             Some(crate::plots::SetMissingPolicy::default()),
         )?;
+        let ohlc_style = field(fields, "style", Some(OhlcStyle::default()))?;
         let position = field(fields, "position", Some(crate::plots::Positions::default()))?;
         let connection: Option<ConnectionTemplate> = field(fields, "connection", Some(None))?;
         let gaps = field(fields, "gaps", Some(crate::plots::GapPolicy::default()))?;
@@ -1942,6 +1946,14 @@ impl Blueprint {
                     spec.include_outside = upset_include_outside;
                     spec.include_empty_subsets = upset_include_empty_subsets;
                     spec.missing = upset_missing;
+                }
+                if kind == PlotKind::Ohlc {
+                    let crate::input::PlotInput::Ohlc { style, .. } =
+                        std::sync::Arc::make_mut(&mut payload.input)
+                    else {
+                        return Err(invalid("expected an ohlc input"));
+                    };
+                    *style = ohlc_style;
                 }
                 payload.position = position;
                 payload.caption = caption;
@@ -3356,6 +3368,14 @@ impl PlotDescription {
                     &crate::plots::SetMissingPolicy::default(),
                 );
             }
+        }
+        if self.kind() == PlotKind::Ohlc {
+            authored(
+                &mut fields,
+                "style",
+                &self.ohlc_style_spec(),
+                &OhlcStyle::default(),
+            );
         }
         if !self.payload.position.steps().is_empty() {
             fields.insert(

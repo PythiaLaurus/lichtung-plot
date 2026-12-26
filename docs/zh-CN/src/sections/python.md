@@ -3,7 +3,7 @@
 
 [English](../en/index.html#python)
 
-可以从一组测量值、NumPy 数组或数据表开始，在[42 个图族](#families)中选择图形，
+可以从一组测量值、NumPy 数组或数据表开始，在[44 个图族](#families)中选择图形，
 添加标签后导出。同一张图既可以先快速预览，也可以作为最终图稿。
 CPython 3.10 或更新版本以及可选数据包的安装见[安装](#installation)。
 
@@ -379,6 +379,16 @@ output = profiles.render()
 全集边际、并集与总体统计。指标模式支持 `.attribute_panel(...)` 投影
 `s.category("intersection")` 与附加列；给定计数／质量拒绝展开为虚假个体，只接受独立
 `Plot`。
+
+`ohlc(data=None, *, time, open, high, low, close, style="candle", bar_width=None)`
+在真实连续数值或精确时刻（`DataRole.TIME`）上绘制蜡烛图（`style="candle"`，
+`ElementRole.WICK` 与 `ElementRole.CANDLE_BODY`）或传统刻线图（`style="ticks"`，
+`ElementRole.WICK`、`ElementRole.OPEN_TICK` 与 `ElementRole.CLOSE_TICK`），保留
+`DataRole.OPEN`/`HIGH`/`LOW`/`CLOSE` 及绑列宽度 `DataRole.BAR_WIDTH`。四价先在
+原量单位校验 `low <= min(open, close) <= max(open, close) <= high`，错序、缺值或
+非有限值报原始行号；开收相等保留可见十字，窗裁切与断轴处不造端帽。可在返回的
+`Ohlc` 所有者上调用 `.style(...)`、`.get_style()`、`.clear_style()`、
+`.bar_width(px=...|duration=...|data=...)`、`.get_bar_width()` 与 `.clear_bar_width()`。
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
