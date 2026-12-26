@@ -175,7 +175,8 @@ const UPSET_MASS_ENTRY: &[Field] = &[
 const UPSET_NULL_FLAG: &[Field] = &[custom("null", true, |_| serde_json::json!({"const": true}))];
 const UPSET_INDICATORS: &[Field] = &[
     custom("sets", true, |ctx| {
-        grammar::array(crate::recipe::keys::object_reference_schema(ctx))
+        let column = crate::recipe::resolve::DataReference::vector_schema(ctx);
+        grammar::with(grammar::array(column), json!({"minItems": 1}))
     })
     .example(Example::Literal("[\"A\", \"B\"]")),
     numeric("weights", false),
