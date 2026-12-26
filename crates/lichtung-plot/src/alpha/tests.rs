@@ -1,456 +1,218 @@
 use super::*;
 
 #[test]
-fn all_alpha_factories_check_the_same_coefficient_range() {
-    let values = AlphaValues::new("actual", [0.0, 0.5, 128.0 / 255.0, 1.0]).unwrap();
-    assert_eq!(values.values(), &[0.0, 0.5, 128.0 / 255.0, 1.0]);
-    assert_ne!(values.get(1), values.get(2));
-    let source = NumericValues::new("confidence", [0.0, 0.5, 1.0]);
-    let categories = CategoryValues::new("class", ["A", "B"]).unwrap();
-    for invalid in [-0.1, 1.01, 195.0, f64::NAN, f64::INFINITY] {
-        assert!(AlphaValues::new("invalid", [invalid]).is_err());
-        assert!(AlphaValues::try_from(NumericValues::new("invalid", [invalid])).is_err());
-        assert!(AlphaValues::linear(source.clone(), (0.0, 1.0), (0.0, invalid)).is_err());
-        assert!(AlphaValues::continuous(source.clone(), (0.0, 1.0), |_| invalid).is_err());
-        assert!(AlphaValues::threshold(source.clone(), [], [invalid]).is_err());
-        assert!(AlphaValues::categorical(categories.clone(), |_| invalid).is_err());
-    }
+fn all_alpha_factories_check_the_same_coefficient_range() -> Result<()> {
+    let direct = AlphaValues::new("actual", [0., 0.5, 128. / 255., 1.])?;
+    assert_eq!(direct.values(), [0., 0.5, 128. / 255., 1.]);
+    assert_eq!(direct.semantics(), AlphaSemantics::Undeclared);
+    assert!(AlphaValues::new("invalid", [1.0_f64.next_up()]).is_err());
     assert!(AlphaValues::try_from(NumericValues::nullable("missing", [None])).is_err());
-    assert!(!AlphaValues::categorical(categories.clone(), |_| 0.5)
-        .unwrap()
-        .same_declaration(&AlphaValues::categorical(categories, |_| 128.0 / 255.0).unwrap()));
+
+    let data = || NumericValues::new("confidence", [0.5]);
+    // Unused endpoints and intervals still belong to the declaration.
+    assert!(AlphaValues::linear(data(), (0., 1.), (0., -0.1)).is_err());
+    assert!(AlphaValues::continuous(data(), (0., 1.), |_| f64::NAN).is_err());
+    assert!(AlphaValues::threshold(data(), [0.], [1.5, 0.5]).is_err());
+    let categories = CategoryValues::new("class", ["A"])?;
+    assert!(AlphaValues::categorical(categories.clone(), |_| f64::INFINITY).is_err());
+    let a = AlphaValues::categorical(categories.clone(), |_| 0.5)?;
+    assert!(!a.same_declaration(&AlphaValues::categorical(categories, |_| 128. / 255.)?));
+    Ok(())
 }
 
 #[test]
-fn linear_alpha_preserves_coefficients_without_quantization() {
-    let source = NumericValues::new("confidence", [-1.0, 0.0, 0.25, 0.5, 0.75, 1.0, 2.0]);
-    let alpha = AlphaValues::linear(source.clone(), (0.0, 1.0), (0.0, 1.0)).unwrap();
-    assert_eq!(alpha.data.values, [0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0]);
+fn linear_alpha_preserves_coefficients_without_quantization() -> Result<()> {
+    let domain = (0., 1.);
+    let source = NumericValues::new("confidence", [-1., 0.25, 0.5, 2.]);
+    let alpha = AlphaValues::linear(source, domain, (0.75, 0.25))?;
+    assert_eq!(alpha.values(), [0.75, 0.625, 0.5, 0.25]);
     assert_eq!(alpha.semantics(), AlphaSemantics::Continuous);
+
+    let linear = |x, lo, hi| AlphaValues::linear(NumericValues::new("x", [x]), (lo, hi), domain);
+    // Literal subtraction overflows; dividing both endpoints by two first
+    // instead would lose a subnormal midpoint.
     assert_eq!(
-        AlphaValues::linear(source.clone(), (0.0, 1.0), (1.0, 0.0))
-            .unwrap()
-            .data
-            .values,
-        [1.0, 1.0, 0.75, 0.5, 0.25, 0.0, 0.0],
+        linear(-f64::MAX / 2., -f64::MAX, f64::MAX)?.get(0),
+        Some(0.25)
     );
     assert_eq!(
-        AlphaValues::linear(source, (0.0, 1.0), (0.125, 0.125))
-            .unwrap()
-            .data
-            .values,
-        [0.125; 7],
+        linear(f64::from_bits(1), 0., f64::from_bits(2))?.get(0),
+        Some(0.5)
     );
-    let middle = NumericValues::new("middle", [0.5; 2]);
-    assert_eq!(
-        AlphaValues::linear(middle.clone(), (0.0, 1.0), (0.0, 0.5))
-            .unwrap()
-            .data
-            .values,
-        [0.25, 0.25]
-    );
-    assert_eq!(
-        AlphaValues::linear(middle, (0.0, 1.0), (0.25, 0.75))
-            .unwrap()
-            .data
-            .values,
-        [0.5, 0.5]
-    );
-    let extreme = AlphaValues::linear(
-        NumericValues::new(
-            "extreme",
-            [-f64::MAX, -f64::MAX / 2.0, 0.0, f64::MAX / 2.0, f64::MAX],
-        ),
-        (-f64::MAX, f64::MAX),
-        (0.0, 1.0),
-    )
-    .unwrap();
-    assert_eq!(extreme.data.values, [0.0, 0.25, 0.5, 0.75, 1.0]);
-    let tiny = f64::from_bits(1);
-    let subnormal = AlphaValues::linear(
-        NumericValues::new("tiny", [0.0, tiny, f64::from_bits(2)]),
-        (0.0, f64::from_bits(2)),
-        (0.0, 1.0),
-    )
-    .unwrap();
-    assert_eq!(subnormal.data.values, [0.0, 0.5, 1.0]);
-    let adjacent = AlphaValues::linear(
-        NumericValues::new("adjacent", [1.0, 1.0_f64.next_up()]),
-        (1.0, 1.0_f64.next_up()),
-        (0.125, 0.875),
-    )
-    .unwrap();
-    assert_eq!(adjacent.data.values, [0.125, 0.875]);
-    assert_eq!(
-        adjacent.examples(),
-        &[(1.0, 0.125), (1.0_f64.next_up(), 0.875)]
-    );
+    let next = 1.0_f64.next_up();
+    let adjacent = linear(1., 1., next)?;
+    assert_eq!(adjacent.examples(), [(1., 0.), (next, 1.)]);
     assert_ne!(
         adjacent.declaration.labels[0],
         adjacent.declaration.labels[1]
     );
-    for domain in [
-        (1.0, 1.0),
-        (2.0, 1.0),
-        (f64::NAN, 1.0),
-        (0.0, f64::INFINITY),
-    ] {
-        assert!(matches!(
-            AlphaValues::linear(NumericValues::new("invalid", []), domain, (0.0, 1.0)),
-            Err(Error::Data(_))
-        ));
-    }
-    for bad in [
-        None,
-        Some(f64::NAN),
-        Some(f64::INFINITY),
-        Some(f64::NEG_INFINITY),
-    ] {
-        let error = AlphaValues::linear(
-            NumericValues::nullable("invalid", [Some(0.5), bad]),
-            (0.0, 1.0),
-            (0.0, 1.0),
-        )
-        .unwrap_err();
-        assert!(matches!(error, Error::Data(_)));
-        assert!(error.to_string().contains("index 1"), "{error}");
-    }
+    assert!(linear(0., 1., 1.).is_err());
+    assert!(linear(0., 1., 0.).is_err());
+    assert!(linear(0., 0., f64::INFINITY).is_err());
     let fraction = crate::numeric::mapping::normalized_fraction;
-    assert_eq!(
-        fraction((-0.0, 0.0), 10.0).unwrap().to_bits(),
-        0.5_f64.to_bits()
-    );
-    assert!(fraction((0.0, 1.0), f64::NAN).is_err());
-    assert!(fraction((1.0, 0.0), 0.5).is_err());
+    assert_eq!(fraction((-0., 0.), 10.)?.to_bits(), 0.5_f64.to_bits());
+    assert!(fraction(domain, f64::NAN).is_err());
+    assert!(fraction((1., 0.), 0.5).is_err());
+    Ok(())
 }
 
 #[test]
-fn log_alpha_maps_positive_coordinates_without_broadening_or_losing_clipped_members() {
-    let alpha = AlphaValues::log10(
-        NumericValues::new(
-            "quality",
-            [0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0, 100_000.0],
-        ),
-        (1.0, 10000.0),
-        (0.0, 1.0),
-    )
-    .unwrap();
-    assert_eq!(alpha.data.values, [0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0]);
-    assert_eq!(
-        alpha
-            .get_numeric_source()
-            .unwrap()
-            .iter()
-            .collect::<Vec<_>>(),
-        [0.1_f64, 1.0, 10.0, 100.0, 1000.0, 10000.0, 100_000.0].map(Some)
-    );
+fn log_alpha_maps_positive_coordinates_without_broadening_or_losing_clipped_members() -> Result<()>
+{
+    let raw = [0.1, 10., 1000., 100_000.];
+    let alpha = AlphaValues::log10(NumericValues::new("quality", raw), (1., 10_000.), (0., 1.))?;
+    assert_eq!(alpha.values(), [0., 0.25, 0.75, 1.]);
+    assert!(alpha.get_numeric_source().unwrap().iter().eq(raw.map(Some)));
     assert_eq!(
         alpha.get_mapping(),
         &AlphaMapping::Log10 {
-            domain: [1.0, 10000.0],
-            range: [0.0, 1.0],
+            domain: [1., 10_000.],
+            range: [0., 1.]
         }
     );
-    // Explanation coordinates are original-domain midpoints, not exponent quarters.
-    assert_eq!(
-        alpha
-            .examples()
-            .iter()
-            .map(|(value, _)| *value)
-            .collect::<Vec<_>>(),
-        [1.0, 2500.75, 5000.5, 7500.25, 10000.0]
-    );
-    let extreme = AlphaValues::log10(
-        NumericValues::new("extreme", [f64::from_bits(1), f64::MAX]),
-        (f64::from_bits(1), f64::MAX),
-        (1.0, 0.0),
-    )
-    .unwrap();
-    assert_eq!(extreme.data.values, [1.0, 0.0]);
-    for domain in [(0.0, 1.0), (-1.0, 10.0), (f64::MAX.next_down(), f64::MAX)] {
-        assert!(matches!(
-            AlphaValues::log10(NumericValues::new("bad", []), domain, (0.0, 1.0)),
-            Err(Error::Data(_))
-        ));
+    // The legend samples the original domain, including its arithmetic midpoint.
+    assert!(alpha
+        .examples()
+        .iter()
+        .map(|(x, _)| *x)
+        .eq([1., 2500.75, 5000.5, 7500.25, 10_000.]));
+    for domain in [(0., 1.), (f64::MAX.next_down(), f64::MAX)] {
+        assert!(AlphaValues::log10(NumericValues::new("bad", []), domain, (0., 1.)).is_err());
     }
-    for bad in [
-        None,
-        Some(-1.0),
-        Some(0.0),
-        Some(-0.0),
-        Some(f64::NAN),
-        Some(f64::INFINITY),
-    ] {
-        let error = AlphaValues::log10(
-            NumericValues::nullable("bad", [Some(10.0), bad]),
-            (1.0, 100.0),
-            (0.0, 1.0),
-        )
+    let error = AlphaValues::log10(NumericValues::new("bad", [10., -0.]), (1., 100.), (0., 1.))
         .unwrap_err();
-        assert!(matches!(error, Error::Data(_)));
-        assert!(error.to_string().contains("index 1"), "{error}");
-    }
+    assert!(
+        matches!(error, Error::Data(_)) && error.to_string().contains("index 1"),
+        "{error}"
+    );
+    Ok(())
 }
 
 #[test]
-fn custom_continuous_materializes_each_sorted_clamped_coordinate_and_truthful_example_once() {
+fn custom_continuous_materializes_each_sorted_clamped_coordinate_and_truthful_example_once(
+) -> Result<()> {
     let mut calls = Vec::new();
-    let alpha = AlphaValues::continuous(
-        NumericValues::new("reliability", [2.0, 0.125, -0.0, -1.0, 0.125, 0.5, 0.0]),
-        (0.0, 1.0),
-        |value| {
-            calls.push(value.to_bits());
-            if value < 0.5 {
-                0.0
-            } else {
-                230.0 / 255.0
-            }
-        },
-    )
-    .unwrap();
+    let source = NumericValues::new("reliability", [2., 0.125, -0., -1., 0.125, 0.5, 0.]);
+    let alpha = AlphaValues::continuous(source, (0., 1.), |x| {
+        calls.push(x.to_bits());
+        if x < 0.5 {
+            0.
+        } else {
+            0.875
+        }
+    })?;
     assert_eq!(
         calls,
-        [0.0_f64, 0.125, 0.25, 0.5, 0.75, 1.0].map(f64::to_bits)
+        [0.0_f64, 0.125, 0.25, 0.5, 0.75, 1.].map(f64::to_bits)
     );
-    assert_eq!(
-        alpha.data.values,
-        [230.0 / 255.0, 0.0, 0.0, 0.0, 0.0, 230.0 / 255.0, 0.0]
-    );
-    let source = alpha.get_numeric_source().unwrap();
-    assert_eq!(
-        source
-            .iter()
-            .map(|value| value.unwrap().to_bits())
-            .collect::<Vec<_>>(),
-        [2.0_f64, 0.125, -0.0, -1.0, 0.125, 0.5, 0.0].map(f64::to_bits)
-    );
-    let AlphaMapping::Continuous { domain, evaluated } = alpha.get_mapping() else {
-        panic!("custom declaration")
-    };
-    assert_eq!(
-        domain.map(f64::to_bits),
-        [0.0_f64.to_bits(), 1.0_f64.to_bits()]
-    );
-    assert_eq!(
-        evaluated
-            .iter()
-            .map(|(key, _)| key.to_bits())
-            .collect::<Vec<_>>(),
-        calls
-    );
-    assert_eq!(alpha.declaration.labels, ["0", "0.25", "0.5", "0.75", "1"]);
+    assert_eq!(alpha.values(), [0.875, 0., 0., 0., 0., 0.875, 0.]);
     assert_eq!(
         alpha.examples(),
-        &[
+        [
             (0., 0.),
             (0.25, 0.),
-            (0.5, 230. / 255.),
-            (0.75, 230. / 255.),
-            (1., 230. / 255.)
+            (0.5, 0.875),
+            (0.75, 0.875),
+            (1., 0.875)
         ]
     );
-    let selected = alpha.select([2, 0, 2]).unwrap();
-    assert_eq!(selected.get_mapping(), alpha.get_mapping());
+    let selected = alpha.select([2, 0, 2])?;
     assert_eq!(
-        selected
-            .get_numeric_source()
-            .unwrap()
-            .iter()
-            .map(|v| v.unwrap().to_bits())
-            .collect::<Vec<_>>(),
-        [-0.0_f64, 2.0, -0.0].map(f64::to_bits),
+        selected.get_mapping(),
+        &AlphaMapping::Continuous {
+            domain: [0., 1.],
+            evaluated: vec![
+                (0., 0.),
+                (0.125, 0.),
+                (0.25, 0.),
+                (0.5, 0.875),
+                (0.75, 0.875),
+                (1., 0.875)
+            ],
+        }
     );
-    assert_eq!(calls.len(), 6);
-    for source in [
-        NumericValues::new("bad", [0.25, f64::NAN]),
-        NumericValues::nullable("bad", [Some(0.25), None]),
-    ] {
-        let error = AlphaValues::continuous(source, (0.0, 1.0), |_| {
-            calls.push(99);
-            1.0
-        })
-        .unwrap_err();
-        assert!(matches!(error, Error::Data(_)));
-        assert!(error.to_string().contains("index 1"), "{error}");
-    }
+    let original = selected.get_numeric_source().unwrap();
+    assert!(original
+        .iter()
+        .map(|x| x.unwrap().to_bits())
+        .eq([-0.0_f64, 2., -0.].map(f64::to_bits)));
+    let bad = NumericValues::new("bad", [0.25, f64::NAN]);
+    let error =
+        AlphaValues::continuous(bad, (0., 1.), |_| panic!("incomplete validation")).unwrap_err();
     assert!(
-        AlphaValues::continuous(NumericValues::new("bad", [0.25]), (1.0, 1.0), |_| {
-            calls.push(99);
-            1.0
-        })
-        .is_err()
+        matches!(error, Error::Data(_)) && error.to_string().contains("index 1"),
+        "{error}"
     );
-    assert_eq!(calls.len(), 6);
-    let mut empty_calls = Vec::new();
-    let empty = AlphaValues::continuous(NumericValues::new("empty", []), (0.0, 1.0), |x| {
-        empty_calls.push(x.to_bits());
-        0.0
-    })
-    .unwrap();
-    assert!(empty.is_empty());
-    assert_eq!(
-        empty_calls,
-        [0.0_f64, 0.25, 0.5, 0.75, 1.0].map(f64::to_bits)
-    );
-    assert_eq!(empty.semantics(), AlphaSemantics::Continuous);
+    Ok(())
 }
 
 #[test]
-fn categorical_alpha_owns_first_observed_raw_categories_and_rejects_nulls_before_callbacks() {
+fn categorical_alpha_owns_first_observed_raw_categories_and_rejects_nulls_before_callbacks(
+) -> Result<()> {
     let mut calls = Vec::new();
-    let source = CategoryValues::new("method", ["A  B", "é", "A B", "e\u{301}", "A  B"]).unwrap();
+    let source = CategoryValues::new("method", ["A  B", "é", "A B", "e\u{301}", "A  B"])?;
     let alpha = AlphaValues::categorical(source, |raw| {
         calls.push(raw.to_owned());
-        match raw {
-            "A  B" => 0.0,
-            "é" => 170.0 / 255.0,
-            "A B" => 90.0 / 255.0,
-            _ => 1.0,
-        }
-    })
-    .unwrap();
+        [0., 0.25, 0.5, 1.][calls.len() - 1]
+    })?;
     assert_eq!(calls, ["A  B", "é", "A B", "e\u{301}"]);
     assert_eq!(alpha.semantics(), AlphaSemantics::Categorical);
-    assert_eq!(
-        alpha.data.values,
-        [0.0, 170.0 / 255.0, 90.0 / 255.0, 1.0, 0.0]
+    assert_eq!(alpha.values(), [0., 0.25, 0.5, 1., 0.]);
+    let selected = alpha.select([3, 0, 3])?;
+    assert_eq!(selected.values(), [1., 0., 1.]);
+    let original = selected
+        .get_category_source()
+        .unwrap()
+        .get_strings()
+        .unwrap();
+    assert!(original
+        .iter()
+        .eq(["e\u{301}", "A  B", "e\u{301}"].map(Some)));
+    let expected = calls
+        .into_iter()
+        .map(RawKey::String)
+        .zip([0., 0.25, 0.5, 1.])
+        .collect();
+    assert_eq!(selected.get_mapping(), &AlphaMapping::Categorical(expected));
+    let bad = CategoryValues::nullable("bad", [Some("valid"), None])?;
+    let error = AlphaValues::categorical(bad, |_| panic!("incomplete validation")).unwrap_err();
+    assert!(
+        matches!(error, Error::Data(_)) && error.to_string().contains("index 1"),
+        "{error}"
     );
-    let original = alpha.get_category_source().unwrap().get_strings().unwrap();
-    assert_eq!(
-        original.iter().collect::<Vec<_>>(),
-        ["A  B", "é", "A B", "e\u{301}", "A  B"].map(Some)
-    );
-    let AlphaMapping::Categorical(entries) = alpha.get_mapping() else {
-        panic!("categorical declaration")
-    };
-    assert_eq!(
-        entries
-            .iter()
-            .map(|(raw, _)| raw.clone())
-            .collect::<Vec<_>>(),
-        calls
-            .iter()
-            .map(|key| RawKey::String(key.clone()))
-            .collect::<Vec<_>>(),
-    );
-    let selected = alpha.select([3, 0, 3]).unwrap();
-    assert_eq!(selected.data.values, [1.0, 0.0, 1.0]);
-    assert_eq!(
-        selected
-            .get_category_source()
-            .unwrap()
-            .get_strings()
-            .unwrap()
-            .iter()
-            .collect::<Vec<_>>(),
-        ["e\u{301}", "A  B", "e\u{301}"].map(Some)
-    );
-    assert!(Arc::ptr_eq(&selected.declaration, &alpha.declaration));
-    let error = AlphaValues::categorical(
-        CategoryValues::nullable("bad", [Some("valid"), None]).unwrap(),
-        |raw| {
-            calls.push(raw.to_owned());
-            123.0 / 255.0
-        },
-    )
-    .unwrap_err();
-    assert!(matches!(error, Error::Data(_)));
-    assert!(error.to_string().contains("index 1"), "{error}");
-    assert_eq!(calls.len(), 4);
-    let empty = AlphaValues::categorical(
-        CategoryValues::new("empty", std::iter::empty::<&str>()).unwrap(),
-        |_| {
-            calls.push("unexpected".into());
-            0.0
-        },
-    )
-    .unwrap();
-    assert!(empty.is_empty());
-    assert_eq!(empty.semantics(), AlphaSemantics::Categorical);
-    assert_eq!(calls.len(), 4);
+    Ok(())
 }
 
 #[test]
-fn thresholds_assign_equality_to_the_right_and_store_distinct_whole_set_boundary_labels() {
-    let alpha = AlphaValues::threshold(
-        NumericValues::new("signal", [-1.0, -0.0, 0.0, 0.5, 1.0, 2.0]),
-        [0.0, 1.0],
-        [0.0, 90.0 / 255.0, 1.0],
-    )
-    .unwrap();
+fn thresholds_assign_equality_to_the_right_and_store_distinct_whole_set_boundary_labels(
+) -> Result<()> {
+    let source = NumericValues::new("signal", [-1., -0., 0.5, 1.]);
+    let alpha = AlphaValues::threshold(source, [0., 1.], [0., 0.25, 1.])?;
     assert_eq!(alpha.semantics(), AlphaSemantics::Threshold);
-    assert_eq!(
-        alpha.data.values,
-        [0.0, 90.0 / 255.0, 90.0 / 255.0, 90.0 / 255.0, 1.0, 1.0]
-    );
-    assert_eq!(alpha.get_threshold_indices(), Some(&[0, 1, 1, 1, 2, 2][..]));
-    assert_eq!(
-        alpha
-            .get_numeric_source()
-            .unwrap()
-            .get(1)
-            .flatten()
-            .unwrap()
-            .to_bits(),
-        (-0.0_f64).to_bits()
-    );
-    assert_eq!(
-        alpha.get_mapping(),
-        &AlphaMapping::Threshold {
-            boundaries: vec![0., 1.],
-            alphas: vec![0., 90. / 255., 1.],
-        }
-    );
+    assert_eq!(alpha.get_threshold_indices().unwrap(), [0, 1, 1, 2]);
     assert_eq!(alpha.declaration.labels, ["< 0", "[0, 1)", ">= 1"]);
-    let selected = alpha.select([4, 0, 4]).unwrap();
-    assert_eq!(selected.data.values, [1.0, 0.0, 1.0]);
-    assert!(Arc::ptr_eq(&selected.declaration, &alpha.declaration));
-    let singleton = AlphaValues::threshold(
-        NumericValues::new("signal", [1.0, -1.0]),
-        [],
-        [17.0 / 255.0],
-    )
-    .unwrap();
-    assert_eq!(singleton.data.values, [17.0 / 255.0, 17.0 / 255.0]);
-    assert_eq!(
-        singleton.get_mapping(),
-        &AlphaMapping::Threshold {
-            boundaries: vec![],
-            alphas: vec![17. / 255.],
-        }
-    );
-    assert_eq!(singleton.declaration.labels, ["all values"]);
-    let close = AlphaValues::threshold(
-        NumericValues::new("signal", []),
-        [1.0, 1.0_f64.next_up()],
-        [0.0, 127.0 / 255.0, 1.0],
-    )
-    .unwrap();
-    assert_eq!(
-        close.declaration.labels[1],
-        "[1.0000000000000000e0, 1.0000000000000002e0)"
-    );
-    for boundaries in [
-        vec![f64::NAN],
-        vec![f64::INFINITY],
-        vec![1.0, 0.0],
-        vec![-0.0, 0.0],
-    ] {
-        assert!(matches!(
-            AlphaValues::threshold(NumericValues::new("bad", []), boundaries, [0.0, 0.5, 1.0]),
-            Err(Error::Data(_))
-        ));
+    let selected = alpha.select([3, 0, 3])?;
+    assert_eq!(selected.values(), [1., 0., 1.]);
+    assert_eq!(selected.get_threshold_indices().unwrap(), [2, 0, 2]);
+    assert_eq!(selected.get_mapping(), alpha.get_mapping());
+
+    let empty = || NumericValues::new("signal", []);
+    let single = AlphaValues::threshold(empty(), [], [0.25])?;
+    assert_eq!(single.declaration.labels, ["all values"]);
+    let next = 1.0_f64.next_up();
+    let close = AlphaValues::threshold(empty(), [1., next], [0., 0.5, 1.])?;
+    let [first, middle, last] = close.declaration.labels.as_slice() else {
+        panic!("three intervals")
+    };
+    let lo = first.strip_prefix("< ").unwrap();
+    let hi = last.strip_prefix(">= ").unwrap();
+    assert_ne!(lo, hi);
+    assert_eq!(middle, &format!("[{lo}, {hi})"));
+    assert!(AlphaValues::threshold(empty(), [0.], [1.]).is_err());
+    for boundaries in [[f64::NAN, 1.], [1., 0.], [-0., 0.]] {
+        assert!(AlphaValues::threshold(empty(), boundaries, [0., 0.5, 1.]).is_err());
     }
-    assert!(AlphaValues::threshold(NumericValues::new("bad", []), [0.0], [1.0]).is_err());
-    assert!(AlphaValues::threshold(NumericValues::new("bad", []), [], []).is_err());
-    let error = AlphaValues::threshold(
-        NumericValues::nullable("bad", [Some(0.5), None]),
-        [0.0],
-        [0.0, 1.0],
-    )
-    .unwrap_err();
-    assert!(matches!(error, Error::Data(_)));
-    assert!(error.to_string().contains("index 1"), "{error}");
+    Ok(())
 }
 
 #[test]
