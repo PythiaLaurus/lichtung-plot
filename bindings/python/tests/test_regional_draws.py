@@ -3,11 +3,10 @@
 import gc
 import weakref
 
-import pytest
-
 import lichtung_plot as lp
+import pytest
 from lichtung_plot.data import DataRole
-from lichtung_plot.elements import LayerSlot
+from lichtung_plot.elements import ElementRole, LayerSlot
 from lichtung_plot.layout import MarginalRegion, PanelPath
 
 
@@ -34,6 +33,8 @@ def test_regional_recipe_keeps_edits_only_in_their_original_domain(matrix):
         assert child.element_properties(root.row_id(11)).visible is expected
         assert child.element_properties(root.row_slot(0)).visible is expected
         assert child.element_properties(child.element_ref(0).row_id(80)).visible is False
+        points = [e for e in child.render_for_picking().elements if e.role == ElementRole.POINT]
+        assert [e.source_rows for e in points] == ([] if expected is False else [(10,), (11,)])
 
 
 def test_pair_change_moves_only_the_surviving_overlay_contribution():
@@ -48,18 +49,19 @@ def test_pair_change_moves_only_the_surviving_overlay_contribution():
     layers = chart.elements(panel=path)
     assert [r.layer_slot for r in layers] == [2, LayerSlot.PRIMARY, 0]
     assert [chart.element_info(r).visible for r in layers] == [False, True, True]
+    child = chart.get_panel(path).render_for_picking()
+    lines = [e for e in child.elements if e.role == ElementRole.REFERENCE_LINE]
+    assert len(lines) == 1 and lines[0].layer_slot == 0
 
 
 def test_detached_right_keeps_parent_axis_callback_but_releases_factory():
     right = PanelPath.root().marginal(MarginalRegion.RIGHT)
-    calls = []
 
     def draw(s):
         return lp.histogram(samples=s.value)
 
     def format_count(ctx):
-        calls.append(1)
-        return ctx.format_builtin()
+        return "count:" + ctx.format_builtin()
 
     factory, formatter = weakref.ref(draw), weakref.ref(format_count)
     chart = lp.marginal(x=[1., 3., 0., 2.], y=[1., 4., 2., 3.], right=draw)
@@ -70,8 +72,7 @@ def test_detached_right_keeps_parent_axis_callback_but_releases_factory():
     gc.collect()
     assert factory() is None and formatter() is not None
     assert child.data(DataRole.SAMPLES).source_rows == (7, 8, 9, 10)
-    child.encode("svg")
-    assert calls
+    assert b">count:" in child.encode("svg", preserve_text=True)
     del child
     gc.collect()
     assert formatter() is None
@@ -92,6 +93,9 @@ def test_right_axis_clear_keeps_detached_formatter_until_its_own_clear():
     del tick
     chart.axis_in("x", target=right, format=None)
     chart.get_recipe()
+    calls.clear()
+    chart.render()
+    assert calls == []
     child.render()
     assert calls
     child.axis_in("x", format=None)
@@ -116,6 +120,7 @@ def test_qq_diagonal_keeps_observation_formatter_on_x_when_remounted_on_top():
     top.y_tick_format(None)
     gc.collect()
     assert pin() is not None
+    assert tuple(top.data(DataRole.VALUE)) == (11., 13., 12.)
     top.x_tick_format(None)
     gc.collect()
     assert pin() is None
@@ -143,6 +148,10 @@ def test_matrix_empty_rule_outlives_retired_cell_and_runs_again():
     assert factory() is not None and ticks[1]() is None
     chart.clear_pair_mark("7", 7)
     assert len(ticks) == 3 and ticks[2]() is not None
+    restored = chart.get_panel(PanelPath.root().matrix("7", 7))
+    assert tuple(restored.data(DataRole.X)) == (2., 1., 4.)
+    assert tuple(restored.data(DataRole.Y)) == (0., 2., 1.)
+    del restored
     chart.upper("blank")
     gc.collect()
     assert factory() is None and ticks[2]() is None
@@ -164,8 +173,10 @@ def test_matrix_shadowed_plot_has_a_prototype_independent_of_the_last_cell():
     chart.clear_pair_mark("b", "a").corner(True).source_rows([11, 12, 13])
     child = chart.copy().corner(False).get_panel(PanelPath.root().matrix("b", "a"))
     chart.upper("blank")
+    calls.clear()
     child.encode("svg")
     assert calls and child.data(DataRole.X).source_rows is None
+    assert tuple(child.data(DataRole.X)) == (1., 2.)
     del child
     gc.collect()
     assert pin() is None
@@ -192,4 +203,4 @@ def test_marginal_binds_later_inputs_before_the_joint_factory_runs():
     weights[:] = [1.]
     with pytest.raises(lp.DataError, match="w"):
         lp.marginal(x=[1., 2., 3.], y=[4., 6., 5.], joint=joint, right=draw)
-    assert weights == [1.]
+    assert weights == [1.] and observed == [(2., 3., 5.)]
