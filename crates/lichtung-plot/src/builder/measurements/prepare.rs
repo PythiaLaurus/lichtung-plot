@@ -1099,6 +1099,7 @@ impl PlotDescription {
                                 | PlotInput::Strip { .. }
                                 | PlotInput::Eventplot { .. }
                                 | PlotInput::Timeline { .. }
+                                | PlotInput::Ohlc { .. }
                         )
                     {
                         // Position offsets and bar bases belong to the source
@@ -1600,6 +1601,7 @@ impl PlotInput {
             }
             // The prepared producer maps its finished fields.
             Self::Timeline { .. }
+            | Self::Ohlc { .. }
             | Self::Stackplot(_)
             | Self::Area { .. }
             | Self::Ribbon { .. }

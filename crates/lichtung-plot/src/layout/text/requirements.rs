@@ -2028,133 +2028,67 @@ mod tests {
     use super::*;
     use crate::theme::Color;
 
-    fn appearance(stack: &str, weight: TextWeight) -> TextTheme {
-        TextTheme::new(
-            canonical::named_stack(&[stack]),
-            Color::rgb(0, 0, 0),
-            12.0,
-            weight,
-            1.2,
-        )
-        .unwrap()
-    }
-
-    fn requirement(
-        address: ComponentAddress,
-        role: PreparedTextRole,
-        index: u32,
-        source: &str,
-        generated: &[char],
-        appearance: &TextTheme,
-    ) -> PreparedTextRequirement {
-        PreparedTextRequirement::new(address, role, index, source, generated, appearance).unwrap()
-    }
-
     #[test]
     fn census_resolves_each_pair_once_with_its_complete_scalar_union() {
-        let normal = appearance("Test Sans", TextWeight::Normal);
-        let bold = appearance("Test Sans", TextWeight::Bold);
+        use canonical::FONT_PAIR_RESOLUTION_CALLS as calls;
+        use PreparedTextRole::{SignificanceLabel, Subtitle, Title};
+
+        let stack = canonical::test_sans_stack();
+        let paint = Color::rgb(0, 0, 0);
+        let requirement = |role, source: &str, weight| {
+            let theme = TextTheme::new(stack.clone(), paint, 12., weight, 1.2).unwrap();
+            PreparedTextRequirement::new(ComponentAddress::root(), role, 0, source, &[], &theme)
+                .unwrap()
+        };
         let mut census = PreparedTextCensus::materialize(
             vec![
-                requirement(
-                    ComponentAddress::root(),
-                    PreparedTextRole::Title,
-                    0,
-                    "A",
-                    &[],
-                    &normal,
-                ),
-                requirement(
-                    ComponentAddress::root(),
-                    PreparedTextRole::SignificanceLabel,
-                    0,
-                    " ",
-                    &[],
-                    &bold,
-                ),
+                requirement(Title, "A", TextWeight::Normal),
+                requirement(SignificanceLabel, "A ", TextWeight::Normal),
+                requirement(Subtitle, "A", TextWeight::Bold),
             ],
             None,
             None,
         )
         .unwrap();
         let environment = PreparedFontEnvironment::synthetic();
-        let mut presence = vec![0; SCALAR_MAP_WORDS];
-
-        crate::font::canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| calls.set(0));
+        calls.with(|count| count.set(0));
         census
-            .prepare_fonts_in(&environment, &mut presence)
+            .prepare_fonts_in(&environment, &mut vec![0; SCALAR_MAP_WORDS])
             .unwrap();
+        let pair = |weight| environment.prepared_pair(stack, weight).unwrap().unwrap();
+        assert_eq!(pair(RequestedWeight::Normal).selected_scalars.len(), 2);
+        assert_eq!(pair(RequestedWeight::Bold).provenance.pair_ordinal, 1);
+        calls.with(|count| assert_eq!(count.get(), 2));
 
-        let stack = canonical::named_stack(&["Test Sans"]);
-        assert_eq!(
-            environment
-                .prepared_pair(&stack, RequestedWeight::Normal)
-                .unwrap()
-                .unwrap()
-                .selected_scalars
-                .len(),
-            1
-        );
-        assert_eq!(
-            environment
-                .prepared_pair(&stack, RequestedWeight::Bold)
-                .unwrap()
-                .unwrap()
-                .provenance
-                .pair_ordinal,
-            1
-        );
-        crate::font::canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| assert_eq!(calls.get(), 2));
-
-        environment
-            .plan_text(crate::layout::TextPlanInput {
+        let plan = |source| {
+            environment.plan_text(crate::layout::TextPlanInput {
                 frame: None,
                 size_trace: None,
                 direction: crate::text::TextDirection::Auto,
-                source: "A",
-                stack: canonical::test_sans_stack(),
+                source,
+                stack,
                 weight: TextWeight::Normal,
-                font_size: 10.0,
+                font_size: 10.,
                 line_height: crate::layout::TextLineHeight::Multiplier(1.2),
                 maximum_width_quanta: i64::MAX,
                 alignment: crate::layout::PhysicalTextAlignment::Start,
-                paint: Color::rgb(0, 0, 0),
+                paint,
                 provenance: crate::layout::TextPlanProvenance {
                     pair_ordinal: u32::MAX,
                     owner: "prepared census test".into(),
                 },
                 exact_override: false,
             })
-            .unwrap();
-        crate::font::canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| assert_eq!(calls.get(), 2));
-
+        };
+        plan("A ").unwrap();
         environment.operation().unwrap().seal_fonts().unwrap();
-        let missing = environment
-            .plan_text(crate::layout::TextPlanInput {
-                frame: None,
-                size_trace: None,
-                direction: crate::text::TextDirection::Auto,
-                source: "B",
-                stack: canonical::test_sans_stack(),
-                weight: TextWeight::Normal,
-                font_size: 10.0,
-                line_height: crate::layout::TextLineHeight::Multiplier(1.2),
-                maximum_width_quanta: i64::MAX,
-                alignment: crate::layout::PhysicalTextAlignment::Start,
-                paint: Color::rgb(0, 0, 0),
-                provenance: crate::layout::TextPlanProvenance {
-                    pair_ordinal: u32::MAX,
-                    owner: "uncensused scalar test".into(),
-                },
-                exact_override: false,
-            })
-            .unwrap_err();
+        // Alef exists in the synthetic font, but was never admitted to this pair.
         assert!(matches!(
-            missing,
-            crate::layout::TextPlanError::Font(canonical::FontError::PreparedPairAfterSeal {
-                pair_ordinal: 0
-            })
+            plan("א"),
+            Err(crate::layout::TextPlanError::Font(
+                canonical::FontError::PreparedPairAfterSeal { pair_ordinal: 0 }
+            ))
         ));
-        crate::font::canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| assert_eq!(calls.get(), 2));
+        calls.with(|count| assert_eq!(count.get(), 2));
     }
 }

@@ -2206,6 +2206,57 @@ impl PlotAdapter<'_, kind::Timeline> {
     }
 }
 
+impl PlotAdapter<'_, kind::Ohlc> {
+    /// Select the OHLC mark style (`OhlcStyle::Candle` by default, or `OhlcStyle::Ticks`).
+    #[must_use]
+    pub fn style(mut self, style: lichtung_plot::plots::OhlcStyle) -> Self {
+        self.plot = self.plot.style(style);
+        self
+    }
+
+    /// Read the authored OHLC style without preparing the plot.
+    #[must_use]
+    pub fn get_style(&self) -> lichtung_plot::plots::OhlcStyle {
+        self.plot.get_style()
+    }
+
+    /// Restore the default `OhlcStyle::Candle` representation.
+    #[must_use]
+    pub fn clear_style(mut self) -> Self {
+        self.plot = self.plot.clear_style();
+        self
+    }
+
+    /// Bind or declare the full OHLC entity width in its explicit unit (`px`, `data`, or `duration`).
+    pub fn bar_width(
+        mut self,
+        width: impl crate::binding::BarWidthInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let width = crate::binding::BarWidthInput::bind_bar_width(
+            width,
+            self.source.as_deref(),
+            self.bindings.source_ref.as_ref(),
+            self.bindings.len,
+            "bar_width",
+        )?;
+        self.plot = self.plot.bar_width(width);
+        Ok(self)
+    }
+
+    /// Restore automatic local positive-spacing bar width.
+    #[must_use]
+    pub fn clear_bar_width(mut self) -> Self {
+        self.plot = self.plot.clear_bar_width();
+        self
+    }
+
+    /// Read the authored OHLC width declaration without preparing the plot.
+    #[must_use]
+    pub fn get_bar_width(&self) -> Option<&MarkWidth> {
+        self.plot.get_bar_width()
+    }
+}
+
 impl PlotAdapter<'_, kind::Strip> {
     /// Select the strip orientation (`Vertical` or `Horizontal`).
     #[must_use]
