@@ -30,6 +30,8 @@ def test_cell_index_conversion_cannot_overwrite_a_newer_edit() -> None:
     with pytest.raises(RuntimeError, match="stale edit"):
         table.set_cell_value(ReentrantIndex(), 0, "outer")
     assert table.cell(0, 0).value == "inner"
+    svg = table.render().encode("svg", preserve_text=True)
+    assert b">inner</text>" in svg and b">outer</text>" not in svg
 
 
 def test_table_formatter_receives_exact_integer_and_uncompressed_row() -> None:
@@ -40,7 +42,9 @@ def test_table_formatter_receives_exact_integer_and_uncompressed_row() -> None:
         return "exact"
 
     table = lp.table(rows=[[True], [2**53 + 1]])
-    table.table_value_format(0, NumericFormat.value_function(emit)).render()
+    output = table.table_value_format(0, NumericFormat.value_function(emit)).render()
+    svg = output.encode("svg", preserve_text=True)
+    assert svg.count(b">exact</text>") == 1 and b">true</text>" in svg
     assert seen == [(1, 2**53 + 1)]
 
 
@@ -65,6 +69,7 @@ def test_table_numeric_read_reentry_retains_native_snapshot_and_roots() -> None:
     gc.collect()
     assert t.get_numeric_format(target="table_value", owner=0) is None
     assert callback_ref() is not None
+    assert b">7</text>" in t.render().encode("svg", preserve_text=True)
     t.table_value_format(0, prior)
     assert b"original" in t.render_for_picking().output.encode(
         "svg", preserve_text=True
@@ -118,6 +123,8 @@ def test_table_recipe_shares_only_compatible_row_id_captures() -> None:
     rows.loc[0, "id"] = 2**64 - 2
     t.source_rows("id")
     assert len(t.get_recipe().bindings()) == 2
+    assert t.cell(0, 0).value == 2**64 - 1
+    assert t.get_source_rows() == (2**64 - 2, 10)
 
 
 def test_table_recipe_follows_both_keys_when_integer_and_text_columns_move() -> None:
@@ -129,6 +136,8 @@ def test_table_recipe_follows_both_keys_when_integer_and_text_columns_move() -> 
     )
     assert rebuilt.cell(1, 0).value == 6
     assert rebuilt.cell(1, 0).display.source == "reviewed"
+    assert rebuilt.cell(1, 1).value == 8
+    assert rebuilt.render().encode("svg", preserve_text=True).count(b">reviewed</text>") == 1
 
 
 def test_table_recipe_reads_only_selected_values_and_preserves_host_errors() -> None:
@@ -168,7 +177,7 @@ def test_repeated_table_callbacks_receive_their_own_canvas_cell() -> None:
     )
     page = lp.Canvas.grid(1, 2).panel(0, 0, table).panel(0, 1, table)
     page.render()
-    assert set(cells) == {(0, 0), (0, 1)}
+    assert sorted(cells) == [(0, 0), (0, 1)]
 
 
 def test_table_header_hit_does_not_inherit_a_body_row_id() -> None:
@@ -176,11 +185,10 @@ def test_table_header_hit_does_not_inherit_a_body_row_id() -> None:
 
     table = lp.table(rows=[[11]]).source_rows([9]).column_headers(["reading"])
     frame = table.size(140, 100).render_for_picking()
-    (header,) = (
-        hit.cell
-        for hit in frame.hit_test(70, 50, radius=90)
-        if hit.cell is not None and hit.cell.role == CellRole.COLUMN_HEADER
-    )
+    cells = [h.cell for h in frame.hit_test(70, 50, radius=90) if h.cell is not None]
+    (header,) = [cell for cell in cells if cell.role == CellRole.COLUMN_HEADER]
+    (body,) = [cell for cell in cells if cell.role == CellRole.BODY]
+    assert (body.row_id, body.cell.value) == (9, 11)
     assert header.row_id is None and header.column_key == 0
     assert header.cell.value == "reading"
 
@@ -193,17 +201,22 @@ def test_detached_table_rail_keeps_its_callback_after_host_release() -> None:
         0, NumericFormat.value_function(emit)
     )
     host = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).component(source, side="bottom")
+    retained = weakref.ref(emit)
     (view,) = host.get_components()
     readback = view.get_table()
     del host, view, source, emit
     gc.collect()
-    assert b"rail label" in readback.render().encode("svg", preserve_text=True)
+    assert b">rail label</text>" in readback.render().encode("svg", preserve_text=True)
+    del readback
+    gc.collect()
+    assert retained() is None
 
 
 def test_table_positions_must_increase_after_conversion_to_common_units() -> None:
     from lichtung_plot.units import Quantity
 
     table = lp.table(rows=[["first", "next"]])
+    table.align_columns("clock", positions=[Quantity(10, "ms"), Quantity(2, "s")])
     with pytest.raises(DataError, match="increasing"):
         table.align_columns("clock", positions=[Quantity(2, "s"), Quantity(10, "ms")])
 
