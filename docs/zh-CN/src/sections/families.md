@@ -55,6 +55,7 @@
 | `matrix` | 具名数值变量的散点矩阵，不是任意单元矩阵 | [多变量实验](#multivariate-assay) |
 | `beeswarm` | 分类行上打包排列的散点，可用固定颜色或数值变量着色 | [组成剖面](#composition-profiles) |
 | `waterfall` | 从显式起始总量开始累积的有序正负增量，或按系列分阶段的 `relative`/`absolute`/`total` 瀑布 | [有序过程](#ordered-processes) |
+| `stage_funnel` | 按原顺序与原量展示阶段留存／体量的宽度（`width`）或真实二维面积（`area`）漏斗，支持离散系列堆叠、相邻连接与按系列分母的数值／百分比标签 | [有序过程](#ordered-processes) |
 
 每个图族都规定了必需的数据通道；可选的 hue、group 或 color 设置不能替代它们。
 例如，堆叠柱形图需要类别和组成／系列标签，蜂群图则需要分类行和数值位置。给定箱高
@@ -103,6 +104,47 @@ plot = lp.waterfall(
     measure=["relative", "total", "absolute", "relative", "total"],
     base=5.0,
 ).connectors(True).terminal_total(False)
+```
+
+#### 阶段漏斗（`stage_funnel`）
+
+使用 `Plot::stage_funnel(stage, value)`（或 Python
+`stage_funnel(data=None, *, stage=..., value=..., series=..., encoding="width")`、
+`nd::StageFunnel::new`、`pl::StageFunnel::from_data`）按原阶段顺序与非负原量绘制
+阶段漏斗，支持宽度成比（`StageFunnelEncoding::Width`，默认）或真实二维截台多边形
+面积成比（`StageFunnelEncoding::Area`）。允许零值与回升，不按显示文本合并不同原键，
+也不虚构缺项；按需启用 `.connectors(true)`、`.show_values(true)` 与按同系列
+`Initial`/`Previous`/`Total` 计算的 `.percent_labels(...)`（前段为 0 或首段时
+`Previous` 缺值），并可通过 `stat_result()` 或 `render_with_results()` 读取
+`StageFunnelResult`。
+
+```rust
+use lichtung_plot::{
+    plots::{StageFunnelDenominator as D, StageFunnelEncoding},
+    CategoryValues, NumericValues, Plot,
+};
+
+let plot = Plot::stage_funnel(
+    CategoryValues::new("stage", ["Visit", "Signup", "Paid"])?,
+    NumericValues::new("users", [100.0, 60.0, 30.0]),
+)
+.encoding(StageFunnelEncoding::Area)
+.connectors(true)
+.show_values(true)
+.percent_labels([D::Initial, D::Previous, D::Total]);
+```
+
+```python
+import lichtung_plot as lp
+
+plot = lp.stage_funnel(
+    stage=["Visit", "Signup", "Paid"],
+    value=[100.0, 60.0, 30.0],
+    encoding="area",
+    connectors=True,
+    show_values=True,
+    percent_labels=["initial", "previous", "total"],
+)
 ```
 
 ### 混用图族与排列子图

@@ -163,6 +163,7 @@ from lengths or a similar upstream plotting signature.
 | Matrix | variables / selected x and y columns | Ordered square columns or rectangular `pairs_from_data(source, x_columns, y_columns)`; explicit numeric discovery for the square; `corner(bool)`; no generic facets. |
 | Beeswarm | category, value, color | Constructor-owned numeric color. |
 | Waterfall | category, delta, base | Literal base and original ordered deltas. |
+| StageFunnel | stage, value | Standalone ordered stage retention/volume funnel (`StageFunnelEncoding::{Width, Area}`, discrete raw keys on `stage` and optional `.series(...)`, opt-in `.connectors(...)`, `.show_values(...)`, `.percent_labels(...)`, independent `value_format` / `percent_format`, and `StageFunnelResult`). |
 
 For `Line` and `PointInterval`, the order of the lower and upper column lists
 matches the supplied probability vector. `Line::band_levels_from_data` binds
@@ -3891,6 +3892,17 @@ flags `waterfall_connectors`, `waterfall_terminal_total`, and
 `measure` strictly against `"relative"`, `"absolute"`, and `"total"`, converts
 `value` in difference units and `baseline` in position units, and preserves
 original keys and per-series accumulation.
+
+Stage funnels bind through `nd::StageFunnel::new` / `from_data` and
+`pl::StageFunnel::new` / `from_data` with `DiscreteKeyInput` on both `stage`
+and `.series(...)` (preserving distinct raw keys without merging by display
+text) and `NumericInput` on `value`. Full recipes serialize `kind = "stage_funnel"`
+solely through `plot.input.stages` (`stage`, `value`, optional `series`),
+rejecting top-level `series`, ambiguous `kind = "funnel"`, and diagnostic
+`effect`/`se`/`variance` fields, while supporting `encoding`,
+`stage_funnel_connectors`, `stage_funnel_show_values`,
+`stage_funnel_percent_labels`, `stage_value_format`, and `stage_percent_format`
+in both Full and Style recipes.
 
 For a Heatmap style:
 

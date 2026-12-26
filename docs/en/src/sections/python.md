@@ -462,6 +462,21 @@ fabricate end-caps. Use `.style(...)`, `.get_style()`, `.clear_style()`,
 `.bar_width(px=...|duration=...|data=...)`, `.get_bar_width()`, and
 `.clear_bar_width()` on the returned `Ohlc` owner.
 
+`stage_funnel(data=None, *, stage, value, series=None, encoding="width", connectors=False, show_values=False, percent_labels=None)`
+draws a standalone ordered stage retention/volume funnel (`plots.StageFunnel`,
+`PlotKind.STAGE_FUNNEL`, emitting `ElementRole.FUNNEL_STAGE`, optional
+`ElementRole.CONNECTOR`, and `ElementRole.DATA_LABEL`) with discrete raw keys
+on `stage` and optional `series` (`DataRole.STAGE`, `DataRole.VALUE`,
+`DataRole.SERIES`). `encoding` accepts `"width"` / `StageFunnelEncoding.WIDTH`
+(proportional horizontal width) or `"area"` / `StageFunnelEncoding.AREA`
+(exact 2D polygon-area proportionality, supporting zeros, rebounds, and
+large-magnitude normalization). Configure `.series(...)`, `.encoding(...)`,
+`.connectors(...)`, `.show_values(...)`, `.percent_labels(...)` (`"initial"`,
+`"previous"`, `"total"` per series; `"previous"` is omitted at the first stage
+or after a zero stage), `.value_format(...)` (`"stage_value"`), and
+`.percent_format(...)` (`"stage_percent"`), and read `StageFunnelResult` from
+`.stat_result()` or `render_with_results()`.
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,
 `DataRole.VALUE`, and optional per-observation `DataRole.BASELINE` roles.

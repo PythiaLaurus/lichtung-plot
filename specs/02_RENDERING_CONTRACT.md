@@ -4196,6 +4196,57 @@ when a per-record width column is bound).
   in facets, scientific overlays, Canvas/freezing, and recipe round-tripping
   (`records` input mode, `style`, `bar_width`).
 
+### Stage Funnel (`Plot::stage_funnel`)
+
+`Plot::stage_funnel(stage, value)` constructs a standalone ordered stage
+retention/volume funnel (`PlotKind::StageFunnel`, recipe `kind = "stage_funnel"`,
+sole input mode `[plot.input.stages]` with `stage`, `value`, and optional
+`series`). It is strictly independent of effect/standard-error diagnostic
+funnels; recipes reject `"funnel"` as ambiguous and reject `"effect"`, `"se"`,
+and `"variance"` fields in `input.stages`.
+
+- **Exact Keys, Order, Nonnegative Quantities & Validation.** Stages and
+  optional `.series(...)` bind discrete raw keys (`DataRole::Stage`,
+  `DataRole::Series`) and never merge distinct raw keys that happen to share
+  display text. Nonnegative finite quantities (`DataRole::Value`) preserve
+  zeros and rebounds without inventing missing entries or counts. Empty input,
+  negative/non-finite/null values, null stage or series keys, duplicate
+  `(series, stage)` pairs, and contradictory per-series stage sequences under
+  `CategoryOrder::Observed` fail explicitly with source-row context.
+  `CategoryOrder::{Observed, Explicit, Value}` reorders stages consistently
+  across geometry, labels, and results (display filtering via `y_limits`,
+  `x_limits`, `y_category_labels`, or element visibility edits leaves ratios
+  and `StageFunnelResult` unchanged).
+- **Geometric Width & Area Encodings.** `StageFunnelEncoding::Width` (default)
+  draws symmetric horizontal bands centered on `0` whose widths are strictly
+  proportional to each stage's quantity (stacked across series in first-seen
+  order). `StageFunnelEncoding::Area` solves exact 2D frustum trapezoid
+  geometry (`W_top = 1`, `W_bot = 1/3`, `w(P) = sqrt((1 - P) W_top^2 + P W_bot^2)`,
+  `h_i = p_i (W_top + W_bot) / (w_i + w_{i+1})`) so each stage polygon's actual
+  2D area is strictly proportional to its quantity, including zero-area stages
+  (`h_i = 0`) and rebounds, with stacked series sub-trapezoids partitioning
+  both edges in exact proportion. Both modes normalize exact binary64 `BigUint`
+  magnitudes before root or coordinate arithmetic so extreme values (e.g.,
+  `1e300`) never overflow.
+- **Per-Series Ratios & On-Demand Marks.** Per-series ratios are computed
+  against each series's own `Initial` (`value / initial`), `Previous`
+  (`value / previous`, absent at the first stage of a series or whenever the
+  immediately preceding stage of that series is `0`), and `Total`
+  (`value / sum(series)`). Adjacent-stage connector lines (`.connectors(bool)`),
+  value labels (`.show_values(bool)`), and percentage labels
+  (`.percent_labels(...)` with `StageFunnelDenominator::{Initial, Previous, Total}`)
+  are opt-in and format values and percentages through independent targets
+  `NumericTarget::STAGE_VALUE` and `NumericTarget::STAGE_PERCENT`.
+- **Elements, Results & Lifecycle.** Emits real `ElementRole::FunnelStage`,
+  `ElementRole::Connector`, and `ElementRole::DataLabel` addressed by
+  `MemberKey::stage(...)` (qualified by series `GroupKey` when series is bound)
+  with full `SourceMembers`, picking, style/visibility/clipping edits,
+  `StageFunnelResult` readback via `stat_result()` / `render_with_results()`,
+  faceting, scientific overlays, Canvas assembly, `Output` freezing, and
+  portable TOML round-tripping (`encoding`, `stage_funnel_connectors`,
+  `stage_funnel_show_values`, `stage_funnel_percent_labels`,
+  `stage_value_format`, `stage_percent_format`).
+
 ### Density results and group selection
 
 Density results retain each actual group's evaluation grid, values, bandwidth,

@@ -544,6 +544,19 @@ integer differences relative to the prepared temporal axis origin before
 display projection, preserving precision under large origins and narrow time
 intervals.
 
+## Stage funnel additive ratio-scale units
+
+`Plot::stage_funnel(stage, value)` models nonnegative quantities whose ratios,
+stacked sums, widths, and polygon areas require an additive ratio scale with a
+true physical zero. Source and display units on the horizontal value axis must
+be additive (`Unit::is_additive()`: linear ratio quantities and explicit
+difference scales; offset temperature points such as `degC` and logarithmic
+levels such as `dBm` are rejected). Conversions via `x_target_unit` or recipe
+source rebinding require a positive zero-preserving linear conversion
+(`is_affine()`, `convert(0.0) == 0.0`, `convert(1.0) > 0.0`), leaving all
+per-series ratios and width/area proportions invariant while presenting stage
+labels and `StageFunnelResult::values` in the effective named display unit.
+
 ## Function curve source-quantity evaluation and display units
 
 Univariate function lines (`Plot::line_function`) and 2D parametric curves

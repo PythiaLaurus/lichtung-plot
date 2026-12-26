@@ -56,6 +56,7 @@ The table lists all 43 families with links to examples and usage notes:
 | `matrix` | Scatter matrix of named numeric variables, not arbitrary cells | [Multivariate assay](#multivariate-assay) |
 | `beeswarm` | Packed points on categorical rows, optionally colored by a fixed color or numeric variable | [Composition profiles](#composition-profiles) |
 | `waterfall` | Ordered positive and negative deltas from an explicit starting total, or multi-series staged measures (`relative`, `absolute`, `total`) | [Ordered processes](#ordered-processes) |
+| `stage_funnel` | Ordered stage quantities with exact `width` or 2D `area` encoding, optional discrete series stacking, adjacent connectors, and per-series value/percentage labels | [Ordered processes](#ordered-processes) |
 
 Each family defines which data channels are required; optional hue, group or
 color settings cannot stand in for them. A stacked bar, for example, needs both
@@ -110,6 +111,48 @@ plot = lp.waterfall(
     measure=["relative", "total", "absolute", "relative", "total"],
     base=5.0,
 ).connectors(True).terminal_total(False)
+```
+
+#### Stage funnels (`stage_funnel`)
+
+Use `Plot::stage_funnel(stage, value)` (or Python
+`stage_funnel(data=None, *, stage=..., value=..., series=..., encoding="width")`,
+`nd::StageFunnel::new`, `pl::StageFunnel::from_data`) to compare ordered stage
+quantities with width-proportional (`StageFunnelEncoding::Width`, default) or
+true 2D frustum polygon-area (`StageFunnelEncoding::Area`) geometry. Rebounds
+and zero stages are preserved without inventing missing stages or merging
+distinct raw keys by display text. Enable adjacent connectors, quantity labels,
+and per-series percentage denominators (`Initial`, `Previous`, `Total`) on
+demand, and read exact prepared ratios and geometry from `stat_result()` or
+`render_with_results()` (`StageFunnelResult`).
+
+```rust
+use lichtung_plot::{
+    plots::{StageFunnelDenominator as D, StageFunnelEncoding},
+    CategoryValues, NumericValues, Plot,
+};
+
+let plot = Plot::stage_funnel(
+    CategoryValues::new("stage", ["Visit", "Signup", "Paid"])?,
+    NumericValues::new("users", [100.0, 60.0, 30.0]),
+)
+.encoding(StageFunnelEncoding::Area)
+.connectors(true)
+.show_values(true)
+.percent_labels([D::Initial, D::Previous, D::Total]);
+```
+
+```python
+import lichtung_plot as lp
+
+plot = lp.stage_funnel(
+    stage=["Visit", "Signup", "Paid"],
+    value=[100.0, 60.0, 30.0],
+    encoding="area",
+    connectors=True,
+    show_values=True,
+    percent_labels=["initial", "previous", "total"],
+)
 ```
 
 ### Mixing families and arranging plots

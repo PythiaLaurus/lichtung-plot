@@ -379,6 +379,20 @@ output = profiles.render()
 `Ohlc` 所有者上调用 `.style(...)`、`.get_style()`、`.clear_style()`、
 `.bar_width(px=...|duration=...|data=...)`、`.get_bar_width()` 与 `.clear_bar_width()`。
 
+`stage_funnel(data=None, *, stage, value, series=None, encoding="width", connectors=False, show_values=False, percent_labels=None)`
+绘制独立的有序阶段留存／体量漏斗（`plots.StageFunnel`、`PlotKind.STAGE_FUNNEL`，
+产出 `ElementRole.FUNNEL_STAGE` 及按需启用的 `ElementRole.CONNECTOR` 与
+`ElementRole.DATA_LABEL`），在 `stage` 与可选 `series` 上保留离散原键
+（`DataRole.STAGE`、`DataRole.VALUE`、`DataRole.SERIES`），不按显示文本合并。
+`encoding` 支持 `"width"`／`StageFunnelEncoding.WIDTH`（真实横宽成比）与
+`"area"`／`StageFunnelEncoding.AREA`（真实二维多边形面积成比，支持零量、回升与
+大数精确归一）。可在返回的 `StageFunnel` 所有者上调用 `.series(...)`、
+`.encoding(...)`、`.connectors(...)`、`.show_values(...)`、`.percent_labels(...)`
+（按同系列 `"initial"`、`"previous"`、`"total"` 计算，首段或前段为 0 时 `"previous"`
+缺值）、`.value_format(...)`（`"stage_value"`）与 `.percent_format(...)`
+（`"stage_percent"`），并通过 `.stat_result()` 或 `render_with_results()` 读取
+`StageFunnelResult`。
+
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 绘制二维针状／棒棒糖图，保留真实的 `DataRole.POSITION`、`DataRole.VALUE` 及
 逐点 `DataRole.BASELINE` 数据角色。`position` 接受分类、原键、数值、日期、时刻
