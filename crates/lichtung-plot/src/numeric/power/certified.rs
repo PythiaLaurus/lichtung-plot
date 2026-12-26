@@ -28,12 +28,6 @@ pub(crate) struct PowerFormatter {
     constants: Vec<ConstantBounds>,
     #[cfg(test)]
     pub(super) attempts: Vec<usize>,
-    #[cfg(test)]
-    pub(super) stages: Vec<(BigUint, BigUint)>,
-    #[cfg(test)]
-    pub(super) constant_hits: usize,
-    #[cfg(test)]
-    pub(super) constant_misses: usize,
 }
 
 impl PowerFormatter {
@@ -43,10 +37,7 @@ impl PowerFormatter {
         format: &ResolvedFormat<'_>,
     ) -> Result<CertifiedPower> {
         #[cfg(test)]
-        {
-            self.attempts.clear();
-            self.stages.clear();
-        }
+        self.attempts.clear();
         format.validate()?;
         if format.decimal_scale != operand.decimal_scale {
             return Err(Error::Render(
@@ -152,10 +143,6 @@ impl PowerFormatter {
             if self.constants[index].precision != precision {
                 return Err(arithmetic_error());
             }
-            #[cfg(test)]
-            {
-                self.constant_hits += 1;
-            }
             return Ok(&self.constants[index]);
         }
         while self.constants.len() <= index {
@@ -173,10 +160,6 @@ impl PowerFormatter {
                 lower: two_lower * 3_u8 + quarter_lower,
                 upper: two_upper * 3_u8 + quarter_upper,
             });
-            #[cfg(test)]
-            {
-                self.constant_misses += 1;
-            }
         }
         Ok(&self.constants[index])
     }
@@ -187,8 +170,6 @@ impl PowerFormatter {
         precision: usize,
     ) -> Result<(BigUint, BigUint)> {
         scratch_bits(precision, 0)?;
-        #[cfg(test)]
-        self.stages.clear();
         let unit = BigUint::from(1_u8) << precision;
         let bounds = self.constants(precision)?;
         let shift = usize::try_from(operand.denominator_bits)
@@ -215,23 +196,12 @@ impl PowerFormatter {
         let omitted = ceiling_ratio(upper_term * &upper_x, &(&unit * (precision + 1)));
         upper += omitted * 2_u8;
         check_interval(&lower, &upper, &unit)?;
-        #[cfg(test)]
-        self.record_stage(&lower, &upper)?;
         for _ in 0..4 {
             lower = (&lower * &lower) / &unit;
             upper = ceiling_ratio(&upper * &upper, &unit);
             check_interval(&lower, &upper, &unit)?;
-            #[cfg(test)]
-            self.record_stage(&lower, &upper)?;
         }
         Ok((lower, upper))
-    }
-
-    #[cfg(test)]
-    fn record_stage(&mut self, lower: &BigUint, upper: &BigUint) -> Result<()> {
-        crate::data::source::reserve_source(&mut self.stages, 1)?;
-        self.stages.push((lower.clone(), upper.clone()));
-        Ok(())
     }
 }
 

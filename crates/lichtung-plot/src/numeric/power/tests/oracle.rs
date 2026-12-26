@@ -100,7 +100,7 @@ fn square_roots(value: &BigUint) -> (BigUint, BigUint) {
 
 /// Independently certify the literal K's physical rounding cell. Start at 256
 /// bits and refine on undecided containment; never invoke the endpoint quantizer.
-pub(super) fn certify_cell(bits: u64, scale: i16, quantum: i32, coefficient: &BigUint) -> usize {
+pub(super) fn certify_cell(bits: u64, scale: i16, quantum: i64, coefficient: &BigUint) -> usize {
     let operand = decode(bits, scale);
     let power = &operand.decade - quantum;
     let negative = power.sign() == Sign::Minus;
@@ -142,7 +142,7 @@ pub(super) fn certify_cell(bits: u64, scale: i16, quantum: i32, coefficient: &Bi
 
 /// For half/quarter exponents, certify the same literal cell by an entirely
 /// algebraic power comparison after cancelling the physical decade.
-pub(super) fn certify_algebraic_cell(bits: u64, scale: i16, quantum: i32, coefficient: &BigUint) {
+pub(super) fn certify_algebraic_cell(bits: u64, scale: i16, quantum: i64, coefficient: &BigUint) {
     let operand = decode(bits, scale);
     if operand.denominator_bits > 2 {
         return;
