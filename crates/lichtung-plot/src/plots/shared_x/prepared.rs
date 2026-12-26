@@ -625,6 +625,7 @@ pub(crate) fn prepare_plot_registration(
                 data,
                 crate::plots::bar_data::mode(source),
                 &panel.appearance,
+                Some(numeric),
             )?;
             panel
                 .categorical
@@ -1746,6 +1747,10 @@ pub(crate) fn prepare_registered(
                 | PlotKind::HorizontalBar
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar => {
+                    let numeric =
+                        panel
+                            .scope
+                            .numeric_binding(source, &panel.row_source, resources)?;
                     let (marks, categories, domains) = crate::plots::bar_data::prepare_scoped(
                         source,
                         data,
@@ -1753,6 +1758,7 @@ pub(crate) fn prepare_registered(
                         &panel.appearance,
                         Some(facet),
                         panel.significance_annotations(),
+                        Some(numeric),
                     )?;
                     panel
                         .categorical

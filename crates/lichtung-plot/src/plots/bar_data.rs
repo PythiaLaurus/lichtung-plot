@@ -256,20 +256,21 @@ mod extent;
 pub(crate) mod geometry;
 mod projected;
 pub(crate) use projected::{BarProjector, Paint};
+pub(crate) mod labels;
 mod measurements;
-mod result;
+pub(crate) mod result;
 pub(crate) use extent::{ResolvedBaseline, ResolvedGap, ResolvedWidth};
 pub(crate) use geometry::prepare_entities;
 
 #[derive(Debug, Clone)]
-struct BarScientific {
-    value: f64,
-    slots: std::sync::Arc<[usize]>,
-    endpoint: Option<BarEndpoint>,
+pub(crate) struct BarScientific {
+    pub(crate) value: f64,
+    pub(crate) slots: std::sync::Arc<[usize]>,
+    pub(crate) endpoint: Option<BarEndpoint>,
 }
 
 #[derive(Debug, Clone)]
-enum BarEndpoint {
+pub(crate) enum BarEndpoint {
     Date(crate::data::Date),
     Instant(crate::data::Timestamp),
     Duration(crate::data::Duration, crate::data::DurationUnit),
@@ -291,6 +292,28 @@ fn first_scientific_slot(capture: bool, row: usize) -> Result<Vec<usize>, Error>
     Ok(slots)
 }
 
+/// Exact original temporal endpoints retained for temporal bar label formatting and picking.
+#[derive(Debug, Clone)]
+pub(crate) enum TemporalBarEndpoints {
+    /// Gregorian calendar dates in integer days since Unix epoch (`end_days` is `None` for fractional-day heights).
+    Date {
+        start_days: i128,
+        end_days: Option<i128>,
+    },
+    /// Exact UTC instants in nanoseconds with optional original display timezone.
+    Instant {
+        start_ns: i128,
+        end_ns: i128,
+        zone: Option<crate::data::TimeZone>,
+    },
+    /// Exact elapsed durations in nanoseconds with display unit.
+    Duration {
+        start_ns: i128,
+        end_ns: i128,
+        unit: crate::data::DurationUnit,
+    },
+}
+
 /// A prepared bar or stacked-bar segment in data coordinates.
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedBar {
@@ -304,13 +327,21 @@ pub(crate) struct PreparedBar {
     pub(crate) start: f64,
     /// End value on the numeric axis.
     pub(crate) end: f64,
+    /// Signed segment span on the value axis in display units.
+    pub(crate) segment: f64,
+    /// Optional exact temporal segment duration.
+    pub(crate) temporal_segment: Option<(crate::data::Duration, crate::data::DurationUnit)>,
+    /// Optional exact temporal endpoints for temporal value axes.
+    pub(crate) temporal_endpoints: Option<TemporalBarEndpoints>,
+    /// Original prepared entity slot before category reordering.
+    pub(crate) entity_slot: usize,
     /// Whether the aggregate is nonzero before cumulative stack addition.
     pub(crate) nonzero: bool,
     /// Optional explicit lower and upper interval endpoints around `end`.
     pub(crate) interval: Option<(f64, f64)>,
-    first_row: Option<usize>,
+    pub(crate) first_row: Option<usize>,
     draw_interval: bool,
-    scientific: Option<BarScientific>,
+    pub(crate) scientific: Option<BarScientific>,
     pub(crate) line_alpha: Option<ResolvedAlpha>,
     pub(crate) fill_alpha: Option<ResolvedAlpha>,
     pub(crate) width: Option<ResolvedWidth>,
@@ -374,6 +405,8 @@ pub(crate) struct PreparedBars {
     pub(crate) points: Vec<PreparedBarPoint>,
     /// Significance labels attached to exact bar/category anchors.
     pub(crate) significance: Vec<PreparedBarSignificance>,
+    /// Optional prepared bar-entity labels.
+    pub(crate) bar_labels: Option<labels::PreparedBarLabels>,
 }
 
 impl PreparedBars {
@@ -385,6 +418,7 @@ impl PreparedBars {
             bars,
             points: Vec::new(),
             significance: Vec::new(),
+            bar_labels: None,
         })
     }
 
@@ -665,6 +699,7 @@ pub(crate) struct BarPayload {
     pub(super) members: Vec<result::BarMembers>,
     pub(crate) bars: Vec<BarShape>,
     pub(crate) paint: projected::Paint,
+    pub(crate) bar_labels: Vec<labels::BarLabelPayload>,
     pub(crate) text: Vec<(usize, crate::render::backend::PlacedText)>,
     pub(crate) points: Vec<BarPointPayload>,
 }
@@ -696,6 +731,9 @@ pub(crate) fn automatic_ink_expansions(
     for entry in &payload.points {
         ink.scatter_with_clip(std::slice::from_ref(&entry.point), &entry.style, None)?;
     }
+    for label in &payload.bar_labels {
+        ink.text(label.placed.placement, &label.placed.plan, None)?;
+    }
     let Some(bounds) = ink
         .bounds()
         .iter()
@@ -709,6 +747,10 @@ pub(crate) fn automatic_ink_expansions(
     for point in &prepared.points {
         numeric.0 = numeric.0.min(point.value);
         numeric.1 = numeric.1.max(point.value);
+    }
+    for label in &payload.bar_labels {
+        numeric.0 = numeric.0.min(label.anchor_data);
+        numeric.1 = numeric.1.max(label.anchor_data);
     }
     let mut source = [projection.x_range(), projection.y_range()];
     source[1 - group] = numeric;
@@ -748,6 +790,11 @@ impl BarPayload {
             for &(role, ref line) in self.paint.intervals(&bar.parts) {
                 mark.role = role;
                 with_mark_tag(backend, &mark, |b| b.draw_line(line, &bar.interval_style))?;
+            }
+        }
+        for label in &self.bar_labels {
+            if !label.unclipped {
+                labels::draw_bar_label(backend, label)?;
             }
         }
         for (index, text) in &self.text {
@@ -793,7 +840,15 @@ impl BarPayload {
                 })?;
             }
             Ok(())
-        })
+        })?;
+        if source.primary_present_spec() {
+            for label in &self.bar_labels {
+                if label.unclipped {
+                    labels::draw_bar_label(backend, label)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn measure_attached_text_ink(
@@ -925,6 +980,13 @@ impl BarPayload {
         for bar in &self.bars {
             self.paint.measure(&mut geometry, bar, Some(clip))?;
         }
+        for label in &self.bar_labels {
+            geometry.text(
+                label.placed.placement,
+                &label.placed.plan,
+                (!label.unclipped).then_some(clip),
+            )?;
+        }
         for (_, text) in &self.text {
             geometry.text(text.placement, &text.plan, Some(clip))?;
         }
@@ -1050,6 +1112,34 @@ fn temporal_height_end(
         extent::ResolvedBaseline::Numeric { .. } => return None,
     };
     Some(coordinate)
+}
+
+/// Resolve the scientific category/position coordinate for one prepared bar entity.
+///
+/// Native-scale bars reuse their exact original numeric or temporal position coordinate.
+/// Categorical bars report their exact original [`crate::data::RawKey`] (or
+/// `(category, series)` key pair via `DataCoordinate::key_series` for grouped/dodged
+/// bars), never falling back to local slot ordinals.
+pub(crate) fn bar_category_coordinate(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    groups: Option<&crate::orchestrator::registration::PreparedCategorySource>,
+    bar: &PreparedBar,
+) -> Option<crate::coordinates::DataCoordinate> {
+    if let Some((positions, category_logical)) = chart.native_positions() {
+        let row = data.row_index(bar.first_row?);
+        return native_position_coordinate(chart, positions, category_logical, row);
+    }
+    let cat_key = groups?.keys.get(bar.category_index)?.clone();
+    if mode(chart) == BarMode::Grouped {
+        if let Some(hue) = &bar.hue_key {
+            return Some(crate::coordinates::DataCoordinate::key_series(
+                cat_key,
+                hue.raw_key().clone(),
+            ));
+        }
+    }
+    Some(crate::coordinates::DataCoordinate::key(cat_key))
 }
 
 /// The picked scientific position of one prepared bar entity.
@@ -1303,6 +1393,7 @@ pub(crate) fn prepare(
     data: crate::data::PlotData<'_, '_>,
     mode: BarMode,
     theme: &crate::Theme,
+    numeric: Option<crate::numeric::source::NumericBinding<'_>>,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>), Error> {
     prepare_scoped(
         chart,
@@ -1311,6 +1402,7 @@ pub(crate) fn prepare(
         theme,
         None,
         chart.significance_annotations(),
+        numeric,
     )
 }
 
@@ -1321,8 +1413,9 @@ pub(crate) fn prepare_scoped<'a>(
     theme: &crate::Theme,
     facet: Option<crate::data::FacetAxisSources<'_>>,
     annotations: impl IntoIterator<Item = &'a crate::significance::SignificanceAnnotation>,
+    numeric: Option<crate::numeric::source::NumericBinding<'_>>,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>), Error> {
-    let (mut prepared, categories, series, hues) = prepare_core(chart, data, mode, facet)?;
+    let (mut prepared, categories, series, hues) = prepare_core(chart, data, mode, facet, numeric)?;
     let crate::data::DataColumn::Category(category) = data.column(
         chart
             .x_col()
@@ -1404,6 +1497,7 @@ fn prepare_core(
     data: PlotData<'_, '_>,
     mode: BarMode,
     facet: Option<crate::data::FacetAxisSources<'_>>,
+    numeric: Option<crate::numeric::source::NumericBinding<'_>>,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>, Vec<String>), Error> {
     data.validate_row_source()?;
     let x_col = chart
@@ -1462,7 +1556,8 @@ fn prepare_core(
     let operation = data.source_resources();
     let capture = operation.captures_results()
         || (operation.pick_collector.is_some() && reduces_rows(chart))
-        || extent::needs_source_members(chart);
+        || extent::needs_source_members(chart)
+        || chart.bar_labels_spec().is_some();
     let summary = || -> Result<_, Error> {
         Ok(BarSummaryInput {
             callback_rows: callback_rows.as_ref(),
@@ -1544,13 +1639,24 @@ fn prepare_core(
         },
         &mut prepared,
     )?;
-    prepared.convert_estimates(chart, mode)?;
+    prepared.convert_estimates(chart, data, mode)?;
     if !direct {
         if let Some(bounds) = chart.bar_bound_cols() {
             apply_precomputed_bounds(chart, data, &mut prepared, &categories, &series, bounds)?;
         }
     }
     select_intervals(chart, data, &mut prepared)?;
+    prepared.bar_labels = labels::prepare(
+        chart,
+        data,
+        &prepared,
+        &categories,
+        &series,
+        category,
+        series_column,
+        &facet_identity,
+        numeric,
+    )?;
     Ok((prepared, categories, series, hues))
 }
 
@@ -2424,12 +2530,17 @@ fn prepare_direct(
         } else {
             0.0
         };
+        let entity_slot = bars.len();
         bars.push(PreparedBar {
             category_index,
             series_index,
             hue_key,
             start: 0.0,
             end: value,
+            segment: value,
+            temporal_segment: None,
+            temporal_endpoints: None,
+            entity_slot,
             nonzero: value != 0.0,
             interval: None,
             first_row: Some(row),
@@ -2528,12 +2639,17 @@ fn prepare_single(
             None,
             summary,
         )?;
+        let entity_slot = bars.len();
         bars.push(PreparedBar {
             category_index: cell.category_index,
             series_index: None,
             hue_key: cell.hue_key,
             start: 0.0,
             end: value,
+            segment: value,
+            temporal_segment: None,
+            temporal_endpoints: None,
+            entity_slot,
             nonzero: value != 0.0,
             interval,
             first_row: Some(cell.first_row),
@@ -2653,12 +2769,17 @@ fn prepare_grouped(
             Some(&series_levels[cell.series_index]),
             summary,
         )?;
+        let entity_slot = bars.len();
         bars.push(PreparedBar {
             category_index: cell.category_index,
             series_index: Some(cell.series_index),
             hue_key: cell.hue_key,
             start: 0.0,
             end: value,
+            segment: value,
+            temporal_segment: None,
+            temporal_endpoints: None,
+            entity_slot,
             nonzero: value != 0.0,
             interval,
             first_row: Some(cell.first_row),
@@ -2819,12 +2940,17 @@ fn prepare_stacked(
                 }
                 (start, negative_offsets[category_index])
             };
+            let entity_slot = bars.len();
             bars.push(PreparedBar {
                 category_index,
                 series_index: Some(series_index),
                 hue_key: hue_key.clone(),
                 start,
                 end,
+                segment: *value,
+                temporal_segment: None,
+                temporal_endpoints: None,
+                entity_slot,
                 nonzero: *value != 0.0,
                 interval: None,
                 first_row: None,

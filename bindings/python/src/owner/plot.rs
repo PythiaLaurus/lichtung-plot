@@ -159,6 +159,7 @@ fn numeric_target(
         "line_width_label" => (Target::LINE_WIDTH_LABEL, CallbackSlot::LineWidthFormat),
         "cell_value" => (Target::CELL_VALUE, CallbackSlot::HeatmapValues),
         "estimate_label" => (Target::ESTIMATE_LABEL, CallbackSlot::EstimateLabels),
+        "bar_label" => (Target::BAR_LABEL, CallbackSlot::BarLabels),
         "total" => (Target::TOTAL, CallbackSlot::TotalFormat),
         "point_alpha_label" => (Target::POINT_ALPHA_LABEL, CallbackSlot::PointAlphaFormat),
         "line_alpha_label" => (Target::LINE_ALPHA_LABEL, CallbackSlot::LineAlphaFormat),
@@ -9038,6 +9039,72 @@ owner_api! {
             _ => return Err(PyTypeError::new_err("this family has no bar width")),
         };
         Ok(width.map(|native| crate::values::bar::PyMarkWidth { native }))
+    }
+
+    #[pyo3(signature = (labels=None, *, value=None, anchor=None, text=None, padding=None, layout=None, color=None, alpha=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors Python Bar.bar_labels keyword surface"
+    )]
+    fn bar_labels(
+        slf: &Bound<'_, Self>,
+        labels: Option<&Bound<'_, PyAny>>,
+        value: Option<&Bound<'_, PyAny>>,
+        anchor: Option<&Bound<'_, PyAny>>,
+        text: Option<&Bound<'_, PyAny>>,
+        padding: Option<&Bound<'_, PyAny>>,
+        layout: Option<&Bound<'_, PyAny>>,
+        color: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let (spec, roots) = input::bar_controls::from_roots_bar_labels(
+                roots,
+                slf.py(),
+                labels,
+                value,
+                anchor,
+                text,
+                padding,
+                layout,
+                color,
+                alpha,
+            )?;
+            let native = map_kinds!(
+                native.clone(),
+                [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.bar_labels(spec)
+            )?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn clear_bar_labels(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::prepare_input(slf, |native, roots| {
+            let roots = roots.stage(slf.py())?;
+            let native = map_kinds!(
+                native.clone(),
+                [Bar, HorizontalBar, StackedBar, StackedHorizontalBar],
+                plot => plot.clear_bar_labels()
+            )?;
+            Ok(PreparedPlot { native, roots })
+        })
+    }
+
+    fn get_bar_labels(&self) -> PyResult<Option<crate::values::bar::PyBarLabels>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let labels = match native.as_ref() {
+            NativePlot::Bar(config) => config.native.get_bar_labels().cloned(),
+            NativePlot::HorizontalBar(config) => config.native.get_bar_labels().cloned(),
+            NativePlot::StackedBar(config) => config.native.get_bar_labels().cloned(),
+            NativePlot::StackedHorizontalBar(config) => config.native.get_bar_labels().cloned(),
+            _ => return Err(PyTypeError::new_err("this family has no bar labels")),
+        };
+        Ok(labels.map(|native| crate::values::bar::PyBarLabels { native }))
+    }
+
+    fn bar_label_format(slf: &Bound<'_, Self>, format: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        Self::numeric_format(slf, format, "bar_label", None, None)
     }
 
     fn baseline(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {

@@ -81,12 +81,12 @@ pub use crate::geometry::{
 pub use crate::input::dotplot::{DotplotBinning, QuantileDotLayout, StackDirection};
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
-    BarAlign, BarInput, BarSamples, BarSpacing, Baseline, BoxFliers, BoxMeanStyle, BoxNotch,
-    BoxWhiskers, BoxenWidthMethod, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail,
-    ErrorbarArmOrder, ErrorbarCaps, ErrorbarCenter, GapPolicy, GapUnit, HeatmapLayout,
-    HeatmapNullRowAnnotation, HistogramComposite, HistogramElement, HistogramKde, InteractionStyle,
-    KDepth, KdeOverlay, LabelEndpoints, LinePathStyle, MarkWidth, OhlcStyle, PlotKind, QqLine,
-    QuartileMethod, RawOverlay, RugBaseline, Side, StemHead, StepWhere, TimelineOverlap,
-    ViolinInner, ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure,
-    WidthUnit,
+    BarAlign, BarInput, BarLabelAnchor, BarLabelPaddingValues, BarLabelText, BarLabelValue,
+    BarLabels, BarSamples, BarSpacing, Baseline, BoxFliers, BoxMeanStyle, BoxNotch, BoxWhiskers,
+    BoxenWidthMethod, CoefficientInput, DumbbellEndpoints, EcdfStat, EcdfTail, ErrorbarArmOrder,
+    ErrorbarCaps, ErrorbarCenter, GapPolicy, GapUnit, HeatmapLayout, HeatmapNullRowAnnotation,
+    HistogramComposite, HistogramElement, HistogramKde, InteractionStyle, KDepth, KdeOverlay,
+    LabelEndpoints, LinePathStyle, MarkWidth, OhlcStyle, PlotKind, QqLine, QuartileMethod,
+    RawOverlay, RugBaseline, Side, StemHead, StepWhere, TimelineOverlap, ViolinInner,
+    ViolinNormalization, ViolinSide, ViolinSpine, WaterfallLabels, WaterfallMeasure, WidthUnit,
 };

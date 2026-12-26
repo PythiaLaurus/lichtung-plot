@@ -1,6 +1,9 @@
 //! Types and traits for native bindings to polars data.
 
 pub use crate::alpha::{AlphaInput, AlphaValuesInput};
+pub use crate::bar_labels::{
+    BarLabelPaddingInput, BarLabelTextInput, BarLabelsInput, BarLabelsSpec,
+};
 pub use crate::error_arms::{
     BooleanBindingInput, ErrorArmsInput, ErrorArmsSpec, QuantityInput, RangeErrorsInput,
     RangeErrorsSpec,

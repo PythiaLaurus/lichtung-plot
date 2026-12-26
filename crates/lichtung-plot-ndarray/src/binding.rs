@@ -1,6 +1,9 @@
 //! Types and traits for native bindings to ndarray data.
 
 pub use crate::alpha::{AlphaInput, AlphaValuesInput};
+pub use crate::bar_labels::{
+    BarLabelPaddingInput, BarLabelTextInput, BarLabelsInput, BarLabelsSpec,
+};
 pub use crate::element::{
     ArrayElement, BooleanElement, CategoryElement, NumericElement, SourceRowElement,
 };
