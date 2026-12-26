@@ -223,7 +223,24 @@ impl Writer<'_> {
         if rules::rectangle(path) {
             return self.rule(state, *color, bounds);
         }
-        rules::decompose(path, rule, bounds, |r| self.rule(state, *color, r))
+        // Symmetric outlines can reach the same crossing a few ulps apart.
+        // Such a strip has zero width or height at the six decimals emitted
+        // below. Do not let a collapsed subdivision invalidate its neighbours,
+        // or silently omit a mark consisting entirely of such strips.
+        let mut collapsed = None;
+        let mut painted = false;
+        rules::decompose(path, rule, bounds, |r| {
+            if r.width().min(r.height()) < 0.000_000_5 {
+                collapsed = Some(r);
+                return Ok(());
+            }
+            painted = true;
+            self.rule(state, *color, r)
+        })?;
+        if let Some(r) = collapsed.filter(|_| !painted) {
+            return self.rule(state, *color, r);
+        }
+        Ok(())
     }
 
     fn begin_put(&mut self, state: State, color: Color) -> Result<()> {

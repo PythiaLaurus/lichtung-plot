@@ -2773,7 +2773,10 @@ inside each placed object, including the reset at shipout.
 
 Solid fills and pen outlines use TeX rules under rectangular clips.
 Axis-aligned edges retain their dimensions; curves and slopes use narrow
-bands. A picture is limited to 100,000 rules and TeX's dimension range.
+bands. A strip that rounds to zero at the six-decimal bp output precision
+is omitted during subdivision. A visible mark cannot disappear in its
+entirety this way: an unrepresentable mark fails publication. A picture
+is limited to 100,000 rules and TeX's dimension range.
 Visible unsupported paint (including images, gradients, partial alpha,
 non-normal blending and complex or clipped text) fails with page and
 item context before publication. No TeX process runs in the renderer.

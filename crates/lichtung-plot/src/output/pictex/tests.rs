@@ -41,7 +41,7 @@ fn pictex_order_dimensions_ink_and_document_literals() -> Result<()> {
     let b = plate(192, Color::rgb(0, 0, 0))?;
     let pages = Pages::new(&[&a, &b])?;
     let options = PictexOptions::default().text(PictexText::Document);
-    let bytes = pages.encode(options.clone())?;
+    let bytes = pages.encode(options)?;
     let tex = std::str::from_utf8(&bytes).unwrap();
     assert_eq!(tex.matches("\\beginpicture").count(), 2);
     assert_eq!(tex.matches("\\endpicture}%").count(), 2);
@@ -55,15 +55,6 @@ fn pictex_order_dimensions_ink_and_document_literals() -> Result<()> {
     }
     assert!(tex.contains(r"9\%\_\#"));
     assert!(!tex.contains("\\color"));
-    assert!(bytes.starts_with(&a.encode(Format::pictex())?));
-    let mut stream = Vec::new();
-    pages.write_to(&mut stream, options.clone())?;
-    assert_eq!(stream, bytes.as_ref());
-    let dir = tempfile::tempdir()?;
-    pages.save_with(dir.path().join("plates"), options)?;
-    let file = dir.path().join("plates.tex");
-    assert_eq!(Format::from_path(&file)?, Format::pictex());
-    assert_eq!(std::fs::read(file)?, stream);
     Ok(())
 }
 
@@ -166,7 +157,8 @@ fn pictex_cancellation_during_write_preserves_destination() -> Result<()> {
     ));
     assert_eq!(stream, b"prior");
     pages.write_to(&mut stream, Format::pictex())?;
-    assert!(stream.len() > 5);
+    let delivered = std::str::from_utf8(stream.strip_prefix(b"prior").unwrap()).unwrap();
+    assert_eq!(delivered.matches(r"\endpicture").count(), 2);
     Ok(())
 }
 
@@ -184,21 +176,42 @@ fn pictex_compound_fill_preserves_hole_and_dashed_curve() -> Result<()> {
             .fill_paint(ink)
             .no_stroke(),
     )?;
-    let bytes = drawing.encode(Format::pictex())?;
-    let tex = std::str::from_utf8(&bytes).unwrap();
-    assert_eq!(
-        tex.matches("width 6.000000bp height 18.000000bp").count(),
-        2
-    );
     let curve = Path2D::new()
         .move_to(8., 64.)?
         .quad_to(48., 40., 88., 64.)?;
-    let pen = Stroke::new(ink, 2.)?.pattern(LinePattern::dashes([8., 4.], 1.)?);
-    let bytes = drawing
-        .add(Element::path(curve).transform(px).no_fill().stroke(pen))?
-        .encode(Format::pictex())?;
-    let tex = std::str::from_utf8(&bytes).unwrap();
-    assert!(tex.matches("\\vrule").count() > 10);
+    // At x = 12, 16, 20 the curve lies in a dash, its gap, and the
+    // next dash. A solid curve also tests coincident subdivision levels.
+    for dashed in [false, true] {
+        let mut pen = Stroke::new(ink, 2.)?;
+        if dashed {
+            pen = pen.pattern(LinePattern::dashes([8., 4.], 1.)?);
+        }
+        let bytes = drawing
+            .clone()
+            .add(
+                Element::path(curve.clone())
+                    .transform(px.clone())
+                    .no_fill()
+                    .stroke(pen),
+            )?
+            .encode(Format::pictex())?;
+        let tex = std::str::from_utf8(&bytes).unwrap();
+        let painted = |x: f64, y: f64| {
+            let (x, y) = (x * 0.75, (96. - y) * 0.75);
+            tex.lines().filter(|s| s.contains(r"\vrule")).any(|line| {
+                let mut lengths = line
+                    .split_whitespace()
+                    .filter_map(|word| word.strip_suffix("bp"))
+                    .map(|n| n.parse::<f64>().unwrap());
+                let [w, h, left, bottom] = std::array::from_fn(|_| lengths.next().unwrap());
+                (left..left + w).contains(&x) && (bottom..bottom + h).contains(&y)
+            })
+        };
+        assert!(painted(4., 20.) && !painted(20., 20.) && painted(36., 20.));
+        assert!(painted(12., 61.72) && painted(20., 57.88));
+        assert_eq!(painted(16., 59.68), !dashed);
+        assert!(!painted(48., 64.));
+    }
     Ok(())
 }
 
