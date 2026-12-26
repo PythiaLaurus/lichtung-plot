@@ -790,6 +790,13 @@ impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Forward native `point_radius` fixed-radius configuration (CSS px),
+    /// retiring any previously mapped `point_size` binding.
+    pub fn point_radius(mut self, radius: f64) -> std::result::Result<Self, crate::AdapterError> {
+        self.plot = self.plot.point_radius(radius)?;
+        Ok(self)
+    }
+
     /// Forward native `show_point_size_legend` configuration.
     #[must_use]
     pub fn show_point_size_legend(mut self, visible: bool) -> Self {
@@ -798,15 +805,11 @@ impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
     }
 
     /// Forward native `point_size_legend` representative-value and optional title configuration.
-    pub fn point_size_legend<I, T>(
+    pub fn point_size_legend(
         mut self,
-        values: I,
+        values: impl lichtung_plot::scales::PointSizeLegendInput,
         title: impl lichtung_plot::text::OptionalText,
-    ) -> std::result::Result<Self, crate::AdapterError>
-    where
-        I: IntoIterator<Item = T>,
-        T: std::borrow::Borrow<f64>,
-    {
+    ) -> std::result::Result<Self, crate::AdapterError> {
         self.plot = self.plot.point_size_legend(values, title)?;
         Ok(self)
     }
@@ -2391,6 +2394,12 @@ impl<K: kind::ContinuousColor> PlotAdapter<'_, K> {
 }
 
 impl<K: kind::ObservationPoints> PlotAdapter<'_, K> {
+    /// Forward native `get_point_radius`.
+    #[must_use]
+    pub fn get_point_radius(&self) -> Option<f64> {
+        self.plot.get_point_radius()
+    }
+
     /// Forward native `get_show_point_size_legend`.
     #[must_use]
     pub fn get_show_point_size_legend(&self) -> bool {
