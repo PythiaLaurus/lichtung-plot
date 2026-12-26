@@ -4,12 +4,14 @@
 //! estimating medians, whiskers, or outliers. Supports vertical and horizontal
 //! orientations, explicit paired notches, `MarkWidth` (slot/data/duration/px),
 //! `Position::dodge()` with `by` scopes, independent `BoxBody` and `MiddleLine`
-//! styling/editing, and exact viewport clipping (never moving a clipped middle
-//! line to a window edge).
+//! styling/editing, and exact viewport & axis-break clipping (never fabricating
+//! cut borders, moving a hidden middle line to a break/window edge, or dropping
+//! visible pieces when one endpoint lies in a break gap).
 
 mod geometry;
 mod layout;
 mod validate;
+mod windows;
 
 use super::{
     authored_row_meta, resolve_style_stroke, AuthoredLayer, AuthoredLayerScaleContext, Element,
@@ -17,13 +19,15 @@ use super::{
     Transform2D,
 };
 use crate::coordinates::{DataClip, Orientation};
+use crate::elements::drawn_store::ScatterPointMeta;
 use crate::elements::{ElementRole, ElementSelection};
+use crate::layout::Projection;
 use crate::style::{FillRule, Stroke, StyleOverride};
 use crate::{Color, Error, Result};
 
-use geometry::{build_box_path, build_middle_path, resolve_box_style};
+use geometry::{build_box_path, build_middle_path, resolve_box_style, BoxStyle};
 use layout::{compute_placements, resolve_row_width, RowPlacement, WidthSpec};
-use validate::{collect_rows, entity_label, resolve_columns};
+use validate::{collect_rows, entity_label, resolve_columns, CrossbarRow};
 
 struct PanelWindow {
     clip: bool,
@@ -136,7 +140,7 @@ fn resolve_half_width_px(
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "crossbar preparation integrates bindings, dodge slots, notches, edits, and clipping"
+    reason = "crossbar preparation integrates bindings, dodge slots, notches, breaks, edits, and clipping"
 )]
 pub(super) fn prepare<'a>(
     el: &'a Element,
@@ -183,6 +187,16 @@ pub(super) fn prepare<'a>(
         PreparedRowColors::None
     };
     let window = PanelWindow::from_frame(el, layer, frame);
+    let break_ctx = frame
+        .projection
+        .filter(|_| {
+            eff_tf.is_pure_data_space()
+                && eff_tf.get_x_axis().is_none()
+                && eff_tf.get_y_axis().is_none()
+        })
+        .map(|p| windows::Windows::new(p, frame, is_vertical))
+        .transpose()?
+        .flatten();
     let default_box_stroke = Stroke::new(default_stroke_color, 1.5)?;
     let default_mid_stroke = Stroke::new(default_stroke_color, 2.0)?;
 
@@ -197,12 +211,6 @@ pub(super) fn prepare<'a>(
     for (row, placement) in rows.iter().zip(placements) {
         crate::operation::check()?;
         let label = entity_label(layer, row.index);
-        let (pos_c, shift_px) = match placement {
-            RowPlacement::Data { center, .. } => (center, 0.0),
-            RowPlacement::Px {
-                center, shift_px, ..
-            } => (center, shift_px),
-        };
         let width_spec = resolve_row_width(
             effective_width,
             cols.x,
@@ -212,6 +220,73 @@ pub(super) fn prepare<'a>(
             is_vertical,
             &label,
         )?;
+        let row_color = colors.color_at(row.index).unwrap_or(default_fill_color);
+        let style = resolve_box_style(
+            el,
+            layer,
+            layer_scales,
+            row.index,
+            row_color,
+            &default_box_stroke,
+            eff_tf,
+            frame,
+            theme,
+        )?;
+        let data_pos = if is_vertical {
+            (row.pos, row.middle)
+        } else {
+            (row.middle, row.pos)
+        };
+        let base_meta = authored_row_meta(layer, row.index)
+            .unwrap_or_else(|| ScatterPointMeta::row(row.index, None))
+            .with_data_pos(Some(data_pos));
+
+        if el.visible == Some(false) {
+            if let Some(rec) = member_recorder.as_deref_mut() {
+                rec.hidden_members
+                    .push(crate::elements::drawn_store::HiddenMember::Selection(
+                        ElementSelection::RowSlot(row.index),
+                    ));
+            }
+            continue;
+        }
+
+        if let Some(windows) = &break_ctx {
+            let middle = if spec.middle_visible == Some(false) {
+                None
+            } else {
+                resolve_style_stroke(
+                    &spec.middle_stroke,
+                    Some(&default_mid_stroke),
+                    eff_tf,
+                    frame,
+                    theme,
+                )?
+            };
+            let ink = windows::Ink {
+                body: &style,
+                middle,
+                fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
+                meta: &base_meta,
+            };
+            windows.emit(
+                row,
+                placement,
+                width_spec,
+                spec.notch_width_ratio,
+                &project_pt,
+                &ink,
+                shapes,
+            )?;
+            continue;
+        }
+
+        let (pos_c, shift_px) = match placement {
+            RowPlacement::Data { center, .. } => (center, 0.0),
+            RowPlacement::Px {
+                center, shift_px, ..
+            } => (center, shift_px),
+        };
         let (Some((mut c_x, mut c_y)), Some((mut u_x, mut u_y))) =
             (project_pt(pos_c, row.lower), project_pt(pos_c, row.upper))
         else {
@@ -235,18 +310,6 @@ pub(super) fn prepare<'a>(
         else {
             continue;
         };
-        let row_color = colors.color_at(row.index).unwrap_or(default_fill_color);
-        let style = resolve_box_style(
-            el,
-            layer,
-            layer_scales,
-            row.index,
-            row_color,
-            &default_box_stroke,
-            eff_tf,
-            frame,
-            theme,
-        )?;
         let mid_pt = project_pt(pos_c, row.middle).map(|(mx, my)| {
             if is_vertical {
                 (mx + shift_px, my)
@@ -279,15 +342,7 @@ pub(super) fn prepare<'a>(
             notch_vals,
             mid_val_px,
         )?;
-        let data_pos = if is_vertical {
-            (row.pos, row.middle)
-        } else {
-            (row.middle, row.pos)
-        };
-        let base_meta = authored_row_meta(layer, row.index)
-            .unwrap_or_else(|| crate::elements::drawn_store::ScatterPointMeta::row(row.index, None))
-            .with_data_pos(Some(data_pos));
-        if el.visible != Some(false) && window.overlaps_bounds(box_path.bounds()) {
+        if window.overlaps_bounds(box_path.bounds()) {
             shapes.push(PreparedShape {
                 path_css: ShapePath::Plain(box_path),
                 base_fill: style.fill,
@@ -295,15 +350,8 @@ pub(super) fn prepare<'a>(
                 fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
                 member: Some(base_meta.clone().with_role(ElementRole::BoxBody)),
             });
-        } else if el.visible == Some(false) {
-            if let Some(rec) = member_recorder.as_deref_mut() {
-                rec.hidden_members
-                    .push(crate::elements::drawn_store::HiddenMember::Selection(
-                        ElementSelection::RowSlot(row.index),
-                    ));
-            }
         }
-        if spec.middle_visible != Some(false) && el.visible != Some(false) {
+        if spec.middle_visible != Some(false) {
             if let Some((mx, my)) = mid_pt {
                 if window.contains_middle(is_vertical, mx, my, waist_half_w) {
                     let mid_path = build_middle_path(is_vertical, mx, my, waist_half_w)?;

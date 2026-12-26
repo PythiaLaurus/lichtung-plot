@@ -1,7 +1,5 @@
 //! Slot spacing, dodge placement, and `MarkWidth` resolution for `ElementKind::Crossbar`.
 
-use std::collections::HashMap;
-
 use super::super::{AuthoredLayer, FrameContext, Transform2D};
 use super::validate::{entity_label, CrossbarRow};
 use crate::coordinates::Orientation;
@@ -281,32 +279,23 @@ fn assign_dodge_slots(
     if !step.is_compact() {
         return collect_source(row_groups.into_iter().map(|g| Ok((g, total_groups))));
     }
-    let mut per_anchor: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut observed: Vec<(u64, usize, usize)> = Vec::new();
+    reserve_source(&mut observed, rows.len())?;
     for (ri, r) in rows.iter().enumerate() {
         crate::operation::check()?;
         let bits = if r.pos == 0.0 { 0.0_f64 } else { r.pos }.to_bits();
-        let list = per_anchor.entry(bits).or_default();
-        let g = row_groups[ri];
-        if !list.contains(&g) {
-            reserve_source(list, 1)?;
-            list.push(g);
+        observed.push((bits, row_groups[ri], ri));
+    }
+    sort_source_by(&mut observed, Ord::cmp)?;
+    let mut slots = collect_source((0..rows.len()).map(|_| Ok((0usize, 1usize))))?;
+    for band in observed.chunk_by(|a, b| a.0 == b.0) {
+        let count = band.chunk_by(|a, b| a.1 == b.1).count();
+        for (g_idx, grp) in band.chunk_by(|a, b| a.1 == b.1).enumerate() {
+            for &(_, _, ri) in grp {
+                crate::operation::check()?;
+                slots[ri] = (g_idx, count);
+            }
         }
-    }
-    for list in per_anchor.values_mut() {
-        sort_source_by(list, Ord::cmp)?;
-    }
-    let mut slots = Vec::new();
-    reserve_source(&mut slots, rows.len())?;
-    for (ri, r) in rows.iter().enumerate() {
-        crate::operation::check()?;
-        let bits = if r.pos == 0.0 { 0.0_f64 } else { r.pos }.to_bits();
-        let present = &per_anchor[&bits];
-        let count = present.len().max(1);
-        let g_idx = present
-            .iter()
-            .position(|&g| g == row_groups[ri])
-            .unwrap_or(0);
-        slots.push((g_idx, count));
     }
     Ok(slots)
 }
@@ -521,7 +510,7 @@ pub(super) fn resolve_row_width(
                 ));
             }
             let w = if let (Some(from), Some(to)) = (
-                val_unit.as_ref(),
+                val_unit.as_ref().or_else(|| mw.get_physical_unit()),
                 x.as_numeric().and_then(NumericValues::get_unit),
             ) {
                 let from_d = from.difference().map_err(|e| {

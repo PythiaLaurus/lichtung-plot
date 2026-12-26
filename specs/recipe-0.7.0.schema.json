@@ -12100,6 +12100,9 @@
                     "instant",
                     "duration"
                   ]
+                },
+                "value_unit": {
+                  "$ref": "#/$defs/ScientificUnit"
                 }
               },
               "required": [
@@ -25510,6 +25513,9 @@
                     "instant",
                     "duration"
                   ]
+                },
+                "value_unit": {
+                  "$ref": "#/$defs/ScientificUnit"
                 }
               },
               "required": [
@@ -30251,6 +30257,9 @@
                           "instant",
                           "duration"
                         ]
+                      },
+                      "value_unit": {
+                        "$ref": "#/$defs/ScientificUnit"
                       }
                     },
                     "required": [
@@ -97270,6 +97279,9 @@
                           "instant",
                           "duration"
                         ]
+                      },
+                      "value_unit": {
+                        "$ref": "#/$defs/ScientificUnit"
                       }
                     },
                     "required": [
@@ -127114,6 +127126,9 @@
                     "instant",
                     "duration"
                   ]
+                },
+                "value_unit": {
+                  "$ref": "#/$defs/ScientificUnit"
                 }
               },
               "required": [

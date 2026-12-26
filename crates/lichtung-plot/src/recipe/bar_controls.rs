@@ -710,6 +710,7 @@ pub(crate) fn read_width(
             "kind",
             "value",
             "value_type",
+            "value_unit",
             "value_cf_time",
             "value_duration_unit",
         ],
@@ -717,7 +718,15 @@ pub(crate) fn read_width(
     let unit: String = field(table_fields, "unit", None)?;
     let unit = decode_width_unit(&unit)?;
     let quantity = parse_quantity(item, path, domain, fallback, requirements)?;
-    Ok(WidthPlan { unit, quantity })
+    let physical_unit = table_fields
+        .get("value_unit")
+        .map(crate::recipe::units::decode_unit)
+        .transpose()?;
+    Ok(WidthPlan {
+        unit,
+        quantity,
+        physical_unit,
+    })
 }
 
 pub(crate) fn capture_width(
@@ -728,6 +737,9 @@ pub(crate) fn capture_width(
 ) -> Result<Value> {
     let mut table = capture_quantity(width.get_value(), path, role, context)?;
     table.insert("unit", Value::from(width.get_unit().name()));
+    if let Some(unit) = width.get_physical_unit() {
+        table.insert("value_unit", crate::recipe::units::encode_unit(unit)?);
+    }
     Ok(Value::InlineTable(table))
 }
 
@@ -738,40 +750,18 @@ pub(crate) fn read(
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<Plans> {
     let domain = format!("{path}.rows");
-    let width = if let Some(item) = fields.get("bar_width") {
-        let table_fields = table(
-            item,
-            &[
-                "unit",
-                "kind",
-                "value",
-                "value_type",
-                "value_unit",
-                "value_cf_time",
-                "value_duration_unit",
-            ],
-        )?;
-        let unit: String = field(table_fields, "unit", None)?;
-        let unit = decode_width_unit(&unit)?;
-        let physical_unit = table_fields
-            .get("value_unit")
-            .map(crate::recipe::units::decode_unit)
-            .transpose()?;
-        let quantity = parse_quantity(
-            item,
-            &format!("{path}.bar_width"),
-            &domain,
-            fallback,
-            requirements,
-        )?;
-        Some(WidthPlan {
-            unit,
-            quantity,
-            physical_unit,
+    let width = fields
+        .get("bar_width")
+        .map(|item| {
+            read_width(
+                item,
+                &format!("{path}.bar_width"),
+                &domain,
+                fallback,
+                requirements,
+            )
         })
-    } else {
-        None
-    };
+        .transpose()?;
     let baseline = if let Some(item) = fields.get("baseline") {
         Some(read_baseline(item, path, &domain, fallback, requirements)?)
     } else {
