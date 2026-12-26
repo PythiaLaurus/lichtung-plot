@@ -13,6 +13,7 @@ use super::{
 };
 
 const DOCUMENT_TASKS: &[&str] = &[
+    "geometry",
     "theme",
     "canvas",
     "faceted",
@@ -261,6 +262,47 @@ fn document_task(text: &mut String, task: &str) -> Result<()> {
     Ok(())
 }
 
+fn geometry(text: &mut String, mode: &str) -> Result<()> {
+    let (element, fields) = match mode {
+        "points" => (r#"kind = "point""#, &["x", "y"][..]),
+        "segments" => (r#"kind = "segment""#, &["x0", "y0", "x1", "y1"][..]),
+        "rects" => (r#"kind = "rects""#, &["x0", "x1", "y0", "y1"][..]),
+        "paths" => (
+            r#"kind = "paths", shapes = [{commands = [{op="M", x=0, y=0}, {op="L", x=1, y=2}]}]"#,
+            &[][..],
+        ),
+        "polygons" => (
+            r#"kind = "polygons", shapes = {fill_rule="evenodd", faces=[{exterior=[[0,0],[2,0],[1,1]],holes=[],fill_rule="evenodd"}]}"#,
+            &[][..],
+        ),
+        _ => return Err(invalid(format!("unknown geometry input mode {mode:?}"))),
+    };
+    if !fields.is_empty() {
+        binding(text, "data", "");
+    }
+    text.push_str(
+        r#"
+[plot]
+kind = "drawing"
+input.blank = {}
+drawing_axes = ["x", "y"]
+primary_present = false
+
+[[plot.added_layers]]
+slot = 0
+"#,
+    );
+    writeln!(text, "elements = [{{ {element} }}]").expect("write to String");
+    if !fields.is_empty() {
+        text.push_str("geometry_columns = true\nbinding = \"data\"\n");
+        for key in fields {
+            writeln!(text, "{key} = {key:?}").expect("write to String");
+        }
+    }
+    output(text);
+    Ok(())
+}
+
 impl Recipe {
     /// The current template tasks, including visual and document scopes.
     pub fn template_tasks() -> Vec<String> {
@@ -275,7 +317,9 @@ impl Recipe {
     /// Input modes of this task. An empty list indicates a document or visual
     /// task that does not take an input mode.
     pub fn template_modes(task: &str) -> Result<Vec<&'static str>> {
-        if let Some(kind) = family(task) {
+        if task == "geometry" {
+            Ok(vec!["points", "segments", "rects", "paths", "polygons"])
+        } else if let Some(kind) = family(task) {
             Ok(modes(kind).iter().map(|mode| mode.name).collect())
         } else if DOCUMENT_TASKS.contains(&task)
             || task.strip_suffix("_style").and_then(family).is_some()
@@ -301,7 +345,9 @@ impl Recipe {
         let mut text = format!(
             "# Lichtung Plot native Recipe\n# Schema: specs/recipe-{RECIPE_VERSION}.schema.json\n# Complete the marked inputs before checking or executing.\nrecipe_version = {RECIPE_VERSION:?}\n"
         );
-        if let Some(kind) = family(task) {
+        if task == "geometry" {
+            geometry(&mut text, requested.unwrap_or("points"))?;
+        } else if let Some(kind) = family(task) {
             let mode = input_mode(kind, requested)?;
             bindings(&mut text, mode);
             plot(&mut text, "plot", kind, mode)?;

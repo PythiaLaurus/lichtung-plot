@@ -194,7 +194,11 @@ pub(super) fn admits(kind: &str, field: &str) -> bool {
     match field {
         "kind" | "name" | "transform" | "at" | "clip" | "anchor" | "offset" | "viewport"
         | "range_effect" | "edits" => true,
-        "row_edits" => matches!(kind, "point" | "segment" | "arc" | "curve"),
+        "row_edits" => matches!(
+            kind,
+            "point" | "segment" | "arc" | "curve" | "paths" | "polygons"
+        ),
+        "shapes" => matches!(kind, "paths" | "face" | "polygons" | "multi_polygon"),
         "x" => matches!(kind, "point" | "line" | "rect" | "ribbon"),
         "y" => matches!(kind, "point" | "line" | "rect"),
         "x0" | "y0" | "x1" | "y1" => matches!(kind, "segment" | "curve"),
@@ -220,9 +224,9 @@ pub(super) fn role(kind: &str) -> Result<ElementRole> {
         "point" => R::Point,
         "line" => R::Line,
         "segment" => R::Segment,
-        "path" | "arc" | "curve" => R::Path,
+        "path" | "paths" | "arc" | "curve" => R::Path,
         "rect" => R::Rectangle,
-        "polygon" => R::Polygon,
+        "polygon" | "face" | "multi_polygon" | "polygons" => R::Polygon,
         "ribbon" => R::Band,
         "text" => R::Text,
         path_text::KIND => R::PathText,

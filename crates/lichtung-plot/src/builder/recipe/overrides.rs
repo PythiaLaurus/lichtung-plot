@@ -76,6 +76,7 @@ pub(super) mod channels;
 pub(crate) mod connector;
 pub(crate) mod declaration;
 pub(crate) mod local;
+mod shapes;
 mod source_filters;
 mod statistical;
 pub(in crate::builder) mod structure;
@@ -2502,10 +2503,11 @@ fn capture_element_body(
             t.insert("width", width.encode());
             t.insert("height", height.encode());
         }
-        ElementKind::Rects => { t.insert("kind",Value::from("rects")); }
-        ElementKind::Polygon{geometry}|ElementKind::Geometry { geometry } => {
-            t.insert("kind", Value::from("polygon"));
-            t.insert("path", encode_path2d(&geometry.to_path2d()?));
+        ElementKind::Rects => {
+            t.insert("kind", Value::from("rects"));
+        }
+        ElementKind::Polygon { geometry } | ElementKind::Geometry { geometry } => {
+            shapes::encode(geometry, &mut t)?;
         }
         ElementKind::Ribbon { x, lower, upper } => {
             t.insert("kind", Value::from("ribbon"));
@@ -3286,6 +3288,9 @@ fn read_element_template(
             if local {
                 return local::admits(kind_str, k);
             }
+            if k == "shapes" {
+                return matches!(kind_str, "paths" | "face" | "polygons" | "multi_polygon");
+            }
             if k == "mappings" {
                 return matches!(
                     owner,
@@ -3508,6 +3513,12 @@ fn read_element_template(
             };
             e
         }
+        "rects" => {
+            let mut element = Element::point();
+            element.kind = ElementKind::Rects;
+            element
+        }
+        "paths" | "face" | "multi_polygon" | "polygons" => shapes::decode(kind_str, t)?,
         "path" if t.contains_key("points") || t.contains_key("closed") => local::point_path(t)?,
         "path" | "polygon" => {
             let polygon = kind_str == "polygon";
@@ -4721,6 +4732,27 @@ fn element_schema_for(ctx: &mut Schema, local: bool) -> serde_json::Value {
                 ],
                 &[],
             ),
+            variant("rects", vec![], &[]),
+            variant(
+                "paths",
+                vec![("shapes", grammar::array(path2d_schema(ctx)))],
+                &["shapes"],
+            ),
+            variant(
+                "face",
+                vec![("shapes", shapes::face_schema(ctx))],
+                &["shapes"],
+            ),
+            variant(
+                "multi_polygon",
+                vec![("shapes", shapes::faces_schema(ctx))],
+                &["shapes"],
+            ),
+            variant(
+                "polygons",
+                vec![("shapes", shapes::faces_schema(ctx))],
+                &["shapes"],
+            ),
             variant("path", vec![("path", paths::schema(ctx))], &["path"]),
             variant(
                 "arc",
@@ -4990,6 +5022,7 @@ fn layer_variants(ctx: &mut Schema) -> [serde_json::Value; 2] {
             ("binding", grammar::primitive("string")),
             ("name", grammar::primitive("string")),
             ("elements", grammar::array(element_schema(ctx))),
+            ("geometry_columns", grammar::primitive("boolean")),
             ("stat", statistical::declaration_schema(ctx)),
             ("weights", vec_ref.clone()),
             ("weight_kind", grammar::choices(&["case", "frequency"])),
@@ -5171,6 +5204,7 @@ const SCIENTIFIC_LAYER_FIELDS: &[&str] = &[
 ];
 
 const AUTHORED_LAYER_FIELDS: &[&str] = &[
+    "geometry_columns",
     "coordinate_units",
     "kind",
     "slot",
@@ -5260,6 +5294,7 @@ struct PendingScientificLayer {
 }
 
 struct PendingAuthoredLayer {
+    geometry_columns: bool,
     slot: usize,
     name: Option<String>,
     elements: Vec<PendingElement>,
@@ -5316,6 +5351,7 @@ impl PendingAddedLayer {
         match self {
             Self::Authored(boxed) => {
                 let PendingAuthoredLayer {
+                    geometry_columns,
                     source_filters,
                     slot,
                     name,
@@ -5367,6 +5403,7 @@ impl PendingAddedLayer {
                         .map(|pending| pending.build(res))
                         .collect::<Result<Vec<_>>>()?;
                     let mut layer = AuthoredLayer::new(els);
+                    layer.geometry_columns = geometry_columns;
                     layer.name = name;
                     layer.x = x.map(|axis| axis.resolve(res)).transpose()?;
                     layer.y = y.map(|axis| axis.resolve(res)).transpose()?;
@@ -5593,6 +5630,9 @@ fn encode_added_layer(
     }
     let l = entry.as_authored().expect("authored added layer");
     let mut t = InlineTable::new();
+    if l.geometry_columns {
+        t.insert("geometry_columns", Value::from(true));
+    }
     if let Some(stat) = &l.stat {
         t.insert("stat", statistical::encode(stat, path, capture)?);
     }
@@ -6219,6 +6259,7 @@ fn decode_added_layer(
     let from_read_element = field(t, "from_read_element", Some(false))?;
     Ok(PendingAddedLayer::Authored(Box::new(
         PendingAuthoredLayer {
+            geometry_columns: field(t, "geometry_columns", Some(false))?,
             coordinate_refs: super::anchor_units::layer_clip(t.get("coordinate_units"))?,
             source_filters: source_filters::read(
                 item,
