@@ -2419,7 +2419,7 @@ impl PlotDescription {
                 zero_line: false,
                 line_band: None,
                 estimate_status: None,
-                markers_visible: kind != PlotKind::Step,
+                markers_visible: !matches!(kind, PlotKind::Step | PlotKind::PartialDependence),
                 coefficient_reference_line: None,
                 interval_selection: None,
                 axis_interval_selections: [None, None],
@@ -3701,6 +3701,7 @@ pub(crate) const fn primary_single_point_role(
         | PlotKind::Waterfall
         | PlotKind::Ridgeline
         | PlotKind::Drawing
+        | PlotKind::PartialDependence
         | PlotKind::Table => None,
     }
 }

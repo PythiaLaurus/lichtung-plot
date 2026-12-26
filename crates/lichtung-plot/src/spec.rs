@@ -1421,6 +1421,7 @@ define_plot_kinds! {
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
     Step => "Ordered observation step plot with pre, post, or mid transitions.",
     Stairs => "Stepped interval plot defined by n+1 monotonic edges and n supplied values.",
+    PartialDependence => "Supplied individual and population response paths.",
     SummaryLine => "Grouped repeated-observation summary series with optional interval bands.",
     Trajectory => "Explicit-group repeated trajectories with neutral connectors.",
     Stackplot => "Stacked areas on ordered quantitative support.",
@@ -1472,6 +1473,7 @@ impl PlotKind {
             Self::Line => "line",
             Self::Step => "step",
             Self::Stairs => "stairs",
+            Self::PartialDependence => "partial_dependence",
             Self::SummaryLine => "summary_line",
             Self::Trajectory => "trajectory",
             Self::Stackplot => "stackplot",
@@ -1534,6 +1536,7 @@ impl PlotKind {
             Self::Bar
             | Self::StackedBar
             | Self::Line
+            | Self::PartialDependence
             | Self::SummaryLine
             | Self::Trajectory
             | Self::Stackplot

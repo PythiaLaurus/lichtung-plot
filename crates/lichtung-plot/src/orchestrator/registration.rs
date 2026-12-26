@@ -695,6 +695,7 @@ impl PlotRegistration<'_> {
             | PlotKind::Marginal => ScaleChannel::PointColor,
             PlotKind::Line
             | PlotKind::Step
+            | PlotKind::PartialDependence
             | PlotKind::SummaryLine
             | PlotKind::Trajectory
             | PlotKind::LinePath
@@ -724,6 +725,7 @@ impl PlotRegistration<'_> {
             }
             PlotKind::Line
             | PlotKind::Step
+            | PlotKind::PartialDependence
             | PlotKind::SummaryLine
             | PlotKind::Trajectory
             | PlotKind::LinePath

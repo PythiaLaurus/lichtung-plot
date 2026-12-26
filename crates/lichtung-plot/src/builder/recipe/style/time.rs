@@ -21,6 +21,7 @@ pub(super) fn supported(kind: PlotKind) -> bool {
         || matches!(
             kind,
             PlotKind::Line
+                | PlotKind::PartialDependence
                 | PlotKind::Stackplot
                 | PlotKind::Area
                 | PlotKind::Ribbon

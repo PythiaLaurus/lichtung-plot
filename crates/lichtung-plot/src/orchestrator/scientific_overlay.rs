@@ -1115,7 +1115,11 @@ fn prepare_overlay_registration<'src>(
             panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), [None, None])?);
             panel.family = Some(PreparedFamily::Scatter(marks));
         }
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::PartialDependence
+        | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::Trajectory
+        | PlotKind::LinePath => {
             let data = panel.data(operation)?;
             let (marks, ranges, conditions, hues) =
                 crate::plots::line::PreparedLine::new_with_host_domain(

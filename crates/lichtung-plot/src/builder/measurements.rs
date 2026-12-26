@@ -175,6 +175,7 @@ impl PlotInput {
         use crate::coordinates::Orientation::{Horizontal, Vertical};
         use PlotInput as P;
         match self {
+            P::PartialDependence(input) => [input.grid.as_numeric(), Some(input.response())],
             P::Stackplot(input) => [input.x.as_numeric(), Some(&input.value)],
             P::Area { x, value } | P::SummaryLine { x, value, .. } | P::Step { x, y: value } => {
                 [x.as_numeric(), Some(value)]
@@ -396,6 +397,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn source_unit(&self, side: usize) -> Option<&Unit> {
+        if let PlotInput::PartialDependence(input) = self.input_ref() {
+            if side == 1 && input.centered {
+                return input.difference.as_ref();
+            }
+        }
         if self.stack_share_side() == Some(side) {
             return Some(crate::plots::stack::share_unit());
         }
@@ -589,6 +595,9 @@ impl PlotDescription {
                     arms.clear_scalar_reference_unit_for_axis(logical);
                 }
             }
+        }
+        if side == 1 {
+            self.refresh_dependence_unit()?;
         }
         self.validate_measurement_declaration(side)?;
         self.capture_axis_config(side);

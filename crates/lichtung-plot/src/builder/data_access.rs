@@ -821,7 +821,7 @@ impl<'a> RoleInventory<'a> {
             if let Some(actual) = description.payload.domain_revisions.get(&slot) {
                 revision = actual;
             }
-            if slot == DomainSlot::Observations {
+            if matches!(slot, DomainSlot::Observations | DomainSlot::DependenceGrid) {
                 rows = description.source_row_map();
             }
         } else if slot == DomainSlot::Observations {
@@ -1593,6 +1593,7 @@ impl<'a> RoleInventory<'a> {
                 self.axis(Role::Y, y);
                 self.category(Role::Group, group);
             }
+            PlotInput::PartialDependence(input) => self.dependence(input),
             PlotInput::Stackplot(input) => self.stack_inputs(input),
             PlotInput::LinePath {
                 x,
@@ -2577,6 +2578,88 @@ impl<'a> RoleInventory<'a> {
         );
     }
 
+    fn dependence(&mut self, input: &crate::plots::DependenceInput) {
+        let component = |axis: &AxisValues, path: Vec<ComponentPathPart>| match axis {
+            AxisValues::Numeric(v) => DataComponentInfo::numeric(path, v),
+            AxisValues::Category(v) => DataComponentInfo::category(path, v),
+            AxisValues::Keys(v) => DataComponentInfo::raw_keys(path, v, None),
+            AxisValues::Date(v) => DataComponentInfo::date(path, v),
+            AxisValues::Instant(v) => DataComponentInfo::instant(path, v),
+            AxisValues::Duration(v) => DataComponentInfo::duration(path, v),
+        };
+        let grid = self.domain(
+            DomainSlot::DependenceGrid,
+            input.grid.len(),
+            vec![component(&input.grid, vec![])],
+        );
+        self.push(
+            Role::Grid,
+            DataPayload::Axis(input.grid.clone()),
+            Some(vec![input.grid.len()]),
+            Some(input.grid.name()),
+            vec![grid.clone()],
+        );
+        if let Some(m) = &input.ice {
+            let mut fields = vec![component(m.row_ids(), vec!["individual_ids".into()])];
+            fields.extend(m.columns().iter().enumerate().map(|(i, v)| {
+                DataComponentInfo::numeric(vec!["values".into(), ComponentPathPart::Index(i)], v)
+            }));
+            let rows = self
+                .domain(DomainSlot::DependenceRows, m.shape()[0], fields)
+                .with_keys(&m.keys);
+            self.push(
+                Role::Individual,
+                DataPayload::LabeledMatrix(m.clone()),
+                Some(m.shape().to_vec()),
+                None,
+                vec![rows, grid],
+            );
+            if let Some(w) = &input.weights {
+                let domain = self
+                    .domain(
+                        DomainSlot::DependenceRows,
+                        w.len(),
+                        vec![DataComponentInfo::numeric(vec![], w)],
+                    )
+                    .with_keys(&m.keys);
+                self.push(
+                    Role::Weights,
+                    DataPayload::Numeric(w.clone()),
+                    Some(vec![w.len()]),
+                    Some(w.name()),
+                    vec![domain],
+                );
+            }
+        }
+        if let Some(a) = &input.mean {
+            let domain = self.domain(
+                DomainSlot::DependenceAverage,
+                a.len(),
+                vec![DataComponentInfo::numeric(vec![], a)],
+            );
+            self.push(
+                Role::Mean,
+                DataPayload::Numeric(a.clone()),
+                Some(vec![a.len()]),
+                Some(a.name()),
+                vec![domain],
+            );
+        }
+        if let Some(r) = &input.rug {
+            let domain = self.domain(
+                DomainSlot::DependenceRug,
+                r.len(),
+                vec![component(r, vec![])],
+            );
+            self.push(
+                Role::RugValues,
+                DataPayload::Axis(r.clone()),
+                Some(vec![r.len()]),
+                Some(r.name()),
+                vec![domain],
+            );
+        }
+    }
     fn cells(&mut self, role: Role, cells: &crate::CellValues) {
         let len = cells.keys().len();
         let domain = self

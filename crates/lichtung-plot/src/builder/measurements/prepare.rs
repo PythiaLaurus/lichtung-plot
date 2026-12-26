@@ -652,6 +652,24 @@ impl PlotDescription {
                 host,
                 true,
                 |owner, unit, column| {
+                    if side == 1
+                        && matches!(owner.input_ref(), PlotInput::PartialDependence(_))
+                        && owner
+                            .measurement(side)
+                            .is_some_and(|v| std::ptr::eq(column, v))
+                    {
+                        if let Some(from) = unit {
+                            let result = crate::plots::DependenceResult::prepare(owner)?;
+                            include_extent(
+                                &mut domain,
+                                from,
+                                source,
+                                relation,
+                                result.display_extent(),
+                            )?;
+                        }
+                        return Ok(());
+                    }
                     let rows = owner.payload.measurement_rows[side].as_deref().filter(|_| {
                         owner
                             .measurement(side)
@@ -997,7 +1015,7 @@ impl PlotDescription {
         // preparation without passing through the unit setters.
         if matches!(
             self.input_ref(),
-            PlotInput::Stackplot(_) | PlotInput::Dotplot(_)
+            PlotInput::PartialDependence(_) | PlotInput::Stackplot(_) | PlotInput::Dotplot(_)
         ) {
             self.validate_measurement_declaration(side)?;
         }
@@ -1460,6 +1478,7 @@ impl PlotInput {
                     // Independent source vectors keep their original unit and row domain.
                 }
             }
+            Self::PartialDependence(_) => {} // Convert only finished coordinates.
             Self::SummaryLine { x, value, .. } => {
                 if side == 0 {
                     if let AxisValues::Numeric(xv) = x {

@@ -54,6 +54,7 @@ macro_rules! payloads {
 }
 
 payloads!(
+    LabeledMatrix(super::LabeledMatrix)=>"labeled_matrix",
     Numeric(NumericValues) => "numeric",
     Category(CategoryValues) => "category",
     TextValues(super::TextValues) => "text_values",

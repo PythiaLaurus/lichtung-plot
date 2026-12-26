@@ -1053,6 +1053,7 @@ impl PlotDescription {
                 | PlotKind::Ohlc
                 | PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::PartialDependence
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot
@@ -1090,6 +1091,7 @@ impl PlotDescription {
             PlotKind::Scatter
                 | PlotKind::Line
                 | PlotKind::Step
+                | PlotKind::PartialDependence
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::Stackplot

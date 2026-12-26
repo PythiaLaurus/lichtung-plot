@@ -523,6 +523,7 @@ impl PlotDescription {
             }
         }
         let axis = match (self.payload.input.as_ref(), x) {
+            (PlotInput::PartialDependence(input), true) => &input.grid,
             (PlotInput::Stackplot(input), true) => &input.x,
             (
                 PlotInput::Area { x, .. }
@@ -1628,6 +1629,7 @@ impl PlotDescription {
             | PlotInput::SummaryLine { x, .. }
             | PlotInput::Trajectory { x, .. }
             | PlotInput::LinePath { x, .. } => Self::axis_column(x),
+            PlotInput::PartialDependence(input) => Self::axis_column(&input.grid),
             PlotInput::Stackplot(input) => Self::axis_column(&input.x),
             PlotInput::Area { x, value: first }
             | PlotInput::Ribbon {
@@ -1738,6 +1740,7 @@ impl PlotDescription {
 
     pub(crate) fn y_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
+            PlotInput::PartialDependence(input) => input.mean.as_ref().map(DataColumn::Numeric),
             PlotInput::Stackplot(input) => Some(DataColumn::Numeric(&input.value)),
             PlotInput::Area { x, value: first }
             | PlotInput::Ribbon {
@@ -1898,6 +1901,7 @@ impl PlotDescription {
                 | PlotKind::Line
                 | PlotKind::Errorbar
                 | PlotKind::Step
+                | PlotKind::PartialDependence
                 | PlotKind::SummaryLine
                 | PlotKind::Trajectory
                 | PlotKind::LinePath
@@ -2120,6 +2124,9 @@ impl PlotDescription {
                     columns.push(DataColumn::Category(group));
                 }
                 columns
+            }
+            PlotInput::PartialDependence(input) => {
+                Self::axis_column(&input.grid).into_iter().collect()
             }
             PlotInput::Stackplot(input) => Self::axis_column(&input.x)
                 .into_iter()

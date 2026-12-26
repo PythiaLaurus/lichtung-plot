@@ -357,6 +357,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
     match kind {
         PlotKind::Line
         | PlotKind::Step
+        | PlotKind::PartialDependence
         | PlotKind::SummaryLine
         | PlotKind::Trajectory
         | PlotKind::LinePath

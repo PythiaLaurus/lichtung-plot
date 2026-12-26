@@ -262,7 +262,12 @@ impl BindingRequirement {
             policy.auxiliary = matches!(key, "lower" | "upper" | "right" | "deltas")
                 || (kind == Some(PlotKind::Waterfall) && key == "baseline")
                 || waterfall_diff;
-            policy.derived_target = key == "density";
+            policy.auxiliary |= kind == Some(PlotKind::PartialDependence)
+                && matches!(key, "rug_values" | "average");
+            // A dependence target may be an interval unit; the inputs remain points.
+            policy.derived_target = key == "density"
+                || kind == Some(PlotKind::PartialDependence)
+                    && matches!(key, "individual" | "average");
             if waterfall_diff {
                 policy.source = units.source.as_ref().map(Unit::difference).transpose()?;
                 policy.target = match &units.target {
@@ -286,14 +291,16 @@ impl BindingRequirement {
 pub(super) fn input_axis(kind: PlotKind, key: &str) -> Option<usize> {
     use PlotKind as P;
     match (kind, key) {
-        (_, "x")
+        (P::PartialDependence, "grid" | "rug_values")
+        | (_, "x")
         | (P::Density | P::Ecdf | P::Histogram, "values")
         | (P::PointInterval | P::Forest | P::Coefficient, "estimate" | "lower" | "upper")
         | (P::HorizontalBar | P::StackedHorizontalBar | P::Beeswarm, "value" | "lower" | "upper")
         | (P::Waterfall, "deltas" | "value" | "baseline")
         | (P::Ridgeline, "value" | "coordinate")
         | (P::Dumbbell, "left" | "right") => Some(0),
-        (_, "y")
+        (P::PartialDependence, "individual" | "average")
+        | (_, "y")
         | (P::Density, "density")
         | (P::Stackplot, "value" | "thickness")
         | (P::Bar | P::StackedBar | P::Boxplot | P::Violin, "value" | "lower" | "upper")

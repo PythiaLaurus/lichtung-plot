@@ -1,6 +1,7 @@
 //! Private semantic value access shared by plot renderers.
 
 pub use crate::input::{AxisValues, QuantitativeAxis};
+pub use crate::plots::LabeledMatrix;
 pub use crate::spec::{Bounds, EstimateStatus, WaterfallMeasure};
 pub use crate::values::SourceRows;
 pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};

@@ -172,7 +172,7 @@ pub(crate) fn intrinsic_body_minimum(
     Ok((min_x, min_y))
 }
 
-fn project_rug_segment(
+pub(super) fn project_rug_segment(
     segments: &mut Vec<[Point2D; 2]>,
     projection: &crate::layout::Projection,
     side: AxisSide,

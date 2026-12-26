@@ -621,6 +621,7 @@ pub(crate) enum PlotInput {
         values: NumericValues,
         indexed: bool,
     },
+    PartialDependence(Box<crate::plots::DependenceInput>),
     SummaryLine {
         x: AxisValues,
         value: NumericValues,
@@ -949,6 +950,7 @@ impl PlotInput {
 
     pub(crate) fn len(&self) -> usize {
         match self {
+            Self::PartialDependence(input) => input.grid.len(),
             Self::Stackplot(input) => input.x.len(),
             Self::Regression { x, .. }
             | Self::Marginal { x, .. }
@@ -1020,6 +1022,7 @@ impl PlotInput {
     )]
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
+            Self::PartialDependence(input) => Some(input.grid.raw_name()),
             Self::Stackplot(input) => Some(input.x.raw_name()),
             Self::Regression { x, .. }
             | Self::Marginal { x, .. }
@@ -1141,6 +1144,7 @@ impl PlotInput {
             | Self::Line { y, .. }
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. } => Some(y.raw_name()),
+            Self::PartialDependence(input) => Some(input.response().raw_name()),
             Self::Stackplot(input) => Some(input.value.raw_name()),
             Self::Area { value, .. } => Some(value.raw_name()),
             Self::Ribbon { upper, .. } => Some(upper.raw_name()),

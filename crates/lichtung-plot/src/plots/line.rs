@@ -30,6 +30,7 @@ use crate::theme::{AccentColors, CategoryColors};
 use crate::Plot;
 use crate::{plots::PlotKind, Error};
 
+mod dependence;
 #[cfg(test)]
 mod labels_tests;
 mod ribbon;
@@ -37,7 +38,10 @@ mod ribbon;
 mod tests;
 
 fn is_series_line(kind: PlotKind) -> bool {
-    matches!(kind, PlotKind::Line | PlotKind::Step)
+    matches!(
+        kind,
+        PlotKind::PartialDependence | PlotKind::Line | PlotKind::Step
+    )
 }
 
 #[derive(Debug)]
@@ -50,6 +54,8 @@ pub(crate) struct PreparedLine {
     temporal_divisors: [Option<u128>; 2],
     converters: [Option<crate::units::Converter>; 2],
     categorical_x: bool,
+    pub(crate) dependence: Option<crate::plots::DependenceResult>,
+    rug: Vec<f64>,
     sample_result: Option<crate::stats::SampleResult>,
 }
 
@@ -258,6 +264,7 @@ pub(crate) struct LinePayload {
     routes: Vec<(Option<GroupKey>, usize)>,
     path_sources: Option<crate::input::series::CoordinateSources>,
     connections: std::collections::HashMap<Option<GroupKey>, std::sync::Arc<ConnectionMembers>>,
+    rug: Vec<dependence::Rug>,
     layers: Vec<LineOverlayPayload>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
@@ -794,6 +801,19 @@ impl PreparedLine {
         } else {
             theme.marks.get_data_lines().get_path_line()
         };
+        if self.dependence.is_some() {
+            if let Some(group) = self.groups.iter().find(|g| g.key.is_some()) {
+                guide.line(
+                    AlphaGlyphRole::Line,
+                    AlphaUnitKind::Single,
+                    AlphaUnit::Single,
+                    group.line_alpha,
+                    line.backend_style((0, 0, 0)),
+                    false,
+                )?;
+            }
+            return Ok(());
+        }
         let radius = if is_series_line(chart.kind()) {
             theme.marks.get_points().get_radii().get_path()
         } else {
@@ -854,6 +874,9 @@ impl PreparedLine {
         map: &CategoryColors,
         accent: &AccentColors,
     ) -> Result<(u8, u8, u8), Error> {
+        if chart.kind() == PlotKind::PartialDependence {
+            return accent.color(usize::from(group.key.is_none()));
+        }
         let hue_paths = chart.kind() == PlotKind::LinePath
             && chart.line_path_style_spec() == LinePathStyle::Hue;
         if is_series_line(chart.kind()) {
@@ -880,11 +903,13 @@ impl PreparedLine {
         }
     }
     pub(crate) fn checked_primary_mark_count(&self) -> Result<u128, Error> {
-        self.groups.iter().try_fold(0_u128, |count, group| {
-            count
-                .checked_add(group.points.len() as u128)
-                .ok_or_else(|| Error::Render("Line primary vertex count overflowed".into()))
-        })
+        self.groups
+            .iter()
+            .try_fold(self.rug.len() as u128, |count, group| {
+                count
+                    .checked_add(group.points.len() as u128)
+                    .ok_or_else(|| Error::Render("Line primary vertex count overflowed".into()))
+            })
     }
 
     pub(crate) fn group_order(
@@ -953,6 +978,36 @@ impl PreparedLine {
             && chart.line_path_style_spec() == LinePathStyle::Hue;
         let use_auxiliary_pattern = map.uses_auxiliary_cue()
             && crate::orchestrator::registration::line_auxiliary_pattern_allowed(chart, theme);
+        if let crate::input::PlotInput::PartialDependence(input) = chart.input_ref() {
+            for average in [false, true] {
+                if let Some(group) = self.groups.iter().find(|g| g.key.is_none() == average) {
+                    let color = Self::group_color(chart, group, theme, map, accent)?;
+                    let style = line_style(
+                        group.line_alpha,
+                        theme
+                            .marks
+                            .get_data_lines()
+                            .get_series_line()
+                            .backend_style(color),
+                    );
+                    let name = if average {
+                        &input.average_name
+                    } else {
+                        &input.individual_name
+                    };
+                    entries.push(
+                        GuideSourceKey::literal(
+                            crate::decorations::legend::GuideEntryIdentity::dependence(
+                                name, average,
+                            )?,
+                            crate::decorations::legend::source::LiteralDomain::Dependence,
+                        )
+                        .with_line(style, LineRole::SeriesLine),
+                    );
+                }
+            }
+            return Ok(entries);
+        }
         for &index in order {
             let group = &self.groups[index];
             let color = Self::group_color(chart, group, theme, map, accent)?;
@@ -1077,6 +1132,9 @@ impl PreparedLine {
         collectives: Option<&[crate::data::CollectivePair]>,
         host_x_domain: Option<(f64, f64)>,
     ) -> Result<LinePreparation, Error> {
+        if chart.kind() == PlotKind::PartialDependence {
+            return Self::prepare_dependence(chart, data);
+        }
         if chart.is_function_curve() {
             return Self::prepare_function(chart, data, host_x_domain);
         }
@@ -1181,6 +1239,8 @@ impl PreparedLine {
             temporal_divisors: [None, None],
             converters,
             categorical_x: false,
+            dependence: None,
+            rug: Vec::new(),
             sample_result: Some(sample),
         };
         line.finish(chart, data, None, Vec::new())
@@ -1606,6 +1666,8 @@ impl PreparedLine {
             temporal_divisors,
             converters,
             categorical_x,
+            dependence: None,
+            rug: Vec::new(),
             sample_result: None,
         };
         line.finish(chart, data, conditions, hues)
@@ -1745,7 +1807,9 @@ fn project(
     let theme = request;
     let data = context.data()?;
     let scope = context.fit_scope();
+    let originals = dependence::originals(context, prepared)?;
     let mut payload = LinePayload {
+        rug: dependence::ticks(prepared, &originals, theme, layout)?,
         clip: layout.projection.panel_box(),
         marks: Vec::new(),
         routes: Vec::new(),
@@ -1876,7 +1940,8 @@ fn project(
         );
 
         let picking = data.source_resources().pick_collector.is_some()
-            && (chart.kind() == PlotKind::LinePath
+            && (chart.kind() == PlotKind::PartialDependence
+                || chart.kind() == PlotKind::LinePath
                 || chart.line_connection_spec().is_some()
                 || chart.gaps != GapPolicy::FamilyDefault);
         let mut retained = Vec::new();
@@ -2309,6 +2374,15 @@ fn project(
                 None,
                 |slot| chart.observation_slot(slot),
                 |slots| {
+                    if let Some(result) = &prepared.dependence {
+                        return dependence::members(
+                            &originals,
+                            result,
+                            index,
+                            group_key.is_some(),
+                            slots,
+                        );
+                    }
                     payload
                         .path_sources
                         .as_ref()
@@ -2583,6 +2657,9 @@ fn project(
     }
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
+    for tick in &payload.rug {
+        geometry.line(&tick.points, &tick.style, Some(clip))?;
+    }
     let mut label_ink = crate::render::geometry::GeometrySnapshot::new();
     for mark in &payload.marks {
         match mark {
@@ -2811,6 +2888,11 @@ impl LinePayload {
             Some(LayerSlot::Primary),
             |backend| {
                 with_clip(backend, self.clip, |backend| {
+                    for tick in &self.rug {
+                        with_mark_tag(backend, &tick.tag, |b| {
+                            b.draw_line(&tick.points, &tick.style)
+                        })?;
+                    }
                     for (index, mark) in self.marks.iter().enumerate() {
                         match mark {
                             LineMark::Ribbon {

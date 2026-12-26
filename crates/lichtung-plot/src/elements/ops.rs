@@ -226,6 +226,19 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Band, None, 0));
             }
         }
+        PlotKind::PartialDependence => {
+            if let PlotInput::PartialDependence(input) = p.input.as_ref() {
+                if input.display() != crate::plots::DependenceDisplay::Average {
+                    out.push((R::Line, None, 0));
+                }
+                if input.display() != crate::plots::DependenceDisplay::Individual {
+                    out.push((R::Line, None, 1));
+                }
+                if input.rug.is_some() {
+                    out.push((R::Rug, None, 0));
+                }
+            }
+        }
         PlotKind::SummaryLine => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
@@ -1095,6 +1108,7 @@ pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec
         }
         (
             PlotKind::Line
+            | PlotKind::PartialDependence
             | PlotKind::SummaryLine
             | PlotKind::Step
             | PlotKind::LinePath
@@ -1259,6 +1273,16 @@ impl AuthoredLayer {
 pub(crate) fn primary_group_keys(
     desc: &PlotDescription,
 ) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    if let PlotInput::PartialDependence(input) = desc.input_ref() {
+        if let Some(ice) = &input.ice {
+            return (
+                vec![GroupDimensionRef::from(ice.row_ids().name())],
+                (0..ice.shape()[0])
+                    .map(|i| GroupKey::single(ice.key(i)))
+                    .collect(),
+            );
+        }
+    }
     if let Some(groups) = sample_groups(desc) {
         return observed_group_keys(&groups.columns());
     }
@@ -3187,7 +3211,10 @@ fn primary_child_record(
         let enc = p.alpha.get(AlphaTarget::Point);
         rec.point_alpha = (!enc.is_theme()).then(|| enc.clone());
     }
-    if desc.alpha_role_ownership(AlphaTarget::Line) == AlphaRoleOwnership::SingleRole(role) {
+    if desc.alpha_role_ownership(AlphaTarget::Line) == AlphaRoleOwnership::SingleRole(role)
+        && !(desc.kind == PlotKind::PartialDependence
+            && p.primary_child_ids.get(role, side, 1) == Some(instance))
+    {
         let enc = p.alpha.get(AlphaTarget::Line);
         rec.line_alpha = (!enc.is_theme()).then(|| enc.clone());
     }
@@ -3841,11 +3868,11 @@ pub(crate) fn validate_selection(
             primary_group_keys(desc).1,
             vec![MemberKind::Index],
         ),
-        ResolvedTarget::PrimaryChild { role, .. } => (
+        ResolvedTarget::PrimaryChild { role, instance, .. } => (
             desc.source_row_map(),
             desc.row_count(),
             primary_obs_revision(desc, placement),
-            primary_group_keys(desc).1,
+            primary_child_groups(desc, instance).1,
             member_kinds_for_primary(desc.kind, *role),
         ),
         ResolvedTarget::PointLayer { vec_index, .. } => {
@@ -3922,7 +3949,10 @@ pub(crate) fn validate_selection(
             )
         }
         ResolvedTarget::ScientificChild {
-            vec_index, role, ..
+            vec_index,
+            role,
+            instance,
+            ..
         } => {
             let sci = desc.payload.added_layers[*vec_index]
                 .as_scientific()
@@ -3931,7 +3961,7 @@ pub(crate) fn validate_selection(
                 sci.source.source_row_map(),
                 sci.source.row_count(),
                 primary_obs_revision(&sci.source, &sci.source.identity),
-                primary_group_keys(&sci.source).1,
+                primary_child_groups(&sci.source, instance).1,
                 member_kinds_for_primary(sci.source.kind, *role),
             )
         }
@@ -4133,7 +4163,7 @@ pub(crate) fn element_info(
             )
             .with_domain_revision(Some(primary_obs_revision(desc, placement)))
             .with_line_domain(desc.line_group_domain());
-            let (dims, keys) = primary_group_keys(desc);
+            let (dims, keys) = primary_child_groups(desc, instance);
             let child_vis = desc
                 .payload
                 .element_overrides
@@ -4154,11 +4184,16 @@ pub(crate) fn element_info(
                         .and_then(|r| r.visible)
                 })
                 .unwrap_or_else(|| desc.primary_visible_spec());
-            let roles =
-                primary_child_data(desc, *role, reference.side(), &parent_ref.declaration())
-                    .into_iter()
-                    .map(|v| v.info().clone())
-                    .collect();
+            let roles = primary_child_data(
+                desc,
+                instance,
+                *role,
+                reference.side(),
+                &parent_ref.declaration(),
+            )
+            .into_iter()
+            .map(|v| v.info().clone())
+            .collect();
             (
                 Some(parent_ref),
                 None,
@@ -4305,7 +4340,7 @@ pub(crate) fn element_info(
             )
             .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)))
             .with_line_domain(sci.source.line_group_domain());
-            let (dims, keys) = primary_group_keys(&sci.source);
+            let (dims, keys) = primary_child_groups(&sci.source, instance);
             let child_vis = sci
                 .source
                 .payload
@@ -4330,6 +4365,7 @@ pub(crate) fn element_info(
                 .unwrap_or(sci.visible);
             let roles = primary_child_data(
                 &sci.source,
+                instance,
                 *role,
                 reference.side(),
                 &parent_ref.declaration(),
@@ -4963,13 +4999,51 @@ pub(crate) fn install_snapshot_edits(
     })
 }
 
+fn primary_child_groups(
+    desc: &PlotDescription,
+    instance: &InstanceId,
+) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    if desc.kind == PlotKind::PartialDependence
+        && desc
+            .payload
+            .primary_child_ids
+            .get(ElementRole::Line, None, 0)
+            != Some(instance)
+    {
+        return (Vec::new(), Vec::new());
+    }
+    primary_group_keys(desc)
+}
+
 fn primary_child_data(
     desc: &PlotDescription,
+    instance: &InstanceId,
     role: ElementRole,
     side: Option<ElementSide>,
     owner: &ElementRef,
 ) -> Vec<crate::data::DataValue> {
     let values = desc.primary_layer_data(owner);
+    if let PlotInput::PartialDependence(input) = desc.input_ref() {
+        use crate::data::DataRole as R;
+        let individual = desc
+            .payload
+            .primary_child_ids
+            .get(ElementRole::Line, None, 0)
+            == Some(instance);
+        return values
+            .into_iter()
+            .filter(|value| match value.info().role() {
+                Some(R::RugValues) => role == ElementRole::Rug,
+                Some(R::Mean) => role == ElementRole::Line && !individual,
+                Some(R::Individual) => {
+                    role == ElementRole::Line && (individual || input.mean.is_none())
+                }
+                Some(R::Weights) => role == ElementRole::Line && !individual,
+                Some(R::LineAlpha) => individual,
+                _ => role == ElementRole::Line,
+            })
+            .collect();
+    }
     if desc.payload.point_labels.is_some() {
         scope_primary_child_data(desc.kind, role, side, values)
     } else {
@@ -5656,8 +5730,11 @@ pub(crate) fn read_element(
             )
             .with_domain_revision(Some(primary_obs_revision(desc, placement)))
             .with_line_domain(desc.line_group_domain());
-            let data_values =
-                scope_primary_child_data(desc.kind, role, side, desc.primary_layer_data(&owner));
+            let data_values = if desc.kind == PlotKind::PartialDependence {
+                primary_child_data(desc, instance, role, side, &owner)
+            } else {
+                scope_primary_child_data(desc.kind, role, side, desc.primary_layer_data(&owner))
+            };
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let rec = primary_child_record(desc, role, side, instance);
             let (mut el, authored_layer, dependency_error) =
@@ -5750,12 +5827,16 @@ pub(crate) fn read_element(
             )
             .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)))
             .with_line_domain(sci.source.line_group_domain());
-            let data_values = scope_primary_child_data(
-                sci.source.kind,
-                role,
-                side,
-                sci.source.primary_layer_data(&owner),
-            );
+            let data_values = if sci.source.kind == PlotKind::PartialDependence {
+                primary_child_data(&sci.source, instance, role, side, &owner)
+            } else {
+                scope_primary_child_data(
+                    sci.source.kind,
+                    role,
+                    side,
+                    sci.source.primary_layer_data(&owner),
+                )
+            };
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let rec = primary_child_record(&sci.source, role, side, instance);
             let (mut el, authored_layer, dependency_error) =
@@ -6503,7 +6584,10 @@ pub(crate) fn apply_primary_child_edit(
     match (edit.field, &edit.value) {
         (F::PointAlpha | F::LineAlpha | F::FillAlpha, val) => {
             let target = alpha_target_for_field(edit.field).expect("alpha field");
-            if desc.alpha_role_ownership(target) == AlphaRoleOwnership::SingleRole(role) {
+            if desc.alpha_role_ownership(target) == AlphaRoleOwnership::SingleRole(role)
+                && !(desc.kind == PlotKind::PartialDependence
+                    && desc.payload.primary_child_ids.get(role, side, 1) == Some(instance))
+            {
                 let enc = match val {
                     V::Alpha(a) => a.clone(),
                     _ => AlphaEncoding::theme(),
@@ -9173,7 +9257,8 @@ pub(crate) fn resolve_primary_mark_override_on(
     if map.is_empty() {
         return merged;
     }
-    let ordinal = crate::elements::model::primary_child_ordinal(desc.kind, role, axis);
+    let ordinal =
+        crate::elements::model::primary_child_ordinal(desc.kind, role, axis, group_key.is_some());
     let child_id = desc.payload.primary_child_ids.get(role, side, ordinal);
     let root_id = placement.unwrap_or(&desc.identity);
     let apply_for = |acc: &mut LocalEditRecord,

@@ -58,6 +58,10 @@ impl From<String> for DataSelector {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DomainSlot {
     Observations,
+    DependenceGrid,
+    DependenceRows,
+    DependenceAverage,
+    DependenceRug,
     HistogramBins,
     EvaluationGrid,
     HistogramKde,

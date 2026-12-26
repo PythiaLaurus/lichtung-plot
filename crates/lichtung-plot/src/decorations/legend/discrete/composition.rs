@@ -92,6 +92,7 @@ impl GuideSectionIdentity {
                 GuideEntryIdentity::Category { field: actual, .. },
             ) => field == actual,
             (Self::Literal(LiteralDomain::BarSign), GuideEntryIdentity::BarSign { .. })
+            | (Self::Literal(LiteralDomain::Dependence), GuideEntryIdentity::Dependence { .. })
             | (
                 Self::Literal(LiteralDomain::DumbbellEndpoints),
                 GuideEntryIdentity::DumbbellEndpoint { .. },

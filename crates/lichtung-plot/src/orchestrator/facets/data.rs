@@ -240,6 +240,7 @@ pub(super) fn parent_orders(
             | PlotKind::Stem
             | PlotKind::Errorbar
             | PlotKind::Strip
+            | PlotKind::PartialDependence
             | PlotKind::SummaryLine
             | PlotKind::Interaction
     ) || matches!(kind, PlotKind::LinePath | PlotKind::Step)

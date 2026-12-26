@@ -335,7 +335,11 @@ pub(crate) fn mark_preference(
             };
             (marks.checked_primary_mark_count()?, arm_w.max(head_w))
         }
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::PartialDependence
+        | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::Trajectory
+        | PlotKind::LinePath => {
             let marks = standard!("Line", F::Line { marks, .. } => marks);
             let stroke = if plot.kind() == PlotKind::Line {
                 theme.marks.get_data_lines().get_series_line()

@@ -850,6 +850,10 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
         return domains;
     }
     match desc.input_ref() {
+        PlotInput::PartialDependence(input) => [
+            AxisDomainKind::from_axis_values(&input.grid),
+            AxisDomainKind::Numeric,
+        ],
         PlotInput::Stackplot(input) => [
             AxisDomainKind::from_axis_values(&input.x),
             AxisDomainKind::Numeric,

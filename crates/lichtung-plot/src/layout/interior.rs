@@ -59,7 +59,7 @@ macro_rules! interior_routes {
 }
 
 interior_routes! {
-    StandardCoordinate { Scatter, Strip, Line, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
+    StandardCoordinate { Scatter, Strip, Line, PartialDependence, SummaryLine, Step, Stairs, Trajectory, LinePath, Stem, Errorbar, Histogram, Density, Ecdf, Rugplot, Eventplot, Dotplot, Timeline, Ohlc, Stackplot, Area, Ribbon, FillBetween, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Boxenplot, Violin, Ridgeline, Raincloud, Interaction },
     SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing, Table },
 }
@@ -180,9 +180,11 @@ pub(crate) fn measure_selected_interior(
         PlotKind::Scatter | PlotKind::Strip => {
             crate::plots::scatter::measure_marks(plot, context, request, layout)
         }
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
-            crate::plots::line::measure_marks(plot, context, request, layout)
-        }
+        PlotKind::PartialDependence
+        | PlotKind::Line
+        | PlotKind::Step
+        | PlotKind::Trajectory
+        | PlotKind::LinePath => crate::plots::line::measure_marks(plot, context, request, layout),
         PlotKind::Stem => crate::plots::stem::measure_marks(plot, context, request, layout),
         PlotKind::Errorbar => crate::plots::errorbar::measure_marks(plot, context, request, layout),
         PlotKind::SummaryLine => {
@@ -368,9 +370,13 @@ impl PlotDescription {
             PlotKind::Regression => Some(crate::plots::regression::intrinsic_body_minimum(
                 self, registered, theme,
             )?),
-            PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => Some(
-                crate::plots::line::intrinsic_body_minimum(self, registered, theme)?,
-            ),
+            PlotKind::PartialDependence
+            | PlotKind::Line
+            | PlotKind::Step
+            | PlotKind::Trajectory
+            | PlotKind::LinePath => Some(crate::plots::line::intrinsic_body_minimum(
+                self, registered, theme,
+            )?),
             PlotKind::Stem => Some(crate::plots::stem::intrinsic_body_minimum(
                 self, registered, theme,
             )?),

@@ -480,6 +480,7 @@ pub struct Plot<K: crate::kind::Marker = crate::kind::Any> {
 }
 
 pub(crate) mod data_access;
+mod dependence;
 pub(crate) mod description;
 pub use description::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
 pub(crate) mod recipe;
@@ -988,6 +989,14 @@ impl Plot<crate::kind::Any> {
             weights: None,
             sampling_units: None,
         })
+    }
+
+    /// Display supplied individual or population response paths.
+    #[must_use]
+    pub fn partial_dependence(
+        input: crate::plots::DependenceInput,
+    ) -> Plot<crate::kind::PartialDependence> {
+        Self::new(PlotInput::PartialDependence(Box::new(input)))
     }
 
     /// Construct explicit-group repeated trajectories.

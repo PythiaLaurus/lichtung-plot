@@ -988,6 +988,8 @@ impl StatResult {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ScientificResult {
+    /// Original and displayed response paths and actual reductions.
+    PartialDependence(crate::plots::DependenceResult),
     /// Actual prepared histogram bins and optional auxiliary geometry.
     Histogram(crate::plots::HistogramResult),
     /// Actual evaluated one-dimensional density.

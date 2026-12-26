@@ -102,6 +102,81 @@ const SCATTER_XY: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const DEP_INDIVIDUAL: &[Field] = &[
+    collection("individual"),
+    category("individual_ids", true),
+    numeric("weights", false),
+    numeric("average", false),
+    custom(
+        "grid",
+        true,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::IndependentColumn(
+        "strictly increasing feature grid",
+    )),
+    custom("grid_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("grid_cf_time"),
+    custom("grid_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("rug_values_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("rug_values_cf_time"),
+    custom("rug_values_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("individual_ids_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration", "category"])
+    }),
+    optional::<crate::data::CfTimeReference>("individual_ids_cf_time"),
+    custom("individual_ids_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("rug_values", false),
+    optional::<Vec<f64>>("rug_quantiles"),
+    optional::<crate::plots::DependenceDisplay>("display_mode"),
+    optional::<bool>("average_from_individual"),
+    optional::<bool>("centered"),
+    optional::<usize>("reference"),
+    optional::<String>("average_name"),
+    optional::<String>("individual_name"),
+    custom("missing", false, |_| {
+        grammar::choices(&["error", "omit_null"])
+    }),
+];
+const DEP_AVERAGE: &[Field] = &[
+    numeric("grid", true),
+    numeric("average", true),
+    custom("grid_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("grid_cf_time"),
+    custom("grid_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("rug_values_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("rug_values_cf_time"),
+    custom("rug_values_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("rug_values", false),
+    optional::<Vec<f64>>("rug_quantiles"),
+    optional::<crate::plots::DependenceDisplay>("display_mode"),
+    optional::<bool>("average_from_individual"),
+    optional::<bool>("centered"),
+    optional::<usize>("reference"),
+    optional::<String>("average_name"),
+    optional::<String>("individual_name"),
+    custom("missing", false, |_| {
+        grammar::choices(&["error", "omit_null"])
+    }),
+];
 const STEM_RECORDS: &[Field] = &[
     scoped_role("position", true).example(Example::Column("one position per observation")),
     numeric("value", true),
@@ -1163,6 +1238,10 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Stairs => vec![
             group("edges", STAIRS_EDGES),
             group("indexed", STAIRS_INDEXED),
+        ],
+        K::PartialDependence => vec![
+            group("individual", DEP_INDIVIDUAL),
+            group("average", DEP_AVERAGE),
         ],
         K::SummaryLine => vec![group("samples", SUMMARY_LINE)],
         K::Trajectory => vec![group("xy", TRAJECTORY)],

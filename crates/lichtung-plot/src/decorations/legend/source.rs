@@ -14,6 +14,7 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LiteralDomain {
     BarSign,
+    Dependence,
     DumbbellEndpoints,
     RegressionReference,
 }
@@ -660,6 +661,10 @@ impl GuideSourceKey {
             (
                 GuideEncoding::Literal(LiteralDomain::BarSign),
                 GuideEntryIdentity::BarSign { .. },
+            )
+            | (
+                GuideEncoding::Literal(LiteralDomain::Dependence),
+                GuideEntryIdentity::Dependence { .. },
             )
             | (
                 GuideEncoding::Literal(LiteralDomain::DumbbellEndpoints),

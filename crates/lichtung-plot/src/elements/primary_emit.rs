@@ -270,6 +270,14 @@ fn resolve_exact_tag_data_position(
 }
 
 impl PrimaryMarkTag {
+    fn ordinal(&self, kind: crate::plots::PlotKind) -> usize {
+        crate::elements::model::primary_child_ordinal(
+            kind,
+            self.role,
+            self.axis.as_ref(),
+            self.group_key.is_some(),
+        )
+    }
     #[must_use]
     pub(crate) const fn role(role: ElementRole) -> Self {
         Self {
@@ -688,11 +696,7 @@ impl PrimaryRenderContext {
             (Some(*slot), Some(r))
         } else {
             let obs_rev = crate::elements::ops::primary_obs_revision(source, &self.layer_identity);
-            let ordinal = crate::elements::model::primary_child_ordinal(
-                source.kind,
-                tag.role,
-                tag.axis.as_ref(),
-            );
+            let ordinal = tag.ordinal(source.kind);
             let r = source
                 .payload
                 .primary_child_ids
@@ -874,6 +878,7 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
             Option<ElementSide>,
             Option<crate::coordinates::AxisRef>,
             PanelPath,
+            usize,
         ),
         ChildCapture,
     >,
@@ -1108,20 +1113,16 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         None,
                         None,
                         self.ctx.panel_path.clone(),
+                        0,
                     ))
                     .or_default();
             }
-            for ((role, side, axis, panel), mut cap) in self.child_captures {
+            for ((role, side, axis, panel, ordinal), mut cap) in self.child_captures {
                 let bound_label =
                     role == ElementRole::DataLabel && self.source.payload.point_labels.is_some();
                 if cap.is_empty() && !bound_label {
                     continue;
                 }
-                let ordinal = crate::elements::model::primary_child_ordinal(
-                    self.source.kind,
-                    role,
-                    axis.as_ref(),
-                );
                 let Some(cid) = self
                     .source
                     .payload
@@ -1415,10 +1416,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .panel_override
             .clone()
             .unwrap_or_else(|| self.ctx.panel_path.clone());
+        let ordinal = tag.ordinal(self.source.kind);
         self.primary_root_capture.push_op_index(idx);
         let cap = self
             .child_captures
-            .entry((tag.role, tag.side, tag.axis.clone(), panel))
+            .entry((tag.role, tag.side, tag.axis.clone(), panel, ordinal))
             .or_default();
         cap.push_op_index(idx);
         cap.push_member_index(
@@ -1435,7 +1437,13 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
         let panel = tag.panel_override.as_ref().unwrap_or(&self.ctx.panel_path);
         self.child_captures
-            .entry((tag.role, tag.side, tag.axis.clone(), panel.clone()))
+            .entry((
+                tag.role,
+                tag.side,
+                tag.axis.clone(),
+                panel.clone(),
+                tag.ordinal(self.source.kind),
+            ))
             .or_default()
     }
 
@@ -1525,6 +1533,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 .push(batch);
             return;
         }
+        let ordinal = tag.ordinal(self.source.kind);
         let panel = tag
             .panel_override
             .unwrap_or_else(|| self.ctx.panel_path.clone());
@@ -1532,7 +1541,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .scatter_batches
             .push(batch.clone());
         self.child_captures
-            .entry((tag.role, tag.side, tag.axis.clone(), panel))
+            .entry((tag.role, tag.side, tag.axis.clone(), panel, ordinal))
             .or_default()
             .scatter_batches
             .push(batch);

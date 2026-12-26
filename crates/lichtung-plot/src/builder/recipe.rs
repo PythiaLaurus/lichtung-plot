@@ -2104,7 +2104,13 @@ impl Blueprint {
             resolver.gather_plot(rows)?;
         }
         let mut description = PlotDescription::new((self.input)(resolver)?, self.kind);
+        description.refresh_dependence_unit()?;
         (self.configure)(&mut description, resolver)?;
+        description.refresh_dependence_unit()?;
+        if description.kind() == crate::plots::PlotKind::PartialDependence {
+            // A new population can remove a reference or change the unit of an auxiliary role.
+            crate::plots::DependenceResult::prepare(&description)?;
+        }
         resolver.finish_gather();
         // Configuration writes roles directly, including explicit record IDs.
         // Resolve the complete set once, as on native role replacement.

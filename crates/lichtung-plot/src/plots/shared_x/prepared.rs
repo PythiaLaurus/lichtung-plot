@@ -1081,7 +1081,11 @@ pub(crate) fn prepare_single_plot_axes(
     }
     if matches!(
         kind,
-        PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath
+        PlotKind::PartialDependence
+            | PlotKind::Line
+            | PlotKind::Step
+            | PlotKind::Trajectory
+            | PlotKind::LinePath
     ) {
         let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
             source,
@@ -1438,7 +1442,11 @@ pub(crate) fn prepare_registered(
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
                     PreparedFamily::Scatter(marks)
                 }
-                PlotKind::Line | PlotKind::Step | PlotKind::Trajectory | PlotKind::LinePath => {
+                PlotKind::PartialDependence
+                | PlotKind::Line
+                | PlotKind::Step
+                | PlotKind::Trajectory
+                | PlotKind::LinePath => {
                     let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
                         source,
                         data,
@@ -2204,7 +2212,7 @@ fn prepare(
         PlotKind::Ecdf => marks!(family, PreparedFamily::Ecdf(marks) => marks, "Ecdf axes require prepared semantics").ranges(windows)?,
         PlotKind::Stairs => marks!(family, PreparedFamily::Stairs(marks) => marks, "Stairs axes require prepared semantics").ranges(windows)?,
         PlotKind::Qq => marks!(family, PreparedFamily::Qq(marks) => marks, "Qq axes require prepared semantics").ranges(windows)?,
-        PlotKind::Stackplot | PlotKind::Line | PlotKind::Step | PlotKind::SummaryLine | PlotKind::Trajectory | PlotKind::LinePath => {
+        PlotKind::Stackplot | PlotKind::PartialDependence | PlotKind::Line | PlotKind::Step | PlotKind::SummaryLine | PlotKind::Trajectory | PlotKind::LinePath => {
             let axes = prepared_axes.as_mut().expect("prepared line axes");
             categories[0] = axes.sources_mut()[0]
                 .categories
@@ -2581,6 +2589,7 @@ fn prepare(
                 | PlotKind::FillBetween
                 | PlotKind::Scatter
                 | PlotKind::Strip
+                | PlotKind::PartialDependence
                 | PlotKind::Line
                 | PlotKind::Step
                 | PlotKind::Trajectory

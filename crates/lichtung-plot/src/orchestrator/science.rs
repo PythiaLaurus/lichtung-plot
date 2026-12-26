@@ -156,7 +156,7 @@ fn family_produces_result(family: &super::registration::PreparedFamily) -> bool 
             | PreparedFamily::Waterfall(_)
             | PreparedFamily::Distribution { .. }
             | PreparedFamily::Estimate { .. }
-    ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some())
+    ) || matches!(family, PreparedFamily::Line { marks, .. } if marks.sample_result().is_some() || marks.dependence.is_some())
 }
 
 #[expect(
@@ -331,6 +331,14 @@ pub(crate) fn collect_family_results(
             push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
         }
         PreparedFamily::Line { marks, .. } => {
+            if let Some(result) = &marks.dependence {
+                push_result(
+                    results,
+                    layer.clone(),
+                    None,
+                    ScientificResult::PartialDependence(result.clone()),
+                )?;
+            }
             if let Some(sample) = marks.sample_result() {
                 let bound = sample.bind_owner(layer)?;
                 push_result(

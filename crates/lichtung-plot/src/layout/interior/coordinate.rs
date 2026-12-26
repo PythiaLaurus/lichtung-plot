@@ -431,6 +431,7 @@ impl InteriorRoute {
                             family,
                             StandardCoordinate::Trajectory
                                 | StandardCoordinate::Step
+                                | StandardCoordinate::PartialDependence
                                 | StandardCoordinate::SummaryLine
                         ))
             }

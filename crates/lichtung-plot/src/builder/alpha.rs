@@ -301,6 +301,7 @@ impl PlotDescription {
                 | K::Ribbon
                 | K::FillBetween
                 | K::Ridgeline
+                | K::PartialDependence
                 | K::Table => AlphaRoleOwnership::None,
             },
             AlphaTarget::Line => match self.kind {
@@ -308,6 +309,7 @@ impl PlotDescription {
                 K::Qq => AlphaRoleOwnership::SingleRole(R::ReferenceLine),
                 K::Ecdf
                 | K::Line
+                | K::PartialDependence
                 | K::SummaryLine
                 | K::Step
                 | K::Stairs
@@ -392,6 +394,7 @@ impl PlotDescription {
             | K::Beeswarm
             | K::Drawing
             | K::Stackplot
+            | K::PartialDependence
             | K::Table => AlphaRoleOwnership::None,
         }
     }
@@ -443,7 +446,7 @@ impl PlotDescription {
                 _ => Some((AlphaUnitKind::Observation, Vec::new())),
             },
             AlphaTarget::Line => match self.kind {
-                K::Histogram | K::Qq | K::Regression | K::Stairs => {
+                K::PartialDependence | K::Histogram | K::Qq | K::Regression | K::Stairs => {
                     Some((AlphaUnitKind::Single, Vec::new()))
                 }
                 K::PointInterval
@@ -531,6 +534,7 @@ impl PlotDescription {
                 | K::Beeswarm
                 | K::Drawing
                 | K::Stackplot
+                | K::PartialDependence
                 | K::Table => None,
             },
         }
@@ -772,6 +776,7 @@ impl PlotDescription {
             PlotInput::Strip {
                 category, value, ..
             } => axis_ok(category.values()) && num_ok(value),
+            PlotInput::PartialDependence(input) => axis_ok(&input.grid),
             PlotInput::SummaryLine { x, value, .. } | PlotInput::Area { x, value } => {
                 axis_ok(x) && num_ok(value)
             }

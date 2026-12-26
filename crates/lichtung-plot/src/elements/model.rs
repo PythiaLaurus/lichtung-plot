@@ -2324,8 +2324,14 @@ pub(crate) const fn primary_child_ordinal(
     kind: crate::spec::PlotKind,
     role: ElementRole,
     axis: Option<&AxisRef>,
+    grouped: bool,
 ) -> usize {
-    if matches!(kind, crate::spec::PlotKind::Errorbar)
+    if matches!(kind, crate::spec::PlotKind::PartialDependence)
+        && matches!(role, ElementRole::Line)
+        && !grouped
+    {
+        1
+    } else if matches!(kind, crate::spec::PlotKind::Errorbar)
         && matches!(
             role,
             ElementRole::ErrorBar | ElementRole::ErrorCap | ElementRole::LimitMarker
@@ -2393,6 +2399,7 @@ pub(crate) fn primary_role_slots_for_kind(
         ],
         K::Stackplot | K::Area | K::FillBetween => &[(R::Area, None, 0)],
         K::Ribbon => &[(R::Band, None, 0)],
+        K::PartialDependence => &[(R::Line, None, 0), (R::Line, None, 1), (R::Rug, None, 0)],
         K::Line | K::SummaryLine => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
         K::Step | K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
         K::Stairs => &[(R::Line, None, 0), (R::Area, None, 0)],

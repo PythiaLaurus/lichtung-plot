@@ -27,6 +27,7 @@ use super::{
 
 mod cf_time;
 mod collection;
+mod dependence;
 pub(crate) mod errorbar;
 mod function;
 pub(crate) mod position;
@@ -493,6 +494,9 @@ pub(crate) fn read(
                     y: y.numeric(resolver)?,
                 })
             }))
+        }
+        (PlotKind::PartialDependence, "individual" | "average") => {
+            dependence::read(item, mode, &allowed, &prefix, fallback, requirements, axes)
         }
         (PlotKind::SummaryLine, "samples") => {
             let mut group = group!()?;
@@ -2141,6 +2145,7 @@ pub(crate) fn capture(
             put!("xy", "y", y, numeric);
             Ok(group_record("xy", fields))
         }
+        PlotInput::PartialDependence(input) => dependence::capture(input, context, path),
         PlotInput::SummaryLine {
             x,
             value,
