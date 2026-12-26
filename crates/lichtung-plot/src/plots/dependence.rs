@@ -227,8 +227,18 @@ impl DependenceInput {
         self.probabilities = Some(values);
         Ok(())
     }
-    fn original(&self, unit: Option<&Unit>) -> Result<Self> {
+    fn original(&self, unit: Option<&Unit>, feature: Option<&Unit>) -> Result<Self> {
         let mut original = self.clone();
+        if let Some(feature) = feature {
+            for axis in std::iter::once(&mut original.grid).chain(&mut original.rug) {
+                if let AxisValues::Numeric(v) = axis {
+                    *v = v.with_default_unit(feature);
+                }
+            }
+            if let Some(ice) = &mut original.ice {
+                ice.columns = original.grid.clone();
+            }
+        }
         if let (Some(unit), Some(ice)) = (unit, original.ice.as_mut()) {
             if ice
                 .columns()
@@ -281,6 +291,11 @@ impl DependenceInput {
         if let Some(w) = &self.weights {
             if w.len() != self.ice.as_ref().expect("computed").rows.len() {
                 return Err(invalid("weights must align with individual_ids"));
+            }
+            if w.get_unit()
+                .is_some_and(|unit| unit.is_log_position() || unit.may_be_temperature_point())
+            {
+                return Err(invalid("weights must have additive units"));
             }
             check_values(w, self.omit)?;
             if w.iter().flatten().any(|x| x < 0.) {
@@ -537,7 +552,10 @@ impl DependenceResult {
         let compute = input.validate()?;
         let unit = source.input_unit(1);
         validate_auxiliary(
-            input.mean.as_ref().and_then(NumericValues::get_unit),
+            input
+                .mean
+                .as_ref()
+                .and_then(|mean| mean.declared_source(unit)),
             unit,
             "average",
         )?;
@@ -545,7 +563,7 @@ impl DependenceResult {
             .rug
             .as_ref()
             .and_then(AxisValues::get_numeric)
-            .and_then(NumericValues::get_unit);
+            .and_then(|rug| rug.declared_source(source.input_unit(0)));
         validate_auxiliary(rug_unit, source.input_unit(0), "rug_values")?;
         let target = source.payload.axes[1]
             .effective_unit()
@@ -566,7 +584,8 @@ impl DependenceResult {
             (input.mean.clone(), None)
         };
         let index = input.centered.then_some(input.reference.unwrap_or(0));
-        let individual = input
+        let original = input.original(unit, source.input_unit(0))?;
+        let individual = original
             .ice
             .as_ref()
             .filter(|_| input.display() != DependenceDisplay::Average)
@@ -599,7 +618,7 @@ impl DependenceResult {
             })
             .transpose()?;
         let positions = if let Some(ps) = &input.probabilities {
-            let v = input
+            let v = original
                 .rug
                 .as_ref()
                 .and_then(AxisValues::get_numeric)
@@ -611,9 +630,8 @@ impl DependenceResult {
                 v.get_unit(),
             )?))
         } else {
-            input.rug.clone()
+            original.rug.clone()
         };
-        let original = input.original(unit)?;
         let average = average.map(|a| match unit {
             Some(u) => a.with_default_unit(u),
             None => a,
