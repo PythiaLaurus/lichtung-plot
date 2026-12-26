@@ -381,10 +381,242 @@ impl PyBarSpacing {
     }
 }
 
+pub(crate) fn parse_bar_label_value(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::plots::BarLabelValue> {
+    let name = enum_value(value, "lichtung_plot.plots", "BarLabelValue")?;
+    core::plots::BarLabelValue::parse(&name).map_err(native_error)
+}
+
+pub(crate) fn parse_bar_label_anchor(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::plots::BarLabelAnchor> {
+    let name = enum_value(value, "lichtung_plot.plots", "BarLabelAnchor")?;
+    core::plots::BarLabelAnchor::parse(&name).map_err(native_error)
+}
+
+#[pyclass(
+    name = "BarLabels",
+    module = "lichtung_plot.plots",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyBarLabels {
+    pub(crate) native: core::plots::BarLabels,
+}
+
+#[pymethods]
+impl PyBarLabels {
+    #[new]
+    #[pyo3(signature = (*, value=None, anchor=None, text=None, padding=None, layout=None, color=None, alpha=None))]
+    fn new(
+        value: Option<&Bound<'_, PyAny>>,
+        anchor: Option<&Bound<'_, PyAny>>,
+        text: Option<&Bound<'_, PyAny>>,
+        padding: Option<&Bound<'_, PyAny>>,
+        layout: Option<&Bound<'_, PyAny>>,
+        color: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let native =
+            bar_controls::direct_bar_labels(value, anchor, text, padding, layout, color, alpha)?;
+        Ok(Self { native })
+    }
+
+    #[staticmethod]
+    fn endpoint() -> Self {
+        Self {
+            native: core::plots::BarLabels::endpoint(),
+        }
+    }
+
+    #[staticmethod]
+    fn segment() -> Self {
+        Self {
+            native: core::plots::BarLabels::segment(),
+        }
+    }
+
+    #[staticmethod]
+    fn text(values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let text = bar_controls::direct_bar_label_text(values)?;
+        Ok(Self {
+            native: core::plots::BarLabels::text(text),
+        })
+    }
+
+    fn anchor(&self, anchor: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.clone().anchor(parse_bar_label_anchor(anchor)?),
+        })
+    }
+
+    fn padding(&self, px: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if px.is_instance_of::<pyo3::types::PyBool>()
+            || crate::input::instance(px, "numpy", "bool_")?
+        {
+            return Err(PyTypeError::new_err(
+                "bar label padding must be a finite CSS pixel number, not bool",
+            ));
+        }
+        let px = px.extract::<f64>()?;
+        Ok(Self {
+            native: self.native.clone().padding(px).map_err(native_error)?,
+        })
+    }
+
+    fn padding_values(&self, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let values = bar_controls::direct_bar_label_padding_values(values)?;
+        Ok(Self {
+            native: self.native.clone().padding_values(values),
+        })
+    }
+
+    fn clear_padding(&self) -> Self {
+        Self {
+            native: self.native.clone().clear_padding(),
+        }
+    }
+
+    fn layout(&self, layout: &Bound<'_, crate::values::PyTextLayout>) -> Self {
+        Self {
+            native: self.native.clone().layout(layout.borrow().native.clone()),
+        }
+    }
+
+    fn clear_layout(&self) -> Self {
+        Self {
+            native: self.native.clone().clear_layout(),
+        }
+    }
+
+    fn color(&self, color: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let color = crate::values::color_scales::extract_color_any(color)?;
+        Ok(Self {
+            native: self.native.clone().color(color),
+        })
+    }
+
+    fn clear_color(&self) -> Self {
+        Self {
+            native: self.native.clone().clear_color(),
+        }
+    }
+
+    fn alpha(&self, alpha: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let alpha = crate::input::alpha_number(alpha)?;
+        Ok(Self {
+            native: self.native.clone().alpha(alpha).map_err(native_error)?,
+        })
+    }
+
+    fn clear_alpha(&self) -> Self {
+        Self {
+            native: self.native.clone().clear_alpha(),
+        }
+    }
+
+    fn get_value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .get_value()
+            .map(|value| enum_member(py, "lichtung_plot.plots", "BarLabelValue", value.name()))
+            .transpose()
+    }
+
+    fn get_text(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let Some(text) = self.native.get_text() else {
+            return Ok(None);
+        };
+        match text {
+            core::plots::BarLabelText::Values(values) => Ok(Some(
+                Py::new(
+                    py,
+                    crate::values::data::PyTextValues {
+                        native: values.clone(),
+                    },
+                )?
+                .into_any(),
+            )),
+            core::plots::BarLabelText::Keyed(cells) => Ok(Some(
+                Py::new(
+                    py,
+                    crate::input::PyCellValues {
+                        native: cells.clone(),
+                    },
+                )?
+                .into_any(),
+            )),
+        }
+    }
+
+    fn get_anchor(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.plots",
+            "BarLabelAnchor",
+            self.native.get_anchor().name(),
+        )
+    }
+
+    fn get_padding(&self) -> Option<f64> {
+        self.native.get_padding()
+    }
+
+    fn get_padding_values(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let Some(padding) = self.native.get_padding_values() else {
+            return Ok(None);
+        };
+        match padding {
+            core::plots::BarLabelPaddingValues::Values(values) => Ok(Some(
+                Py::new(
+                    py,
+                    crate::values::data::PyNumericValues {
+                        native: values.clone(),
+                    },
+                )?
+                .into_any(),
+            )),
+            core::plots::BarLabelPaddingValues::Keyed(cells) => Ok(Some(
+                Py::new(
+                    py,
+                    crate::input::PyCellValues {
+                        native: cells.clone(),
+                    },
+                )?
+                .into_any(),
+            )),
+        }
+    }
+
+    fn get_layout(&self) -> Option<crate::values::PyTextLayout> {
+        self.native
+            .get_layout()
+            .cloned()
+            .map(|native| crate::values::PyTextLayout { native })
+    }
+
+    fn get_color(&self) -> Option<crate::values::PyColor> {
+        self.native
+            .get_color()
+            .map(|native| crate::values::PyColor { native })
+    }
+
+    fn get_alpha(&self) -> Option<f64> {
+        self.native.get_alpha()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("BarLabels({:?})", self.native)
+    }
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMarkWidth>()?;
     m.add_class::<PyBaseline>()?;
     m.add_class::<PyBarSpacing>()?;
+    m.add_class::<PyBarLabels>()?;
     m.add_class::<PyBarWidthUnit>()?;
     m.add_class::<PyBarGapUnit>()
 }
