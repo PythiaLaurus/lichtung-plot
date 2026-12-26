@@ -1,12 +1,11 @@
 """Python-specific nested Canvas projection lifetime and reentrancy regressions."""
 
 import gc
-from io import BytesIO
 import weakref
-
-import pytest
+from io import BytesIO
 
 import lichtung_plot as lp
+import pytest
 from lichtung_plot import Canvas, DataError, Text, scatter
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.coordinates import AxisScale
@@ -52,6 +51,8 @@ def test_grid_naming_commits_content_and_callback_lifetime_together():
     ]
     page.panel("notes", title="Observations", body="Two measurements.")
     assert page.slots()[1].column_span == 2
+    svg = page.render().encode("svg", preserve_text=True)
+    assert b">Observations</text>" in svg and b">Two measurements.</text>" in svg
     page.panel("trend", Text("replacement"), overwrite=True)
     gc.collect()
     assert callback() is None
@@ -73,6 +74,12 @@ def test_nested_slot_fill_keeps_sibling_callbacks_until_mount_retires():
     second = fill("b")
     gc.collect()
     assert first() is not None and second() is not None
+    frame = page.render_for_picking()
+    for name in ("a", "b"):
+        path = group.panel(name)
+        (hit,) = frame.hit_test(*frame.project(2., 2., panel=path))
+        assert hit.data_position.x.value == 2. and hit.data_position.y.value == 2.
+    del hit, frame
     page.panel("group", Text("replacement"), overwrite=True)
     gc.collect()
     assert first() is None and second() is None
@@ -103,7 +110,7 @@ def test_nested_canvas_frozen_output_keeps_effective_projection_only():
     calls.clear()
     dot = ImageAsset.from_svg_bytes(b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>')
     out.compose(dot, at=PlacePoint.project((1.0, 1.0), panel=PanelPath.root().panel("sub").panel("leaf")))
-    assert calls
+    assert calls == [1.0]
     del out
     gc.collect()
     assert active_ref() is None
@@ -121,19 +128,21 @@ def test_subgrid_reentrant_index_rejects_stale_edit_and_keeps_inner_edit():
     with pytest.raises(RuntimeError, match="stale"):
         parent.subgrid(0, 0, child, row_span=Reentrant())
     assert [(slot.row, slot.column) for slot in parent.slots()] == [(1, 1)]
+    assert b">inner_edit</text>" in parent.render().encode("svg", preserve_text=True)
+
+
+def _mapped_color():
+    def fwd(v: float) -> float:
+        return v
+
+    scale = ComponentColorScale.table(
+        [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
+        normalizations=(Normalization.function(fwd, lambda v: v), None),
+    )
+    return ColorChannel.components([[0.0, 1.0], [1.0, 0.0]], scale), weakref.ref(fwd)
 
 
 def test_nested_mapped_edit_callback_root_and_overwrite_identity():
-    def channel():
-        def fwd(v: float) -> float:
-            return v
-
-        scale = ComponentColorScale.table(
-            [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
-            normalizations=(Normalization.function(fwd, lambda v: v), None),
-        )
-        return ColorChannel.components([[0.0, 1.0], [1.0, 0.0]], scale), weakref.ref(fwd)
-
     child = (
         Canvas.grid(1, 2)
         .panel(0, 0, scatter(x=[0.0, 1.0], y=[1.0, 2.0]))
@@ -146,7 +155,7 @@ def test_nested_mapped_edit_callback_root_and_overwrite_identity():
     ]
     points = [parent.element_ref(parent=layer, role=ElementRole.POINT) for layer in layers]
 
-    color, cleared = channel()
+    color, cleared = _mapped_color()
     parent.edit_elements([points[0]], point_color=color)
     del color
     gc.collect()
@@ -155,10 +164,10 @@ def test_nested_mapped_edit_callback_root_and_overwrite_identity():
     gc.collect()
     assert cleared() is None
 
-    left_color, left_ref = channel()
+    left_color, left_ref = _mapped_color()
     parent.edit_elements([points[0]], point_color=left_color)
     del left_color
-    right_color, right_ref = channel()
+    right_color, right_ref = _mapped_color()
     parent.edit_elements([points[1]], point_color=right_color)
     del right_color
     gc.collect()
@@ -167,7 +176,7 @@ def test_nested_mapped_edit_callback_root_and_overwrite_identity():
     layer_readback = parent.read_element(layers[0])
     assert props_readback is not None and isinstance(layer_readback, lp.Layer)
 
-    replacement, replacement_ref = channel()
+    replacement, replacement_ref = _mapped_color()
     parent.edit_elements([points[1]], point_color=replacement)
     del replacement
     gc.collect()
@@ -175,14 +184,17 @@ def test_nested_mapped_edit_callback_root_and_overwrite_identity():
     parent.edit_elements([points[0]], point_color=None)
     gc.collect()
     assert left_ref() is not None
-    del props_readback, layer_readback
+    del props_readback
+    gc.collect()
+    assert left_ref() is not None
+    del layer_readback
     gc.collect()
     assert left_ref() is None and replacement_ref() is not None
 
     parent.panel(0, 0, Text("evict"), overwrite=True)
     gc.collect()
     assert replacement_ref() is None
-    with pytest.raises(DataError):
+    with pytest.raises(DataError, match="stale"):
         parent.element_info(points[0])
 
 
@@ -238,7 +250,9 @@ def test_primary_read_keeps_only_its_own_projection_and_marks(nested):
     assert left_tick() is right_tick() is left_sibling() is right_sibling() is None
     target = PlacePoint.project((2.0, 2.0), panel=PanelPath.root().panel("charts").panel(0, 1))
     assert right_scale() is not None
-    assert base.compose(paper, at=target)
+    calls.clear()
+    base.compose(paper, at=target)
+    assert calls == {"forward"}
     assert right_scale() is not None
     del base
     gc.collect()
@@ -274,7 +288,8 @@ def test_inset_snapshots_child_roots_and_rejects_reentrant_rect_atomically():
     out = parent.render()
     assert events
     child_path = PanelPath.root().inset(0)
-    assert out.layout_report().rect(RectRef.panel(child_path)).width > 0
+    rect = out.layout_report().rect(RectRef.panel(child_path))
+    assert rect.width > 0
 
     class Reentrant:
         def __float__(self):
@@ -286,8 +301,8 @@ def test_inset_snapshots_child_roots_and_rejects_reentrant_rect_atomically():
         parent.inset(other, rect=(Reentrant(), 0.1, 0.4, 0.4))
     assert parent.get_theme() == lp.Theme.publication()
     rerendered = parent.render()
-    assert rerendered.layout_report().rect(RectRef.panel(child_path)).width > 0
-    with pytest.raises(DataError):
+    assert rerendered.layout_report().rect(RectRef.panel(child_path)) == rect
+    with pytest.raises(DataError, match="no actual allocated rectangle"):
         rerendered.layout_report().rect(RectRef.panel(PanelPath.root().inset(1)))
     del parent, out, rerendered, other
     gc.collect()
@@ -314,11 +329,11 @@ def test_shared_scale_group_rejects_structural_layer_edits_atomically():
     panel = PanelPath.root().panel(0, 0)
     refs = page.elements(panel=panel)
     added = next(ref for ref in refs if ref.layer_slot == 0)
-    with pytest.raises(DataError):
+    with pytest.raises(DataError, match="nonexistent layer slot"):
         page.remove_elements([added])
     assert page.elements(panel=panel) == refs
     assert page.get_scale(members[0]) == (0.0, 15.0)
-    with pytest.raises(DataError):
+    with pytest.raises(DataError, match="no active PointColor scale"):
         page.replace_element(
             added, Layer(Element.point(), x=[0.0, 1.0], y=[0.5, 1.5])
         )
@@ -337,7 +352,8 @@ def test_rect_ref_slot_owner_forwarding_and_rejection():
     root = RectRef.slot(0, 1)
     assert named != root
     report = page.layout_report()
-    assert report.rect(named) == report.rect(canon) != report.rect(root)
+    assert report.rect(named) == report.rect(canon)
+    assert report.rect(named).left + report.rect(named).width <= report.rect(root).left
     with pytest.raises(TypeError):
         RectRef.slot(0, 1, owner=(True, 0))
     with pytest.raises(TypeError):
@@ -383,7 +399,7 @@ def test_direct_layer_child_ownership_survives_move_replace_and_remount():
     del new
     gc.collect()
     assert b() is None and a() is not None and c() is not None
-    with pytest.raises(DataError):
+    with pytest.raises(DataError, match="stale"):
         page.remove_elements([first, second])
     page.remove_elements(ref for ref in (first,))
     del closed, template
@@ -395,25 +411,17 @@ def test_direct_layer_child_ownership_survives_move_replace_and_remount():
     gc.collect()
     assert c() is None
     out = Canvas.grid(1, 1).panel(0, 0, branch).render()
-    assert calls[-2:] == [("left", 4), ("left", 904)]
+    assert calls[2:] == [("left", 4), ("left", 904)]
     del branch
     gc.collect()
-    assert a() is None and out.encode("svg")
+    assert a() is None
+    out.encode("svg")
+    assert len(calls) == 4
 
 
 def test_closed_point_keeps_color_but_not_plot_projection_and_retires_edits():
-    def mapped():
-        def forward(x):
-            return x
-
-        scale = ComponentColorScale.table(
-            [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
-            normalizations=(Normalization.function(forward, lambda x: x), None),
-        )
-        return ColorChannel.components([[0., 1.], [1., 0.]], scale), weakref.ref(forward)
-
     axis, projection = _scale()
-    original, a = mapped()
+    original, a = _mapped_color()
     plot = scatter(x=[1., 2.], y=[3., 4.]).source_rows([4, 904]).x_scale(axis)
     point = plot.element_ref(parent=plot.element_ref(), role=ElementRole.POINT)
     plot.edit_elements(point, point_color=original)
@@ -429,9 +437,10 @@ def test_closed_point_keeps_color_but_not_plot_projection_and_retires_edits():
     values = page.data(y.reference)
     assert list(values) == [3., 4.] and values.source_rows == (4, 904)
     page.edit_elements((target for target in (ref.row_id(904),)), point_color="#f41a53")
-    page.render()
+    svg = page.render().encode("svg", preserve_text=True)
+    assert svg.upper().count(b"#F41A53") == 1
     props = page.element_properties(ref).point_color
-    replacement, b = mapped()
+    replacement, b = _mapped_color()
     page.edit_elements(ref, point_color=replacement)
     del replacement
     gc.collect()
@@ -442,7 +451,7 @@ def test_closed_point_keeps_color_but_not_plot_projection_and_retires_edits():
     page.replace_element(ref, lp.Element.point(x=3., y=4.))
     gc.collect()
     assert b() is None
-    with pytest.raises(DataError):
+    with pytest.raises(DataError, match="stale"):
         page.element_info(ref)
 
 
@@ -474,7 +483,10 @@ def test_direct_primary_panel_freezes_only_inherited_projection():
     page.replace_element(root, lp.Layer([lp.Element.point()], x=[1., 2.], y=[3., 4.]))
     gc.collect()
     assert projection() is not None
-    assert frame.project(1., 2., panel=PanelPath.root().panel(0, 0))
+    path = PanelPath.root().panel(0, 0)
+    (hit,) = frame.hit_test(*frame.project(1., 2., panel=path))
+    assert hit.panel == path and (hit.data_position.x.value, hit.data_position.y.value) == (1., 2.)
+    del hit
     del frame
     gc.collect()
     assert projection() is None
