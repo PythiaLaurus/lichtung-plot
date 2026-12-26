@@ -716,9 +716,9 @@ impl EllipseGeometry {
     ) -> Result<Vec<(Vec<Point2D>, Ink)>> {
         use crate::plots::connection::{clipped_edges, parametric_path};
         let [a, b] = self.semi_axes;
-        let [x, y] = self.center;
         let mut out = Vec::new();
         if a == 0. {
+            let [x, y] = self.center;
             if let Some(point) = parametric_path(projection, |_| Ok((x, y)), 1)?[0].visible {
                 push_source(
                     &mut out,
@@ -730,6 +730,13 @@ impl EllipseGeometry {
             }
             return Ok(out);
         }
+        // Keep both adaptive samples and polygon vertices in the same frame.
+        // Break clipping and nonlinear maps still require absolute coordinates.
+        let local = projection.linear_offsets(self.center);
+        let (projection, [x, y]) = match &local {
+            Some(offsets) => (offsets, [0., 0.]),
+            None => (projection, self.center),
+        };
         let [c, s] = self.direction;
         let line = b == 0.;
         let path = parametric_path(
