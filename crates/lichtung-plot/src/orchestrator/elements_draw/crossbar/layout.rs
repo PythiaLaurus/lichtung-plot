@@ -2,9 +2,10 @@
 
 use super::super::{AuthoredLayer, FrameContext, Transform2D};
 use super::validate::{entity_label, CrossbarRow};
-use crate::coordinates::Orientation;
+use crate::coordinates::{AxisScale, Orientation};
 use crate::data::source::{collect_source, reserve_source, sort_source_by};
 use crate::data::{AxisValues, QuantityValues};
+use crate::layout::panel::AxisSide;
 use crate::plots::{MarkWidth, Position, PositionKind, PositionOffset, Positions, WidthUnit};
 use crate::stats::{Partition, PopulationKeys};
 use crate::{Error, NumericValues, Result};
@@ -124,8 +125,21 @@ fn compute_base_slot_px(
 ) -> Result<f64> {
     let mut coords = Vec::new();
     reserve_source(&mut coords, rows.len())?;
+    let primary = super::native_projection(eff_tf, frame).map(|p| {
+        if is_vertical {
+            (p, AxisSide::Bottom, p.x_breaks())
+        } else {
+            (p, AxisSide::Left, p.y_breaks())
+        }
+    });
     for r in rows {
         crate::operation::check()?;
+        if let Some((proj, axis, gaps)) = primary {
+            if !gaps.iter().any(|gap| gap.contains_open(r.pos)) {
+                coords.push(proj.try_project_axis(axis, r.pos)?);
+            }
+            continue;
+        }
         let pt = if is_vertical {
             eff_tf.resolve_css((r.pos, r.middle), frame)
         } else {
@@ -314,7 +328,21 @@ pub(super) fn compute_placements(
     frame: &FrameContext<'_>,
 ) -> Result<Vec<RowPlacement>> {
     let is_vertical = orientation == Orientation::Vertical;
-    let nonlinear = eff_tf.is_nonlinear_in(frame);
+    // An orthogonal break may hide the middle line. It cannot remove the
+    // entity's position from the spacing domain of other boxes.
+    let nonlinear = super::native_projection(eff_tf, frame).map_or_else(
+        || eff_tf.is_nonlinear_in(frame),
+        |p| {
+            !matches!(
+                if is_vertical {
+                    p.x_scale()
+                } else {
+                    p.y_scale()
+                },
+                AxisScale::Linear
+            )
+        },
+    );
     let dodge = validate_dodge_step(position, orientation, x, frame)?;
     let Some((step, span)) = dodge else {
         return if nonlinear && !is_categorical_axis(x) {
@@ -537,7 +565,7 @@ pub(super) fn resolve_row_width(
                 ..
             } = placement
             {
-                if w > subslot + 1e-9 * subslot.abs().max(1.0) {
+                if w > subslot + 1e-9 * subslot.abs() {
                     return Err(Error::Data(
                         format!(
                             "crossbar {label}: data body_width {w} exceeds dodged slot width {subslot} [role: body_width]"
@@ -562,7 +590,7 @@ pub(super) fn resolve_row_width(
                 ..
             } = placement
             {
-                if w > subslot + 1e-9 * subslot.abs().max(1.0) {
+                if w > subslot + 1e-9 * subslot.abs() {
                     return Err(Error::Data(
                         format!(
                             "crossbar {label}: duration body_width exceeds dodged slot width [role: body_width]"

@@ -609,7 +609,12 @@ original measurement units and row keys. Misordered bounds (`lower > upper`,
 notches, or widths incompatible with the axis or dodged slot fail with the
 entity identity and role name. When `middle` falls outside the visible
 window or inside an axis break, `MiddleLine` is omitted rather than moved
-to the window edge.
+to the window edge. For a data width, apply each side and the notch waist
+to the original position before projecting it, including on nonlinear axes.
+A pixel width requires a projectable center. For a data width the visible
+edges can survive a center inside a break. Clip the fill, the original
+outline segments and the middle line separately. Never stroke a closing
+edge introduced at a break. Every retained piece keeps the original row.
 
 Each `Element::arc()` record is one directed `ArcSegment` in a source
 `Path2D`. Read the centre, radius and angles together. In the declared

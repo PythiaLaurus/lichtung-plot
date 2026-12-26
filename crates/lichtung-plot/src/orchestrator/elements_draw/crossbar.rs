@@ -23,11 +23,22 @@ use crate::elements::drawn_store::ScatterPointMeta;
 use crate::elements::{ElementRole, ElementSelection};
 use crate::layout::Projection;
 use crate::style::{FillRule, Stroke, StyleOverride};
-use crate::{Color, Error, Result};
+use crate::{Color, Result};
 
-use geometry::{build_box_path, build_middle_path, resolve_box_style, BoxStyle};
+use geometry::{resolve_box_style, BoxStyle};
 use layout::{compute_placements, resolve_row_width, RowPlacement, WidthSpec};
 use validate::{collect_rows, entity_label, resolve_columns, CrossbarRow};
+
+fn native_projection<'a>(eff_tf: &Transform2D, frame: &FrameContext<'a>) -> Option<&'a Projection> {
+    frame.projection.filter(|proj| {
+        eff_tf.is_pure_data_space()
+            && eff_tf.get_x_axis().is_none()
+            && eff_tf.get_y_axis().is_none()
+            && eff_tf.before_affines().is_empty()
+            && eff_tf.after_affines().is_empty()
+            && !proj.has_custom_coordinates()
+    })
+}
 
 struct PanelWindow {
     clip: bool,
@@ -59,88 +70,12 @@ impl PanelWindow {
                     && by0 <= self.bottom + 1e-6
             })
     }
-
-    fn contains_middle(&self, is_vertical: bool, mx: f64, my: f64, half_w: f64) -> bool {
-        if !self.clip {
-            return true;
-        }
-        if is_vertical {
-            my >= self.top - 1e-6
-                && my <= self.bottom + 1e-6
-                && (mx + half_w) >= self.left - 1e-6
-                && (mx - half_w) <= self.right + 1e-6
-        } else {
-            mx >= self.left - 1e-6
-                && mx <= self.right + 1e-6
-                && (my + half_w) >= self.top - 1e-6
-                && (my - half_w) <= self.bottom + 1e-6
-        }
-    }
-}
-
-fn resolve_half_width_px(
-    width_spec: WidthSpec,
-    placement: RowPlacement,
-    val_ref: f64,
-    is_vertical: bool,
-    project_pt: &impl Fn(f64, f64) -> Option<(f64, f64)>,
-    label: &str,
-) -> Result<Option<f64>> {
-    let pos_c = match placement {
-        RowPlacement::Data { center, .. } | RowPlacement::Px { center, .. } => center,
-    };
-    match width_spec {
-        WidthSpec::Data(w) => {
-            let hw = 0.5 * w;
-            let (Some((p0x, p0y)), Some((p1x, p1y))) = (
-                project_pt(pos_c - hw, val_ref),
-                project_pt(pos_c + hw, val_ref),
-            ) else {
-                return Ok(None);
-            };
-            let span_px = if is_vertical {
-                (p1x - p0x).abs()
-            } else {
-                (p1y - p0y).abs()
-            };
-            Ok(Some(0.5 * span_px))
-        }
-        WidthSpec::Px(w_px) => {
-            if let RowPlacement::Data {
-                subslot,
-                dodged: true,
-                ..
-            } = placement
-            {
-                let sh = 0.5 * subslot;
-                if let (Some((s0x, s0y)), Some((s1x, s1y))) = (
-                    project_pt(pos_c - sh, val_ref),
-                    project_pt(pos_c + sh, val_ref),
-                ) {
-                    let subslot_px = if is_vertical {
-                        (s1x - s0x).abs()
-                    } else {
-                        (s1y - s0y).abs()
-                    };
-                    if w_px > subslot_px + 0.5 {
-                        return Err(Error::Data(
-                            format!(
-                                "crossbar {label}: px body_width {w_px} exceeds dodged slot pixel width {subslot_px:.2} [role: body_width]"
-                            )
-                            .into(),
-                        ));
-                    }
-                }
-            }
-            Ok(Some(0.5 * w_px))
-        }
-    }
 }
 
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "crossbar preparation integrates bindings, dodge slots, notches, breaks, edits, and clipping"
+    reason = "resolve authored crossbar roles, bindings and styles in the owning frame"
 )]
 pub(super) fn prepare<'a>(
     el: &'a Element,
@@ -187,16 +122,8 @@ pub(super) fn prepare<'a>(
         PreparedRowColors::None
     };
     let window = PanelWindow::from_frame(el, layer, frame);
-    let break_ctx = frame
-        .projection
-        .filter(|_| {
-            eff_tf.is_pure_data_space()
-                && eff_tf.get_x_axis().is_none()
-                && eff_tf.get_y_axis().is_none()
-        })
-        .map(|p| windows::Windows::new(p, frame, is_vertical))
-        .transpose()?
-        .flatten();
+    let projection = native_projection(eff_tf, frame);
+    let windows = windows::Windows::new(projection, frame, is_vertical, window)?;
     let default_box_stroke = Stroke::new(default_stroke_color, 1.5)?;
     let default_mid_stroke = Stroke::new(default_stroke_color, 2.0)?;
 
@@ -251,129 +178,33 @@ pub(super) fn prepare<'a>(
             continue;
         }
 
-        if let Some(windows) = &break_ctx {
-            let middle = if spec.middle_visible == Some(false) {
-                None
-            } else {
-                resolve_style_stroke(
-                    &spec.middle_stroke,
-                    Some(&default_mid_stroke),
-                    eff_tf,
-                    frame,
-                    theme,
-                )?
-            };
-            let ink = windows::Ink {
-                body: &style,
-                middle,
-                fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
-                meta: &base_meta,
-            };
-            windows.emit(
-                row,
-                placement,
-                width_spec,
-                spec.notch_width_ratio,
-                &project_pt,
-                &ink,
-                shapes,
-            )?;
-            continue;
-        }
-
-        let (pos_c, shift_px) = match placement {
-            RowPlacement::Data { center, .. } => (center, 0.0),
-            RowPlacement::Px {
-                center, shift_px, ..
-            } => (center, shift_px),
-        };
-        let (Some((mut c_x, mut c_y)), Some((mut u_x, mut u_y))) =
-            (project_pt(pos_c, row.lower), project_pt(pos_c, row.upper))
-        else {
-            continue;
-        };
-        if is_vertical {
-            c_x += shift_px;
-            u_x += shift_px;
+        let middle = if spec.middle_visible == Some(false) {
+            None
         } else {
-            c_y += shift_px;
-            u_y += shift_px;
-        }
-        let Some(half_w_px) = resolve_half_width_px(
-            width_spec,
+            resolve_style_stroke(
+                &spec.middle_stroke,
+                Some(&default_mid_stroke),
+                eff_tf,
+                frame,
+                theme,
+            )?
+        };
+        let ink = windows::Ink {
+            body: &style,
+            middle,
+            fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
+            meta: &base_meta,
+        };
+        windows.emit(
+            row,
             placement,
-            row.lower,
-            is_vertical,
-            &project_pt,
+            width_spec,
+            spec.notch_width_ratio,
             &label,
-        )?
-        else {
-            continue;
-        };
-        let mid_pt = project_pt(pos_c, row.middle).map(|(mx, my)| {
-            if is_vertical {
-                (mx + shift_px, my)
-            } else {
-                (mx, my + shift_px)
-            }
-        });
-        let notch_vals = row.notch.and_then(|(nlo, nhi)| {
-            let a = project_pt(pos_c, nlo)?;
-            let b = project_pt(pos_c, nhi)?;
-            Some(if is_vertical { (a.1, b.1) } else { (a.0, b.0) })
-        });
-        let waist_half_w = if notch_vals.is_some() && mid_pt.is_some() {
-            half_w_px * spec.notch_width_ratio
-        } else {
-            half_w_px
-        };
-        let (center_px, lo_px, hi_px, mid_val_px) = if is_vertical {
-            (c_x, c_y, u_y, mid_pt.map(|p| p.1))
-        } else {
-            (c_y, c_x, u_x, mid_pt.map(|p| p.0))
-        };
-        let box_path = build_box_path(
-            is_vertical,
-            center_px,
-            lo_px,
-            hi_px,
-            half_w_px,
-            waist_half_w,
-            notch_vals,
-            mid_val_px,
+            &project_pt,
+            &ink,
+            shapes,
         )?;
-        if window.overlaps_bounds(box_path.bounds()) {
-            shapes.push(PreparedShape {
-                path_css: ShapePath::Plain(box_path),
-                base_fill: style.fill,
-                base_stroke: style.stroke,
-                fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
-                member: Some(base_meta.clone().with_role(ElementRole::BoxBody)),
-            });
-        }
-        if spec.middle_visible != Some(false) {
-            if let Some((mx, my)) = mid_pt {
-                if window.contains_middle(is_vertical, mx, my, waist_half_w) {
-                    let mid_path = build_middle_path(is_vertical, mx, my, waist_half_w)?;
-                    let mid_stroke = resolve_style_stroke(
-                        &spec.middle_stroke,
-                        Some(&default_mid_stroke),
-                        eff_tf,
-                        frame,
-                        theme,
-                    )?;
-                    if mid_stroke.is_some() {
-                        shapes.push(PreparedShape {
-                            path_css: ShapePath::Plain(mid_path),
-                            base_fill: None,
-                            base_stroke: mid_stroke,
-                            fill_rule: FillRule::NonZero,
-                            member: Some(base_meta.with_role(ElementRole::MiddleLine)),
-                        });
-                    }
-                }
-            }
-        }
     }
     Ok(())
 }
