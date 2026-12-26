@@ -602,6 +602,41 @@ fn geometry_component((name, column): (&str, &AxisValues)) -> DataComponentInfo 
     }
 }
 
+// Inline numeric fields have no selector. Keep their own declared units,
+// including distinct units at the two ends of the same segment.
+fn inline_coordinates(el: &crate::Element) -> Option<crate::elements::Geometry2D> {
+    use crate::elements::{ElementKind, Geometry2D};
+    let [[start_x, end_x], [start_y, end_y]] = el.get_geometry_units();
+    let column = |name: &str, values: &[f64], unit: Option<&crate::units::Unit>| {
+        let values = NumericValues::new(name, values.iter().copied());
+        AxisValues::Numeric(match unit {
+            Some(unit) => values.with_default_unit(unit),
+            None => values,
+        })
+    };
+    match &el.kind {
+        ElementKind::Point {
+            x: Some(a),
+            y: Some(b),
+        } => Some(Geometry2D::Points(Box::new([
+            column("x", a, start_x),
+            column("y", b, start_y),
+        ]))),
+        ElementKind::Segment {
+            x0: Some(a),
+            y0: Some(b),
+            x1: Some(c),
+            y1: Some(d),
+        } => Some(Geometry2D::Segments(Box::new([
+            column("x0", a, start_x),
+            column("y0", b, start_y),
+            column("x1", c, end_x),
+            column("y1", d, end_y),
+        ]))),
+        _ => None,
+    }
+}
+
 pub(crate) fn inline_geometry(
     el: &crate::Element,
     owner: Option<&ElementRef>,
@@ -622,7 +657,12 @@ pub(crate) fn inline_geometry(
             geometry.len(),
             geometry.columns().map(geometry_component).collect(),
         ),
-        _ => return None,
+        _ => {
+            let g = inline_coordinates(el)?;
+            let components = g.columns().map(geometry_component).collect();
+            let n = g.len();
+            (DataPayload::Geometry2D(g), n, components)
+        }
     };
     let domain = if let Some(owner) = owner {
         DataDomainInfo::bound(

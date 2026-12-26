@@ -4395,8 +4395,11 @@ impl AuthoredLayer {
 
     fn validate_binding_sets(&self) -> Result<()> {
         if self.geometry_columns {
-            let geometry=self.bound_geometry().ok_or_else(||Error::Data("geometry requires a single point, segment or rectangle with complete coordinate columns".into()))?;
-            if self.stat.is_some() || (self.x.is_some() && self.x0.is_some()) {
+            let geometry = self.bound_geometry().ok_or_else(|| {
+                Error::Data("geometry requires a single point, segment or rectangle with complete coordinate columns".into())
+            })?;
+            if self.stat.is_some() || ((self.x.is_some() || self.y.is_some()) && self.x0.is_some())
+            {
                 return Err(Error::Data(
                     "geometry owns one coordinate set and cannot be recomputed by a Stat".into(),
                 ));
@@ -4473,6 +4476,7 @@ impl AuthoredLayer {
                 geometry: geometry @ (Geometry2D::Paths(_) | Geometry2D::Polygons(_)),
             } = &el.kind
             {
+                geometry.validate()?;
                 check("geometry", geometry.len())?;
             }
         }

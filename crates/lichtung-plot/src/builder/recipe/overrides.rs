@@ -318,6 +318,7 @@ pub(crate) fn decode_path2d(item: &Item) -> Result<Path2D> {
         .get("commands")
         .ok_or_else(|| invalid("path requires 'commands'"))?;
     for c_item in array_items(cmds)? {
+        crate::operation::check()?;
         let op = c_item
             .get("op")
             .and_then(Item::as_str)

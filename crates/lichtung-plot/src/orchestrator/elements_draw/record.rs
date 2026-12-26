@@ -442,7 +442,7 @@ pub(super) fn prepare<'a>(
             .as_ref()
             .and_then(|e| e.arrow)
             .or(el.arrow)
-            .filter(|a| a.get_head() != super::ArrowHead::None);
+            .filter(|a| !closed && a.get_head() != super::ArrowHead::None);
         let gap = scales
             .zip(layer)
             .and_then(|(ctx, l)| ctx.lines.gaps.route(l, el, Some(slot)));

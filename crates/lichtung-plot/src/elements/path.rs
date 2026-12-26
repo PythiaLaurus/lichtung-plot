@@ -1627,6 +1627,12 @@ pub enum Geometry2D {
 }
 
 impl Geometry2D {
+    /// Maximum number of independent records in one supplied geometry layer.
+    pub const MAX_RECORDS: usize = 1_000_000;
+
+    /// Maximum total path commands or polygon vertices in one record batch.
+    pub const MAX_COMPLEXITY: usize = 8_000_000;
+
     /// Bind a pair of aligned coordinate columns.
     pub fn points(x: impl Into<AxisValues>, y: impl Into<AxisValues>) -> Result<Self> {
         Self::Points(Box::new([x.into(), y.into()])).checked()
@@ -1671,6 +1677,33 @@ impl Geometry2D {
 
     pub(crate) fn validate(&self) -> Result<()> {
         crate::operation::check()?;
+        if self.len() > Self::MAX_RECORDS {
+            return Err(Error::Data("geometry exceeds one million records".into()));
+        }
+        let mut remaining = Self::MAX_COMPLEXITY;
+        let mut charge = |size: usize| -> Result<()> {
+            crate::operation::check()?;
+            remaining = remaining.checked_sub(size).ok_or_else(|| {
+                Error::Data("geometry exceeds eight million commands or vertices".into())
+            })?;
+            Ok(())
+        };
+        match self {
+            Self::Paths(paths) => {
+                for path in paths.iter() {
+                    charge(path.commands().len())?;
+                }
+            }
+            Self::Polygons(mp) => {
+                for face in mp.polygons() {
+                    charge(face.exterior().len())?;
+                    for hole in face.hole_rings() {
+                        charge(hole.len())?;
+                    }
+                }
+            }
+            _ => {}
+        }
         for (name, column) in self.columns() {
             if column.len() != self.len() {
                 return Err(Error::Data(
@@ -1684,7 +1717,9 @@ impl Geometry2D {
             }
             if let AxisValues::Numeric(values) = column {
                 for (slot, v) in values.iter().enumerate() {
-                    crate::operation::checkpoint()?;
+                    if slot.is_multiple_of(1024) {
+                        crate::operation::checkpoint()?;
+                    }
                     if v.is_some_and(|value| !value.is_finite()) {
                         return Err(Error::Data(
                             format!("geometry.{name} row_slot({slot}) must be finite").into(),
@@ -1720,7 +1755,8 @@ impl Geometry2D {
             Self::Segments(v) | Self::Rects(v) => v[0].len(),
             Self::Paths(v) => v.len(),
             Self::Polygons(v) => v.polygons().len(),
-            Self::Path(_) | Self::Polygon(_) | Self::MultiPolygon(_) => 1,
+            Self::Path(_) | Self::MultiPolygon(_) => usize::from(!self.is_empty()),
+            Self::Polygon(_) => 1,
         }
     }
 
@@ -1774,7 +1810,7 @@ impl Geometry2D {
         Ok(())
     }
 
-    /// True if the geometry contains no contours.
+    /// True if the geometry contains no records or contours.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         match self {
@@ -1811,9 +1847,13 @@ impl Geometry2D {
             Self::Polygon(p) => Ok(p.to_path2d()),
             Self::MultiPolygon(mp) => Ok(mp.to_path2d()),
             Self::Polygons(mp) => Ok(mp.to_path2d()),
-            Self::Paths(paths) if paths.len()==1 => Ok(paths[0].clone()),
-            Self::Points(_)|Self::Segments(_)|Self::Rects(_)|Self::Paths(_) => Err(Error::Data(
-                "expected one path or polygon region; use geometry for columnar shapes or independent paths".into())),
+            Self::Paths(paths) if paths.len() == 1 => Ok(paths[0].clone()),
+            Self::Points(_) | Self::Segments(_) | Self::Rects(_) | Self::Paths(_) => {
+                Err(Error::Data(
+                    "expected one path or polygon region; use geometry for columnar shapes or independent paths"
+                        .into(),
+                ))
+            }
         }
     }
 }

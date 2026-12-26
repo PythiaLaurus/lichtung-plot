@@ -22,27 +22,26 @@ fn face(p: &Polygon) -> Value {
     fields.into()
 }
 
+fn faces(mp: &MultiPolygon) -> Value {
+    let mut data = InlineTable::new();
+    data.insert(
+        "faces",
+        Value::Array(mp.polygons().iter().map(face).collect::<Array>()),
+    );
+    data.insert("fill_rule", mp.get_fill_rule().as_str().into());
+    data.into()
+}
+
 pub(super) fn encode(g: &Geometry2D, fields: &mut InlineTable) -> Result<()> {
+    g.validate()?;
     let (kind, data) = match g {
         Geometry2D::Paths(paths) => (
             "paths",
             Value::Array(paths.iter().map(encode_path2d).collect()),
         ),
         Geometry2D::Polygon(p) => ("face", face(p)),
-        Geometry2D::MultiPolygon(_) | Geometry2D::Polygons(_) => {
-            let (kind, mp) = match g {
-                Geometry2D::MultiPolygon(mp) => ("multi_polygon", mp),
-                Geometry2D::Polygons(mp) => ("polygons", mp.as_ref()),
-                _ => unreachable!(),
-            };
-            let mut data = InlineTable::new();
-            data.insert(
-                "faces",
-                Value::Array(mp.polygons().iter().map(face).collect::<Array>()),
-            );
-            data.insert("fill_rule", mp.get_fill_rule().as_str().into());
-            (kind, data.into())
-        }
+        Geometry2D::MultiPolygon(mp) => ("multi_polygon", faces(mp)),
+        Geometry2D::Polygons(mp) => ("polygons", faces(mp)),
         Geometry2D::Path(p) => {
             fields.insert("kind", "polygon".into());
             fields.insert("path", encode_path2d(p));
@@ -108,6 +107,7 @@ pub(super) fn decode(kind: &str, fields: &dyn TableLike) -> Result<Element> {
         }
         _ => return Err(invalid("unknown geometry kind")),
     };
+    g.validate()?;
     Ok(Element::from(g))
 }
 pub(super) fn face_schema(ctx: &mut Schema) -> serde_json::Value {

@@ -1298,7 +1298,15 @@ impl PyGeometry2D {
         };
         let native = build(&mut |value, role| match &mut table {
             Some(binder) => binder.axis(value, role),
-            None if data.is_none() => crate::input::direct_axis(value),
+            None if data.is_none()
+                && !value.is_instance_of::<PyNumericValues>()
+                && !value.is_instance_of::<PyCategoryValues>()
+                && !value.is_instance_of::<PyDateValues>()
+                && !value.is_instance_of::<PyTimeValues>()
+                && !value.is_instance_of::<PyDurationValues>() =>
+            {
+                crate::input::direct_axis(value)
+            }
             None => bind_layer_axis(data, mapping.as_ref(), value, role),
         })?;
         let inputs = match table {
@@ -1378,8 +1386,22 @@ impl PyGeometry2D {
     #[staticmethod]
     fn paths(paths: &Bound<'_, PyAny>) -> PyResult<Self> {
         let mut records = Vec::new();
+        let mut remaining = Geometry2D::MAX_COMPLEXITY;
         for path in paths.try_iter()? {
-            records.push(path?.extract::<PyRef<'_, PyPath2D>>()?.native.clone());
+            if records.len() == Geometry2D::MAX_RECORDS {
+                return Err(PyValueError::new_err("too many geometry paths"));
+            }
+            if records.len().is_multiple_of(1024) {
+                paths.py().check_signals()?;
+            }
+            let path = path?.extract::<PyRef<'_, PyPath2D>>()?;
+            remaining = remaining
+                .checked_sub(path.native.commands().len())
+                .ok_or_else(|| PyValueError::new_err("too many geometry path commands"))?;
+            records
+                .try_reserve(1)
+                .map_err(|err| pyo3::exceptions::PyMemoryError::new_err(err.to_string()))?;
+            records.push(path.native.clone());
         }
         Ok(Self::owned(Geometry2D::paths(records)))
     }
