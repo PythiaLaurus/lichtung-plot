@@ -5080,6 +5080,9 @@ impl Plot<crate::kind::Indicator> {
             }
             _ => {}
         }
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
         self
     }
 
@@ -5136,6 +5139,9 @@ impl Plot<crate::kind::Indicator> {
             }
             _ => {}
         }
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
         self
     }
 
@@ -5168,6 +5174,9 @@ impl Plot<crate::kind::Indicator> {
             }
             _ => {}
         }
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
         self
     }
 
@@ -5181,6 +5190,10 @@ impl Plot<crate::kind::Indicator> {
         {
             *reference = None;
         }
+        self.description.payload_mut().indicator.reference_unit = None;
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
         self
     }
 
@@ -5196,6 +5209,10 @@ impl Plot<crate::kind::Indicator> {
             *reference = None;
             *delta = None;
         }
+        self.description.payload_mut().indicator.reference_unit = None;
+        self.description.renew_role(DataRole::Reference);
+        self.description
+            .renew_domain(DomainSlot::IndicatorReference);
         self
     }
 

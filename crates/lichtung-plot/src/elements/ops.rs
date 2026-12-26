@@ -534,8 +534,6 @@ pub(crate) fn active_primary_children_in(
                 if input.has_delta() {
                     out.push((R::IndicatorDelta, None, 0));
                 }
-            } else {
-                out.push((R::IndicatorNumber, None, 0));
             }
         }
         PlotKind::Drawing | PlotKind::Table => {}

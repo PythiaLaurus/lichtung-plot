@@ -2180,6 +2180,7 @@ impl PlotDescription {
         dst.categorical_color_scale
             .clone_from(&src.categorical_color_scale);
         dst.inherit_waterfall_settings(src);
+        dst.indicator.clone_from(&src.indicator);
         dst.series_key.clone_from(&src.series_key);
         dst.position.clone_from(&src.position);
         dst.point_labels.clone_from(&src.point_labels);

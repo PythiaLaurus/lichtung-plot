@@ -30,7 +30,7 @@ use crate::input::PlotInput;
 use crate::layout::fit::{self, FitKind, FitOutcome, FitScope, PlanError};
 use crate::layout::interior::{MarkPayload, SelectedMarkPlan};
 use crate::layout::text::placement;
-use crate::layout::text::requirements::{PreparedTextRequirement, PreparedTextRole};
+use crate::layout::text::{PreparedTextRequirement, PreparedTextRole};
 use crate::layout::{
     ComponentAddress, Layout, PanelPath, PhysicalTextAlignment, PixelRect, ResolvedTextPlan,
 };
@@ -306,7 +306,7 @@ pub(crate) struct IndicatorPayload {
 
 #[derive(Debug)]
 enum IndicatorMarkContent {
-    Visible(PlacedText),
+    Visible(Arc<PlacedText>),
     Hidden { font_size: f64 },
 }
 
@@ -1571,7 +1571,8 @@ fn resolve_items(
     prepared: &PreparedIndicator,
     theme: &ResolvedTheme,
 ) -> Result<(Option<IndicatorItemSpec>, Option<IndicatorItemSpec>)> {
-    let facet = registered.scope.local_facet.as_ref();
+    let path = registered.scope.source_facet_path(registered.source);
+    let facet = path.as_ref();
     let number = if let Some(label) = prepared.result.value_label() {
         let base = base_number_style(theme)?;
         Some(resolve_item(
@@ -1751,11 +1752,7 @@ fn measure_item_plan(
         return Ok(None);
     }
     let appearance = TextAppearance::from(&item.style).layout(item.text.get_layout());
-    let physical_align = match item.alignment {
-        TextAlignment::Start => PhysicalTextAlignment::Start,
-        TextAlignment::Center => PhysicalTextAlignment::Center,
-        TextAlignment::End => PhysicalTextAlignment::End,
-    };
+    let physical_align = PhysicalTextAlignment::from(item.alignment);
     let plan = match fit::single_authored(
         request,
         &item.text,
@@ -1881,7 +1878,7 @@ pub(crate) fn measure(
             }
             Some(IndicatorMark {
                 role: ElementRole::IndicatorNumber,
-                content: IndicatorMarkContent::Visible(placed),
+                content: IndicatorMarkContent::Visible(crate::data::source::source_arc(placed)?),
                 single_row: prepared.value_single_slot,
                 source_members: value_members,
             })
@@ -1907,7 +1904,7 @@ pub(crate) fn measure(
             }
             Some(IndicatorMark {
                 role: ElementRole::IndicatorDelta,
-                content: IndicatorMarkContent::Visible(placed),
+                content: IndicatorMarkContent::Visible(crate::data::source::source_arc(placed)?),
                 single_row: None,
                 source_members: delta_members,
             })
