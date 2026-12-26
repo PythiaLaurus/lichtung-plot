@@ -205,7 +205,7 @@ impl IndicatorScalar {
     pub fn quantity(quantity: Quantity) -> Self {
         Self {
             value: IndicatorNumberValue::Float(quantity.value()),
-            unit: Some(quantity.unit().clone()),
+            unit: Some(quantity.into_unit()),
         }
     }
 

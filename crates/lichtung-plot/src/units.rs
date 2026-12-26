@@ -543,6 +543,10 @@ impl TryFrom<Scalar> for Quantity {
 }
 
 impl Quantity {
+    pub(crate) fn into_unit(self) -> Unit {
+        self.unit
+    }
+
     /// Capture the represented number in the supplied unit.
     pub fn new(value: f64, unit: impl IntoUnit) -> Result<Self> {
         if !value.is_finite() {
