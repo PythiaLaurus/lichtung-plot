@@ -145,3 +145,36 @@ fn independent_intervals_require_finite_ordered_aligned_endpoints() -> Result<()
     assert!(wrong.stat_result().is_err());
     Ok(())
 }
+
+#[test]
+fn a_break_cuts_the_bar_and_arm_without_moving_the_cap() -> Result<()> {
+    use lichtung_plot::{coordinates::AxisInterval, data::RawKey, elements::ElementRole};
+
+    let frame = Plot::bar(
+        CategoryValues::new("group", ["a"])?,
+        BarInput::estimates_with_intervals(
+            NumericValues::new("estimate", [5.]),
+            NumericValues::new("low", [2.]),
+            NumericValues::new("high", [8.]),
+        ),
+    )
+    .y_limits(0., 10.)
+    .y_breaks([AxisInterval::open(4., 6.)?])?
+    .render_for_picking()?;
+
+    let at = |y| frame.project((RawKey::from("a"), y)).unwrap().unwrap();
+    let has = |point, role| {
+        frame
+            .hit_test(point)
+            .unwrap()
+            .iter()
+            .any(|hit| hit.element().is_some_and(|element| element.role() == role))
+    };
+    let (x, low) = at(4.);
+    let gap = (x, low.midpoint(at(6.).1));
+    assert!(has(at(1.), ElementRole::Bar));
+    assert!(has(at(7.), ElementRole::ErrorBar));
+    assert!(!has(gap, ElementRole::Bar) && !has(gap, ElementRole::ErrorBar));
+    assert!(has(at(8.), ElementRole::ErrorCap) && !has(at(6.), ElementRole::ErrorCap));
+    Ok(())
+}

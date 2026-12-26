@@ -1606,3 +1606,44 @@ all zero-based. Omitted literal labels leave gaps. The two-component key
 places the vertical title first but it still belongs to component 1. Keep
 common explanations separate per scale or component. Freeze the final
 placement after column wrapping and clamping, with the actual panel owner.
+
+### Mapped Point-Size Legend Samples
+
+On `Scatter` and `Strip` plots (core, `ndarray`, `polars`, and Python),
+`show_point_size_legend(visible)` toggles visibility of the mapped point-size
+guide (with `get_show_point_size_legend()` readback), while
+`point_size_legend(values, title)` selects explicit representative values to
+display without altering scale training, data-point radii, or other guides.
+Rust accepts slices, `&Vec<f64>`, arrays, or any `IntoIterator<Item: Borrow<f64>>`
+and an optional title (`&str`, `String`, `Text`, or `None`); Python accepts
+`point_size_legend(values=..., title=...)` where `values=None` restores automatic
+selection. `clear_point_size_legend_values()` restores automatic selection
+while preserving visibility and title, and `get_point_size_legend_values()`
+reads back the explicit sample list.
+
+Explicit sample lists require an active mapped `point_size` scale, at least one
+value, and all finite values; failures leave the plot unchanged. Omitting the
+title (`None`) preserves any existing `point_size_label`. When no explicit
+title is configured, the guide resolves a named column through `Labels` and
+appends any declared unit; an anonymous unitless column omits the title. Sample
+values capture the active physical reference unit at declaration time so
+`scale_target_unit` changes or recipe source replacements (for example `cm` to
+`m`) convert each sample once rather than reinterpreting it in the new unit.
+Samples are evaluated through the same effective `SizeScale` and numeric
+formatter: zero-radius samples omit circle ink while keeping their label, and
+out-of-domain samples clamp through `SizeScale::map` without expanding the
+trained domain. Under `ScaleShare::Full`, distinct explicit sample lists remain
+separate guides rather than merging. Full recipes retain the boolean
+`point_size_legend` visibility field alongside optional
+`point_size_legend_values`, `point_size_legend_unit`, and
+`point_size_legend_equivalency` fields; style and layout recipes keep their
+existing responsibilities.
+
+Setting a fixed point radius via Rust `Plot::point_radius(radius)` (also on
+`ndarray` and `polars` adapters) or Python `point_size(radius=...)` uses the
+same `PointSizeDeclaration::Fixed` channel with non-negative finite CSS px
+radii (zero hides point ink; read back via `get_point_radius()`). Switching
+from a mapped `point_size` channel to a fixed radius retires the mapped data
+binding, primary `PointSize` scale target and shared-domain entry, explicit
+legend samples, and `point_size_label`, releasing any Python input roots owned
+only by the replaced mapping and producing no size legend.

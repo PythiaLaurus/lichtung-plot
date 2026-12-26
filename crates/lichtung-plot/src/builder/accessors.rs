@@ -591,6 +591,7 @@ impl PlotDescription {
             ) => values,
             (input @ PlotInput::Eventplot { .. }, x) => input.event_axis(usize::from(!x))?,
             (input @ PlotInput::Timeline { .. }, x) => input.timeline_axis(usize::from(!x))?,
+            (PlotInput::Ohlc { time, .. }, true) => time,
             _ => return None,
         };
         axis.temporal_kind().map(|_| axis)
@@ -1475,6 +1476,7 @@ impl PlotDescription {
                 PlotKind::Eventplot => self.event_axis_role(0),
                 PlotKind::Dotplot => self.dotplot_axis_role(0)?,
                 PlotKind::Timeline => Role::Start,
+                PlotKind::Ohlc => Role::Time,
                 PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
                     Role::Estimate
                 }
@@ -1522,6 +1524,7 @@ impl PlotDescription {
                         Role::Lane
                     }
                 }
+                PlotKind::Ohlc => Role::Close,
                 PlotKind::Rugplot
                 | PlotKind::Stackplot
                 | PlotKind::Area
@@ -1651,6 +1654,7 @@ impl PlotDescription {
             PlotInput::Eventplot { .. } => self.event_time_column(0),
             PlotInput::Dotplot(input) => self.dotplot_axis_column(input, 0),
             PlotInput::Timeline { start, .. } => Self::axis_column(start),
+            PlotInput::Ohlc { time, .. } => Self::axis_column(time),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values, .. }
             | PlotInput::Ecdf { values, .. }
@@ -1772,6 +1776,7 @@ impl PlotDescription {
                 ..
             } => Self::axis_column(&extent.lower),
             PlotInput::Timeline { lanes, .. } => lanes.as_ref().map(DataColumn::Category),
+            PlotInput::Ohlc { close, .. } => Some(DataColumn::Numeric(close)),
             PlotInput::PointInterval { category, .. } | PlotInput::Beeswarm { category, .. } => {
                 category
                     .groups(self.payload.native_scale)
@@ -1926,7 +1931,8 @@ impl PlotDescription {
                 | PlotKind::FillBetween
                 | PlotKind::Rugplot
                 | PlotKind::Strip
-                | PlotKind::Timeline => self.y_data_column(),
+                | PlotKind::Timeline
+                | PlotKind::Ohlc => self.y_data_column(),
                 PlotKind::Eventplot => self.eventplot_axis_column(1),
                 PlotKind::Dumbbell
                 | PlotKind::HorizontalBar
@@ -2042,6 +2048,22 @@ impl PlotDescription {
                         .into_iter()
                         .chain(Self::axis_column(&extent.height))
                 }))
+                .collect(),
+            PlotInput::Ohlc {
+                time,
+                open,
+                high,
+                low,
+                close,
+                ..
+            } => Self::axis_column(time)
+                .into_iter()
+                .chain([
+                    DataColumn::Numeric(open),
+                    DataColumn::Numeric(high),
+                    DataColumn::Numeric(low),
+                    DataColumn::Numeric(close),
+                ])
                 .collect(),
             PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
@@ -2902,6 +2924,19 @@ impl PlotDescription {
 
     pub(crate) fn point_size_legend_spec(&self) -> bool {
         self.payload.point_size_legend
+    }
+
+    pub(crate) fn point_size_legend_values_spec(&self) -> Option<&[f64]> {
+        self.payload
+            .point_size_legend_values
+            .as_ref()
+            .map(|entry| entry.values.as_slice())
+    }
+
+    pub(crate) fn point_size_legend_values_entry(
+        &self,
+    ) -> Option<&super::description::PointSizeLegendValues> {
+        self.payload.point_size_legend_values.as_ref()
     }
 
     pub(crate) fn point_size_label_spec(&self) -> &crate::Text {
@@ -3949,6 +3984,13 @@ impl PlotDescription {
         }
     }
 
+    pub(crate) fn ohlc_style_spec(&self) -> crate::plots::OhlcStyle {
+        match self.payload.input.as_ref() {
+            PlotInput::Ohlc { style, .. } => *style,
+            _ => crate::plots::OhlcStyle::Candle,
+        }
+    }
+
     pub(crate) fn y_axis_spec(&self) -> &AuthoredAxisSpec {
         &self.payload.axes[1]
     }
@@ -4248,6 +4290,24 @@ impl<K: crate::kind::Facet> Plot<K> {
 }
 
 impl<K: crate::kind::ObservationPoints> Plot<K> {
+    /// Fixed point marker radius in CSS pixels, if configured via `point_radius`.
+    #[must_use]
+    pub fn get_point_radius(&self) -> Option<f64> {
+        self.description.point_size_fixed_spec()
+    }
+
+    /// Whether the proportional point-size legend guide is enabled.
+    #[must_use]
+    pub fn get_show_point_size_legend(&self) -> bool {
+        self.description.payload.point_size_legend
+    }
+
+    /// Borrow explicit representative values configured for the point-size legend guide.
+    #[must_use]
+    pub fn get_point_size_legend_values(&self) -> Option<&[f64]> {
+        self.description.point_size_legend_values_spec()
+    }
+
     /// Borrow the authored `point_size_label` declaration, excluding automatic defaults.
     #[must_use]
     pub fn get_point_size_label(&self) -> Option<&crate::Text> {

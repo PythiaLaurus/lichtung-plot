@@ -118,6 +118,7 @@ impl CategoricalBinding {
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::Ohlc
                 | PlotKind::Boxplot
                 | PlotKind::Boxenplot
                 | PlotKind::Violin
@@ -226,12 +227,6 @@ impl CategoricalBinding {
         Ok(())
     }
 
-    pub(crate) fn has_source_level(&self, level: &str) -> bool {
-        self.source
-            .as_ref()
-            .is_some_and(|s| s.key_for_level(level).is_some())
-    }
-
     fn domain(&self, levels: impl IntoIterator<Item = impl AsRef<str>>) -> Result<CategoryDomain> {
         let mut levels = levels.into_iter().peekable();
         if levels.peek().is_none() {
@@ -272,10 +267,9 @@ impl CategoricalBinding {
     ) -> Option<&'a [String]> {
         match self.local {
             CategoricalDomainSource::Axis(super::AxisSlot::Pair(side)) => Some(
-                &axes
-                    .groups(usize::from(side == crate::layout::AxisSide::Left))
+                axes.groups(usize::from(side == crate::layout::AxisSide::Left))
                     .expect("prepared categorical color axis")
-                    .raw,
+                    .primary_levels(),
             ),
             _ => None,
         }
@@ -494,12 +488,7 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
     }
     if let Some(axes) = panel.axes.as_ref() {
         if let Some(categories) = binding.axis_categories(axes) {
-            let has_added = !panel.source.added_layers_spec().is_empty();
-            return categories
-                .iter()
-                .filter(|category| !has_added || binding.has_source_level(category))
-                .cloned()
-                .collect();
+            return categories.to_vec();
         }
         if matches!(
             binding.local,
@@ -511,16 +500,11 @@ fn binding_values_for_panel(panel: &PlotRegistrationBuild<'_>) -> Vec<String> {
                         && panel.source.violin_orientation()
                             == crate::coordinates::Orientation::Horizontal),
             );
-            let categories = &axes
+            return axes
                 .groups(cat_axis)
                 .expect("prepared distribution categories")
-                .raw;
-            let has_added = !panel.source.added_layers_spec().is_empty();
-            return categories
-                .iter()
-                .filter(|category| !has_added || binding.has_source_level(category))
-                .cloned()
-                .collect();
+                .primary_levels()
+                .to_vec();
         }
     }
     let mut values = Vec::new();

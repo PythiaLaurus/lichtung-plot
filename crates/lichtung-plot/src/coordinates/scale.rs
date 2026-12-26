@@ -998,13 +998,18 @@ pub(crate) fn normalize_breaks(breaks: &[AxisInterval], axis: &str) -> Result<Ve
     Ok(sorted)
 }
 
+type BreakSegment = ((f64, f64), (f64, f64));
+
 /// Visible segment decomposition for one axis after removing open break intervals.
 #[derive(Debug, Clone)]
 pub(crate) struct PiecewiseBreakMap {
+    /// Scientific span in scale units and the fraction of the panel it occupies.
+    visible_span: f64,
+    usable: f64,
     /// Scaled `(s_lo, s_hi)` and unit output fraction `(f_lo, f_hi)` for each visible piece.
-    segments: Vec<((f64, f64), (f64, f64))>,
+    segments: Box<[BreakSegment]>,
     /// Output unit fraction `(gap_lo, gap_hi)` for each visual gap between pieces.
-    gaps: Vec<(f64, f64)>,
+    gaps: Box<[(f64, f64)]>,
 }
 
 impl PiecewiseBreakMap {
@@ -1086,7 +1091,12 @@ impl PiecewiseBreakMap {
                 f_cursor = f_end + each_gap;
             }
         }
-        Ok(Some(Self { segments, gaps }))
+        Ok(Some(Self {
+            visible_span: total_scaled,
+            usable,
+            segments: segments.into_boxed_slice(),
+            gaps: gaps.into_boxed_slice(),
+        }))
     }
 
     /// Map a scaled value into `[0.0, 1.0]`, returning `None` inside an open gap.
@@ -1106,7 +1116,7 @@ impl PiecewiseBreakMap {
 
     /// The actual scaled and output intervals, including extrapolation
     /// outside the ordinary viewing window.
-    pub(crate) fn piece_at(&self, scaled: f64) -> Option<((f64, f64), (f64, f64))> {
+    pub(crate) fn piece_at(&self, scaled: f64) -> Option<BreakSegment> {
         if !scaled.is_finite() {
             return None;
         }
@@ -1139,8 +1149,13 @@ impl PiecewiseBreakMap {
     }
 
     /// Total retained scientific length, excluding trimmed ends and all gaps.
-    pub(crate) fn visible_span(&self) -> f64 {
-        self.segments.iter().map(|((lo, hi), _)| hi - lo).sum()
+    pub(crate) const fn visible_span(&self) -> f64 {
+        self.visible_span
+    }
+
+    /// Extend the retained pieces' scale through gaps without adding visual gutters.
+    pub(crate) fn continuous_fraction(&self, delta: f64) -> f64 {
+        delta / self.visible_span * self.usable
     }
 
     /// A break may remove an end of the domain without creating an interior gap.

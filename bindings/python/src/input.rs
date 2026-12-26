@@ -43,8 +43,8 @@ pub(crate) use channels::{
     bound_numeric, column_labels, direct_numeric, estimate_status, estimate_status_boolean,
     estimate_status_categorical, group, group_cells, group_columns, highlight_cells, hue,
     hue_cells, hue_columns, line_width, point_color_categorical, point_color_components,
-    point_color_numeric, point_size, series, series_cells, series_columns, waterfall_base,
-    x_labels, y_labels, LayerBinder,
+    point_color_numeric, point_radius, point_size, series, series_cells, series_columns,
+    waterfall_base, x_labels, y_labels, LayerBinder,
 };
 pub(crate) use columns::{
     bootstrap_units, direct_axis, direct_group_axis, direct_profile_axis, direct_profile_numeric,
@@ -63,7 +63,7 @@ pub(crate) use families::{
     dotplot, dumbbell, ecdf, errorbar, eventplot, eventplot_lane, eventplot_line_lengths,
     eventplot_line_offsets, fill_between, fill_between_where, forest, horizontal_bar,
     horizontal_bar_heights, horizontal_bar_spans, interaction, line_path, line_path_columns,
-    marginal, point_interval, point_interval_levels, qq, regression, ribbon, ribbon_where,
+    marginal, ohlc, point_interval, point_interval_levels, qq, regression, ribbon, ribbon_where,
     ridgeline, rugplot, sample_sets, scatter_cells, set_weights, stacked_bar,
     stacked_horizontal_bar, stackplot, stairs, stem, step, strip, summary_line, timeline,
     timeline_lane, timeline_lane_extent, trajectory, waterfall, AreaArgs, BarArgs, BarHeightsArgs,
@@ -71,10 +71,10 @@ pub(crate) use families::{
     BoxplotSummaryArgs, CoefficientArgs, CoordinatePairArgs, DensityArgs, DensityCurveArgs,
     DotplotArgs, DumbbellArgs, EcdfArgs, ErrorbarArgs, EventplotArgs, FillBetweenArgs, ForestArgs,
     HeatmapArgs, HistogramArgs, HorizontalBarArgs, InteractionArgs, LineArgs, LinePathArgs,
-    MarginalArgs, MatrixArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs, RibbonArgs,
-    RidgelineArgs, RugplotArgs, StackedBarArgs, StackedHorizontalBarArgs, StackplotArgs,
-    StairsArgs, StemArgs, StepArgs, StripArgs, SummaryLineArgs, TimelineArgs, TrajectoryArgs,
-    ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
+    MarginalArgs, MatrixArgs, OhlcArgs, PointIntervalArgs, QqArgs, RaincloudArgs, RegressionArgs,
+    RibbonArgs, RidgelineArgs, RugplotArgs, StackedBarArgs, StackedHorizontalBarArgs,
+    StackplotArgs, StairsArgs, StemArgs, StepArgs, StripArgs, SummaryLineArgs, TimelineArgs,
+    TrajectoryArgs, ViolinArgs, ViolinCurvesArgs, WaterfallArgs,
 };
 pub(crate) use geometry::{
     composite_precomputed_kde, histogram, owned_boxenplot_summary, owned_boxplot_summary,
@@ -135,6 +135,16 @@ impl<K: kind::Marker> Config<K> {
             native: edit(self.native),
             origin: self.origin,
         }
+    }
+
+    pub(crate) fn try_map_native(
+        self,
+        edit: impl FnOnce(Plot<K>) -> lichtung_plot::Result<Plot<K>>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: edit(self.native).map_err(crate::native_error)?,
+            origin: self.origin,
+        })
     }
 
     pub(crate) fn labels(self, labels: Labels) -> Self {

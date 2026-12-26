@@ -6487,7 +6487,11 @@ to the captured exact integer origin; categorical axes resolve exact original
 `RawKey` identities (including boolean, integer, string and tuple keys and the
 `category_series`/`key_series` paired identities) in original order through
 captured category centers and positioned-series geometry, never by reconstructing
-keys from display labels. For `TextPosition::new(x, y)`, `TextCoordinate::data`
+keys from display labels. For grouped categorical bars a vacant slot preserved
+by dodge projects to its reserved center. Compact dodge removes that slot.
+Projection creates no bar, pick target, attached observation or significance
+anchor; an occupied slot uses its measured body center, including width edits.
+For `TextPosition::new(x, y)`, `TextCoordinate::data`
 uses that same winning panel projection, `TextCoordinate::data_area_fraction`
 uses the target panel's actual `plot_area` rectangle with positive y upward,
 and `TextCoordinate::figure_fraction` uses the first frozen base's original

@@ -26,6 +26,7 @@ const QUANTITY_FIELDS: &[&str] = &[
     "kind",
     "value",
     "value_type",
+    "value_unit",
     "value_cf_time",
     "value_duration_unit",
 ];
@@ -89,6 +90,7 @@ pub(crate) fn width_schema(ctx: &mut Schema) -> serde_json::Value {
         "unit".into(),
         serde_json::json!({ "enum": ["slot", "data", "duration", "px"] }),
     );
+    properties.insert("value_unit".into(), crate::recipe::units::unit_schema(ctx));
     schema["required"] = serde_json::json!(["unit", "value"]);
     schema
 }
@@ -465,17 +467,19 @@ fn parse_quantity(
 pub(crate) struct WidthPlan {
     unit: WidthUnit,
     quantity: QuantityRequest,
+    physical_unit: Option<crate::units::Unit>,
 }
 
 impl WidthPlan {
     pub(crate) fn resolve(self, resolver: &mut Resolver<'_>) -> Result<MarkWidth> {
         let value = self.quantity.resolve(resolver)?;
-        match self.unit {
-            WidthUnit::Slot => MarkWidth::slot(value),
-            WidthUnit::Data => MarkWidth::data(value),
-            WidthUnit::Duration => MarkWidth::duration(value),
-            WidthUnit::Px => MarkWidth::px(value),
-        }
+        let width = match self.unit {
+            WidthUnit::Slot => MarkWidth::slot(value)?,
+            WidthUnit::Data => MarkWidth::data(value)?,
+            WidthUnit::Duration => MarkWidth::duration(value)?,
+            WidthUnit::Px => MarkWidth::px(value)?,
+        };
+        Ok(width.with_physical_unit(self.physical_unit))
     }
 }
 
@@ -742,12 +746,17 @@ pub(crate) fn read(
                 "kind",
                 "value",
                 "value_type",
+                "value_unit",
                 "value_cf_time",
                 "value_duration_unit",
             ],
         )?;
         let unit: String = field(table_fields, "unit", None)?;
         let unit = decode_width_unit(&unit)?;
+        let physical_unit = table_fields
+            .get("value_unit")
+            .map(crate::recipe::units::decode_unit)
+            .transpose()?;
         let quantity = parse_quantity(
             item,
             &format!("{path}.bar_width"),
@@ -755,7 +764,11 @@ pub(crate) fn read(
             fallback,
             requirements,
         )?;
-        Some(WidthPlan { unit, quantity })
+        Some(WidthPlan {
+            unit,
+            quantity,
+            physical_unit,
+        })
     } else {
         None
     };
@@ -1044,22 +1057,28 @@ pub(crate) fn decode_static_width(item: &Item) -> Result<MarkWidth> {
             "kind",
             "value",
             "value_type",
+            "value_unit",
             "value_cf_time",
             "value_duration_unit",
         ],
     )?;
     let unit: String = field(fields, "unit", None)?;
     let unit = decode_width_unit(&unit)?;
+    let physical_unit = fields
+        .get("value_unit")
+        .map(crate::recipe::units::decode_unit)
+        .transpose()?;
     let value = fields
         .get("value")
         .ok_or_else(|| invalid("bar_width requires a value"))?;
     let value = QuantityValues::Scalar(scalar_quantity_value(value, "bar_width.value")?);
-    match unit {
-        WidthUnit::Slot => MarkWidth::slot(value),
-        WidthUnit::Data => MarkWidth::data(value),
-        WidthUnit::Duration => MarkWidth::duration(value),
-        WidthUnit::Px => MarkWidth::px(value),
-    }
+    let width = match unit {
+        WidthUnit::Slot => MarkWidth::slot(value)?,
+        WidthUnit::Data => MarkWidth::data(value)?,
+        WidthUnit::Duration => MarkWidth::duration(value)?,
+        WidthUnit::Px => MarkWidth::px(value)?,
+    };
+    Ok(width.with_physical_unit(physical_unit))
 }
 
 pub(crate) fn decode_static_align(item: &Item) -> Result<BarAlign> {
@@ -1104,6 +1123,42 @@ pub(crate) fn decode_static_spacing(item: &Item) -> Result<BarSpacing> {
     }
 }
 
+fn captured_width_physical_unit(
+    description: &PlotDescription,
+    width: &MarkWidth,
+) -> Result<Option<crate::units::Unit>> {
+    if width.get_unit() != WidthUnit::Data {
+        return Ok(None);
+    }
+    if let Some(unit) = width.get_physical_unit() {
+        return Ok(Some(unit.clone()));
+    }
+    if description.kind() == crate::plots::PlotKind::Ohlc {
+        if let QuantityValues::Vector(AxisValues::Numeric(col)) = width.get_value() {
+            if let Some(unit) = col.get_unit() {
+                return Ok(Some(unit.clone()));
+            }
+        }
+        let x_unit = match description.input_ref() {
+            crate::input::PlotInput::Ohlc { time, .. } => time
+                .as_numeric()
+                .and_then(crate::NumericValues::get_unit)
+                .or_else(|| {
+                    description
+                        .x_axis_spec()
+                        .units
+                        .as_deref()
+                        .and_then(|u| u.source.as_ref())
+                }),
+            _ => None,
+        };
+        if let Some(unit) = x_unit {
+            return Ok(Some(unit.difference()?));
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn capture_style(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &description.payload;
     if payload.bar_spacing != BarSpacing::default() {
@@ -1125,6 +1180,12 @@ pub(crate) fn capture_style(description: &PlotDescription, fields: &mut InlineTa
             table.insert("unit", Value::from(width.get_unit().name()));
             table.insert("kind", Value::from("scalar"));
             table.insert("value", array_element(scalar)?);
+            if let Some(physical_unit) = captured_width_physical_unit(description, width)? {
+                table.insert(
+                    "value_unit",
+                    crate::recipe::units::encode_unit(&physical_unit)?,
+                );
+            }
             fields.insert("bar_width", Value::InlineTable(table));
         }
     }
@@ -1158,6 +1219,12 @@ pub(crate) fn capture(
         let width_path = format!("{path}.bar_width");
         let mut table = capture_quantity(width.get_value(), &width_path, "bar_width", context)?;
         table.insert("unit", Value::from(width.get_unit().name()));
+        if let Some(physical_unit) = captured_width_physical_unit(description, width)? {
+            table.insert(
+                "value_unit",
+                crate::recipe::units::encode_unit(&physical_unit)?,
+            );
+        }
         fields.insert("bar_width", Value::InlineTable(table));
     }
     if let Some(baseline) = &payload.bar_baseline {

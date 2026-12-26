@@ -445,6 +445,28 @@ pub(crate) fn resolve_bar_width_override(desc: &PlotDescription) -> Option<f64> 
     .bar_width
 }
 
+/// Resolve an explicit whole-role or per-row `bar_width` override on an OHLC mark role, if set.
+#[must_use]
+pub(crate) fn resolve_ohlc_bar_width_override(
+    desc: &PlotDescription,
+    role: ElementRole,
+    row_slot: usize,
+    row_id: Option<usize>,
+) -> Option<f64> {
+    crate::elements::ops::resolve_primary_mark_override(
+        desc,
+        None,
+        role,
+        None,
+        Some(row_slot),
+        row_id,
+        None,
+        None,
+        None,
+    )
+    .bar_width
+}
+
 /// Resolve an explicit `body_width` override on `BoxBody` or `ViolinBody`, if set.
 #[must_use]
 pub(crate) fn resolve_body_width_override(
@@ -1560,6 +1582,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             crate::plots::PlotKind::Bar
                 | crate::plots::PlotKind::HorizontalBar
                 | crate::plots::PlotKind::Timeline
+                | crate::plots::PlotKind::Ohlc
         ) && tag.auxiliary_layer.is_none()
             && tag.data_pos.is_some();
         let data_position = if prepared_bar_position {
@@ -1653,6 +1676,20 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 DataRole::Lane,
                 DataRole::LaneLower,
                 DataRole::LaneHeight,
+            ],
+            (
+                ElementRole::CandleBody
+                | ElementRole::Wick
+                | ElementRole::OpenTick
+                | ElementRole::CloseTick,
+                PlotInput::Ohlc { .. },
+            ) => &[
+                DataRole::Time,
+                DataRole::Open,
+                DataRole::High,
+                DataRole::Low,
+                DataRole::Close,
+                DataRole::BarWidth,
             ],
             (ElementRole::Rug, PlotInput::Rugplot { .. }) => &[DataRole::Value],
             (

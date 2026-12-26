@@ -178,6 +178,16 @@ pub(crate) struct TimelineArgs<'a, 'py> {
     pub(crate) hue: Option<&'a Bound<'py, PyAny>>,
     pub(crate) group: Option<&'a Bound<'py, PyAny>>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct OhlcArgs<'a, 'py> {
+    pub(crate) time: &'a Bound<'py, PyAny>,
+    pub(crate) open: &'a Bound<'py, PyAny>,
+    pub(crate) high: &'a Bound<'py, PyAny>,
+    pub(crate) low: &'a Bound<'py, PyAny>,
+    pub(crate) close: &'a Bound<'py, PyAny>,
+    pub(crate) style: core::plots::OhlcStyle,
+    pub(crate) bar_width: Option<&'a Bound<'py, PyAny>>,
+}
 arguments!(InteractionArgs {
     condition: &'a Bound<'py, PyAny>, estimate: &'a Bound<'py, PyAny>,
     group: &'a Bound<'py, PyAny>, lower: &'a Bound<'py, PyAny>,
@@ -1135,6 +1145,82 @@ pub(crate) fn timeline_lane_extent(
         .lane_extent(lower, height)
         .map_err(crate::native_error)?;
     Ok(finish(next, staged, aliases))
+}
+
+pub(crate) fn ohlc(
+    data: Option<&Bound<'_, PyAny>>,
+    args: OhlcArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Ohlc>> {
+    let OhlcArgs {
+        time,
+        open,
+        high,
+        low,
+        close,
+        style,
+        bar_width,
+    } = args;
+    let mut inputs = KeyedBindings::default();
+    let (table, mut roots) = context(data)?;
+    let times = bind_role!(
+        table.as_ref(),
+        time,
+        &mut roots,
+        &mut inputs.aliases,
+        time,
+        axis
+    )?;
+    let opens = bind_role!(
+        table.as_ref(),
+        open,
+        &mut roots,
+        &mut inputs.aliases,
+        open,
+        numeric
+    )?;
+    let highs = bind_role!(
+        table.as_ref(),
+        high,
+        &mut roots,
+        &mut inputs.aliases,
+        high,
+        numeric
+    )?;
+    let lows = bind_role!(
+        table.as_ref(),
+        low,
+        &mut roots,
+        &mut inputs.aliases,
+        low,
+        numeric
+    )?;
+    let closes = bind_role!(
+        table.as_ref(),
+        close,
+        &mut roots,
+        &mut inputs.aliases,
+        close,
+        numeric
+    )?;
+    let mut native = Plot::ohlc(times, opens, highs, lows, closes).style(style);
+    if let Some(width_any) = bar_width {
+        let width = width_any
+            .extract::<PyRef<'_, crate::values::bar::PyMarkWidth>>()
+            .map_err(|_| {
+                PyTypeError::new_err(
+                    "ohlc bar_width expects a MarkWidth (e.g. MarkWidth.px(8), MarkWidth.data(0.5), MarkWidth.duration(...)) or None",
+                )
+            })?;
+        native = native.bar_width(width.native.clone());
+    }
+    let config = Config {
+        native,
+        origin: Origin::Core,
+    };
+    if let Some(source) = table {
+        source.verify()?;
+    }
+    inputs.finish(config, roots)
 }
 record!(stem, StemArgs, Stem, new, (position: axis, value: numeric), (), Plot::stem(position, value), (hue => initial_hue, group => initial_group));
 record!(strip, StripArgs, Strip, new, (category: axis, value: numeric), (), Plot::strip(category, value), (hue => initial_hue, group => initial_group));

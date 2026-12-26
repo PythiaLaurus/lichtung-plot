@@ -489,10 +489,20 @@ impl PreparedAxisSource {
 
 #[derive(Debug)]
 pub(crate) struct PreparedCategorySource {
+    /// A shared axis appends overlay-only keys after the host's own levels.
+    pub(crate) added_levels: usize,
     pub(crate) raw: Vec<String>,
     pub(crate) keys: Vec<crate::data::RawKey>,
     pub(crate) source_displays: Vec<Option<String>>,
     pub(crate) ticks: Vec<AxisTick>,
+}
+
+impl PreparedCategorySource {
+    /// Renderer tokens are local to their source. Never look up an overlay
+    /// token in the host dictionary, even when the spellings coincide.
+    pub(crate) fn primary_levels(&self) -> &[String] {
+        &self.raw[..self.raw.len() - self.added_levels]
+    }
 }
 
 pub(crate) fn prepare_axis_source(

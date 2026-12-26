@@ -227,6 +227,20 @@ const TIMELINE_DURATIONS: &[Field] = &[
         grammar::choices(DURATION_UNITS)
     }),
 ];
+const OHLC_RECORDS: &[Field] = &[
+    scoped_role("time", true).example(Example::Column("observation time coordinate")),
+    custom("time_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    optional::<crate::data::CfTimeReference>("time_cf_time"),
+    custom("time_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    numeric("open", true),
+    numeric("high", true),
+    numeric("low", true),
+    numeric("close", true),
+];
 pub(super) const EVENTPLOT_LANE: &[Field] = &[
     SET_KEY,
     scoped_role("time", true).example(Example::Column("event times in this lane")),
@@ -1183,6 +1197,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("endpoints", TIMELINE_ENDPOINTS),
             group("durations", TIMELINE_DURATIONS),
         ],
+        K::Ohlc => vec![group("records", OHLC_RECORDS)],
         K::Strip => vec![group("records", STRIP_RECORDS)],
         K::PointInterval => vec![
             group("intervals", POINT_INTERVAL),

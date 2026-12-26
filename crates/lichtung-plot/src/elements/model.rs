@@ -70,6 +70,14 @@ pub enum ElementRole {
     Event,
     /// Timeline interval span bar or instantaneous tick (`timeline`).
     TimelineSpan,
+    /// OHLC candlestick body (`open`..`close` rectangle or flat crossbar).
+    CandleBody,
+    /// OHLC high-low vertical wick segment.
+    Wick,
+    /// OHLC ticks-mode opening price horizontal tick.
+    OpenTick,
+    /// OHLC ticks-mode closing price horizontal tick.
+    CloseTick,
     /// Boxplot interquartile box body.
     BoxBody,
     /// Boxplot whisker stem.
@@ -165,6 +173,10 @@ impl ElementRole {
             Self::Rug => "rug",
             Self::Event => "event",
             Self::TimelineSpan => "timeline_span",
+            Self::CandleBody => "candle_body",
+            Self::Wick => "wick",
+            Self::OpenTick => "open_tick",
+            Self::CloseTick => "close_tick",
             Self::BoxBody => "box_body",
             Self::Whisker => "whisker",
             Self::WhiskerCap => "whisker_cap",
@@ -229,6 +241,10 @@ impl ElementRole {
             "rug" => Self::Rug,
             "event" => Self::Event,
             "timeline_span" => Self::TimelineSpan,
+            "candle_body" => Self::CandleBody,
+            "wick" => Self::Wick,
+            "open_tick" => Self::OpenTick,
+            "close_tick" => Self::CloseTick,
             "box_body" => Self::BoxBody,
             "whisker" => Self::Whisker,
             "whisker_cap" => Self::WhiskerCap,
@@ -2352,6 +2368,12 @@ pub(crate) fn primary_role_slots_for_kind(
         K::Eventplot => &[(R::Event, None, 0)],
         K::Dotplot => &[(R::Point, None, 0)],
         K::Timeline => &[(R::TimelineSpan, None, 0)],
+        K::Ohlc => &[
+            (R::Wick, None, 0),
+            (R::CandleBody, None, 0),
+            (R::OpenTick, None, 0),
+            (R::CloseTick, None, 0),
+        ],
         K::PointInterval => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),

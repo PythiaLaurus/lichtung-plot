@@ -3258,19 +3258,71 @@ class _ObservationPoints(_Handle):
         self._owner.labels_at(values, layout, color, alpha, syntax, repel)
         return self
 
+    @overload
     def point_size(
         self,
         values: _NumericColumnInput,
         scale: SizeScale | None = None,
         *,
-        name: str = "Size",
+        name: str = "",
+    ) -> Self: ...
+
+    @overload
+    def point_size(
+        self,
+        *,
+        radius: float,
+    ) -> Self: ...
+
+    def point_size(
+        self,
+        values: _NumericColumnInput | None = None,
+        scale: SizeScale | None = None,
+        *,
+        radius: float | None = None,
+        name: str | None = None,
     ) -> Self:
-        self._owner.point_size(values, scale, name)
+        """Configure point marker size as either a mapped channel or a fixed CSS px radius."""
+        self._owner.point_size(values, scale, radius=radius, name=name)
         return self
 
-    def point_size_legend(self, visible: bool) -> Self:
-        self._owner.point_size_legend(visible)
+    def get_point_radius(self) -> float | None:
+        """Return the fixed point marker radius in CSS px, if configured."""
+        return self._owner.get_point_radius()
+
+    def show_point_size_legend(self, visible: bool) -> Self:
+        """Toggle whether the proportional point-size legend guide is rendered."""
+        self._owner.show_point_size_legend(visible)
         return self
+
+    def get_show_point_size_legend(self) -> bool:
+        """Return whether the proportional point-size legend guide is enabled."""
+        return self._owner.get_show_point_size_legend()
+
+    def point_size_legend(
+        self,
+        values: _DirectNumericColumn | Iterable[float] | None = None,
+        title: TextInput | None = None,
+    ) -> Self:
+        """Select explicit representative values (and optional title) for the
+        mapped point-size legend guide.
+
+        Pass ``values=None`` to restore automatic representative value selection.
+        Omitting ``title`` (or passing ``title=None``) preserves any existing
+        ``point_size_label``.
+        """
+        self._owner.point_size_legend(values, title)
+        return self
+
+    def clear_point_size_legend_values(self) -> Self:
+        """Clear explicit representative values for the point-size legend guide."""
+        self._owner.clear_point_size_legend_values()
+        return self
+
+    def get_point_size_legend_values(self) -> tuple[float, ...] | None:
+        """Return explicit representative values for the point-size legend guide."""
+        values = self._owner.get_point_size_legend_values()
+        return None if values is None else tuple(values)
 
     def get_point_size_label(self) -> Text | None:
         return self._owner.get_point_size_label()
@@ -4302,6 +4354,61 @@ class Timeline(
         return self
 
 
+_NO_BAR_QUANTITY = cast("_BarQuantityInput", _UNSET)
+
+
+class Ohlc(
+    _NumericX, _NumericY, _Facet, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
+):
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    def style(self, style: Literal["candle", "ticks"]) -> Ohlc:
+        """Select the OHLC representation (`'candle'` by default, or `'ticks'`)."""
+        self._owner.ohlc_style(style)
+        return self
+
+    def get_style(self) -> Literal["candle", "ticks"]:
+        """Read the authored OHLC style without preparing the plot."""
+        return self._owner.get_ohlc_style()
+
+    def clear_style(self) -> Ohlc:
+        """Restore the default `'candle'` representation."""
+        self._owner.ohlc_style("candle")
+        return self
+
+    def bar_width(
+        self,
+        width: MarkWidth | None = None,
+        *,
+        data: _BarQuantityInput = _NO_BAR_QUANTITY,
+        duration: _BarQuantityInput = _NO_BAR_QUANTITY,
+        px: _BarQuantityInput = _NO_BAR_QUANTITY,
+    ) -> Ohlc:
+        """Set full OHLC entity width via `MarkWidth` or one of `data=`, `duration=`, or `px=`."""
+        if width is not None:
+            if any(value is not _UNSET for value in (data, duration, px)):
+                raise TypeError("bar_width accepts either a MarkWidth or one unit keyword")
+            self._owner.bar_width("native", width)
+            return self
+        choices = [("data", data), ("duration", duration), ("px", px)]
+        present = [(unit, value) for unit, value in choices if value is not _UNSET]
+        if len(present) != 1:
+            raise TypeError("bar_width requires exactly one of data, duration or px")
+        unit, value = present[0]
+        self._owner.bar_width(unit, value)
+        return self
+
+    def get_bar_width(self) -> MarkWidth | None:
+        """Read the authored OHLC width declaration without preparing the plot."""
+        return self._owner.get_bar_width()
+
+    def clear_bar_width(self) -> Ohlc:
+        """Restore automatic local positive-spacing width."""
+        self._owner.clear_bar_width()
+        return self
+
+
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
@@ -5087,7 +5194,6 @@ class SummaryLine(
         return self._owner.get_summary_sampling_units()
 
 
-_NO_BAR_QUANTITY = cast("_BarQuantityInput", _UNSET)
 _NO_BAR_VALUE = cast("_NumericInput", _UNSET)
 _NO_SERIES_KEYS = cast("_PositionColumn", _UNSET)
 _NO_BAR_MATRIX = cast("_BarMatrixInput", _UNSET)
@@ -6583,6 +6689,32 @@ def timeline(
             overlap=overlap,
             hue=hue,
             group=group,
+        )
+    )
+
+
+def ohlc(
+    data: _DataSource | None = None,
+    *,
+    time: _NumericInput,
+    open: _NumericColumnInput,
+    high: _NumericColumnInput,
+    low: _NumericColumnInput,
+    close: _NumericColumnInput,
+    style: Literal["candle", "ticks"] = "candle",
+    bar_width: MarkWidth | None = None,
+) -> Ohlc:
+    """Construct an OHLC candlestick or tick-bar plot from aligned time and price columns."""
+    return Ohlc._from_owner(
+        _native._PlotOwner.ohlc(
+            data,
+            time=time,
+            open=open,
+            high=high,
+            low=low,
+            close=close,
+            style=style,
+            bar_width=bar_width,
         )
     )
 

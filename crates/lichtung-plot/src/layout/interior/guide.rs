@@ -552,6 +552,7 @@ pub(crate) fn guide_sources(
             marks.guide_entries(chart, binding, theme, operation)
         }
         PlotKind::Qq
+        | PlotKind::Ohlc
         | PlotKind::Stairs
         | PlotKind::PointInterval
         | PlotKind::Coefficient
@@ -1142,6 +1143,10 @@ fn bind_continuous_source(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive per-family alpha-guide source dispatch"
+)]
 pub(crate) fn alpha_sources(
     chart: &crate::builder::PlotDescription,
     scope: &Scope,
@@ -1194,6 +1199,7 @@ pub(crate) fn alpha_sources(
         }
         PlotKind::Dotplot => standard!(F::Dotplot(marks) => marks),
         PlotKind::Timeline => standard!(F::Timeline(marks) => marks),
+        PlotKind::Ohlc => standard!(F::Ohlc(marks) => marks),
         PlotKind::Stairs => standard!(F::Stairs(marks) => marks),
         PlotKind::Area | PlotKind::Ribbon | PlotKind::FillBetween => {
             standard!(F::Fills { marks, .. } => marks);
