@@ -3051,16 +3051,8 @@ owner_api! {
             let (arc, pins) = borrowed.snapshot(py)?;
             (arc, pins, borrowed.inputs.clone_ref(py))
         };
-        let (other_copies, other_cell_domain) = {
-            macro_rules! meta_all {
-                ([$($ok:ident),+] $ov:expr) => {
-                    match $ov {
-                        $(NativePlot::$ok(o) => (o.row_copies(), o.has_cell_domain())),+
-                    }
-                };
-            }
-            all_families!(meta_all, other_native.as_ref())
-        };
+        let (other_copies, other_cell_domain) = all_families!(call_configs,
+            other_native.as_ref(), config => (config.row_copies(), config.has_cell_domain()));
         Self::update_added_layer_callback(slf, other_roots, |native| {
             let overlay = values::object_model::build_overlay_options(
                 facet,
@@ -3091,24 +3083,8 @@ owner_api! {
                     "source plot changed during overlay preparation; the stale layer was not committed",
                 ));
             }
-            macro_rules! overlay_inner {
-                ([$($ok:ident),+] $host:expr, $ov:expr, $opts:expr) => {
-                    match $ov {
-                        $(NativePlot::$ok(o) => $host.overlay_with(o.native.clone(), $opts).map_err(crate::native_error)?),+
-                    }
-                };
-            }
-            macro_rules! outer {
-                ([$($hk:ident),+] $hv:expr) => {
-                    match $hv {
-                        $(NativePlot::$hk(mut hcfg) => {
-                            hcfg.native = all_families!(overlay_inner, hcfg.native, other_native.as_ref(), overlay);
-                            Ok(NativePlot::$hk(hcfg))
-                        }),+
-                    }
-                };
-            }
-            all_families!(outer, native)
+            all_families!(try_map_all, native, host =>
+                attach_overlay(host, other_native.as_ref(), overlay))
         })
     }
 
@@ -10500,6 +10476,17 @@ fn optional_panel_theme(value: &Bound<'_, PyAny>) -> PyResult<Option<core::Theme
         return Ok(None);
     }
     Ok(Some(value.extract::<PyRef<'_, PyTheme>>()?.native.clone()))
+}
+
+// Keep the two exact-family matches in separate frames. Expanding every
+// source inside every host arm reserves stack space for all pairs in debug builds.
+fn attach_overlay<K: kind::ExactFamily>(
+    host: core::Plot<K>,
+    source: &NativePlot,
+    options: core::elements::Overlay,
+) -> core::Result<core::Plot<K>> {
+    all_families!(call_configs, source, config =>
+        host.overlay_with(config.native.clone(), options))
 }
 
 fn select_panel_target(
