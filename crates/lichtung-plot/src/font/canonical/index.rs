@@ -536,7 +536,14 @@ fn variant_key<R: Read + Seek>(
     )))
 }
 fn open(path: &Path) -> Result<DiscoveryFontHandle, FontError> {
-    let file = File::open(path).map_err(|source| FontError::Io {
+    let open_file = || {
+        #[cfg(test)]
+        if DENIED_FONT_OPENS.with_borrow(|paths| paths.iter().any(|p| p == path)) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        File::open(path)
+    };
+    let file = open_file().map_err(|source| FontError::Io {
         operation: "open font source",
         path: path.to_path_buf(),
         source,

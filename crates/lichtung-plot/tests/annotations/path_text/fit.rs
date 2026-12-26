@@ -142,12 +142,15 @@ fn priority_orders_whole_and_marked_pens_and_admits_only_reached_markers() -> Re
     let length = view.measure()?.lines()[0].advance();
     let layout = TextLayout::default()
         .fit(TextFit::shrink_to(6.)?)
-        .overflow(marked("\u{10ffff}"));
+        .overflow(marked("\t"));
     let full = path_label(text.clone().layout(layout.clone()), length)?;
     assert!(full.font_size() < 24. && !full.is_hidden());
     let first = layout.fit_priority(TextFitPriority::PreferredSizeFirst);
     let err = path_label(text.clone().layout(first.clone()), length).unwrap_err();
-    assert!(err.to_string().contains("10FFFF"), "{err}");
+    assert!(
+        err.to_string().contains("ellipsis marker") && err.to_string().contains("U+0009"),
+        "{err}"
+    );
 
     let plot = single_label(text.layout(first.overflow(marked(". "))), length)?;
     let out = plot.render()?;

@@ -146,14 +146,27 @@ fn a_single_row_facet_does_not_renumber_its_label_slot() -> Result<()> {
 
 #[test]
 fn preflight_does_not_require_glyphs_for_labels_outside_the_window() -> Result<()> {
-    let plot = base()?.labels_at(["ok", "\u{10ffff}"], PointLabels::default())?;
-    let failure = plot.preflight().unwrap_err();
-    assert_eq!(
-        failure.diagnostic().unwrap().context().member(),
-        Some(&MemberAddress::RowId(93))
-    );
-    plot.x_limits(-0.5, 0.5).preflight()?;
-    Ok(())
+    use crate::font::canonical::{
+        test_sans_stack, tests::build_test_font_with_coverage, with_fixture_fonts,
+    };
+    let coverage: Vec<_> = (' '..='~').chain(['−']).collect();
+    let font = build_test_font_with_coverage("Test Sans", &coverage);
+    let theme = crate::Theme::publication()
+        .customize()
+        .font_stack(test_sans_stack().clone())?
+        .build()?;
+    let plot = base()?
+        .theme(theme)
+        .labels_at(["ok", "Ω"], PointLabels::default())?;
+    with_fixture_fonts(vec![font], || {
+        let failure = plot.preflight().unwrap_err();
+        assert!(failure.to_string().contains("U+03A9"), "{failure}");
+        assert_eq!(
+            failure.diagnostic().unwrap().context().member(),
+            Some(&MemberAddress::RowId(93))
+        );
+        plot.x_limits(-0.5, 0.5).preflight()
+    })
 }
 
 #[test]

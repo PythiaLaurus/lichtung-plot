@@ -74,34 +74,27 @@ fn configured_generics_keep_complete_preference_lists() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn local_read_failure_is_one_source_not_a_second_variant() {
-    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let a = root.path().join("a.ttf");
     let b = root.path().join("b.ttf");
-    fs::write(&a, variant("Duplicate", 400, false)).unwrap();
-    fs::write(&b, variant("Duplicate", 400, false)).unwrap();
-    // Discovery reports the canonical source, even when the operating
-    // system's temporary directory itself has an aliased path.
+    let bytes = variant("Duplicate", 400, false);
+    fs::write(&a, &bytes).unwrap();
+    fs::write(&b, &bytes).unwrap();
     let canonical_b = fs::canonicalize(&b).unwrap();
-
     for deny_both in [false, true] {
-        fs::set_permissions(&a, fs::Permissions::from_mode(0o600)).unwrap();
-        fs::set_permissions(&b, fs::Permissions::from_mode(0o600)).unwrap();
         let mut core = catalog(root.path(), &HostGenericNames::default());
-        fs::set_permissions(&b, fs::Permissions::from_mode(0o000)).unwrap();
-        if File::open(&b).is_ok() {
-            // Privileged test runners can read mode-000 files.
-            return;
-        }
+        // Mode 000 still allows privileged readers; removal is a source change.
+        let mut denied = vec![canonical_b.clone()];
         if deny_both {
-            fs::set_permissions(&a, fs::Permissions::from_mode(0o000)).unwrap();
+            denied.push(fs::canonicalize(&a).unwrap());
         }
+        DENIED_FONT_OPENS.set(denied);
         let report = check_catalog(&mut core, FontScope::try_from("Duplicate").unwrap())
             .unwrap()
             .remove(0);
+        DENIED_FONT_OPENS.take();
         assert_eq!(report.discovery, FontDiscovery::Found);
         assert_eq!(report.variants.len(), 1);
         assert_eq!(report.variants[0].supported, !deny_both);
