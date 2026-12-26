@@ -4,7 +4,7 @@
 [简体中文](../zh-CN/index.html#python)
 
 Start with a list of measurements, a NumPy array or a table. Choose a plot from
-the [42 families](#families), add labels and export it. The same plot can serve
+the [43 families](#families), add labels and export it. The same plot can serve
 as a quick preview or a final figure. See [installation](#installation) for
 CPython 3.10 or newer and optional data providers.
 
@@ -447,6 +447,20 @@ Use `lane_lower` and a positive `lane_height` together to set each span’s
 vertical extent to `[lower, lower + height]` (`DataRole.LANE_LOWER`,
 `DataRole.LANE_HEIGHT`). These columns determine the Y-axis units and
 exclude `lane` and `overlap="pack"`.
+
+`ohlc(data=None, *, time, open, high, low, close, style="candle", bar_width=None)`
+draws candlesticks (`style="candle"`, `ElementRole.WICK` and
+`ElementRole.CANDLE_BODY`) or traditional tick bars (`style="ticks"`,
+`ElementRole.WICK`, `ElementRole.OPEN_TICK`, and `ElementRole.CLOSE_TICK`) at
+exact observed numeric or temporal coordinates (`DataRole.TIME`,
+`DataRole.OPEN`, `DataRole.HIGH`, `DataRole.LOW`, `DataRole.CLOSE`, plus
+`DataRole.BAR_WIDTH` for bound width columns). Prices are validated in source
+units (`low <= min(open, close) <= max(open, close) <= high`) before unit
+conversion, reporting original source rows on error. Equal open and close values
+remain visible as a horizontal crossbar, and clipped or broken edges never
+fabricate end-caps. Use `.style(...)`, `.get_style()`, `.clear_style()`,
+`.bar_width(px=...|duration=...|data=...)`, `.get_bar_width()`, and
+`.clear_bar_width()` on the returned `Ohlc` owner.
 
 `stem(data=None, *, position=..., value=..., baseline=None, head="circle", orientation="vertical", hue=None, group=None)`
 draws a two-dimensional stem (lollipop) plot with real `DataRole.POSITION`,

@@ -597,6 +597,24 @@ positioning rather than the horizontal time axis. Use `.lane(...)`,
 `.clear_lane_extent()`, `.overlap(...)`, `.get_overlap()`, and
 `.clear_overlap()` on the returned `Timeline` owner.
 
+### OHLC candlestick and tick plots (`ohlc`)
+
+`ohlc(data=None, *, time, open, high, low, close, style="candle", bar_width=None)`
+draws financial open-high-low-close candlesticks (`style="candle"`, emitting
+`ElementRole.WICK` and `ElementRole.CANDLE_BODY`) or traditional tick bars
+(`style="ticks"`, emitting `ElementRole.WICK`, `ElementRole.OPEN_TICK`, and
+`ElementRole.CLOSE_TICK`) at observed continuous numeric or exact temporal
+coordinates (`DataRole.TIME`, `DataRole.OPEN`, `DataRole.HIGH`, `DataRole.LOW`,
+`DataRole.CLOSE`, plus `DataRole.BAR_WIDTH` when a per-record width column is
+bound). Price invariants `low <= min(open, close) <= max(open, close) <= high`
+are validated in raw source units prior to display conversion; invalid, null, or
+non-finite rows report their original source row identity. Equal open and close
+values render as a visible horizontal crossbar, and window or axis-break cuts
+never fabricate synthetic end-caps. Use `.style(...)`, `.get_style()`,
+`.clear_style()`, `.bar_width(...)` (accepting `MarkWidth` or one of `px=`,
+`duration=`, or `data=`), `.get_bar_width()`, and `.clear_bar_width()` on the
+returned `Ohlc` owner.
+
 ### Empirical cumulative distributions
 
 `ecdf(samples=v)` computes the exact empirical cumulative distribution. Equal

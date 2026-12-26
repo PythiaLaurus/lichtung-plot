@@ -6,7 +6,7 @@ Create scientific figures in Rust or Python, arrange them in named panels, and
 publish the same rendering as SVG, PNG or PDF. Combine figures in a bookmarked
 report or prepare them for a LaTeX paper.
 
-Choose from 42 scientific plot families, drawing panels and tables. Keep
+Choose from 43 scientific plot families, drawing panels and tables. Keep
 measurements in the units you recorded and choose the units to show on each
 axis. Add mathematical labels and reuse the recipe with new observations.
 

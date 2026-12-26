@@ -775,6 +775,11 @@ pub(crate) fn prepare_plot_registration(
             panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
             Ok(PreparedFamily::Timeline(marks))
         }
+        PlotKind::Ohlc => {
+            let marks = crate::plots::ohlc::prepare(source, data)?;
+            panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+            Ok(PreparedFamily::Ohlc(marks))
+        }
         PlotKind::Dotplot => {
             let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(source, data, None)?;
             panel
@@ -1034,6 +1039,7 @@ pub(crate) fn prepare_single_plot_axes(
             | PlotKind::Eventplot
             | PlotKind::Dotplot
             | PlotKind::Timeline
+            | PlotKind::Ohlc
             | PlotKind::Stackplot
             | PlotKind::Area
             | PlotKind::Ribbon
@@ -1555,6 +1561,11 @@ pub(crate) fn prepare_registered(
                         .set_local_keys(hues)?;
                     panel.axes = Some(prepare_pair_axes(panel, marks.ranges, cats)?);
                     PreparedFamily::Timeline(marks)
+                }
+                PlotKind::Ohlc => {
+                    let marks = crate::plots::ohlc::prepare(source, data)?;
+                    panel.axes = Some(prepare_pair_axes(panel, marks.ranges, [None, None])?);
+                    PreparedFamily::Ohlc(marks)
                 }
                 PlotKind::Dotplot => {
                     let (marks, hues) = crate::plots::dotplot::PreparedDotplot::new(
@@ -2232,7 +2243,7 @@ fn prepare(
         PlotKind::Stem
         | PlotKind::Rugplot
         | PlotKind::Strip
-        | PlotKind::Eventplot | PlotKind::Dotplot | PlotKind::Timeline
+        | PlotKind::Eventplot | PlotKind::Dotplot | PlotKind::Timeline | PlotKind::Ohlc
         | PlotKind::Area
         | PlotKind::Ribbon
         | PlotKind::FillBetween => {
@@ -2257,6 +2268,9 @@ fn prepare(
                 }
                 PlotKind::Timeline => {
                     marks!(family, PreparedFamily::Timeline(marks) => marks, "Timeline axes require prepared semantics");
+                }
+                PlotKind::Ohlc => {
+                    marks!(family, PreparedFamily::Ohlc(marks) => marks, "OHLC axes require prepared semantics");
                 }
                 _ => unreachable!(),
             }
@@ -2559,6 +2573,7 @@ fn prepare(
                 | PlotKind::Eventplot
                 | PlotKind::Dotplot
                 | PlotKind::Timeline
+                | PlotKind::Ohlc
                 | PlotKind::Stem
                 | PlotKind::Stackplot
                 | PlotKind::Area

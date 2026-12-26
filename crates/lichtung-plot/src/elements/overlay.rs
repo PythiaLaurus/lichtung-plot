@@ -949,6 +949,10 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
             };
             [time_domain, lane_domain]
         }
+        PlotInput::Ohlc { time, .. } => [
+            AxisDomainKind::from_axis_values(time),
+            AxisDomainKind::Numeric,
+        ],
         PlotInput::SummaryLine { x, .. } => {
             [AxisDomainKind::from_axis_values(x), AxisDomainKind::Numeric]
         }
