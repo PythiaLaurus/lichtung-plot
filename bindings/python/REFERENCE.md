@@ -962,6 +962,16 @@ of −3, distances of 1 and 2 give limits of 6 and 9. Each matrix has one
 source unit. For temperature readings, specify the distances in temperature
 difference units.
 
+For `start`/`end` records or matrix `estimates`, apply `minus` and `plus` at
+the original end before converting the two limits. For example, a period of
+3 s with distances of 1 s and 3 s spans 2–6 s. Displayed as frequency, the
+limits are 1/6 and 1/2 Hz. A distance without a unit inherits the source
+axis unit, even if the end column is in milliseconds. Signed heights require
+an affine conversion.
+Import `DataRole` from `lichtung_plot.data`. Read the original distances
+with `plot.data(DataRole.ERROR_ARMS).value.y.get_offsets()` for vertical
+bars or use `.value.x.get_offsets()` for horizontal bars.
+
 Width, baseline, intra-group gap and alignment are
 independent declarations:
 

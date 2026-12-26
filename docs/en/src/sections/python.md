@@ -860,6 +860,13 @@ To specify absolute limits, replace the two distance matrices with `lower`
 and `upper` matrices of the same shape. Each pair must enclose its bar end.
 With `estimates` the matrix already gives the end, even with a nonzero baseline.
 
+For `start`/`end` records or matrix `estimates`, apply `minus` and `plus` at
+the original end before converting the two limits. For example, a period of
+3 s with distances of 1 s and 3 s spans 2–6 s. Displayed as frequency, the
+limits are 1/6 and 1/2 Hz. A distance without a unit inherits the source
+axis unit, even if the end column is in milliseconds. Signed heights require
+an affine conversion.
+
 ### Alpha, series keys and numeric policies
 
 Alpha values are finite opacity coefficients from 0 to 1. Lists, tuples and
