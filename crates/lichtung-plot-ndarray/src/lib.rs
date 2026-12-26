@@ -34,6 +34,7 @@
 )]
 
 mod alpha;
+mod bar_labels;
 /// External data and source-binding policies.
 pub mod binding;
 mod capture;

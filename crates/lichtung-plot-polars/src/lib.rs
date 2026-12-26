@@ -21,6 +21,7 @@
 //! The standalone renderer never depends on Polars or this adapter.
 
 mod alpha;
+mod bar_labels;
 /// External data and source-binding policies.
 pub mod binding;
 mod boolean;
