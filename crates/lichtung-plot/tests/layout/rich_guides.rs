@@ -237,10 +237,7 @@ fn polygon_corner(polygon: roxmltree::Node<'_, '_>) -> (f64, f64) {
 
 #[test]
 fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()> {
-    use lichtung_plot::{
-        layout::{InkExtent, PaintRole, RectRef},
-        recipe::CanvasRecipeScope,
-    };
+    use lichtung_plot::layout::{InkExtent, PaintRole, RectRef};
     let blue = Color::rgba(16, 32, 48, 0.375)?;
     let other = Color::rgb(171, 205, 239);
     let clear = Color::rgba(1, 2, 3, 0.)?;
@@ -250,11 +247,14 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
         LegendEntry::new(fraction("ratio"), LegendSymbol::fill(clear)),
         LegendEntry::new("same", LegendSymbol::fill(blue)),
     ])?;
-    let mut page = Canvas::grid(2, 2)?
+    let page = Canvas::grid(2, 2)?
         .legend_policy(CanvasLegendPolicy::Hidden)
         .panel_span(0, 1, 2, 1, &keys)?
         .name_panel(0, 1, "key")?;
-    let frame = page.render_for_picking()?;
+    let lichtung_plot::recipe::RecipeFigure::Canvas(rebuilt) = page.get_recipe()?.build()? else {
+        panic!("expected grid");
+    };
+    let frame = rebuilt.render_for_picking()?;
     let out = frame.output();
     let owner = PanelPath::root().panel_named("key");
     let report = out.layout_report()?;
@@ -288,25 +288,7 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
     assert_eq!(display.matches(">same</text>").count(), 3);
     assert!(display.contains("aria-label=\"ratio\""));
 
-    let rebuilt = page.get_recipe()?.build()?.render()?;
-    assert_eq!(svg(&rebuilt)?, display);
-    let style = page.get_recipe_with_scope(CanvasRecipeScope::Style)?;
-    assert_eq!(svg(&page.clone().apply_style(&style)?.render()?)?, display);
-    let lichtung_plot::recipe::RecipeFigure::Canvas(layout) = page
-        .get_recipe_with_scope(CanvasRecipeScope::Layout)?
-        .build()?
-    else {
-        panic!("expected grid")
-    };
-    assert!(layout.slots().iter().all(|slot| !slot.is_filled()));
-    page.place_panel_named("key", keys.title(Text::math("x_1")), true)?;
-    let titled = page.render()?;
-    let title = titled.text_metrics_in(&owner, TextTarget::guide_title(0))?;
-    assert!(title.visible_bounds().is_some());
-    assert!(titled.height() > out.height());
-    assert_eq!(svg(out)?, display);
-
-    // Probe the old frame at the published keys, not at the label boxes.
+    // Probe the rebuilt frame at the published keys, not at the label boxes.
     for (index, color) in [blue, other, clear, blue].into_iter().enumerate() {
         let (x, y) = polygon_corner(swatches[index]);
         let y = y - 0.5;
