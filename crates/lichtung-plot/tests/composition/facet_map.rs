@@ -42,6 +42,13 @@ fn adding_subtotals_keeps_existing_owners_and_draws_only_new_members() -> Result
     };
     assert_eq!(rows(&root.get_panel(&key)?)?, [12, 44]);
     assert_eq!(rows(&total)?, [12, 90, 44]);
+    let picks = root.render_for_picking()?;
+    let path = PanelPath::root().facet(FacetMargin::total());
+    let xy = picks.project_in(&path, (2., 6.))?.unwrap();
+    assert_eq!(
+        picks.hit_test(xy)?[0].source_rows().unwrap().as_slice(),
+        [90]
+    );
     assert_eq!(calls.load(Relaxed), 3);
     Ok(())
 }
@@ -103,7 +110,10 @@ fn existing_draws_keep_their_mounts_and_edits_among_projected_layers() -> Result
         let mut overlays = root.mapped_active_overlay_draws(path)?;
         let (draw, slots) = overlays.next().unwrap();
         assert_eq!(draw.kind(), PanelDrawKind::Function);
-        assert_eq!(overlays.next().unwrap().0.kind(), PanelDrawKind::Plot);
+        let (fit, fit_slots) = overlays.next().unwrap();
+        assert_eq!(fit.kind(), PanelDrawKind::Plot);
+        assert_eq!(fit_slots, [1]);
+        assert!(overlays.next().is_none());
         let points = root.element_ref(layer(path, LayerSlot::Added(slots[0])))?;
         let roles = root.data_roles_at(&points)?;
         let y = roles
@@ -138,14 +148,14 @@ fn mapped_overlay_prevalidates_every_address_and_rebinds_only_live_draws() -> Re
         Ok(Plot::scatter(p.numeric("v")?, p.numeric("v")?))
     };
     let batch = |last| ViewTarget::Members(vec![path.clone(), last]);
-    assert!(base
-        .clone()
-        .map_facets(
-            draw.clone(),
-            batch(PanelPath::root().facet("missing")),
-            FacetMapMode::Overlay,
-        )
-        .is_err());
+    let Err(err) = base.clone().map_facets(
+        draw.clone(),
+        batch(PanelPath::root().facet("missing")),
+        FacetMapMode::Overlay,
+    ) else {
+        panic!("unknown target accepted")
+    };
+    assert!(err.to_string().contains("unknown facet") && err.to_string().contains("missing"));
     assert_eq!(calls.load(Relaxed), 0);
     let root = base.column_order(["B", "A"])?.map_facets(
         draw,
@@ -163,7 +173,7 @@ fn mapped_overlay_prevalidates_every_address_and_rebinds_only_live_draws() -> Re
         .clone()
         .remove_elements([layer])?
         .source_rows(rows.clone())?;
-    assert!(without.element_ref(added()).is_err());
+    assert!(without.elements(added())?.is_empty());
     assert_eq!(without.mapped_active_overlay_draws(&path)?.count(), 0);
     assert_eq!(calls.load(Relaxed), 1);
     let rebound = root.source_rows(rows)?;
@@ -220,6 +230,7 @@ fn kept_crossings_follow_subtotal_tracks_without_generating_members() -> Result<
         panic!("explicit members")
     };
     assert_eq!(paths.len(), 6);
+    assert!(!paths.contains(&hole));
     let out = root.render()?;
     let report = out.layout_report()?;
     report.rect(&RectRef::panel(&hole))?;
@@ -242,6 +253,15 @@ fn kept_crossings_follow_subtotal_tracks_without_generating_members() -> Result<
     let out = total.render()?;
     out.layout_report()?.rect(&RectRef::plot_area(&hole))?;
     out.text_metrics_in(&hole, TextTarget::panel_annotation(0))?;
+    let panel = total.get_panel(&hole)?;
+    assert_eq!(
+        panel
+            .data(DataRole::X)?
+            .numeric()?
+            .iter()
+            .collect::<Vec<_>>(),
+        [Some(1.), Some(2.)]
+    );
     assert_eq!(calls.load(Relaxed), 7);
     Ok(())
 }
@@ -277,11 +297,9 @@ fn scatter_recipe_uses_explicit_variables_and_picks_original_records() -> Result
     assert_eq!(values.row_slot(1), Some(2));
     assert_eq!(child.data(DataRole::X)?.numeric()?.get(1), Some(Some(3.)));
     let frame = child.render_for_picking()?;
-    let point = frame
-        .elements()
-        .iter()
-        .find(|e| e.role() == ElementRole::Point)
-        .unwrap();
+    let hits = frame.hit_test(frame.project((3., 8.))?.unwrap())?;
+    let point = hits[0].element().unwrap();
+    assert_eq!(point.role(), ElementRole::Point);
     assert_eq!(point.source_rows().unwrap().as_slice(), [usize::MAX]);
     Ok(())
 }
@@ -309,7 +327,10 @@ fn matrix_data_selects_original_keys_without_renumbering_rows_or_fitting_masked_
         panic!("Matrix")
     };
     assert_eq!(grid.get(&"t".into())?.row_slot(1), Some(2));
-    assert!(panels.data_roles_in(&a.matrix("v", "v")).is_err());
+    let Err(error) = panels.data_roles_in(&a.matrix("v", "v")) else {
+        panic!("masked panel acquired")
+    };
+    assert!(error.to_string().contains("no actual Matrix panel"));
     let single = PanelPath::root().facet("B").matrix("t", "v");
     let frame = panels.render_for_picking()?;
     let hits = frame.hit_test(frame.project_in(&single, (2., 12.))?.unwrap())?;
@@ -335,9 +356,19 @@ input.xy={binding="data",x="t",y="v"}
     )?;
     let recipe = Recipe::read(&path)?;
     let draw = PanelDraw::recipe(&recipe);
-    assert!(draw.clone().bind("other", PanelRole::Data).is_err());
+    let Err(unknown) = draw.clone().bind("other", PanelRole::Data) else {
+        panic!("unknown binding accepted")
+    };
+    assert!(unknown
+        .to_string()
+        .contains(r#"unknown panel recipe binding "other""#));
     let data = draw.clone().bind("data", PanelRole::Data)?;
-    assert!(data.clone().bind("data", PanelRole::X).is_err());
+    let Err(duplicate) = data.clone().bind("data", PanelRole::X) else {
+        panic!("duplicate binding accepted")
+    };
+    assert!(duplicate
+        .to_string()
+        .contains(r#"duplicate panel recipe binding "data""#));
     let check = |draw, expected: &str| -> Result<()> {
         let inputs = PanelInputs::new()
             .numeric(DataRole::Value, NumericValues::new("t", [0.]))?
@@ -350,7 +381,7 @@ input.xy={binding="data",x="t",y="v"}
         assert!(error.to_string().contains(expected), "{error}");
         Ok(())
     };
-    check(draw.clone(), "data")?;
+    check(draw.clone(), r#"requires an explicit binding for "data""#)?;
     check(draw.bind("data", PanelRole::Value)?, "plot.input.xy.x")?;
     check(data, "plot.input.xy.y")?;
     check(PanelDraw::recipe(&recipe.style()?), "Full Plot")?;
@@ -467,7 +498,9 @@ fn row_faceted_plot_maps_original_roles_slots_ids_and_controls() -> Result<()> {
         NumericValues::new("y", [2., 3.]),
     )
     .map_facets(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)));
-    assert!(matches!(unfaceted, Err(lichtung_plot::Error::Data(_))));
+    assert!(
+        matches!(unfaceted, Err(lichtung_plot::Error::Data(e)) if e.to_string().contains("requires an existing facet spec"))
+    );
     Ok(())
 }
 
@@ -503,6 +536,8 @@ fn mapped_coefficients_keep_unavailable_rows_and_the_original_mapping() -> Resul
         .with_estimate_status(s.estimate_status(DataRole::EstimateStatus)?))
     })?;
     let child = root.get_panel(&PanelPath::root().facet("N"))?;
+    let estimates = child.data(DataRole::Estimate)?.numeric()?;
+    assert_eq!(estimates.iter().collect::<Vec<_>>(), [Some(1.), None]);
     let status = child.get_estimate_status().unwrap();
     assert_eq!(status.statuses(), [Estimated, NotEstimable]);
     let (keys, retained) = status.get_categorical().unwrap();
@@ -558,6 +593,15 @@ fn mapped_scatter_keeps_native_label_trees_and_their_observations() -> Result<()
     assert_eq!(values.iter().collect::<Vec<_>>(), [None, Some(&label)]);
     assert_eq!(values.row_slot(1), Some(2));
     assert_eq!(notes.source_rows().unwrap().as_slice(), [20, 22]);
+    let frame = root.render_for_picking()?;
+    let mut north = frame.elements().iter().filter(|e| {
+        e.role() == ElementRole::DataLabel && e.panel() == &PanelPath::root().facet("N")
+    });
+    assert_eq!(
+        north.next().unwrap().source_rows().unwrap().as_slice(),
+        [22]
+    );
+    assert!(north.next().is_none());
     Ok(())
 }
 
@@ -574,7 +618,7 @@ fn mapped_dates_keep_missing_slots_and_pick_the_original_record() -> Result<()> 
         )?))
         .source_rows(SourceRows::new([10, 11, 42])?)
         .map_facets(|s: &PanelData| {
-            assert!(s.x().is_err());
+            assert!(matches!(s.x(),Err(lichtung_plot::Error::Data(e)) if e.to_string().contains("contains Date")));
             Ok(Plot::scatter(s.values(DataRole::X)?.axis()?, s.y()?))
         })?;
     let child = mapped.get_panel(&PanelPath::root().facet("N"))?;
@@ -583,11 +627,9 @@ fn mapped_dates_keep_missing_slots_and_pick_the_original_record() -> Result<()> 
     assert_eq!(x.iter().collect::<Vec<_>>(), [None, Some(day)]);
     assert_eq!((x.row_slot(1), x.source_slot(1)), (Some(2), Some(2)));
     let frame = child.render_for_picking()?;
-    let point = frame
-        .elements()
-        .iter()
-        .find(|e| e.role() == ElementRole::Point)
-        .unwrap();
+    let hits = frame.hit_test(frame.project((day, 3.))?.unwrap())?;
+    let point = hits[0].element().unwrap();
+    assert_eq!(point.role(), ElementRole::Point);
     assert_eq!(point.source_rows().unwrap().as_slice(), [42]);
     Ok(())
 }
@@ -639,7 +681,11 @@ input.xy={binding="data",x="observed",x_type="instant",y="lag",y_type="duration"
         )?
         .bind(
             "y",
-            DurationValues::new("elapsed", DurationUnit::Nanosecond, [lag; 3])?,
+            DurationValues::new(
+                "elapsed",
+                DurationUnit::Nanosecond,
+                [Duration::from_nanos(1), Duration::from_nanos(2), lag],
+            )?,
         )?
         .bind("source_rows", SourceRows::new([41, 42, 43])?)?;
     for draw in [by_key, by_role] {
@@ -661,6 +707,7 @@ input.xy={binding="data",x="observed",x_type="instant",y="lag",y_type="duration"
         let elapsed = y.get_duration().unwrap();
         assert_eq!(elapsed.unit(), DurationUnit::Minute);
         assert_eq!(elapsed.get(1), Some(Some(lag)));
+        assert_eq!(elapsed.row_slot(1), Some(2));
     }
     Ok(())
 }
