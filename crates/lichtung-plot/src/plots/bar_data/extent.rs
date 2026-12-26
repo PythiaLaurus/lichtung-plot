@@ -1092,80 +1092,105 @@ fn finalize_heights(
                         _ => None,
                     })
                     .unwrap_or(crate::data::DurationUnit::Nanosecond);
-                let (end_display, start_display, endpoint) = match (axis.kind, baseline) {
-                    (
-                        crate::coordinates::time::TemporalKind::Instant,
-                        ResolvedBaseline::Instant { raw: start, .. },
-                    ) => {
-                        let end = start.checked_add(raw).ok_or_else(|| {
-                            error("bar instant height endpoint overflows exact nanoseconds")
-                        })?;
-                        let mut timestamp = crate::data::Timestamp::from_unix_ns(end)?;
-                        if let Some(zone) = axis.default_zone.clone() {
-                            timestamp = timestamp.with_zone(Some(zone))?;
-                        }
+                let (end_display, start_display, endpoint, temporal_endpoints) =
+                    match (axis.kind, baseline) {
                         (
-                            axis.to_display(end)?,
-                            axis.to_display(start)?,
-                            Some(super::BarEndpoint::Instant(timestamp)),
-                        )
-                    }
-                    (
-                        crate::coordinates::time::TemporalKind::Duration,
-                        ResolvedBaseline::Duration { raw: start, .. },
-                    ) => {
-                        let end = start.checked_add(raw).ok_or_else(|| {
-                            error("bar duration height endpoint overflows exact nanoseconds")
-                        })?;
-                        (
-                            axis.to_display(end)?,
-                            axis.to_display(start)?,
-                            Some(super::BarEndpoint::Duration(
-                                crate::data::Duration::from_nanos(end),
-                                duration_unit,
-                            )),
-                        )
-                    }
-                    (
-                        crate::coordinates::time::TemporalKind::Date,
-                        ResolvedBaseline::Date { raw: start, .. },
-                    ) => {
-                        let day_ns: i128 = 86_400_000_000_000;
-                        let start_display = axis.to_display(start)?;
-                        if raw % day_ns == 0 {
-                            let days = raw / day_ns;
-                            let end = start.checked_add(days).ok_or_else(|| {
-                                error("bar date height endpoint overflows exact days")
+                            crate::coordinates::time::TemporalKind::Instant,
+                            ResolvedBaseline::Instant { raw: start, .. },
+                        ) => {
+                            let end = start.checked_add(raw).ok_or_else(|| {
+                                error("bar instant height endpoint overflows exact nanoseconds")
                             })?;
-                            let day = i64::try_from(end).map_err(|_| {
-                                error("bar date height endpoint exceeds exact calendar range")
-                            })?;
-                            let end_date = crate::data::Date::from_days_since_epoch(day)?;
+                            let mut timestamp = crate::data::Timestamp::from_unix_ns(end)?;
+                            if let Some(zone) = axis.default_zone.clone() {
+                                timestamp = timestamp.with_zone(Some(zone))?;
+                            }
                             (
                                 axis.to_display(end)?,
-                                start_display,
-                                Some(super::BarEndpoint::Date(end_date)),
+                                axis.to_display(start)?,
+                                Some(super::BarEndpoint::Instant(timestamp)),
+                                super::TemporalBarEndpoints::Instant {
+                                    start_ns: start,
+                                    end_ns: end,
+                                    zone: axis.default_zone.clone(),
+                                },
                             )
-                        } else {
-                            use num_bigint::{BigInt, BigUint};
-                            let offset = crate::numeric::binary::signed_ratio(
-                                BigInt::from(raw),
-                                BigUint::from(day_ns.unsigned_abs()) * BigUint::from(axis.divisor),
-                            )?;
-                            (start_display + offset, start_display, None)
                         }
-                    }
-                    _ => {
-                        return Err(error(
-                            "bar temporal height baseline kind must match the value axis",
-                        ))
-                    }
-                };
+                        (
+                            crate::coordinates::time::TemporalKind::Duration,
+                            ResolvedBaseline::Duration { raw: start, .. },
+                        ) => {
+                            let end = start.checked_add(raw).ok_or_else(|| {
+                                error("bar duration height endpoint overflows exact nanoseconds")
+                            })?;
+                            (
+                                axis.to_display(end)?,
+                                axis.to_display(start)?,
+                                Some(super::BarEndpoint::Duration(
+                                    crate::data::Duration::from_nanos(end),
+                                    duration_unit,
+                                )),
+                                super::TemporalBarEndpoints::Duration {
+                                    start_ns: start,
+                                    end_ns: end,
+                                    unit: duration_unit,
+                                },
+                            )
+                        }
+                        (
+                            crate::coordinates::time::TemporalKind::Date,
+                            ResolvedBaseline::Date { raw: start, .. },
+                        ) => {
+                            let day_ns: i128 = 86_400_000_000_000;
+                            let start_display = axis.to_display(start)?;
+                            if raw % day_ns == 0 {
+                                let days = raw / day_ns;
+                                let end = start.checked_add(days).ok_or_else(|| {
+                                    error("bar date height endpoint overflows exact days")
+                                })?;
+                                let day = i64::try_from(end).map_err(|_| {
+                                    error("bar date height endpoint exceeds exact calendar range")
+                                })?;
+                                let end_date = crate::data::Date::from_days_since_epoch(day)?;
+                                (
+                                    axis.to_display(end)?,
+                                    start_display,
+                                    Some(super::BarEndpoint::Date(end_date)),
+                                    super::TemporalBarEndpoints::Date {
+                                        start_days: start,
+                                        end_days: Some(end),
+                                    },
+                                )
+                            } else {
+                                use num_bigint::{BigInt, BigUint};
+                                let offset = crate::numeric::binary::signed_ratio(
+                                    BigInt::from(raw),
+                                    BigUint::from(day_ns.unsigned_abs())
+                                        * BigUint::from(axis.divisor),
+                                )?;
+                                (
+                                    start_display + offset,
+                                    start_display,
+                                    None,
+                                    super::TemporalBarEndpoints::Date {
+                                        start_days: start,
+                                        end_days: None,
+                                    },
+                                )
+                            }
+                        }
+                        _ => {
+                            return Err(error(
+                                "bar temporal height baseline kind must match the value axis",
+                            ))
+                        }
+                    };
                 bar.start = start_display;
                 bar.end = end_display;
                 bar.segment = end_display - start_display;
                 bar.temporal_segment =
                     Some((crate::data::Duration::from_nanos(raw), duration_unit));
+                bar.temporal_endpoints = Some(temporal_endpoints);
                 bar.nonzero =
                     start_display.partial_cmp(&end_display) != Some(std::cmp::Ordering::Equal);
                 bar.interval = None;
@@ -1306,7 +1331,7 @@ fn finalize_spans(
                 let axis = temporal_axis.ok_or_else(|| {
                     error("bar temporal spans require a prepared temporal value axis")
                 })?;
-                let (start_kind, start_raw, _) =
+                let (start_kind, start_raw, start_value) =
                     temporal_value_at(start, original, "span start", &label)?;
                 let (end_kind, end_raw, end_value) =
                     temporal_value_at(end, original, "span end", &label)?;
@@ -1328,12 +1353,41 @@ fn finalize_spans(
                         _ => None,
                     })
                     .unwrap_or(crate::data::DurationUnit::Nanosecond);
-                let endpoint = match end_value {
-                    AxisValue::Date(value) => super::BarEndpoint::Date(value),
-                    AxisValue::Instant(value) => super::BarEndpoint::Instant(value),
-                    AxisValue::Duration(value) => {
-                        super::BarEndpoint::Duration(value, duration_unit)
+                let start_zone = match &start_value {
+                    AxisValue::Instant(ts) => ts.zone().cloned(),
+                    _ => None,
+                };
+                let (endpoint, temporal_endpoints) = match end_value {
+                    AxisValue::Date(value) => (
+                        super::BarEndpoint::Date(value),
+                        super::TemporalBarEndpoints::Date {
+                            start_days: start_raw,
+                            end_days: Some(end_raw),
+                        },
+                    ),
+                    AxisValue::Instant(value) => {
+                        let zone = value
+                            .zone()
+                            .cloned()
+                            .or(start_zone)
+                            .or_else(|| axis.default_zone.clone());
+                        (
+                            super::BarEndpoint::Instant(value),
+                            super::TemporalBarEndpoints::Instant {
+                                start_ns: start_raw,
+                                end_ns: end_raw,
+                                zone,
+                            },
+                        )
                     }
+                    AxisValue::Duration(value) => (
+                        super::BarEndpoint::Duration(value, duration_unit),
+                        super::TemporalBarEndpoints::Duration {
+                            start_ns: start_raw,
+                            end_ns: end_raw,
+                            unit: duration_unit,
+                        },
+                    ),
                     AxisValue::Numeric(_) => unreachable!("temporal span endpoint"),
                 };
                 bar.start = axis.to_display(start_raw)?;
@@ -1350,6 +1404,7 @@ fn finalize_spans(
                 };
                 bar.temporal_segment =
                     span_ns.map(|ns| (crate::data::Duration::from_nanos(ns), duration_unit));
+                bar.temporal_endpoints = Some(temporal_endpoints);
                 bar.nonzero = bar.start.partial_cmp(&bar.end) != Some(std::cmp::Ordering::Equal);
                 bar.interval = None;
                 if let Some(scientific) = &mut bar.scientific {

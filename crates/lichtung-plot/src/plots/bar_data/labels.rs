@@ -439,22 +439,43 @@ fn format_duration_text(
     }
 }
 
-fn format_temporal_label(bar: &PreparedBar, mode: BarLabelValue) -> Option<String> {
+fn format_temporal_label(bar: &PreparedBar, mode: BarLabelValue) -> Result<Option<String>> {
+    let Some(endpoints) = bar.temporal_endpoints.as_ref() else {
+        return Ok(None);
+    };
     match mode {
-        BarLabelValue::Endpoint => match bar.scientific.as_ref()?.endpoint.as_ref()? {
-            bar_data::BarEndpoint::Date(date) => Some(date.to_string()),
-            bar_data::BarEndpoint::Instant(ts) => {
-                let zone = ts
-                    .zone()
-                    .cloned()
-                    .unwrap_or_else(crate::data::TimeZone::utc);
-                zone.format_instant(ts, "%Y-%m-%d %H:%M:%S").ok()
+        BarLabelValue::Endpoint => match endpoints {
+            bar_data::TemporalBarEndpoints::Date {
+                end_days: Some(days),
+                ..
+            } => {
+                let day = i64::try_from(*days).map_err(|_| {
+                    error("bar date endpoint exceeds exact calendar range for label formatting")
+                })?;
+                Ok(Some(
+                    crate::data::Date::from_days_since_epoch(day)?.to_string(),
+                ))
             }
-            bar_data::BarEndpoint::Duration(d, unit) => Some(format_duration_text(*d, *unit)),
+            bar_data::TemporalBarEndpoints::Date { end_days: None, .. } => Err(error(
+                "bar endpoint label on a date axis requires an exact date endpoint",
+            )),
+            bar_data::TemporalBarEndpoints::Instant { end_ns, zone, .. } => {
+                let mut ts = crate::data::Timestamp::from_unix_ns(*end_ns)?;
+                if let Some(z) = zone.clone() {
+                    ts = ts.with_zone(Some(z))?;
+                }
+                let display_zone = zone.clone().unwrap_or_else(crate::data::TimeZone::utc);
+                Ok(Some(display_zone.format_instant(&ts, "%Y-%m-%d %H:%M:%S")?))
+            }
+            bar_data::TemporalBarEndpoints::Duration { end_ns, unit, .. } => Ok(Some(
+                format_duration_text(crate::data::Duration::from_nanos(*end_ns), *unit),
+            )),
         },
         BarLabelValue::Segment => {
-            let (duration, unit) = bar.temporal_segment?;
-            Some(format_duration_text(duration, unit))
+            let (duration, unit) = bar
+                .temporal_segment
+                .ok_or_else(|| error("bar temporal segment overflows exact nanoseconds"))?;
+            Ok(Some(format_duration_text(duration, unit)))
         }
     }
 }
@@ -463,7 +484,7 @@ fn compute_anchor_and_direction(
     bar: &PreparedBar,
     anchor_kind: BarLabelAnchor,
     value_scale: &crate::coordinates::AxisScale,
-) -> (f64, f64) {
+) -> Result<(f64, f64)> {
     let outward_data = if bar.end > bar.start {
         1.0
     } else if bar.end < bar.start {
@@ -480,17 +501,16 @@ fn compute_anchor_and_direction(
     let anchor_data = match anchor_kind {
         BarLabelAnchor::Center => {
             if value_scale.is_nonlinear() {
-                if let (Ok(s0), Ok(s1)) =
-                    (value_scale.forward(bar.start), value_scale.forward(bar.end))
-                {
-                    let mid = f64::midpoint(s0, s1);
-                    match value_scale.inverse(mid) {
-                        Ok(inv) if inv.is_finite() => inv,
-                        _ => f64::midpoint(bar.start, bar.end),
-                    }
-                } else {
-                    f64::midpoint(bar.start, bar.end)
+                let s0 = value_scale.forward(bar.start)?;
+                let s1 = value_scale.forward(bar.end)?;
+                let mid = f64::midpoint(s0, s1);
+                let inv = value_scale.inverse(mid)?;
+                if !inv.is_finite() {
+                    return Err(error(
+                        "bar label center anchor on nonlinear scale must be finite",
+                    ));
                 }
+                inv
             } else {
                 f64::midpoint(bar.start, bar.end)
             }
@@ -509,7 +529,7 @@ fn compute_anchor_and_direction(
             }
         }
     };
-    (anchor_data, outward_data)
+    Ok((anchor_data, outward_data))
 }
 
 /// Prepare bar labels during scientific preparation, before font discovery.
@@ -575,7 +595,7 @@ pub(crate) fn prepare(
                 continue;
             };
             let (anchor_data, outward_data) =
-                compute_anchor_and_direction(bar, spec.get_anchor(), value_scale);
+                compute_anchor_and_direction(bar, spec.get_anchor(), value_scale)?;
             labels.push(PreparedBarLabel {
                 bar_index,
                 text,
@@ -594,20 +614,19 @@ pub(crate) fn prepare(
     }
 
     let value_mode = spec.get_value().unwrap_or(BarLabelValue::Endpoint);
-    let all_temporal = !prepared.bars.is_empty()
-        && prepared
-            .bars
-            .iter()
-            .all(|bar| format_temporal_label(bar, value_mode).is_some());
+    let any_temporal = prepared
+        .bars
+        .iter()
+        .any(|bar| bar.temporal_endpoints.is_some());
 
-    if all_temporal {
+    if any_temporal {
         for (bar_index, (bar, (padding_px, padding_slot))) in
             prepared.bars.iter().zip(paddings).enumerate()
         {
-            let text_str =
-                format_temporal_label(bar, value_mode).expect("checked temporal bar label");
+            let text_str = format_temporal_label(bar, value_mode)?
+                .ok_or_else(|| error("temporal bar label is missing temporal endpoint metadata"))?;
             let (anchor_data, outward_data) =
-                compute_anchor_and_direction(bar, spec.get_anchor(), value_scale);
+                compute_anchor_and_direction(bar, spec.get_anchor(), value_scale)?;
             labels.push(PreparedBarLabel {
                 bar_index,
                 text: Text::new(text_str),
@@ -693,7 +712,7 @@ pub(crate) fn prepare(
         .enumerate()
     {
         let (anchor_data, outward_data) =
-            compute_anchor_and_direction(bar, spec.get_anchor(), value_scale);
+            compute_anchor_and_direction(bar, spec.get_anchor(), value_scale)?;
         labels.push(PreparedBarLabel {
             bar_index,
             text: Text::new(formatted),
@@ -830,35 +849,123 @@ pub(crate) fn census_labels(
     Ok(())
 }
 
+fn temporal_anchor_coordinate(
+    endpoints: &bar_data::TemporalBarEndpoints,
+    anchor_kind: BarLabelAnchor,
+) -> Option<DataCoordinate> {
+    match (endpoints, anchor_kind) {
+        (
+            bar_data::TemporalBarEndpoints::Date {
+                end_days: Some(days),
+                ..
+            },
+            BarLabelAnchor::Edge | BarLabelAnchor::ErrorEnd,
+        ) => {
+            let day = i64::try_from(*days).ok()?;
+            Some(DataCoordinate::date(
+                crate::data::Date::from_days_since_epoch(day).ok()?,
+            ))
+        }
+        (
+            bar_data::TemporalBarEndpoints::Date {
+                start_days,
+                end_days: Some(end_days),
+            },
+            BarLabelAnchor::Center,
+        ) => {
+            let diff = end_days.checked_sub(*start_days)?;
+            if diff % 2 != 0 {
+                // Fractional half-day midpoint cannot be represented as a calendar Date.
+                return None;
+            }
+            let mid = start_days.checked_add(diff / 2)?;
+            let day = i64::try_from(mid).ok()?;
+            Some(DataCoordinate::date(
+                crate::data::Date::from_days_since_epoch(day).ok()?,
+            ))
+        }
+        (bar_data::TemporalBarEndpoints::Date { end_days: None, .. }, _) => None,
+        (
+            bar_data::TemporalBarEndpoints::Instant { end_ns, zone, .. },
+            BarLabelAnchor::Edge | BarLabelAnchor::ErrorEnd,
+        ) => {
+            let ts = crate::data::Timestamp::from_unix_ns(*end_ns)
+                .ok()?
+                .with_zone(zone.clone())
+                .ok()?;
+            Some(DataCoordinate::instant(ts))
+        }
+        (
+            bar_data::TemporalBarEndpoints::Instant {
+                start_ns,
+                end_ns,
+                zone,
+            },
+            BarLabelAnchor::Center,
+        ) => {
+            let diff = end_ns.checked_sub(*start_ns)?;
+            if diff % 2 != 0 {
+                // Sub-nanosecond midpoint cannot be represented as an exact Timestamp.
+                return None;
+            }
+            let mid = start_ns.checked_add(diff / 2)?;
+            let ts = crate::data::Timestamp::from_unix_ns(mid)
+                .ok()?
+                .with_zone(zone.clone())
+                .ok()?;
+            Some(DataCoordinate::instant(ts))
+        }
+        (
+            bar_data::TemporalBarEndpoints::Duration { end_ns, .. },
+            BarLabelAnchor::Edge | BarLabelAnchor::ErrorEnd,
+        ) => Some(DataCoordinate::duration(crate::data::Duration::from_nanos(
+            *end_ns,
+        ))),
+        (
+            bar_data::TemporalBarEndpoints::Duration {
+                start_ns, end_ns, ..
+            },
+            BarLabelAnchor::Center,
+        ) => {
+            let diff = end_ns.checked_sub(*start_ns)?;
+            if diff % 2 != 0 {
+                // Sub-nanosecond midpoint cannot be represented as an exact Duration.
+                return None;
+            }
+            let mid = start_ns.checked_add(diff / 2)?;
+            Some(DataCoordinate::duration(crate::data::Duration::from_nanos(
+                mid,
+            )))
+        }
+    }
+}
+
 fn bar_label_pick_position(
     chart: &PlotDescription,
     data: PlotData<'_, '_>,
+    groups: Option<&crate::orchestrator::registration::PreparedCategorySource>,
     bar: &PreparedBar,
-    anchor_data: f64,
+    label: &PreparedBarLabel,
     horizontal: bool,
 ) -> Option<DataPosition> {
+    let category_coord = bar_data::bar_category_coordinate(chart, data, groups, bar)?;
     let value_side = usize::from(!horizontal);
-    let value_unit = chart
-        .estimate_unit(value_side)
-        .or_else(|| chart.source_unit(value_side))
-        .cloned();
-    let value_coord = DataCoordinate::numeric(NumericCoordinate(anchor_data, value_unit)).ok()?;
-    let base = bar_data::bar_pick_data_position(chart, data, bar, anchor_data);
-    if let Some(pos) = base {
-        let (x, y) = if horizontal {
-            (value_coord, pos.y.clone())
-        } else {
-            (pos.x.clone(), value_coord)
-        };
-        return Some(DataPosition::new(x, y));
-    }
-    let slot_coord =
-        DataCoordinate::numeric(NumericCoordinate(bar.category_index as f64, None)).ok()?;
-    Some(if horizontal {
-        DataPosition::new(value_coord, slot_coord)
+    let value_coord = if let Some(temporal) = &bar.temporal_endpoints {
+        temporal_anchor_coordinate(temporal, label.anchor_kind)?
     } else {
-        DataPosition::new(slot_coord, value_coord)
-    })
+        let value_unit = chart
+            .estimate_unit(value_side)
+            .or_else(|| chart.source_unit(value_side))
+            .cloned();
+        DataCoordinate::numeric(NumericCoordinate(label.anchor_data, value_unit)).ok()?
+    };
+    let logical = if horizontal {
+        [value_coord, category_coord]
+    } else {
+        [category_coord, value_coord]
+    };
+    let [x, y] = chart.payload.axis_order.pair(logical);
+    Some(DataPosition::new(x, y))
 }
 
 fn label_source_members(
@@ -1136,11 +1243,19 @@ pub(crate) fn measure_bar_labels(
         deferred.push(crate::layout::DeferredAnnotationTextPlan::from_resolved(
             plan,
         ));
+        let category_groups = context.registered.axes.groups(usize::from(horizontal));
         payloads.push(BarLabelPayload {
             bar_index: label.bar_index,
             group,
             observation,
-            data_position: bar_label_pick_position(chart, data, bar, label.anchor_data, horizontal),
+            data_position: bar_label_pick_position(
+                chart,
+                data,
+                category_groups,
+                bar,
+                label,
+                horizontal,
+            ),
             anchor_data: label.anchor_data,
             placed,
             unclipped,

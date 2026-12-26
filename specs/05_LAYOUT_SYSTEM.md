@@ -7018,17 +7018,32 @@ domain expansion, leaving unlabeled bar output unchanged.
 
 Each label separates its displayed content (`endpoint`, `segment`, or authored
 `text`) from its geometric reference anchor (`center`, `edge`, or `error_end`):
-`center` anchors at the segment midpoint (geometric midpoint in scale space on
-Log10 axes), `edge` anchors at the resolved endpoint, and `error_end` anchors
-at the directed outer end of the entity's drawn error bar, falling back to
-`edge` when no error bar is drawn. Outward screen direction follows the product
-of the bar's scientific direction and the projected axis orientation so
-negative bars and reversed axes place outside labels beyond the bar or error
-tip. Default padding is `0` CSS px for `center` and `4` CSS px outward for
-`edge`/`error_end`; explicit scalar or per-entity CSS px padding shifts along
-that outward direction.
+`center` anchors at the segment midpoint using overflow-safe `f64::midpoint`
+(or the scale-space midpoint via `AxisScale::forward`/`inverse` on nonlinear
+axes, propagating scale errors rather than falling back to linear), `edge`
+anchors at the resolved endpoint, and `error_end` anchors at the directed outer
+end of the entity's drawn error bar, falling back to `edge` when no error bar
+is drawn. Outward screen direction follows the product of the bar's scientific
+direction and the projected axis orientation so negative bars and reversed axes
+place outside labels beyond the bar or error tip. Default padding is `0` CSS px
+for `center` and `4` CSS px outward for `edge`/`error_end`; explicit scalar or
+per-entity CSS px padding shifts along that outward direction.
+
+Each picked `ElementRole::DataLabel` reports its anchored scientific
+`DataPosition` without fabricating local slot ordinals or display offsets:
+categorical axes retain the exact original `RawKey` (including large integers,
+booleans, and tuples) or `(category, series)` key pair via
+`DataCoordinate::key_series` for grouped/dodged bars (invariant under category
+reordering, aggregation, and faceting); native-scale axes retain their original
+numeric or temporal coordinates and units; temporal value axes (`Date`,
+`Instant` with exact nanoseconds and timezone, `Duration`) report the exact
+temporal endpoint for `edge`/`error_end` and the exact temporal midpoint for
+`center` when representable in that temporal type, omitting `data_position`
+(`None`) when a fractional half-day or sub-nanosecond center cannot be
+represented exactly.
 
 On automatic value axes, measured bar-label ink expands the value-axis domain
 to protect default panel margins. On explicit value windows, labels whose
 anchors fall outside the window are clipped without changing the displayed
-scientific value, unless overridden with `DataClip::Visible`.
+scientific value, unless overridden with `DataClip::Visible`. Anchors inside an
+open axis break are suppressed cleanly while genuine projection errors propagate.
